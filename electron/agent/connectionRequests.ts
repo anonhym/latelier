@@ -14,6 +14,12 @@ export interface RequestSourceRow {
   collection: string | null;
   tool: string;
   outcome: string;
+  /**
+   * The row is a paused call's retry: the call came back carrying the user's
+   * answer. Only such a row concludes a pause; a refusal of another call in
+   * the same session, one that could not ask, is a call of its own.
+   */
+  answered: boolean;
 }
 
 export type ObserveResult = 'added' | 'updated' | 'ignored';
@@ -51,9 +57,10 @@ export class ConnectionRequests {
    * id it guessed.
    *
    * A paused call writes two rows, its asking round (`INPUT_REQUIRED`) and
-   * its retry; the retry's `NOT_OPEN` concludes that same call, so it is not
-   * counted again. Calls can overlap, so pauses are counted, not inferred
-   * from the last outcome: the request stays `waiting` while any is pending.
+   * its retry; the retry's `NOT_OPEN` (marked `answered`) concludes that same
+   * call, so it is not counted again. Calls can overlap, so pauses are counted,
+   * not inferred from the last outcome: the request stays `waiting` while any
+   * is pending.
    */
   observe(row: RequestSourceRow, folder: string | null): ObserveResult {
     const waiting = row.outcome === 'INPUT_REQUIRED';
@@ -65,7 +72,7 @@ export class ConnectionRequests {
     const at = new Date(nowMs).toISOString();
     const existing = this.entries.get(key(sessionId, connectionId));
     if (existing) {
-      const concludesPause = !waiting && existing.pendingPauses > 0;
+      const concludesPause = !waiting && row.answered && existing.pendingPauses > 0;
       existing.pendingPauses += waiting ? 1 : concludesPause ? -1 : 0;
       existing.request = {
         ...existing.request,

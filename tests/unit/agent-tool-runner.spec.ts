@@ -96,6 +96,7 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
     const rows: AgentReadLogEntry[] = [];
     const written: string[] = [];
     const summaries: AgentCallSummary[] = [];
+    const answered: boolean[] = [];
     let acquired = 0;
     const gate = {
       checkToken: opts.token ?? (() => 'ok'),
@@ -120,14 +121,23 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
       log: { warn: () => undefined, error: () => undefined },
       refs: { effective: () => [] },
       proposals: NO_PROPOSALS,
-      onRowWritten: (row) => {
+      onRowWritten: (row, call) => {
         summaries.push(row);
         written.push(row.outcome);
+        answered.push(call.answered);
       },
       ...(opts.declined ? { openDeclined: opts.declined } : {}),
     });
-    return { r, rows, written, summaries, acquired: () => acquired };
+    return { r, rows, written, summaries, answered, acquired: () => acquired };
   }
+
+  it("marks only a paused call's retry, the call carrying an answer, as answered", async () => {
+    const { r, answered } = pausing();
+    await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'none' });
+    await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'refused' });
+    await r.call(session, 'find', findArgs, signal, { canAsk: false, answer: 'none' });
+    expect(answered).toEqual([false, true, false]);
+  });
 
   it('asks when it may, writing an INPUT_REQUIRED row with no data first', async () => {
     const { r, rows, written } = pausing();

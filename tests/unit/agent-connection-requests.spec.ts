@@ -14,6 +14,7 @@ function row(over: Partial<RequestSourceRow> = {}): RequestSourceRow {
     collection: 'orders',
     tool: 'find',
     outcome: 'NOT_OPEN',
+    answered: false,
     ...over,
   };
 }
@@ -71,7 +72,7 @@ describe('ConnectionRequests', () => {
   it("makes one request of a paused call's two rows, which counts as one call", () => {
     reqs.observe(row({ outcome: 'INPUT_REQUIRED' }), null);
     now += 1000;
-    expect(reqs.observe(row({ outcome: 'NOT_OPEN' }), null)).toBe('updated');
+    expect(reqs.observe(row({ outcome: 'NOT_OPEN', answered: true }), null)).toBe('updated');
     expect(reqs.list()).toHaveLength(1);
     expect(reqs.list()[0]).toMatchObject({ count: 1, lastOutcome: 'refused', lastAt: '2026-11-27T10:00:01.000Z' });
   });
@@ -96,7 +97,7 @@ describe('ConnectionRequests', () => {
       }),
     ]);
     now += 1000;
-    reqs.observe(row({ outcome: 'NOT_OPEN', tool: 'aggregate', connectionName: 'prod 2' }), null);
+    reqs.observe(row({ outcome: 'NOT_OPEN', tool: 'aggregate', connectionName: 'prod 2', answered: true }), null);
     expect(reqs.list()[0]).toMatchObject({ count: 3, lastOutcome: 'refused', connectionName: 'prod 2' });
     reqs.observe(row({ outcome: 'NOT_OPEN' }), null);
     expect(reqs.list()[0]).toMatchObject({ count: 4, lastOutcome: 'refused' });
@@ -194,13 +195,29 @@ describe('ConnectionRequests', () => {
     reqs.observe(row({ outcome: 'INPUT_REQUIRED' }), null);
     reqs.observe(row({ outcome: 'INPUT_REQUIRED', tool: 'count' }), null);
     expect(reqs.list()[0]).toMatchObject({ count: 2, lastOutcome: 'waiting' });
-    reqs.observe(row({ outcome: 'NOT_OPEN' }), null);
+    reqs.observe(row({ outcome: 'NOT_OPEN', answered: true }), null);
     // One of the two is still waiting in the Agent's host.
     expect(reqs.list()[0]).toMatchObject({ count: 2, lastOutcome: 'waiting', lastTool: 'find' });
-    reqs.observe(row({ outcome: 'NOT_OPEN', tool: 'count' }), null);
+    reqs.observe(row({ outcome: 'NOT_OPEN', tool: 'count', answered: true }), null);
     expect(reqs.list()[0]).toMatchObject({ count: 2, lastOutcome: 'refused', lastTool: 'count' });
     reqs.observe(row({ outcome: 'NOT_OPEN' }), null);
     expect(reqs.list()[0]).toMatchObject({ count: 3, lastOutcome: 'refused' });
+  });
+
+  it('counts a refusal of another call during a pause as a call of its own, and keeps the pause waiting', () => {
+    reqs.observe(row({ outcome: 'INPUT_REQUIRED' }), null);
+    // A call that could not ask (its request declared no form elicitation): refused outright, not a retry.
+    reqs.observe(row({ outcome: 'NOT_OPEN', tool: 'count' }), null);
+    expect(reqs.list()[0]).toMatchObject({ count: 2, lastOutcome: 'waiting', lastTool: 'count' });
+    // The paused call's own retry then concludes it.
+    reqs.observe(row({ outcome: 'NOT_OPEN', answered: true }), null);
+    expect(reqs.list()[0]).toMatchObject({ count: 2, lastOutcome: 'refused' });
+  });
+
+  it('counts an answered refusal with no pause pending as a call', () => {
+    reqs.observe(row(), null);
+    reqs.observe(row({ answered: true }), null);
+    expect(reqs.list()[0]).toMatchObject({ count: 2, lastOutcome: 'refused' });
   });
 
   it('says whether a pair was dismissed, until its session ends', () => {

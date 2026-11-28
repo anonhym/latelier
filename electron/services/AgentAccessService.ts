@@ -183,7 +183,7 @@ export class AgentAccessService {
       log: deps.log,
       refs: deps.refs,
       proposals: deps.proposals,
-      onRowWritten: (row) => this.onRowWritten(row),
+      onRowWritten: (row, call) => this.onRowWritten(row, call.answered),
       openDeclined: (sessionId, connectionId) => this.requests.isDismissed(sessionId, connectionId),
     });
     this.server = new AgentServer({
@@ -662,7 +662,7 @@ export class AgentAccessService {
   }
 
   /** One Agent Read Log row was written: the counts move (coalesced) and the row goes to the renderer at once. */
-  private onRowWritten(row: AgentCallSummary): void {
+  private onRowWritten(row: AgentCallSummary, answered: boolean): void {
     // A paused call writes a row for its asking round and one for its retry; it is one read.
     if (row.outcome !== 'INPUT_REQUIRED') {
       this.readCount += 1;
@@ -674,7 +674,7 @@ export class AgentAccessService {
       }
     }
     if (!this.stopped) this.deps.emitCall(row);
-    if (this.observeRequest(row) === 'added') this.emitState();
+    if (this.observeRequest(row, answered) === 'added') this.emitState();
     else this.scheduleEmit();
   }
 
@@ -683,7 +683,7 @@ export class AgentAccessService {
    * a Connection request (X27 §16.6). One that opened, or stopped being
    * shared, while the call ran would only sit there for 30 minutes: skipped.
    */
-  private observeRequest(row: AgentCallSummary): 'added' | 'updated' | 'ignored' {
+  private observeRequest(row: AgentCallSummary, answered: boolean): 'added' | 'updated' | 'ignored' {
     if (row.outcome !== 'NOT_OPEN' && row.outcome !== 'INPUT_REQUIRED') return 'ignored';
     if (row.connectionId === null || row.sessionId === null) return 'ignored';
     if (this.deps.pool.status(row.connectionId).status === 'connected') return 'ignored';
@@ -691,7 +691,7 @@ export class AgentAccessService {
     // A session that ended while its call ran has no one left to open the Connection for.
     const session = this.server.liveSessions().find((s) => s.id === row.sessionId);
     if (!session) return 'ignored';
-    return this.requests.observe(row, this.displayFolder(session.folder));
+    return this.requests.observe({ ...row, answered }, this.displayFolder(session.folder));
   }
 
   /** A session opening or closing is pushed at once, not coalesced. */

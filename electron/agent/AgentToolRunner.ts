@@ -34,10 +34,11 @@ export interface AgentToolRunnerDeps {
   proposals: AgentProposals;
   /**
    * Called once per Agent Read Log row written, with the row as stored minus
-   * its request: for the read counts and the live call feed. One object, so a
-   * consumer that needs more of the call can be given it without a new argument.
+   * its request: for the read counts and the live call feed. `call` holds what
+   * main needs of the call that is not stored on the row, kept out of the row
+   * so it never reaches the renderer.
    */
-  onRowWritten?: (row: AgentCallSummary) => void;
+  onRowWritten?: (row: AgentCallSummary, call: { answered: boolean }) => void;
   /** Whether the user dismissed this session's Connection request for the Connection (X27 §16.6). */
   openDeclined?: (sessionId: string, connectionId: string) => boolean;
   now?: () => number;
@@ -191,7 +192,8 @@ export class AgentToolRunner {
       const refused = toAgentError(new AgentToolError('DB_ERROR'));
       return { kind: 'result', result: { isError: true, content: [{ type: 'text', text: errorText(refused) }] }, closeSession };
     }
-    this.deps.onRowWritten?.({ id: rowId, ...summary });
+    // `answered`: this is a paused call's retry, carrying the user's answer, not a call of its own.
+    this.deps.onRowWritten?.({ id: rowId, ...summary }, { answered: ask.answer !== 'none' });
     if (!failure) this.announce(outcome!);
 
     if (question !== null) return { kind: 'ask', message: question };
