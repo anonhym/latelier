@@ -380,7 +380,7 @@ export function AgentsSidebar({
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         {items.length > 0 && (
           <div role="tree" aria-labelledby="agents-sidebar-heading">
-            {items.map(renderItem)}
+            {items.map((item, index) => renderItem(item, index))}
           </div>
         )}
       </div>

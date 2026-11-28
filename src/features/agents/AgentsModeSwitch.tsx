@@ -117,6 +117,8 @@ export function AgentsModeSwitch({
       role="tablist"
       aria-label="Sidebar mode"
       data-testid="sidebar-mode-switch"
+      // Focusable by script only, as its key handler requires; Tab still lands on the selected tab.
+      tabIndex={-1}
       onKeyDown={onKeyDown}
       style={{
         margin: '8px 10px 8px',

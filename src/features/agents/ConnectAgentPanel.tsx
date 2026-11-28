@@ -81,6 +81,8 @@ function ClientChoice({ value, onChange }: { value: SnippetClient; onChange: (c:
     <div
       role="tablist"
       aria-label="Client"
+      // Focusable by script only, as its key handler requires; Tab still lands on the selected tab.
+      tabIndex={-1}
       onKeyDown={onKeyDown}
       style={{ display: 'inline-flex', flexWrap: 'wrap', gap: themeVars.gapXs, padding: 2, borderRadius: T.rs, background: T.surfaceRaised, alignSelf: 'flex-start' }}
     >
