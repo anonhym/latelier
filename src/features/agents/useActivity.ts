@@ -2,6 +2,7 @@ import React from 'react';
 import { api } from '../../api/atelier';
 import { logFailure } from '../../utils/rendererLog';
 import type { AgentCallRow, AgentCallSummary, AgentSessionRow } from '@shared/types';
+import { useLatest } from '../../commands/useLatest';
 import { callMatches, type ActivityFilter } from './activityRow';
 
 const PAGE = 50;
@@ -65,26 +66,58 @@ const forKey = (s: RowsState, key: string): RowsState => (s.key === key ? s : fr
 export function useActivityRows(filter: ActivityFilter): ActivityRows {
   const key = filterKey(filter);
   const [state, setState] = React.useState<RowsState>(() => fresh(key));
+  const stateRef = useLatest(state);
 
   React.useEffect(() => {
     let live = true;
     const query = JSON.parse(key) as ActivityFilter;
-    const readHead = () =>
-      api.agentAccess.listCalls({ ...query, limit: PAGE }).then(
-        (page) => {
+    // The oldest pushed row still waiting for its request, or null when none waits.
+    const oldestPending = (): { ts: string; id: string } | null => {
+      const s = forKey(stateRef.current, key);
+      let oldest: { ts: string; id: string } | null = null;
+      for (const r of s.rows) if (s.pending.has(r.id) && (oldest === null || r.ts < oldest.ts || (r.ts === oldest.ts && r.id < oldest.id))) oldest = r;
+      return oldest;
+    };
+    // The newest page, then older pages while a burst of pushed calls reaches past it: a row
+    // left pending would show "Reading the request…" for good. Paging stops once a page reaches
+    // back past the oldest pending row, so a pushed row the server does not list ends it too.
+    const readHead = async () => {
+      const read: AgentCallRow[] = [];
+      // Only rows already pushed when this read began can be judged by it.
+      const waiting = new Set(forKey(stateRef.current, key).pending);
+      let before: { ts: string; id: string } | undefined;
+      // How far back the reads reached: null once a short page shows the whole log was read.
+      let reached: { ts: string; id: string } | null = null;
+      try {
+        for (;;) {
+          const page = await api.agentAccess.listCalls({ ...query, limit: PAGE, ...(before ? { before } : {}) });
           if (!live) return;
-          setState((prev) => {
-            const s = forKey(prev, key);
-            const pending = new Set(s.pending);
-            for (const r of page) pending.delete(r.id);
-            return { ...s, rows: mergeRows(s.rows, page), pending, loading: false, failed: false };
-          });
-        },
-        (err: unknown) => {
-          logFailure('listing Agent calls', err);
-          if (live) setState((prev) => ({ ...forKey(prev, key), loading: false, failed: true }));
-        },
-      );
+          read.push(...page);
+          const last = page[page.length - 1];
+          reached = page.length < PAGE || !last ? null : last;
+          const target = oldestPending();
+          if (!last || page.length < PAGE || target === null) break;
+          if (last.ts < target.ts || (last.ts === target.ts && last.id <= target.id)) break;
+          if (before && last.id === before.id) break;
+          before = { ts: last.ts, id: last.id };
+        }
+      } catch (err) {
+        logFailure('listing Agent calls', err);
+        if (live) setState((prev) => ({ ...forKey(prev, key), loading: false, failed: true }));
+        return;
+      }
+      setState((prev) => {
+        const s = forKey(prev, key);
+        const pending = new Set(s.pending);
+        for (const r of read) pending.delete(r.id);
+        // A pushed row inside the range read but not listed has no request to wait for.
+        for (const r of s.rows) {
+          if (!pending.has(r.id) || !waiting.has(r.id)) continue;
+          if (reached === null || r.ts > reached.ts || (r.ts === reached.ts && r.id >= reached.id)) pending.delete(r.id);
+        }
+        return { ...s, rows: mergeRows(s.rows, read), pending, loading: false, failed: false };
+      });
+    };
     void readHead();
     let timer: ReturnType<typeof setTimeout> | null = null;
     let unsubscribe: (() => void) | undefined;
@@ -110,7 +143,7 @@ export function useActivityRows(filter: ActivityFilter): ActivityRows {
       if (timer !== null) clearTimeout(timer);
       unsubscribe?.();
     };
-  }, [key]);
+  }, [key, stateRef]);
 
   const current = forKey(state, key);
   const loadingOlder = React.useRef(false);

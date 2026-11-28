@@ -44,6 +44,8 @@ function mount(
     calls?: AgentCallRow[];
     stored?: AgentSessionRow[];
     proposalId?: string;
+    /** Pages the calls by `limit` and `before`, as main does. */
+    paged?: boolean;
   } = {},
 ) {
   const listeners = new Set<(c: AgentCallSummary) => void>();
@@ -51,6 +53,12 @@ function mount(
   const calls = opts.calls ?? [];
   const listCalls = vi.fn(async (q: AgentCallsQuery) => {
     queries.push(q);
+    if (opts.paged) {
+      const newestFirst = [...calls].sort((a, b) => b.ts.localeCompare(a.ts) || b.id.localeCompare(a.id));
+      const b = q.before;
+      const older = b ? newestFirst.filter((c) => c.ts < b.ts || (c.ts === b.ts && c.id < b.id)) : newestFirst;
+      return older.slice(0, q.limit);
+    }
     if (q.before) return [];
     return calls.filter((c) => (q.outcome === 'refused' ? c.outcome !== 'ok' && c.outcome !== 'INPUT_REQUIRED' : true));
   });
@@ -150,6 +158,25 @@ describe('the session page', () => {
     });
     expect(m.listCalls.mock.calls.length).toBeGreaterThan(before);
     fireEvent.click(within(screen.getAllByTestId('activity-row')[0]!).getByRole('button'));
+    await waitFor(() => expect(screen.getByTestId('activity-request').textContent).toContain('"filter"'));
+  });
+
+  it('fills in the request of every call in a burst longer than one page', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const calls: AgentCallRow[] = [];
+    const m = mount({ calls, paged: true });
+    await waitFor(() => expect(m.listCalls).toHaveBeenCalled());
+    // 60 calls pushed before the newest page is read again: more than its 50 rows.
+    const burst = Array.from({ length: 60 }, (_, i) => callRow({ id: `b${String(i).padStart(2, '0')}`, ts: new Date(Date.now() - (60 - i) * 1000).toISOString() }));
+    for (const c of burst) m.push(c);
+    calls.push(...burst);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    const rows = screen.getAllByTestId('activity-row');
+    expect(rows).toHaveLength(60);
+    // The oldest pushed call lies past the first page; its request is read all the same.
+    fireEvent.click(within(rows[rows.length - 1]!).getByRole('button'));
     await waitFor(() => expect(screen.getByTestId('activity-request').textContent).toContain('"filter"'));
   });
 

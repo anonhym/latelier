@@ -370,6 +370,9 @@ describe('Agent sessions (X27 §16.2–§16.4)', () => {
       expect(h!.svc.listSessions({ includeEnded: false, limit: 10 }).map((r) => r.id)).toEqual(liveIds);
       expect(h!.svc.listSessions({ includeEnded: true, limit: 10 }).map((r) => r.id)).toEqual(liveIds);
       expect(liveIds).toHaveLength(1);
+      // The newest row is the one left out: a page of one still reaches the live session past it,
+      // rather than coming back empty as though nothing were older.
+      expect(h!.svc.listSessions({ includeEnded: true, limit: 1 }).map((r) => r.id)).toEqual(liveIds);
       expect(vi.mocked(h!.log.error)).toHaveBeenCalledWith('agent', 'could not record the end of an Agent session', { errName: 'Error' });
     });
   });

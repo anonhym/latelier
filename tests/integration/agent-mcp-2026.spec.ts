@@ -461,8 +461,9 @@ describe('X29 pause on a real Connection', () => {
           const [legacyParsed, currentParsed] = [JSON.parse(legacyBody) as unknown, JSON.parse(currentBody) as unknown];
           const both = new Set(databasesOf(name, legacyParsed).filter((db) => databasesOf(name, currentParsed).includes(db)));
           expect(both.has(f.dbName), name).toBe(true);
-          legacy = { ...legacy, text: legacy.text.replace(legacyBody, JSON.stringify(keepOnly(name, legacyParsed, both))) };
-          current = { ...current, text: current.text.replace(currentBody, JSON.stringify(keepOnly(name, currentParsed, both))) };
+          // A function, not a string: a replacement string would expand any `$` pattern in a name.
+          legacy = { ...legacy, text: legacy.text.replace(legacyBody, () => JSON.stringify(keepOnly(name, legacyParsed, both))) };
+          current = { ...current, text: current.text.replace(currentBody, () => JSON.stringify(keepOnly(name, currentParsed, both))) };
         }
         expect(current, name).toEqual(legacy);
       }

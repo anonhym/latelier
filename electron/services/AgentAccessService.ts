@@ -165,7 +165,7 @@ export class AgentAccessService {
     this.deps = deps;
     this.requests = new ConnectionRequests(() => this.now());
     // A session still open in the table was left by a run that crashed or was killed: nothing serves it now.
-    const orphans = deps.sessionRepo.closeOrphans(new Date().toISOString());
+    const orphans = deps.sessionRepo.closeOrphans(new Date(this.now()).toISOString());
     if (orphans > 0) deps.log.info('agent', 'closed Agent sessions left open by the last run', { count: orphans });
     this.gate = new AgentGate({
       accessOn: () => this.isEnabled(),
@@ -299,10 +299,18 @@ export class AgentAccessService {
    */
   listSessions(query: AgentSessionsQuery): AgentSessionRow[] {
     const live = new Set(this.server.liveSessions().map((s) => s.id));
-    return this.deps.sessionRepo
-      .list(query)
-      .filter((row) => row.endedAt !== null || live.has(row.id))
-      .map((row) => ({ ...row, folder: this.displayFolder(row.folder) }));
+    // Rows are left out after the limit is applied, so reads go on until a full page survives
+    // or the table runs out: a short or empty page would tell the caller there is nothing older.
+    const out: AgentSessionRow[] = [];
+    let before = query.before;
+    for (;;) {
+      const page = this.deps.sessionRepo.list({ ...query, ...(before ? { before } : {}) });
+      for (const row of page) if (row.endedAt !== null || live.has(row.id)) out.push(row);
+      const last = page[page.length - 1];
+      if (out.length >= query.limit || !last || page.length < query.limit) break;
+      before = { startedAt: last.startedAt, id: last.id };
+    }
+    return out.slice(0, query.limit).map((row) => ({ ...row, folder: this.displayFolder(row.folder) }));
   }
 
   /** Ends one live session at the user's request. Throws NotFoundError when it is not live. */
