@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import net from 'node:net';
 import { createAgentHarness, type AgentHarness } from '../helpers/agentHarness';
 import { createReadFixture, docsIn, type ReadFixture } from '../helpers/agentFixture';
+import { databasesInBoth } from '../helpers/mongo';
 import {
   connectAgent,
   envelopeBody,
@@ -459,8 +460,7 @@ describe('X29 pause on a real Connection', () => {
         if (listsDatabases.has(name)) {
           const [legacyBody, currentBody] = [envelopeBody(textOf(legacyRaw)), envelopeBody(textOf(currentRaw))];
           const [legacyParsed, currentParsed] = [JSON.parse(legacyBody) as unknown, JSON.parse(currentBody) as unknown];
-          const both = new Set(databasesOf(name, legacyParsed).filter((db) => databasesOf(name, currentParsed).includes(db)));
-          expect(both.has(f.dbName), name).toBe(true);
+          const both = databasesInBoth(databasesOf(name, legacyParsed), databasesOf(name, currentParsed), f.dbName);
           // A function, not a string: a replacement string would expand any `$` pattern in a name.
           legacy = { ...legacy, text: legacy.text.replace(legacyBody, () => JSON.stringify(keepOnly(name, legacyParsed, both))) };
           current = { ...current, text: current.text.replace(currentBody, () => JSON.stringify(keepOnly(name, currentParsed, both))) };
