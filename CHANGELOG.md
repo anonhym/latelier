@@ -22,6 +22,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] — 2026-11-29
+
+### Added
+
+- **Agents mode.** Agent Access gets its own side of the app. A Databases /
+  Agents switch at the top of the sidebar (⌘⇧A) opens one Agents tab, with a
+  Home page (a setup checklist, Needs you, and the shared Connections), Connect
+  an Agent, Setup & capabilities, a page per Agent and per session, and All
+  activity. Connecting an Agent copies its setup to the clipboard, and
+  L'Atelier clears it again after five minutes.
+- **Agent sessions.** Each Agent's sessions are stored with the working folder
+  its client reports, and every Agent Read Log row names the session that made
+  it. You can end a live session from its page.
+- **Agent Proposals.** An Agent can propose a Reference Rule it found. The
+  Proposal shows in a strip on the collection it is about, in Needs you and in
+  a toast, with a check against a few sampled documents. Add it for the
+  Connection or its Family, put it off with Not now, or decline it with Never
+  for this pair, which also stops reference discovery from suggesting it. The
+  Agent can read your decision back. Nothing changes until you accept.
+- **Agents can read Reference Rules.** Two new read-only tools list a
+  collection's Reference Rules and suggest new ones.
+- **Agent requests for closed Connections.** When an Agent asks for a shared
+  Connection that is not open, a toast names it and offers Open. An Agent on
+  the 2026-07-28 MCP protocol that supports it is asked to wait instead of
+  failing: open the Connection in L'Atelier, then accept in the Agent, and
+  the call goes through. The answer only re-checks the Connection; it never
+  opens one or widens access.
+- **Query Builder toggle in the title bar.** A button at the right edge of the
+  title bar opens and closes the Query Builder (⌘⇧B), and the Filter Bar's
+  Builder button is labelled again on wide windows.
+
+### Changed
+
+- **Agent Access speaks both MCP protocol versions,** 2026-07-28 and the
+  2025 versions, so older and newer clients both connect.
+- **Reference rule detection reports failures.** "Detect from sample" shows an
+  error when the database could not be read, instead of reporting no
+  candidates, and every reference read has a time limit.
+
+### Fixed
+
+- **Navigator rows stay put while you click.** A background refresh no longer
+  shifts the row under a click or between the two clicks of a double-click.
+
+### Upgrade note
+
+- A profile from 0.22 is migrated on first launch to store Agent sessions and
+  Proposals.
+
 ## [0.22.1] — 2026-11-24
 
 ### Added
