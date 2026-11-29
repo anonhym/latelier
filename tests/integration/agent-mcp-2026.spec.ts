@@ -464,6 +464,10 @@ describe('X29 pause on a real Connection', () => {
           // A function, not a string: a replacement string would expand any `$` pattern in a name.
           legacy = { ...legacy, text: legacy.text.replace(legacyBody, () => JSON.stringify(keepOnly(name, legacyParsed, both))) };
           current = { ...current, text: current.text.replace(currentBody, () => JSON.stringify(keepOnly(name, currentParsed, both))) };
+          // The count line outside the envelope counts the unfiltered answer, so it drifts with the same race.
+          const kept = (body: unknown) => databasesOf(name, keepOnly(name, body, both)).length;
+          legacy = { ...legacy, text: legacy.text.replace(/Returned \d+ databases?\./, `Returned ${kept(legacyParsed)} databases.`) };
+          current = { ...current, text: current.text.replace(/Returned \d+ databases?\./, `Returned ${kept(currentParsed)} databases.`) };
         }
         expect(current, name).toEqual(legacy);
       }
