@@ -136,6 +136,7 @@ Conventions: build inputs with real constructors (`bson`'s `ObjectId`/`Long`/`De
 - **Stateful wrappers.** A tab-level component test that renders with a static `state` prop and a no-op `onPatch` (e.g. `renderTab` in `aggregation-tab.spec.tsx`) cannot see any effect that only appears after the patch round-trips back into props — staleness markers, derived warning strips. Those need a wrapper that holds real `useState`, merges each patch and re-renders; plan it from the start.
 - **Proving `stopPropagation`.** Render the component under a plain parent with its own `onClick`/`onKeyDown` spies and assert they were not called. A `document`-level listener gives a false pass: closing a popover unmounts its backdrop or input in the same tick, which stops native bubbling on its own.
 - **Lifecycle events jsdom never fires.** For controls that mount and unmount on interaction (inline editors, popovers, drag handles), jsdom does not fire blur-on-unmount or dragend-on-cancel. Dispatch that trailing event explicitly (e.g. Escape keydown + blur inside one `act()`), or the cancel/reset guard ships untested.
+- **Server-wide listings race.** Integration files share one mongod and create and drop databases in parallel, so a test that compares a whole `listDatabases`-style answer flakes on a busy run. Compare through `databasesInBoth` (`tests/helpers/mongo.ts`).
 - **Stage-op catalog entries.** When adding a `StageOp` to `KNOWN_STAGE_OPS`/`DEFAULT_BODIES` (`pipeline.ts`), test catalog presence only. Default bodies are Shell Syntax with unquoted keys (`_id: "$field"`) by design, so asserting that strict EJSON validation accepts them is wrong.
 
 ## Specs and roadmap
@@ -173,6 +174,7 @@ Editing this section: some workflows read these bullets to run the gates automat
 
 Not gates — obligations that travel with the change. Deliberately its own section rather than a subsection: bullets under the DoD heading get parsed as runnable gates.
 
+- Reviewing a diff: apply `docs/agents/review-standards.md` too (stream-derived state, paged reads).
 - Every PR references the issue it closes (`Closes #<n>`).
 - Resolve review threads once the fix is pushed; don't leave them open.
 - File scoped-out work and unfixed findings as issues before merge, each linked as a blocker of the change that found it. A PR body is not a tracker, and a filed issue is not a discharge.
@@ -189,7 +191,7 @@ Not gates — obligations that travel with the change. Deliberately its own sect
 - Sort strings with an explicit `.localeCompare()` compare function; a bare `.sort()` on strings is locale-unsafe.
 - Never give a plain object a `then` key/method — it becomes an accidental thenable and breaks under `await`/`Promise.resolve()`.
 - Avoid regexes with nested quantifiers (`(a+)+`, `(.*)+`); they backtrack superlinearly (ReDoS). Take special care when the regex runs on user- or attacker-controlled input (URIs, user-typed filters).
-- A click handler on a non-interactive element (`div`/`span`) needs a native element instead, or a `role` + keyboard handling + `tabIndex` — the a11y bar for every interactive control in the UI.
+- Every interactive control is keyboard-reachable: a native element, or a `role` + keyboard handling + `tabIndex`. Lint enforces the mechanical half (`no-restricted-syntax` in `eslint.config.js`); whether the keyboard handling actually works is the reviewer's.
 - CI/shell steps that run `npm install`/`npx` pass `--ignore-scripts` when install-time scripts aren't needed, and pin exact dependency/action versions instead of tags.
 - Use `Number.parseInt`/`Number.parseFloat`/`Number.NaN`, not the bare globals.
 - Every test carries at least one assertion.

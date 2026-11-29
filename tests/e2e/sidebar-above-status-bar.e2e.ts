@@ -4,18 +4,44 @@ import { baseConnInput, startMemoryServer, stopAllMemoryServers, withApp } from 
 test.afterAll(stopAllMemoryServers);
 
 /**
- * The sidebar stacks the Databases/Agents switch above the navigator in one
- * column. A navigator sized to the whole column's height is pushed down by the
- * switch and runs over the status bar. jsdom has no layout, so only a real
- * window shows it: each sidebar body must end where the status bar starts.
+ * Nothing in the sidebar or the main area runs over the status bar. The shell
+ * stacks regions in flex columns, and a region sized to its whole column's
+ * height (the navigator once was, under the Databases/Agents switch) is pushed
+ * down past the status bar. jsdom has no layout, so only a real window shows it.
+ *
+ * Every rendered box under the two shell regions must end where the status bar
+ * starts. A box that scrolls or clips its overflow is checked, but not what it
+ * holds: that content is meant to run longer than the box. The roots themselves
+ * are skipped: AppShell.Main spans the window and keeps the footer clear with
+ * padding.
  */
-async function bottomOf(win: Page, selector: string): Promise<number> {
-  const box = await win.locator(selector).first().boundingBox();
-  if (!box) throw new Error(`${selector} has no box`);
-  return box.y + box.height;
+async function boxesOverStatusBar(win: Page): Promise<string[]> {
+  const statusBar = win.getByTestId('status-bar');
+  await expect(statusBar).toBeVisible();
+  const statusTop = (await statusBar.boundingBox())!.y;
+  return win.evaluate((limit) => {
+    const over: string[] = [];
+    const name = (el: Element): string => {
+      const id = el.getAttribute('data-testid') ?? el.getAttribute('aria-label') ?? el.getAttribute('role');
+      return `${el.tagName.toLowerCase()}${id ? `[${id}]` : ''}${el.className && typeof el.className === 'string' ? `.${el.className.split(' ')[0]}` : ''}`;
+    };
+    const walk = (el: Element, path: string): void => {
+      const style = getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.position === 'fixed') return;
+      const box = el.getBoundingClientRect();
+      const here = `${path} > ${name(el)}`;
+      if (box.height > 0 && box.bottom > limit + 0.5) over.push(`${here} ends at ${Math.round(box.bottom)}, status bar at ${Math.round(limit)}`);
+      if (/auto|scroll|hidden|clip/.test(style.overflowY)) return;
+      for (const child of el.children) walk(child, here);
+    };
+    for (const root of document.querySelectorAll('.mantine-AppShell-navbar, .mantine-AppShell-main')) {
+      for (const child of root.children) walk(child, name(root));
+    }
+    return over;
+  }, statusTop);
 }
 
-test('the sidebar ends above the status bar, in Databases and Agents mode', async () => {
+test('nothing in the sidebar or main area runs over the status bar, in Databases and Agents mode', async () => {
   const mongo = await startMemoryServer();
   await withApp(async (app) => {
     const win = await app.firstWindow();
@@ -32,16 +58,11 @@ test('the sidebar ends above the status bar, in Databases and Agents mode', asyn
     );
     await win.reload();
 
-    const statusBar = win.getByTestId('status-bar');
-    await expect(statusBar).toBeVisible();
-    const statusTop = (await statusBar.boundingBox())!.y;
-
     await expect(win.getByLabel('Database navigator')).toBeVisible();
-    expect(await bottomOf(win, '[aria-label="Database navigator"]')).toBeLessThanOrEqual(statusTop + 0.5);
+    expect(await boxesOverStatusBar(win)).toEqual([]);
 
     await win.getByRole('tablist', { name: 'Sidebar mode' }).getByRole('tab', { name: /Agents/ }).click();
-    const agentsSidebar = win.getByTestId('agents-sidebar');
-    await expect(agentsSidebar).toBeVisible();
-    expect(await bottomOf(win, '[data-testid="agents-sidebar"]')).toBeLessThanOrEqual(statusTop + 0.5);
+    await expect(win.getByTestId('agents-sidebar')).toBeVisible();
+    expect(await boxesOverStatusBar(win)).toEqual([]);
   });
 });

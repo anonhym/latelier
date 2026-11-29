@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest
 import { Binary, BSONRegExp, Decimal128, Int32, Long, MaxKey, MinKey, ObjectId, Timestamp } from 'bson';
 import { createReadFixture, envelopeBody, type ReadFixture } from '../helpers/agentFixture';
 import { metaOf, outsideEnvelope, textOf } from '../helpers/agentSocket';
+import { databasesInBoth } from '../helpers/mongo';
 import * as ejsonModule from '../../electron/mongo/ejson';
 
 const LEAK = 'LEAK-CANARY-keep-out';
@@ -89,9 +90,8 @@ describe('Agent metadata tools', () => {
 
   describe('list_connections', () => {
     it('adds the visible databases of an open Connection, from the same filter', async () => {
-      // Other integration files create and drop databases on the same server
-      // while this runs, so compare only the names that both list_databases
-      // reads, one before and one after, agree on.
+      // Compare only the names that both list_databases reads, one before and
+      // one after, agree on: the shared server's listing moves under us.
       const before = body<string[]>(await f.call('list_databases', { connectionId: f.connectionId }));
       const r = await f.call('list_connections');
       const after = body<string[]>(await f.call('list_databases', { connectionId: f.connectionId }));
@@ -99,8 +99,7 @@ describe('Agent metadata tools', () => {
       expect(row).toMatchObject({ id: f.connectionId, state: 'available' });
       expect(row!.databases).toContain(f.dbName);
       for (const denied of ['admin', 'local', 'config']) expect(row!.databases).not.toContain(denied);
-      const stable = new Set(before.filter((name) => after.includes(name)));
-      expect(stable.has(f.dbName)).toBe(true);
+      const stable = databasesInBoth(before, after, f.dbName);
       expect(row!.databases!.filter((name) => stable.has(name))).toEqual([...stable]);
     });
 
