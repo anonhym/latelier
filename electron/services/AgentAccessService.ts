@@ -1,21 +1,47 @@
 import { randomUUID } from 'node:crypto';
 import type { MongoClient } from 'mongodb';
-import type { AgentAccessState, AgentTokenInfo, ConnectionRuntime, PrivilegeResult } from '@shared/types';
+import type {
+  AgentAccessState,
+  AgentCallRow,
+  AgentCopyResult,
+  AgentCallSummary,
+  AgentCallsQuery,
+  AgentSessionEndReason,
+  AgentSessionInfo,
+  AgentSessionRow,
+  AgentSessionsQuery,
+  AgentTokenInfo,
+  ConnectionRuntime,
+  PrivilegeResult,
+  SnippetClient,
+} from '@shared/types';
 import { AGENT_ACCESS_KEY } from '../ipc/prefKeys.ts';
 import type { Logger } from '../log.ts';
-import { ConflictError, NotFoundError, ValidationError } from '../errors.ts';
+import { ConflictError, NotFoundError, SystemError, ValidationError } from '../errors.ts';
 import { classifyMongoOpError } from '../mongo/errors.ts';
-import { enableAndShareBox, enableBox, notOpenBox, shareBox, tokenBox, TOKEN_DONE, type AgentMessageBox } from '../agent/dialogCopy.ts';
+import {
+  connectClientBox,
+  COPY_CONFIRMED,
+  copySetupBox,
+  enableAndShareBox,
+  enableBox,
+  notOpenBox,
+  shareBox,
+  type AgentMessageBox,
+} from '../agent/dialogCopy.ts';
 import type { BridgeHandle } from '../agent/bridgeInstall.ts';
 import { failedVerdict, privilegeVerdict } from '../agent/privilegeVerdict.ts';
-import { claudeCodeCommandTemplate, configSnippet, SNIPPET_CLIENTS } from '../agent/snippets.ts';
+import { claudeCodeCommandTemplate, configSnippet, snippetLabel, snippetTemplates } from '../agent/snippets.ts';
+import { ConnectionRequests } from '../agent/connectionRequests.ts';
 import { AgentGate, type AgentPool } from '../agent/AgentGate.ts';
-import { AgentServer } from '../agent/AgentServer.ts';
+import { AgentServer, type AgentSessionEvent } from '../agent/AgentServer.ts';
+import { displayFolder } from '../agent/folderDisplay.ts';
 import { AgentToolRunner } from '../agent/AgentToolRunner.ts';
-import { AGENT_TOOLS } from '../agent/tools.ts';
+import { AGENT_TOOLS, type AgentProposals, type AgentReferenceRules } from '../agent/tools.ts';
 import { generateToken, hashToken } from '../agent/token.ts';
 import type { AgentTokenRepo, AgentTokenRow } from '../db/repositories/AgentTokenRepo.ts';
 import type { AgentReadLogRepo } from '../db/repositories/AgentReadLogRepo.ts';
+import type { AgentSessionRepo } from '../db/repositories/AgentSessionRepo.ts';
 import { connectionIdentityFingerprint, type ConnectionRepo } from '../db/repositories/ConnectionRepo.ts';
 import type { AppStateService } from './AppStateService.ts';
 
@@ -37,12 +63,16 @@ export interface AgentAccessPool extends AgentPool {
 export interface AgentDialogs {
   showMessageBox(options: AgentMessageBox): Promise<{ response: number }>;
   writeClipboard(text: string): Promise<void>;
+  /** Main only: the renderer is never allowed to read the clipboard. */
+  readClipboard(): Promise<string>;
+  clearClipboard(): void;
 }
 
 export interface AgentAccessDeps {
   appState: Pick<AppStateService, 'get' | 'set' | 'subscribe'>;
   tokenRepo: AgentTokenRepo;
   readLogRepo: AgentReadLogRepo;
+  sessionRepo: AgentSessionRepo;
   connRepo: ConnectionRepo;
   pool: AgentAccessPool;
   userData: string;
@@ -50,12 +80,35 @@ export interface AgentAccessDeps {
   dialogs: AgentDialogs;
   bridge: BridgeHandle;
   platform: NodeJS.Platform;
+  /** The user's home directory: a session's folder is shown with it as `~`. */
+  homedir: string;
   /** Pushes the state to the renderer. The state holds no token. */
   emit: (state: AgentAccessState) => void;
+  /** Pushes one new Agent Read Log row, without its request, to the renderer. */
+  emitCall: (row: AgentCallSummary) => void;
+  /** The Reference Rules the relation tools read. */
+  refs: AgentReferenceRules;
+  /** The Proposals the X28 tools file and read. */
+  proposals: AgentProposals;
+  /** The clock Connection requests and copies are timed by. */
+  now?: () => number;
+}
+
+/** A live session's counts, this run only; the stored rows answer for ended ones. */
+interface SessionStats {
+  callCount: number;
+  refusedCount: number;
+  lastCallAt: string | null;
 }
 
 /** Read counts are pushed at most this often: a burst of tool calls is one update. */
 const READ_COUNT_EMIT_MS = 250;
+
+/** A copied setup holds a token: main clears it this long after the copy if it is still there (X27 §16.8). */
+export const CLIPBOARD_CLEAR_MS = 5 * 60 * 1000;
+
+/** How often quiet Connection requests are looked for; each one lives 30 minutes past its last refusal. */
+const REQUEST_SWEEP_MS = 60 * 1000;
 
 function toInfo(row: AgentTokenRow): AgentTokenInfo {
   return {
@@ -79,6 +132,8 @@ export class AgentAccessService {
   private server: AgentServer;
   private unsubscribe: (() => void) | null = null;
   private readCount = 0;
+  private sessionStats = new Map<string, SessionStats>();
+  private sessionEndedHooks = new Set<(sessionId: string, reason: AgentSessionEndReason) => void>();
   /** Last privilege verdict per Connection, this run only. Display only: sharing always re-checks. */
   private privilegeByConnection = new Map<string, PrivilegeResult>();
   private enabling: Promise<{ enabled: boolean }> | null = null;
@@ -86,18 +141,32 @@ export class AgentAccessService {
   private sharing = new Map<string, Promise<{ shared: boolean; privilege?: PrivilegeResult }>>();
   private emitTimer: NodeJS.Timeout | null = null;
   private stopped = false;
+  private requests: ConnectionRequests;
+  private requestSweep: NodeJS.Timeout | null = null;
+  /** The text main last put on the clipboard, until it is cleared or replaced. */
+  private copied: { text: string; timer: NodeJS.Timeout } | null = null;
   /** Serialises start and stop, so a quick off-on never races two listeners. */
   private chain: Promise<void> = Promise.resolve();
   /** An edit that points a Connection elsewhere ended its share (`ConnectionService.update` cleared the flag); a delete ends it too. */
   private onIdentityChanged = (connectionId: string): void => {
     this.gate.revokeConnection(connectionId);
     this.privilegeByConnection.delete(connectionId);
+    this.requests.endConnection(connectionId);
     // Not `emitState`: a delete announces itself before the row goes, and the coalesced push reads it after.
     this.scheduleEmit();
   };
 
+  /** A Connection the user opened ends every request for it: there is nothing left to ask. */
+  private onPoolStatus = (runtime: { id: string; status: ConnectionRuntime['status'] }): void => {
+    if (runtime.status === 'connected' && this.requests.endConnection(runtime.id)) this.emitState();
+  };
+
   constructor(deps: AgentAccessDeps) {
     this.deps = deps;
+    this.requests = new ConnectionRequests(() => this.now());
+    // A session still open in the table was left by a run that crashed or was killed: nothing serves it now.
+    const orphans = deps.sessionRepo.closeOrphans(new Date(this.now()).toISOString());
+    if (orphans > 0) deps.log.info('agent', 'closed Agent sessions left open by the last run', { count: orphans });
     this.gate = new AgentGate({
       accessOn: () => this.isEnabled(),
       connections: deps.connRepo,
@@ -112,11 +181,10 @@ export class AgentAccessService {
       tokens: deps.tokenRepo,
       connections: deps.connRepo,
       log: deps.log,
-      onRowWritten: (outcome) => {
-        // A paused call writes a row for its asking round and one for its retry; it is one read.
-        if (outcome !== 'INPUT_REQUIRED') this.readCount += 1;
-        this.scheduleEmit();
-      },
+      refs: deps.refs,
+      proposals: deps.proposals,
+      onRowWritten: (row, call) => this.onRowWritten(row, call.answered),
+      openDeclined: (sessionId, connectionId) => this.requests.isDismissed(sessionId, connectionId),
     });
     this.server = new AgentServer({
       userData: deps.userData,
@@ -124,9 +192,12 @@ export class AgentAccessService {
       tools: AGENT_TOOLS,
       tokens: deps.tokenRepo,
       log: deps.log,
+      sessions: deps.sessionRepo,
+      accessOn: () => this.isEnabled(),
     });
-    this.server.setSessionsListener(() => this.emitState());
+    this.server.setSessionsListener((event) => this.onSessionEvent(event));
     deps.pool.on('connection-identity-changed', this.onIdentityChanged);
+    deps.pool.on('status', this.onPoolStatus);
   }
 
   isEnabled(): boolean {
@@ -136,11 +207,15 @@ export class AgentAccessService {
   /** Starts the server when the switch is already on, and follows it from then on. */
   init(): void {
     if (this.unsubscribe) return;
+    this.requestSweep ??= setInterval(() => {
+      if (this.requests.expire()) this.emitState();
+    }, REQUEST_SWEEP_MS);
+    this.requestSweep.unref();
     this.unsubscribe = this.deps.appState.subscribe<boolean>(AGENT_ACCESS_KEY, (value) => {
       if (value !== true) {
         // Right now, not when the queue gets to it: no read may finish after the user said stop.
         this.gate.revokeAll();
-        this.enqueue(() => this.server.stop());
+        this.enqueue(() => this.server.stop('access-off'));
       } else {
         this.enqueue(() => this.startServer());
       }
@@ -151,7 +226,7 @@ export class AgentAccessService {
       this.enqueue(async () => this.emitState());
     } else {
       // Access is off at launch: an endpoint file left by a crashed run must not outlive it, or the bridge would still read a name nothing serves.
-      this.enqueue(() => this.server.stop());
+      this.enqueue(() => this.server.stop('access-off'));
     }
   }
 
@@ -162,13 +237,18 @@ export class AgentAccessService {
     this.stopped = true;
     if (this.emitTimer) clearTimeout(this.emitTimer);
     this.emitTimer = null;
+    if (this.requestSweep) clearInterval(this.requestSweep);
+    this.requestSweep = null;
     // First, so the quit teardown aborts every in-flight Agent read before anything else closes.
     this.gate.revokeAll();
-    this.enqueue(() => this.server.stop());
+    this.enqueue(() => this.server.stop('app-quit'));
     await this.chain;
     await this.gate.close();
     this.gate.dispose();
     this.deps.pool.off('connection-identity-changed', this.onIdentityChanged);
+    this.deps.pool.off('status', this.onPoolStatus);
+    // Last, at quit, a setup main copied is not left on the clipboard (X27 §16.8). Reading it awaits, and no Agent read may run on through that; a failure is logged, never thrown.
+    await this.clearCopiedSetup();
   }
 
   /** Resolves when every queued start or stop has finished. Tests use it to await the live switch. */
@@ -182,6 +262,61 @@ export class AgentAccessService {
 
   get sessionCount(): number {
     return this.server.sessionCount;
+  }
+
+  /**
+   * Runs whenever a counted session ends, with why. Returns the unsubscribe.
+   * For main-process consumers whose state lives and dies with a session.
+   */
+  onSessionEnded(fn: (sessionId: string, reason: AgentSessionEndReason) => void): () => void {
+    this.sessionEndedHooks.add(fn);
+    return () => this.sessionEndedHooks.delete(fn);
+  }
+
+  /** The live, counted sessions with their counts this run; the folder in display form only. */
+  liveSessions(): AgentSessionInfo[] {
+    return this.server.liveSessions().map((s) => {
+      const stats = this.sessionStats.get(s.id);
+      return {
+        ...s,
+        folder: this.displayFolder(s.folder),
+        callCount: stats?.callCount ?? 0,
+        refusedCount: stats?.refusedCount ?? 0,
+        lastCallAt: stats?.lastCallAt ?? null,
+      };
+    });
+  }
+
+  /** Agent Read Log rows, newest first. The request is opened for this answer only. */
+  listCalls(query: AgentCallsQuery): AgentCallRow[] {
+    return this.deps.readLogRepo.listCalls(query);
+  }
+
+  /**
+   * Stored sessions, newest first, with the folder in display form. The raw path never leaves main.
+   * An open row the server no longer holds is left out: its end could not be written, and showing
+   * it as live would disagree with `getState`. The next launch closes it as `unknown`.
+   */
+  listSessions(query: AgentSessionsQuery): AgentSessionRow[] {
+    const live = new Set(this.server.liveSessions().map((s) => s.id));
+    // Rows are left out after the limit is applied, so reads go on until a full page survives
+    // or the table runs out: a short or empty page would tell the caller there is nothing older.
+    const out: AgentSessionRow[] = [];
+    let before = query.before;
+    for (;;) {
+      const page = this.deps.sessionRepo.list({ ...query, ...(before ? { before } : {}) });
+      for (const row of page) if (row.endedAt !== null || live.has(row.id)) out.push(row);
+      const last = page[page.length - 1];
+      if (out.length >= query.limit || !last || page.length < query.limit) break;
+      before = { startedAt: last.startedAt, id: last.id };
+    }
+    return out.slice(0, query.limit).map((row) => ({ ...row, folder: this.displayFolder(row.folder) }));
+  }
+
+  /** Ends one live session at the user's request. Throws NotFoundError when it is not live. */
+  endSession(sessionId: string): { ok: true } {
+    this.server.endSession(sessionId);
+    return { ok: true };
   }
 
   /** Tool calls logged since the app started, refusals included. */
@@ -229,11 +364,17 @@ export class AgentAccessService {
     if (!this.deps.connRepo.setShared(connectionId, shared)) {
       throw new NotFoundError(`connection ${connectionId} not found`);
     }
-    if (!shared) this.gate.revokeConnection(connectionId);
+    if (!shared) {
+      this.gate.revokeConnection(connectionId);
+      this.requests.endConnection(connectionId);
+    }
   }
 
   /** What the renderer is shown. No token, no hash: only names, times and counts. */
   getState(): AgentAccessState {
+    // The sweep runs once a minute; a state read between two sweeps is never stale either.
+    this.requests.expire();
+    const sessions = this.liveSessions();
     const shared = new Set(this.deps.connRepo.listShared().map((c) => c.id));
     const privilege: Record<string, PrivilegeResult> = {};
     for (const [id, result] of this.privilegeByConnection) {
@@ -243,11 +384,14 @@ export class AgentAccessService {
       enabled: this.isEnabled(),
       socketPath: this.socketPath ?? '',
       sessionReadCount: this.readCount,
-      sessionCount: this.sessionCount,
+      sessionCount: sessions.length,
+      sessions,
       tokens: this.listTokens(),
       bridgeInstalled: this.deps.bridge.isInstalled(),
       bridgePath: this.deps.bridge.installedPath,
       claudeCodeCommand: claudeCodeCommandTemplate(this.deps.bridge.installedPath, this.deps.platform),
+      snippetTemplates: snippetTemplates(this.deps.bridge.installedPath, this.deps.platform),
+      connectionRequests: this.requests.list(),
       platformCaveat: this.deps.platform === 'win32' ? 'windows-pipe' : null,
       privilege,
     };
@@ -380,19 +524,82 @@ export class AgentAccessService {
     }
   }
 
-  /** The row exists before the dialog opens; the dialog only ends with Done. The token is shown here and nowhere else. */
-  async addTokenWithDialog(name: string): Promise<AgentTokenInfo> {
+  /**
+   * X27 §16.8: after main's confirm, creates an Agent Token and puts the
+   * client's setup, holding it, on the clipboard. Resolves only once the write
+   * has returned, so "copied" is true when the renderer says it. Cancel
+   * creates nothing.
+   */
+  async connectClient(name: string, client: SnippetClient): Promise<AgentCopyResult> {
+    const label = snippetLabel(client);
+    const answer = await this.deps.dialogs.showMessageBox(connectClientBox(name, label));
+    // The app may have begun quitting while the question was open: nothing is created after that.
+    if (answer.response !== COPY_CONFIRMED || this.stopped) return { cancelled: true };
     const { info, token } = this.addToken(name);
+    const text = configSnippet(client, this.deps.bridge.installedPath, token, this.deps.platform);
+    try {
+      await this.deps.dialogs.writeClipboard(text);
+    } catch (err) {
+      // A token nobody holds would sit in the list unusable: it goes, and the user tries again.
+      this.deps.tokenRepo.deleteById(info.id);
+      this.deps.log.warn('agent', 'could not copy the Agent setup', { errName: err instanceof Error ? err.name : typeof err });
+      throw new SystemError('INTERNAL', 'The setup could not be copied, so the Agent was not added. Try again.');
+    }
+    this.rememberCopiedSetup(text);
     this.emitState();
-    await this.showToken(info.name, token, 'added');
-    return info;
+    return { tokenId: info.id, copiedAt: new Date(this.now()).toISOString() };
   }
 
-  async regenerateTokenWithDialog(id: string): Promise<AgentTokenInfo> {
+  /**
+   * Copies an existing Agent's setup. The token is stored only as a hash, so
+   * copying regenerates it, which ends the Agent's live sessions; main's
+   * confirm says so first. Cancel changes nothing.
+   */
+  async copySetup(id: string, client: SnippetClient): Promise<AgentCopyResult> {
+    const label = snippetLabel(client);
+    const row = this.deps.tokenRepo.findById(id);
+    if (!row) throw new NotFoundError(`agent token ${id} not found`);
+    const live = this.server.liveSessions().filter((s) => s.tokenId === id).length;
+    const answer = await this.deps.dialogs.showMessageBox(copySetupBox(row.name, label, live));
+    if (answer.response !== COPY_CONFIRMED || this.stopped) return { cancelled: true };
     const { info, token } = this.regenerateToken(id);
     this.emitState();
-    await this.showToken(info.name, token, 'regenerated');
-    return info;
+    const text = configSnippet(client, this.deps.bridge.installedPath, token, this.deps.platform);
+    try {
+      await this.deps.dialogs.writeClipboard(text);
+    } catch (err) {
+      // The old token is already dead and its sessions ended: nothing to roll back to. A new copy regenerates again.
+      this.deps.log.warn('agent', 'could not copy the Agent setup', { errName: err instanceof Error ? err.name : typeof err });
+      throw new SystemError('INTERNAL', "The token was regenerated, but the setup could not be copied. Copy the setup again.");
+    }
+    this.rememberCopiedSetup(text);
+    return { tokenId: info.id, copiedAt: new Date(this.now()).toISOString() };
+  }
+
+  /** Renames an Agent. Live sessions write the new name from their next call; stored rows keep the old one. */
+  renameToken(id: string, name: string): AgentTokenInfo {
+    if (!this.deps.tokenRepo.rename(id, name)) throw new NotFoundError(`agent token ${id} not found`);
+    this.server.renameToken(id, name);
+    for (const session of this.server.liveSessions()) {
+      if (session.tokenId === id) this.requests.renameSession(session.id, name);
+    }
+    const row = this.deps.tokenRepo.findById(id);
+    if (!row) throw new NotFoundError(`agent token ${id} not found`);
+    this.emitState();
+    return toInfo(row);
+  }
+
+  /**
+   * The user dismissed a Connection request: it goes, and that session makes
+   * no new one for that Connection. A session that is not live has nothing
+   * to dismiss, and remembering a pair for it would never be forgotten.
+   */
+  dismissRequest(sessionId: string, connectionId: string): { ok: true } {
+    if (this.server.liveSessions().some((s) => s.id === sessionId)) {
+      this.requests.dismiss(sessionId, connectionId);
+      this.emitState();
+    }
+    return { ok: true };
   }
 
   /** Revokes a token and ends the sessions that used it. */
@@ -410,27 +617,30 @@ export class AgentAccessService {
     return { removed };
   }
 
-  /**
-   * One message box in a loop. A copy button puts that client's configuration
-   * on the clipboard and shows the same box again with a note; only Done (or
-   * Escape) ends it. The box closes on any button, so this is how "Copy"
-   * works without a second window.
-   */
-  private async showToken(name: string, token: string, kind: 'added' | 'regenerated'): Promise<void> {
-    let note: string | null = null;
-    for (;;) {
-      const { response } = await this.deps.dialogs.showMessageBox(tokenBox(name, token, kind, note));
-      const choice = SNIPPET_CLIENTS[response - 1];
-      if (response === TOKEN_DONE || !choice) return;
-      try {
-        await this.deps.dialogs.writeClipboard(configSnippet(choice.client, this.deps.bridge.installedPath, token, this.deps.platform));
-        note = choice.copied;
-      } catch (err) {
-        // Say so in the box, which is still open to the token: the user can copy it by hand or regenerate.
-        this.deps.log.warn('agent', 'could not copy the Agent configuration', { errName: err instanceof Error ? err.name : typeof err });
-        note = `Could not copy it (${choice.button}). Copy the token by hand, or regenerate it.`;
-      }
+  /** A new copy replaces the one pending: only the latest text main wrote is ever cleared. */
+  private rememberCopiedSetup(text: string): void {
+    if (this.copied) clearTimeout(this.copied.timer);
+    const timer = setTimeout(() => void this.clearCopiedSetup(), CLIPBOARD_CLEAR_MS);
+    timer.unref();
+    this.copied = { text, timer };
+  }
+
+  /** Clears the clipboard only if it still holds exactly what main wrote: anything the user copied since stays. */
+  private async clearCopiedSetup(): Promise<void> {
+    const copied = this.copied;
+    if (!copied) return;
+    clearTimeout(copied.timer);
+    this.copied = null;
+    try {
+      if ((await this.deps.dialogs.readClipboard()) === copied.text) this.deps.dialogs.clearClipboard();
+    } catch (err) {
+      // Quitting must not stop on a clipboard that cannot be read; the failure is logged by class.
+      this.deps.log.warn('agent', 'could not clear the copied Agent setup', { errName: err instanceof Error ? err.name : typeof err });
     }
+  }
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
   }
 
   /** Copies the bundled bridge to the per-user path. Never throws; the outcome is logged. */
@@ -445,6 +655,57 @@ export class AgentAccessService {
       this.emitTimer = null;
     }
     this.deps.emit(this.getState());
+  }
+
+  private displayFolder(folder: string | null): string | null {
+    return folder === null ? null : displayFolder(folder, this.deps.homedir, this.deps.platform);
+  }
+
+  /** One Agent Read Log row was written: the counts move (coalesced) and the row goes to the renderer at once. */
+  private onRowWritten(row: AgentCallSummary, answered: boolean): void {
+    // A paused call writes a row for its asking round and one for its retry; it is one read.
+    if (row.outcome !== 'INPUT_REQUIRED') {
+      this.readCount += 1;
+      const stats = row.sessionId === null ? undefined : this.sessionStats.get(row.sessionId);
+      if (stats) {
+        stats.callCount += 1;
+        if (row.outcome !== 'ok') stats.refusedCount += 1;
+        stats.lastCallAt = row.ts;
+      }
+    }
+    if (!this.stopped) this.deps.emitCall(row);
+    if (this.observeRequest(row, answered) === 'added') this.emitState();
+    else this.scheduleEmit();
+  }
+
+  /**
+   * A refused or paused call on a shared Connection that is not open becomes
+   * a Connection request (X27 §16.6). One that opened, or stopped being
+   * shared, while the call ran would only sit there for 30 minutes: skipped.
+   */
+  private observeRequest(row: AgentCallSummary, answered: boolean): 'added' | 'updated' | 'ignored' {
+    if (row.outcome !== 'NOT_OPEN' && row.outcome !== 'INPUT_REQUIRED') return 'ignored';
+    if (row.connectionId === null || row.sessionId === null) return 'ignored';
+    if (this.deps.pool.status(row.connectionId).status === 'connected') return 'ignored';
+    if (this.deps.connRepo.findById(row.connectionId)?.share_with_agents !== 1) return 'ignored';
+    // A session that ended while its call ran has no one left to open the Connection for.
+    const session = this.server.liveSessions().find((s) => s.id === row.sessionId);
+    if (!session) return 'ignored';
+    return this.requests.observe({ ...row, answered }, this.displayFolder(session.folder));
+  }
+
+  /** A session opening or closing is pushed at once, not coalesced. */
+  private onSessionEvent(event: AgentSessionEvent): void {
+    const id = event.session.identity.sessionId;
+    if (event.kind === 'opened') {
+      this.sessionStats.set(id, { callCount: 0, refusedCount: 0, lastCallAt: null });
+    } else {
+      this.sessionStats.delete(id);
+      this.requests.endSession(id);
+      const reason = event.session.endReason ?? 'unknown';
+      for (const hook of this.sessionEndedHooks) hook(id, reason);
+    }
+    this.emitState();
   }
 
   /** Coalesces a burst of read-count changes into one push. */

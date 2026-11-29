@@ -919,6 +919,14 @@ export interface CollectionTabState {
   lastRunQueryKey?: string;
   /** The last query the server answered in this tab: what "Revert to last valid query" loads. */
   lastValidQuery?: LastQuery;
+  /**
+   * The tab's query was loaded from an Agent's call, by Open as query or a
+   * History Load (X30 §5.2, §9), and the user has not run it since. Such a
+   * tab never runs by itself: not on landing, not on a connect, and not as
+   * the tab restored in front at launch. The user's first Run clears it.
+   * Absent on tabs persisted before it, which restore as before.
+   */
+  agentSeeded?: boolean;
   /** Never persisted — see the interface doc. Absent on a restored tab. */
   lastRun?: LastRun;
   columns?: Record<string, { width: number }>;
@@ -1798,20 +1806,246 @@ export interface PrivilegeResult {
   errorCode?: string;
 }
 
+/** Why an Agent session ended (X27 §16.2). */
+export type AgentSessionEndReason = 'client-closed' | 'user-ended' | 'token-revoked' | 'access-off' | 'app-quit' | 'unknown';
+
+/**
+ * A live Agent session, as the renderer sees it. Names, client info and the
+ * folder came from the Agent's side: text only, never markup or a link.
+ */
+export interface AgentSessionInfo {
+  id: string;
+  tokenId: string;
+  tokenName: string;
+  clientName: string | null;
+  clientVersion: string | null;
+  /** The bridge's working folder in display form (home as `~`), or null when it reported none. Reported, not proven. */
+  folder: string | null;
+  startedAt: string;
+  /** Agent Read Log rows this session wrote, refusals included; a paused call's asking round is not one. */
+  callCount: number;
+  /** Rows whose outcome is neither `ok` nor `INPUT_REQUIRED`. */
+  refusedCount: number;
+  lastCallAt: string | null;
+}
+
+/** A stored session, live or ended, from `agentAccess:list-sessions`. */
+export interface AgentSessionRow {
+  id: string;
+  tokenId: string | null;
+  tokenName: string | null;
+  clientName: string | null;
+  clientVersion: string | null;
+  /** Display form, as in `AgentSessionInfo`. */
+  folder: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  endReason: AgentSessionEndReason | null;
+  callCount: number;
+  refusedCount: number;
+  lastCallAt: string | null;
+}
+
+/**
+ * One Agent Read Log row without its request: what `agentAccess:call-event`
+ * pushes for each new row. `outcome` is `ok`, `INPUT_REQUIRED` or an Agent
+ * error code. Database, collection, tool and client names are untrusted text.
+ */
+export interface AgentCallSummary {
+  id: string;
+  sessionId: string | null;
+  ts: string;
+  tokenId: string | null;
+  tokenName: string | null;
+  clientName: string | null;
+  clientVersion: string | null;
+  connectionId: string | null;
+  connectionName: string | null;
+  database: string | null;
+  collection: string | null;
+  tool: string;
+  docCount: number;
+  bytes: number;
+  durationMs: number;
+  outcome: string;
+  truncated: boolean;
+}
+
+/** A row from `agentAccess:list-calls`: the summary plus the request, decrypted in main for that call only. */
+export interface AgentCallRow extends AgentCallSummary {
+  /** The tool arguments as the Agent sent them, JSON text; null when none were stored. Untrusted. */
+  request: string | null;
+  /** The request was over the size cap and `request` holds only its start. */
+  requestTruncated: boolean;
+}
+
+/** `refused` is every outcome but `ok` and `INPUT_REQUIRED`. */
+export type AgentCallOutcomeFilter = 'all' | 'ok' | 'refused';
+
+export interface AgentCallsQuery {
+  sessionId?: string;
+  tokenId?: string;
+  connectionId?: string;
+  database?: string;
+  collection?: string;
+  tool?: string;
+  outcome: AgentCallOutcomeFilter;
+  /** The last row of the previous page. */
+  before?: { ts: string; id: string };
+  /** 1 to 200. */
+  limit: number;
+}
+
+export interface AgentSessionsQuery {
+  tokenId?: string;
+  includeEnded: boolean;
+  /** The last row of the previous page. */
+  before?: { startedAt: string; id: string };
+  /** 1 to 200. */
+  limit: number;
+}
+
+/**
+ * A Connection request (X27 §16.6): an Agent asked for a shared Connection
+ * that is not open. One per (session, Connection), in main's memory only.
+ * Token, client, folder, database, collection and tool came from the Agent's
+ * side: text only, never markup or a link.
+ */
+export interface AgentConnectionRequest {
+  sessionId: string;
+  tokenName: string | null;
+  clientName: string | null;
+  /** The session's folder in display form, or null. Reported by the bridge, not proven. */
+  folder: string | null;
+  connectionId: string;
+  connectionName: string;
+  firstAt: string;
+  lastAt: string;
+  /** Calls on the pair; a paused call that ends refused counts once. */
+  count: number;
+  lastTool: string;
+  database: string | null;
+  collection: string | null;
+  /** `waiting`: the last call is paused in the Agent's host until the user opens it (X29 §4). `refused`: it was refused NOT_OPEN. */
+  lastOutcome: 'refused' | 'waiting';
+}
+
+/** The MCP clients a setup can be copied for (X27 §16.8). */
+export type SnippetClient = 'claude-code-cli' | 'claude-code' | 'claude-desktop' | 'cursor';
+
+/** What copying a setup answers: the token it holds and when the clipboard write returned, or a cancelled confirm. Never the token. */
+export type AgentCopyResult = { tokenId: string; copiedAt: string } | { cancelled: true };
+
 export interface AgentAccessState {
   enabled: boolean;
   /** The socket or pipe path, for troubleshooting; empty while the server is not listening. */
   socketPath: string;
   /** Tool calls logged since the app started, refusals included. */
   sessionReadCount: number;
-  /** Live Agent sessions. */
+  /** Live Agent sessions; always `sessions.length`. */
   sessionCount: number;
+  /** The live sessions, past their discovery probe. */
+  sessions: AgentSessionInfo[];
   tokens: AgentTokenInfo[];
   bridgeInstalled: boolean;
   bridgePath: string;
   /** The `claude mcp add` command for this bridge, with a placeholder where the token goes. Never holds a token. */
   claudeCodeCommand: string;
+  /** Each client's setup with `YOUR_TOKEN` where the token goes. Never holds a token. */
+  snippetTemplates: Record<SnippetClient, string>;
   platformCaveat: 'windows-pipe' | null;
   /** Last privilege result per Connection id, this app run only; display only, never consulted before sharing. */
   privilege: Record<string, PrivilegeResult>;
+  /** Shared Connections an Agent asked for while they were closed, newest first (X27 §16.6). */
+  connectionRequests: AgentConnectionRequest[];
+}
+
+// ─── Agent Proposals (X28) ───────────────────────────────────────────────────
+
+/** Where a Proposal is in its life (X28 §3). `pending` and `later` are open; the rest are decided. */
+export type AgentProposalStatus = 'pending' | 'later' | 'accepted' | 'declined' | 'expired' | 'obsolete';
+
+/** Who an accepted Proposal's rule was saved for. */
+export type AgentProposalSavedFor = 'connection' | 'family';
+
+/**
+ * One Agent that proposed a pair. Every text here came from the Agent's side
+ * (its token and client names, its reason): text only, never markup or a link.
+ */
+export interface AgentProposalBacker {
+  tokenId: string;
+  /** The token's name when this Agent proposed it. */
+  tokenName: string | null;
+  sessionId: string | null;
+  clientName: string | null;
+  /** The Agent's own words, decrypted in main for display; null when the cell cannot be opened. */
+  reason: string | null;
+  createdAt: string;
+}
+
+/**
+ * A Proposal for a Reference Rule (X28). Database, collection and field names
+ * came from an Agent: untrusted text. `pairKey` is X26's `pairKey` for the
+ * pair, the key the Never list and the discovery strip use.
+ */
+export interface AgentProposal {
+  id: string;
+  kind: 'reference_rule';
+  status: AgentProposalStatus;
+  connectionId: string;
+  /** The Connection's name when the Proposal was filed. */
+  connectionName: string;
+  sourceDb: string;
+  sourceCollection: string;
+  sourceField: string;
+  targetDb: string;
+  targetCollection: string;
+  targetField: string;
+  pairKey: string;
+  createdAt: string;
+  decidedAt: string | null;
+  expiresAt: string;
+  /** Set once accepted: the rule it created. */
+  ruleId: string | null;
+  savedFor: AgentProposalSavedFor | null;
+  /** First backer first. */
+  backers: AgentProposalBacker[];
+}
+
+export interface AgentProposalsQuery {
+  /** `open`: pending or later. `decided`: everything else. Absent: both. */
+  status?: 'open' | 'decided';
+  connectionId?: string;
+  /** Proposals any backer filed in this session. */
+  sessionId?: string;
+  /** The last row of the previous page; newest first on `(createdAt, id)`. */
+  before?: { createdAt: string; id: string };
+  limit: number;
+}
+
+/**
+ * The check a user runs on an opened Proposal (X28 §5). `not-open`: the
+ * Connection is not open, so nothing was read and nothing was connected.
+ * `sampled`: up to three source documents that have the field were read, and
+ * `resolved` of them found a target document. `closed`: the Proposal is no
+ * longer open (it expired, became obsolete, or was decided), so there is
+ * nothing to check and nothing was read.
+ */
+export type AgentProposalCheck =
+  | { kind: 'not-open'; connectionName: string }
+  | { kind: 'closed'; status: Exclude<AgentProposalStatus, 'pending' | 'later'> }
+  | {
+      kind: 'sampled';
+      sampled: number;
+      resolved: number;
+      sourceCollection: string;
+      sourceField: string;
+      targetCollection: string;
+      targetField: string;
+    };
+
+/** What `agentProposals:changed-event` pushes: a Proposal was added or changed status. The renderer lists again. */
+export interface AgentProposalEvent {
+  id: string;
+  status: AgentProposalStatus;
 }

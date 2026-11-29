@@ -14,6 +14,19 @@ export function getSharedMongoUri(): string {
 }
 
 /**
+ * The database names two server-wide listings both carry, with the test's own
+ * database required among them. Other files create and drop databases on the
+ * shared server mid-test, so a test comparing whole listings (listDatabases,
+ * `list_databases`, `list_connections`) compares only these names; comparing
+ * the raw listings is a flake that waits for a busy run.
+ */
+export function databasesInBoth(a: readonly string[], b: readonly string[], own: string): Set<string> {
+  const both = new Set(a.filter((name) => b.includes(name)));
+  if (!both.has(own)) throw new Error(`database ${own} missing from a listing: [${a.join(', ')}] vs [${b.join(', ')}]`);
+  return both;
+}
+
+/**
  * Parse a mongodb-memory-server URI into host/port for our Connection shape.
  */
 export function uriToHostPort(uri: string): { host: string; port: number } {

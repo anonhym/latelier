@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import net from 'node:net';
 import { createAgentHarness, type AgentHarness } from '../helpers/agentHarness';
 import { createReadFixture, docsIn, type ReadFixture } from '../helpers/agentFixture';
+import { databasesInBoth } from '../helpers/mongo';
 import {
   connectAgent,
   envelopeBody,
@@ -14,7 +15,8 @@ import {
   type ElicitAnswer,
 } from '../helpers/agentSocket';
 import { MAX_MESSAGE_BYTES } from '../../electron/agent/AgentSession';
-import { SERVER_INSTRUCTIONS } from '../../electron/agent/tools';
+import { AGENT_TOOLS, SERVER_INSTRUCTIONS } from '../../electron/agent/tools';
+import { defaultAgentMessage, NOT_OPEN_DECLINED_MESSAGE } from '../../electron/agent/errorMap';
 
 const MODERN = '2026-07-28';
 const FORM = { elicitation: { form: {} } };
@@ -125,9 +127,19 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       expect(modern.client.getNegotiatedProtocolVersion()).toBe(MODERN);
       expect(legacy.client.getNegotiatedProtocolVersion()).not.toBe(MODERN);
       const modernTools = (await modern.client.listTools()).tools;
-      expect(modernTools).toHaveLength(10);
+      expect(modernTools).toHaveLength(14);
       expect(modernTools).toEqual((await legacy.client.listTools()).tools);
       expect(modern.client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
+      // X28 §4: the one tool that writes says so, in both eras; every other one reads only.
+      expect(modernTools.find((t) => t.name === 'propose_reference_rule')!.annotations).toEqual({
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      });
+      for (const tool of modernTools.filter((t) => t.name !== 'propose_reference_rule')) {
+        expect(tool.annotations, tool.name).toEqual({ readOnlyHint: true, openWorldHint: false });
+      }
     });
 
     it('returns the same tool result in both eras', async () => {
@@ -178,7 +190,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       s.write(oversized());
       expect(await ended).toBe('');
       expect(s.destroyed || s.readableEnded).toBe(true);
-      expect((await other.client.listTools()).tools).toHaveLength(10);
+      expect((await other.client.listTools()).tools).toHaveLength(14);
     });
 
     it.each([
@@ -191,7 +203,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       await a.client.listTools();
       a.socket.write(oversized());
       await a.closed;
-      expect((await other.client.listTools()).tools).toHaveLength(10);
+      expect((await other.client.listTools()).tools).toHaveLength(14);
     });
   });
 
@@ -234,6 +246,21 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
   });
 
   describe('pausing for a closed Connection', () => {
+    it('raises one Connection request, waiting while the question is open and refused after a decline', async () => {
+      const { socketPath, token } = await start();
+      h.addConnection(CLOSED_ID, 'prod', { shared: true });
+      const seen: Array<Array<{ lastOutcome: string; count: number }>> = [];
+      const { onElicit } = answering('decline', () => {
+        seen.push(h.svc.getState().connectionRequests);
+      });
+      const modern = await agentFor(socketPath, token, { modern: true, capabilities: FORM, onElicit });
+      await modern.client.callTool(findOn(CLOSED_ID));
+      expect(seen).toEqual([[expect.objectContaining({ connectionId: CLOSED_ID, connectionName: 'prod', lastOutcome: 'waiting', count: 1 })]]);
+      expect(h.svc.getState().connectionRequests).toEqual([
+        expect.objectContaining({ connectionId: CLOSED_ID, lastOutcome: 'refused', count: 1, lastTool: 'find' }),
+      ]);
+    });
+
     it('asks once, writes an INPUT_REQUIRED row first, and fails NOT_OPEN on decline', async () => {
       const { socketPath, token } = await start();
       h.addConnection(CLOSED_ID, 'prod', { shared: true });
@@ -241,7 +268,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       const modern = await agentFor(socketPath, token, { modern: true, capabilities: FORM, onElicit });
       const result = await modern.client.callTool(findOn(CLOSED_ID));
       expect(result.isError).toBe(true);
-      expect(textOf(result)).toMatch(/^NOT_OPEN: /);
+      expect(textOf(result)).toBe(`NOT_OPEN: ${NOT_OPEN_DECLINED_MESSAGE}`);
       expect(asked).toEqual([`The Connection "prod" is closed. Open it in L'Atelier, then accept to continue.`]);
       expect(rows().map((r) => r.outcome)).toEqual(['INPUT_REQUIRED', 'NOT_OPEN']);
       expect(rows()[0]).toMatchObject({ tool: 'find', doc_count: 0, bytes: 0 });
@@ -254,7 +281,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       h.addConnection(CLOSED_ID, 'prod', { shared: true });
       const { asked, onElicit } = answering('cancel');
       const modern = await agentFor(socketPath, token, { modern: true, capabilities: FORM, onElicit });
-      expect(textOf(await modern.client.callTool(findOn(CLOSED_ID)))).toMatch(/^NOT_OPEN: /);
+      expect(textOf(await modern.client.callTool(findOn(CLOSED_ID)))).toBe(`NOT_OPEN: ${NOT_OPEN_DECLINED_MESSAGE}`);
       expect(asked).toHaveLength(1);
       expect(rows().map((r) => r.outcome)).toEqual(['INPUT_REQUIRED', 'NOT_OPEN']);
     });
@@ -264,7 +291,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       h.addConnection(CLOSED_ID, 'prod', { shared: true });
       const { asked, onElicit } = answering('accept');
       const modern = await agentFor(socketPath, token, { modern: true, capabilities: FORM, onElicit });
-      expect(textOf(await modern.client.callTool(findOn(CLOSED_ID)))).toMatch(/^NOT_OPEN: /);
+      expect(textOf(await modern.client.callTool(findOn(CLOSED_ID)))).toBe(`NOT_OPEN: ${defaultAgentMessage('NOT_OPEN')}`);
       expect(asked).toHaveLength(1);
       expect(rows().map((r) => r.outcome)).toEqual(['INPUT_REQUIRED', 'NOT_OPEN']);
     });
@@ -399,20 +426,54 @@ describe('X29 pause on a real Connection', () => {
       ['aggregate', { ...on, pipeline: [{ $sort: { n: 1 } }] }],
       ['explain_find', on],
       ['explain_aggregate', { ...on, pipeline: [{ $match: { n: 1 } }] }],
+      ['list_references', { connectionId: f.connectionId }],
+      ['suggest_references', on],
+      // The same token in both eras: the second call is a repeat and answers the same id (X28 §4.1 step 6).
+      ['propose_reference_rule', { connectionId: f.connectionId, sourceDb: f.dbName, sourceCollection: 'orders', sourceField: 'g', targetDb: f.dbName, targetCollection: 'groups', reason: 'g names a group' }],
     ];
     // The last line carries the duration, the envelope tag is random per call, and explain output carries the server's own timings. None is the era's doing.
     const stable = (result: { content?: unknown; isError?: boolean }) => ({
       isError: result.isError === true,
       text: textOf(result).split('\n').slice(0, -1).join('\n').replaceAll(/untrusted-data-[0-9a-f]{32}/g, 'untrusted-data-TAG').replace(/"(executionTimeMillis\w*|millis|works|advanced|needTime|saveState|restoreState)":\s*\d+/g, '"$1":0'),
     });
+    // Other integration files create and drop databases on the same server
+    // between the two calls, so for the two tools that list databases keep
+    // only the names both answers carry. The fixture's own must be one of them.
+    const listsDatabases = new Set(['list_connections', 'list_databases']);
+    const databasesOf = (name: string, parsed: unknown): string[] =>
+      name === 'list_databases'
+        ? (parsed as string[])
+        : (parsed as { connections: Array<{ databases?: string[] | null }> }).connections[0]!.databases ?? [];
+    const keepOnly = (name: string, parsed: unknown, keep: Set<string>): unknown => {
+      if (name === 'list_databases') return (parsed as string[]).filter((db) => keep.has(db));
+      const listed = parsed as { connections: Array<{ databases?: string[] | null }> };
+      return { ...listed, connections: listed.connections.map((c) => ({ ...c, databases: c.databases?.filter((db) => keep.has(db)) ?? null })) };
+    };
     try {
-      expect(calls).toHaveLength(10);
+      expect(calls).toHaveLength(13);
       for (const [name, args] of calls) {
-        const legacy = stable(await f.call(name, args));
-        const current = stable(await modern.client.callTool({ name, arguments: args }));
+        const legacyRaw = await f.call(name, args);
+        const currentRaw = await modern.client.callTool({ name, arguments: args });
+        let legacy = stable(legacyRaw);
+        let current = stable(currentRaw);
         expect(legacy.isError, name).toBe(false);
+        if (listsDatabases.has(name)) {
+          const [legacyBody, currentBody] = [envelopeBody(textOf(legacyRaw)), envelopeBody(textOf(currentRaw))];
+          const [legacyParsed, currentParsed] = [JSON.parse(legacyBody) as unknown, JSON.parse(currentBody) as unknown];
+          const both = databasesInBoth(databasesOf(name, legacyParsed), databasesOf(name, currentParsed), f.dbName);
+          // A function, not a string: a replacement string would expand any `$` pattern in a name.
+          legacy = { ...legacy, text: legacy.text.replace(legacyBody, () => JSON.stringify(keepOnly(name, legacyParsed, both))) };
+          current = { ...current, text: current.text.replace(currentBody, () => JSON.stringify(keepOnly(name, currentParsed, both))) };
+        }
         expect(current, name).toEqual(legacy);
       }
+      // get_proposal needs the id the proposal call returned.
+      const proposalId = f.h.proposals.list({ limit: 1 })[0]!.id;
+      calls.push(['get_proposal', { proposalId }]);
+      const legacy = stable(await f.call('get_proposal', { proposalId }));
+      expect(legacy).toEqual({ isError: false, text: JSON.stringify({ proposalId, status: 'pending' }) });
+      expect(stable(await modern.client.callTool({ name: 'get_proposal', arguments: { proposalId } }))).toEqual(legacy);
+      expect(calls.map(([name]) => name)).toEqual(AGENT_TOOLS.map((t) => t.name));
     } finally {
       await modern.close();
     }

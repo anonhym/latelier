@@ -1,16 +1,18 @@
+import type { AgentCallSummary } from '@shared/types';
 import type { AgentGate, AgentSessionIdentity } from './AgentGate.ts';
 import type { AgentReadLogEntry } from '../db/repositories/AgentReadLogRepo.ts';
 import type { Logger } from '../log.ts';
 import {
   AgentToolError,
   errorText,
+  NOT_OPEN_DECLINED_MESSAGE,
   toAgentError,
   type AgentError,
   type AgentOutcome,
 } from './errorMap.ts';
 import { metaLine } from './envelope.ts';
 import { openConnectionMessage, type OpenConnectionAnswer } from './openConnectionPause.ts';
-import type { AgentTool, ToolOutcome } from './tools.ts';
+import type { AgentProposals, AgentReferenceRules, AgentTool, ToolOutcome } from './tools.ts';
 
 export interface AgentCallResult {
   [key: string]: unknown;
@@ -21,12 +23,24 @@ export interface AgentCallResult {
 export interface AgentToolRunnerDeps {
   gate: AgentGate;
   tools: readonly AgentTool[];
-  readLog: { insert(entry: AgentReadLogEntry): string };
+  /** `transaction`, when given, holds a tool's own write and its row together. */
+  readLog: { insert(entry: AgentReadLogEntry): string; transaction?<T>(fn: () => T): T };
   tokens: { touchLastUsed(id: string, at: string): void };
   connections: { findById(id: string): { id: string; name: string } | null };
   log: Pick<Logger, 'warn' | 'error'>;
-  /** Called once per Agent Read Log row written, with its outcome, for the session read count. */
-  onRowWritten?: (outcome: AgentOutcome) => void;
+  /** The Reference Rules the relation tools read (X27 §16.7). */
+  refs: AgentReferenceRules;
+  /** The Proposals the X28 tools file and read. */
+  proposals: AgentProposals;
+  /**
+   * Called once per Agent Read Log row written, with the row as stored minus
+   * its request: for the read counts and the live call feed. `call` holds what
+   * main needs of the call that is not stored on the row, kept out of the row
+   * so it never reaches the renderer.
+   */
+  onRowWritten?: (row: AgentCallSummary, call: { answered: boolean }) => void;
+  /** Whether the user dismissed this session's Connection request for the Connection (X27 §16.6). */
+  openDeclined?: (sessionId: string, connectionId: string) => boolean;
   now?: () => number;
 }
 
@@ -114,8 +128,10 @@ export class AgentToolRunner {
       if (!tool) throw new AgentToolError('INVALID_INPUT', 'Unknown tool.');
       const input = tool.inputSchema.parse(rawArgs ?? {});
       // Declined, cancelled or garbled: the user did not open it, so the gate is not run again.
-      if (ask.answer === 'refused' && takesConnection(input)) throw new AgentToolError('NOT_OPEN');
-      outcome = await tool.run(input, { gate: this.deps.gate, session, signal, log: this.deps.log });
+      if (ask.answer === 'refused' && takesConnection(input)) throw new AgentToolError('NOT_OPEN', NOT_OPEN_DECLINED_MESSAGE);
+      const ran = tool.run(input, { gate: this.deps.gate, session, signal, log: this.deps.log, refs: this.deps.refs, proposals: this.deps.proposals });
+      // A synchronous tool is not awaited: from its checks to its row nothing else runs, so a write it plans cannot be raced.
+      outcome = ran instanceof Promise ? await ran : ran;
     } catch (err) {
       failure = toAgentError(err);
       if (failure.code === 'DB_ERROR') {
@@ -131,27 +147,43 @@ export class AgentToolRunner {
     const durationMs = Math.max(0, Math.round(now() - t0));
     const target = this.target(rawArgs);
     const question = failure?.code === 'NOT_OPEN' ? this.question(ask, target.connectionName) : null;
+    // A refusal on a pair the user dismissed must not claim the user was asked again.
+    if (
+      failure?.code === 'NOT_OPEN' &&
+      question === null &&
+      target.connectionId !== null &&
+      this.deps.openDeclined?.(session.sessionId, target.connectionId) === true
+    ) {
+      failure = { ...failure, message: NOT_OPEN_DECLINED_MESSAGE };
+    }
     const text = failure ? errorText(failure) : outcome!.text;
     let rowOutcome: AgentOutcome = 'ok';
     if (question !== null) rowOutcome = 'INPUT_REQUIRED';
     else if (failure) rowOutcome = failure.code;
+    const summary: Omit<AgentCallSummary, 'id'> = {
+      sessionId: session.sessionId,
+      ts: new Date(t0).toISOString(),
+      tokenId: session.tokenId,
+      tokenName: session.tokenName,
+      clientName: session.clientName,
+      clientVersion: session.clientVersion,
+      ...target,
+      tool: name.slice(0, MAX_LOGGED_TOOL),
+      docCount: failure ? 0 : outcome!.count,
+      // The asking round returns no data: nothing of the refusal text it replaces reaches the Agent.
+      bytes: question === null ? Buffer.byteLength(text) : 0,
+      durationMs,
+      outcome: rowOutcome,
+      truncated: failure ? false : outcome!.truncated === true,
+    };
+    let rowId: string;
+    const commit = failure ? undefined : outcome!.commit;
+    const write = (): string => {
+      commit?.();
+      return this.deps.readLog.insert({ ...summary, outcome: rowOutcome, requestJson: requestJsonOf(rawArgs) });
+    };
     try {
-      this.deps.readLog.insert({
-        ts: new Date(t0).toISOString(),
-        tokenId: session.tokenId,
-        tokenName: session.tokenName,
-        clientName: session.clientName,
-        clientVersion: session.clientVersion,
-        ...target,
-        tool: name.slice(0, MAX_LOGGED_TOOL),
-        requestJson: requestJsonOf(rawArgs),
-        docCount: failure ? 0 : outcome!.count,
-        // The asking round returns no data: nothing of the refusal text it replaces reaches the Agent.
-        bytes: question === null ? Buffer.byteLength(text) : 0,
-        durationMs,
-        outcome: rowOutcome,
-        truncated: failure ? false : outcome!.truncated === true,
-      });
+      rowId = commit !== undefined && this.deps.readLog.transaction ? this.deps.readLog.transaction(write) : write();
     } catch (err) {
       // Fail closed: a read the user cannot see afterwards does not happen.
       this.deps.log.error('agent', 'could not write the Agent Read Log row', {
@@ -160,7 +192,9 @@ export class AgentToolRunner {
       const refused = toAgentError(new AgentToolError('DB_ERROR'));
       return { kind: 'result', result: { isError: true, content: [{ type: 'text', text: errorText(refused) }] }, closeSession };
     }
-    this.deps.onRowWritten?.(rowOutcome);
+    // `answered`: this is a paused call's retry, carrying the user's answer, not a call of its own.
+    this.deps.onRowWritten?.({ id: rowId, ...summary }, { answered: ask.answer !== 'none' });
+    if (!failure) this.announce(outcome!);
 
     if (question !== null) return { kind: 'ask', message: question };
     if (failure) {
@@ -175,6 +209,15 @@ export class AgentToolRunner {
       estimate: outcome!.estimate,
     });
     return { kind: 'result', result: { content: [{ type: 'text', text: `${text}\n${meta}` }] }, closeSession };
+  }
+
+  /** What a committed write announces. It cannot undo the write, so a failure is logged and the call still answers. */
+  private announce(outcome: ToolOutcome): void {
+    try {
+      outcome.afterCommit?.();
+    } catch (err) {
+      this.deps.log.warn('agent', 'could not announce a tool write', { errName: err instanceof Error ? err.name : typeof err });
+    }
   }
 
   /**
@@ -198,8 +241,9 @@ export class AgentToolRunner {
     return {
       connectionId,
       connectionName: found?.name ?? null,
-      database: stringField(rawArgs, 'database'),
-      collection: stringField(rawArgs, 'collection'),
+      // A Proposal names its source namespace, which is the one its row and any Connection request show.
+      database: stringField(rawArgs, 'database') ?? stringField(rawArgs, 'sourceDb'),
+      collection: stringField(rawArgs, 'collection') ?? stringField(rawArgs, 'sourceCollection'),
     };
   }
 }

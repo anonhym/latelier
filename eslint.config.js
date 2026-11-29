@@ -105,6 +105,22 @@ export default defineConfig([
             "JSXAttribute[name.name=/^(gap|rowGap|columnGap)$/][value.type='JSXExpressionContainer'][value.expression.type='Literal'][value.expression.raw=/^(?!0$)\\d/], JSXAttribute[name.name=/^(gap|rowGap|columnGap)$/][value.type='Literal'][value.raw=/^['\"]\\d/]",
           message: 'Literal gap. Use a themeVars token: gapXs (4), gapSm (8), gapMd (12), gapLg (16) or gapXl (24).',
         },
+        // Keyboard reach. eslint-plugin-jsx-a11y does not run on ESLint 10, so
+        // its two rules this UI kept tripping on SonarCloud live here instead.
+        // An element given an interactive role and a handler takes a tabIndex
+        // (-1 when its children carry the tab stop, as a tablist's tabs do).
+        {
+          selector:
+            "JSXOpeningElement[name.name=/^[a-z]/]:not([name.name=/^(button|a|input|select|textarea|summary)$/]):has(> JSXAttribute[name.name='role'][value.value=/^(button|checkbox|link|menuitem|menuitemcheckbox|menuitemradio|option|radio|searchbox|switch|tab|textbox|combobox|listbox|menu|menubar|radiogroup|tablist|tree|treegrid|grid|slider|spinbutton)$/]):has(> JSXAttribute[name.name=/^on(Click|KeyDown|KeyUp|MouseDown|MouseUp)$/]):not(:has(> JSXAttribute[name.name='tabIndex']))",
+          message: 'An interactive role with a handler needs a tabIndex: 0 to be a tab stop, -1 when its children are.',
+        },
+        // A click target is a native control, or carries a role (and keyboard
+        // handling); a mouse-only overlay says so with aria-hidden.
+        {
+          selector:
+            "JSXOpeningElement[name.name=/^(div|span|li|td|tr|p|section|article|img|svg)$/]:has(> JSXAttribute[name.name='onClick']):not(:has(> JSXAttribute[name.name=/^(role|aria-hidden)$/]))",
+          message: 'onClick on a non-interactive element. Use a <button>, or add a role with keyboard handling; aria-hidden for a mouse-only overlay.',
+        },
       ],
     },
   },

@@ -12,6 +12,15 @@ import { AgentServer } from '../../electron/agent/AgentServer';
 import { AGENT_ACCESS_KEY } from '../../electron/ipc/prefKeys';
 import { AgentAccessService } from '../../electron/services/AgentAccessService';
 
+/** A server whose sessions never reach the database: these tests only start and stop the listener. */
+const NO_SESSION_STORE = {
+  insert: () => {
+    throw new Error('no session expected');
+  },
+  setClientInfoOnce: () => false,
+  close: () => false,
+};
+
 const posix = process.platform !== 'win32';
 
 describe('Agent server', () => {
@@ -70,14 +79,24 @@ describe('Agent server', () => {
         appState: h.appState,
         tokenRepo: h.tokenRepo,
         readLogRepo: h.readLogRepo,
+        sessionRepo: h.sessionRepo,
         connRepo: h.connRepo,
         pool: h.pool,
         userData: h.tmp.dir,
         log: h.log,
         bridge: h.bridge,
         platform: process.platform,
-        dialogs: { showMessageBox: async () => ({ response: 0 }), writeClipboard: async () => undefined },
+        homedir: '/home/nobody',
+        dialogs: {
+          showMessageBox: async () => ({ response: 0 }),
+          writeClipboard: async () => undefined,
+          readClipboard: async () => '',
+          clearClipboard: () => undefined,
+        },
+        refs: h.refs,
+        proposals: h.proposals,
         emit: () => undefined,
+        emitCall: () => undefined,
       });
       expect(h.appState.get(AGENT_ACCESS_KEY)).not.toBe(true);
       launch.init();
@@ -167,7 +186,7 @@ describe('Agent server', () => {
       const s = await openSocket(socketPath);
       sockets.push(s);
       const reading = readUntilClosed(s);
-      s.write(handshakeLine(token, 2));
+      s.write(handshakeLine(token, 3));
       expect(JSON.parse((await reading).trim()).error).toEqual({ code: -32002, message: 'Agent protocol not supported' });
     });
 
@@ -184,22 +203,22 @@ describe('Agent server', () => {
       expect(JSON.parse((await reading).trim()).error.code).toBe(-32001);
     });
 
-    it('refuses a first line longer than 512 bytes, with or without a newline', async () => {
+    it('refuses a first line longer than 4,096 bytes, with or without a newline', async () => {
       const { socketPath, token } = await start();
       for (const tail of ['\n', '']) {
         const s = await openSocket(socketPath);
         sockets.push(s);
         const reading = readUntilClosed(s);
-        s.write(`${JSON.stringify({ agentToken: token, protocol: 1, pad: 'x'.repeat(600) })}${tail}`);
+        s.write(`${JSON.stringify({ agentToken: token, protocol: 1, pad: 'x'.repeat(4_200) })}${tail}`);
         expect(JSON.parse((await reading).trim()).error.code).toBe(-32001);
       }
     });
 
-    it('accepts a line of exactly 512 bytes', async () => {
+    it('accepts a line of exactly 4,096 bytes', async () => {
       const { socketPath, token } = await start();
       const base = JSON.stringify({ agentToken: token, protocol: 1, pad: '' });
-      const line = JSON.stringify({ agentToken: token, protocol: 1, pad: 'x'.repeat(512 - base.length) });
-      expect(Buffer.byteLength(line)).toBe(512);
+      const line = JSON.stringify({ agentToken: token, protocol: 1, pad: 'x'.repeat(4096 - base.length) });
+      expect(Buffer.byteLength(line)).toBe(4096);
       const s = await openSocket(socketPath);
       sockets.push(s);
       s.write(`${line}\n`);
@@ -492,9 +511,14 @@ describe('Agent server', () => {
         'aggregate',
         'explain_find',
         'explain_aggregate',
+        'list_references',
+        'suggest_references',
+        'propose_reference_rule',
+        'get_proposal',
       ]);
       for (const tool of tools) {
-        expect(tool.annotations).toMatchObject({ readOnlyHint: true, openWorldHint: false });
+        // X28 §4: filing a Proposal writes app state, never a database; every other tool reads only.
+        expect(tool.annotations).toMatchObject({ readOnlyHint: tool.name !== 'propose_reference_rule', openWorldHint: false });
         expect(tool.inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
         // A client that has an outputSchema shows the model structuredContent and drops the text with the data.
         expect(Object.keys(tool)).not.toContain('outputSchema');
@@ -542,6 +566,8 @@ describe('Agent server', () => {
         'explain_aggregate',
         'COLLSCAN',
         'nothing is refused because of it',
+        'call list_references before sampling documents',
+        'suggest_references',
       ]) {
         expect(text, fact).toContain(fact);
       }
@@ -564,6 +590,8 @@ describe('Agent server', () => {
         tools: [],
         tokens: { list: () => [] },
         log,
+        sessions: NO_SESSION_STORE,
+        accessOn: () => true,
         platform: process.platform,
         tmpdir,
         uid: process.getuid!(),
@@ -581,7 +609,7 @@ describe('Agent server', () => {
         expect(server.socketPath!.startsWith(dir)).toBe(true);
         expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
       } finally {
-        await server.stop();
+        await server.stop('app-quit');
       }
     });
 
@@ -637,7 +665,16 @@ describe('Agent server', () => {
       const userData = fs.mkdtempSync(path.join('/tmp', 'win-'));
       dirs.push(userData);
       const log = { info: () => undefined, warn: () => undefined, error: () => undefined };
-      const server = new AgentServer({ userData, runner: {} as never, tools: [], tokens: { list: () => [] }, log, platform: 'win32' });
+      const server = new AgentServer({
+        userData,
+        runner: {} as never,
+        tools: [],
+        tokens: { list: () => [] },
+        log,
+        sessions: NO_SESSION_STORE,
+        accessOn: () => true,
+        platform: 'win32',
+      });
       return { server, endpoint: path.join(userData, 'agent', 'endpoint') };
     }
 
@@ -645,7 +682,7 @@ describe('Agent server', () => {
       const { server, endpoint } = winServer();
       await server.start();
       const first = fs.readFileSync(endpoint, 'utf8');
-      await server.stop();
+      await server.stop('app-quit');
       // A leftover from the last run, naming a valid pipe, must not be reused.
       fs.writeFileSync(endpoint, first);
       await server.start();
@@ -656,7 +693,7 @@ describe('Agent server', () => {
       expect(FakePipeServer.paths).toEqual([first.trim(), second.trim()]);
       expect(server.socketPath).toBe(second.trim());
       if (posix) expect(fs.statSync(endpoint).mode & 0o777).toBe(0o600);
-      await server.stop();
+      await server.stop('app-quit');
     });
 
     it('clears a stale endpoint file before it listens, not only when it writes the new one', async () => {
@@ -669,7 +706,7 @@ describe('Agent server', () => {
       };
       await server.start();
       expect(presentAtListen).toBe(false);
-      await server.stop();
+      await server.stop('app-quit');
     });
 
     it('removes a stale endpoint file when listening fails, and rethrows', async () => {
@@ -689,7 +726,7 @@ describe('Agent server', () => {
       FakePipeServer.failListen = false;
       expect(await server.start()).toBe(true);
       expect(fs.existsSync(endpoint)).toBe(true);
-      await server.stop();
+      await server.stop('app-quit');
     });
   });
 });

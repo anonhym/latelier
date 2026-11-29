@@ -183,14 +183,38 @@ const api: IpcApi = {
     requestEnable: () => call(IPC_CHANNELS.agentAccessRequestEnable, {}),
     disable: () => call(IPC_CHANNELS.agentAccessDisable, {}),
     setShared: (input) => call(IPC_CHANNELS.agentAccessSetShared, input),
-    addToken: (input) => call(IPC_CHANNELS.agentAccessAddToken, input),
-    regenerateToken: (input) => call(IPC_CHANNELS.agentAccessRegenerateToken, input),
     revokeToken: (input) => call(IPC_CHANNELS.agentAccessRevokeToken, input),
     removeBridge: () => call(IPC_CHANNELS.agentAccessRemoveBridge, {}),
     onState: (cb) => {
       const listener = (_evt: unknown, state: unknown) => cb(state as Parameters<typeof cb>[0]);
       ipcRenderer.on(IPC_CHANNELS.agentAccessStateEvent, listener);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.agentAccessStateEvent, listener);
+    },
+    listCalls: (input) => call(IPC_CHANNELS.agentAccessListCalls, input),
+    listSessions: (input) => call(IPC_CHANNELS.agentAccessListSessions, input),
+    endSession: (input) => call(IPC_CHANNELS.agentAccessEndSession, input),
+    onCall: (cb) => {
+      const listener = (_evt: unknown, row: unknown) => cb(row as Parameters<typeof cb>[0]);
+      ipcRenderer.on(IPC_CHANNELS.agentAccessCallEvent, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.agentAccessCallEvent, listener);
+    },
+    dismissRequest: (input) => call(IPC_CHANNELS.agentAccessDismissRequest, input),
+    connectClient: (input) => call(IPC_CHANNELS.agentAccessConnectClient, input),
+    copySetup: (input) => call(IPC_CHANNELS.agentAccessCopySetup, input),
+    renameToken: (input) => call(IPC_CHANNELS.agentAccessRenameToken, input),
+  },
+
+  agentProposals: {
+    list: (input) => call(IPC_CHANNELS.agentProposalsList, input),
+    check: (input) => call(IPC_CHANNELS.agentProposalsCheck, input),
+    accept: (input) => call(IPC_CHANNELS.agentProposalsAccept, input),
+    later: (input) => call(IPC_CHANNELS.agentProposalsLater, input),
+    reopen: (input) => call(IPC_CHANNELS.agentProposalsReopen, input),
+    decline: (input) => call(IPC_CHANNELS.agentProposalsDecline, input),
+    onChanged: (cb) => {
+      const listener = (_evt: unknown, event: unknown) => cb(event as Parameters<typeof cb>[0]);
+      ipcRenderer.on(IPC_CHANNELS.agentProposalsChangedEvent, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.agentProposalsChangedEvent, listener);
     },
   },
 

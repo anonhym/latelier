@@ -1,6 +1,6 @@
 # X27 — Agent Access: read-only MCP access to shared Connections
 
-> **Status: Implemented.** §1–§15 shipped. §16 (Agent sessions, Connection requests, reading the log, relation tools, the clipboard setup flow) is accepted, not built; where it names a part of §4.5, §5.2, §8, §11 or the Scope, §16 is what ships. The UI of §11.3 and §12 is superseded by [X30](./X30-agents-mode.md).
+> **Status: Implemented.** §1–§16 shipped; where §16 names a part of §4.5, §5.2, §8, §11 or the Scope, §16 is what ships. The UI of §11.3 and §12 is superseded by [X30](./X30-agents-mode.md).
 
 ## Purpose
 
@@ -501,7 +501,7 @@ All eight gates in `CLAUDE.md` § Definition of done apply. This is code, a migr
 
 ## 16. Amendment — sessions, Connection requests, the log as a source, relation tools
 
-> **Accepted, not built.** Agreed on 2026-11-27 with the Agents mode design ([X30](./X30-agents-mode.md)). It supersedes §4.5's handshake line, §5.2's token window, §11.3, and the Scope bullets "A viewer for the Agent Read Log" (out) and "a status-bar Agents control … share actions on the navigator root" (in). Everything else in §1–§15 stands. The rule that an Agent never writes is unchanged: nothing here lets an Agent change a database, and app-state changes an Agent can ask for are [X28](./X28-agent-proposals.md)'s.
+> **Implemented.** Agreed on 2026-11-27 with the Agents mode design ([X30](./X30-agents-mode.md)). It supersedes §4.5's handshake line, §5.2's token window, §11.3, and the Scope bullets "A viewer for the Agent Read Log" (out) and "a status-bar Agents control … share actions on the navigator root" (in). Everything else in §1–§15 stands. The rule that an Agent never writes is unchanged: nothing here lets an Agent change a database, and app-state changes an Agent can ask for are [X28](./X28-agent-proposals.md)'s.
 
 ### 16.1 Why
 
@@ -524,7 +524,7 @@ Rules:
 - **No foreign keys**, like the log: a session row outlives its token.
 - **When the row is written.** At the moment [X29 §2](./X29-agent-access-mcp-2026.md) counts a session: its first request other than `server/discover`, before that request is handled. A discovery-only probe session therefore never gets a row, as it never shows in presence.
 - **Fail closed.** If the row cannot be written, main answers that first request with a distinct JSON-RPC error (`-32003`, "L'Atelier could not record this session") and closes the socket. The code sits in the implementation range X29 §6 names. The bridge prints "L'Atelier could not start this session; see its log" and exits 4. The token-refused message would send the user off to regenerate a token that is fine.
-- **How the bridge recognizes it.** It cannot rely on the first-line check `-32001` and `-32002` use (`FirstLineTap` in `bridge/src/relay.rs`). When the client sent `server/discover` first ([X29 §2](./X29-agent-access-mcp-2026.md)), the discovery reply was the first line and the failure comes later on the same socket. So:
+- **How the bridge recognizes it.** It cannot rely on the first-line check `-32001` and `-32002` get (`ReplyTap` in `bridge/src/relay.rs` runs both checks). When the client sent `server/discover` first ([X29 §2](./X29-agent-access-mcp-2026.md)), the discovery reply was the first line and the failure comes later on the same socket. So:
   - Main does not send this reply through the SDK transport. It writes one fixed line directly to the socket, with `error` as the first key and the failed request's `id` last: `{"error":{"code":-32003,"message":"L'Atelier could not record this session"},"jsonrpc":"2.0","id":<id>}\n`. Then it ends the socket.
   - The bridge checks the start of every line it relays from the app for the exact prefix `{"error":{"code":-32003,`, not only the first line. It holds at most those 24 bytes of each line and forwards everything unchanged. On a match it records the verdict, and when the socket ends it prints the message and exits 4.
   - The SDK writes every message as `JSON.stringify(message) + "\n"`, and JSON never contains a raw newline, so every line start is the start of a message. A database value that spells out the prefix is always inside a message, JSON-escaped, and never at a line start. No SDK reply uses `-32003`.
@@ -538,7 +538,7 @@ Rules:
 The best way to tell two sessions of one client apart is the folder the client was started in (`~/Projects/shop-api` against `~/Projects/admin`). The client does not send it, but it launches the bridge with that folder as its working directory in the common case.
 
 - **Handshake protocol 2.** The bridge's first line becomes `{"agentToken":"<token>","protocol":2,"folder":"<cwd>"}\n`. `folder` is the bridge process's working directory as the OS reports it, cut by the bridge to 1,024 bytes at a character boundary, and omitted when the OS cannot report it. Main accepts `protocol` 1 and 2: a bridge process started before an app update keeps speaking 1 until its client restarts it, and its session has no folder. `HANDSHAKE_MAX_BYTES` goes from 512 to 4,096 so an escaped 1,024-byte folder fits; the line is still refused past it.
-- **Reported, not proven.** The bridge runs as the user, and anything running as the user can start a bridge with any working directory. The folder is display-only: no decision reads it, and the UI labels it "reported by the bridge". Some clients start their MCP servers from their own install folder or from `/`; the folder is then shown as it is, without meaning, and a manual check (below) records what each supported client actually does.
+- **Reported, not proven.** The bridge runs as the user, and anything running as the user can start a bridge with any working directory. The folder is display-only: no decision reads it, and the UI labels it "reported by the bridge". Some clients start their MCP servers from their own install folder or from `/`; the folder is then shown as it is, without meaning, and a manual check (§16.11) is to record what each supported client actually does. That check has not been done yet: the working folder that Claude Code (CLI and desktop), Claude Desktop and Cursor give the bridge has not been verified by hand.
 - **Stored sealed.** The path names the OS user and the user's projects, so it goes through `ColumnCipher` like `request_json`. Main strips control characters, cuts it to 1,024 characters, and sends the renderer a display form with the user's home directory replaced by `~`. The renderer never receives the raw path.
 
 ### 16.4 Live state
@@ -555,7 +555,7 @@ The best way to tell two sessions of one client apart is the folder the client w
 This lifts §11.3's "the viewer is out of scope". The renderer reads the log through main; it still never reads SQLite or decrypts anything.
 
 - `agentAccess:list-calls` `{ sessionId?, tokenId?, connectionId?, database?, collection?, tool?, outcome: 'all' | 'ok' | 'refused', before?: { ts, id }, limit }`, `limit` at most 200, newest first, keyset-paged on `(ts, id)`. Each row carries the log's columns, `request` (the decrypted `request_json` text, or null) and `requestTruncated`. `request` is decrypted in main for this call only.
-- `agentAccess:list-sessions` `{ tokenId?, includeEnded, before?: { startedAt, id }, limit }`, `limit` at most 200, ordered by `started_at` then `id`, both descending, and keyset-paged on that pair, so a token with any number of sessions can be read to the end: session rows with the folder in display form and per-session call and refusal counts.
+- `agentAccess:list-sessions` `{ tokenId?, includeEnded, before?: { startedAt, id }, limit }`, `limit` at most 200, ordered by `started_at` then `id`, both descending, and keyset-paged on that pair, so a token with any number of sessions can be read to the end: session rows with the folder in display form and per-session call and refusal counts. An open row the running app no longer holds, because its end could not be written, is left out until the next launch closes it as `unknown`; such a page can come back shorter than `limit` before the end, so a reader pages on until an empty page.
 - `agentAccess:call-event` (push): one summary per new log row, carrying no `request`, so a page showing Activity can append it live.
 
 Everything these return that came from an Agent or from the data (database, collection, tool arguments, client name, folder) is untrusted text. The renderer shows it as text only, never as markup or a link.
@@ -568,12 +568,16 @@ When an Agent asks for a shared Connection that is not open, the call either pau
 
 The two fit together: X29's question tells the user to open the Connection in L'Atelier and then accept, and the request puts an **Open** button there. It is not X29 §7's rejected alternative: nothing opens a dialog or a window, and nothing opens a Connection on the Agent's request; the user clicks.
 
-- Main keeps the requests in memory, one per (session, Connection): `{ sessionId, tokenName, clientName, connectionId, connectionName, firstAt, lastAt, count, lastTool, database, collection }`. A further refusal on the same pair updates `lastAt`, `count` and the target, and never makes a second request.
+- Main keeps the requests in memory, one per (session, Connection): `{ sessionId, tokenName, clientName, folder, connectionId, connectionName, firstAt, lastAt, count, lastTool, database, collection, lastOutcome }`. `folder` is the session's folder in display form (§16.3), or null. `lastOutcome` is `waiting` while the last call is paused in the Agent's host on X29's question, and `refused` once a call was refused `NOT_OPEN`, so [X30](./X30-agents-mode.md) can say which. A further refusal on the same pair updates `lastAt`, `count`, the tool, the target and `lastOutcome`, and never makes a second request. `count` counts calls: a paused call's retry, refused after its `INPUT_REQUIRED` row, is the same call and moves `lastOutcome` to `refused` without adding to it.
 - **Only `NOT_OPEN` and `INPUT_REQUIRED` make a request.** `NOT_SHARED` never does: an unknown id reads as not shared (`AgentGate.checkConnection`), so a request built on it would let text the Agent read point a "share this?" prompt at any Connection id it guessed. A Connection an Agent can name has been shared already, and §2 lists it as `unavailable`.
 - A request ends when its Connection opens, when the user dismisses it (`agentAccess:dismiss-request` `{ sessionId, connectionId }`), when its session ends, when the Connection is unshared or deleted, or 30 minutes after its `lastAt`. Requests are not persisted.
 - **A dismissal holds for the session.** After the user dismisses a (session, Connection) pair, further `NOT_OPEN` or `INPUT_REQUIRED` rows on it make no new request for the rest of that session, so an Agent steered by its data cannot keep asking the user to open a Connection. The refusals are still logged.
 - **The Agent never opens anything.** The renderer's Open button runs the user's ordinary connect action. §1's "letting an Agent open, wake or connect a Connection" stays out of scope: the Agent asks, and a person clicks.
-- The `NOT_OPEN` message to the Agent becomes "This Connection is not open. L'Atelier has asked the user to open it; try again after they do." X29 §4.2's question is unchanged.
+- The `NOT_OPEN` message to the Agent depends on whether the user has already said no:
+  - By default it is "This Connection is not open. L'Atelier has asked the user to open it; try again after they do."
+  - Once the user has dismissed the request for that (session, Connection) pair, or declined or cancelled X29's question, it is "The Connection is shared but not open, and the user chose not to open it now. Do not retry unless the user asks you to." Without this, an Agent told to try again would keep making calls the user has already turned down.
+
+  X29 §4.2's question is unchanged.
 
 ### 16.7 Relation tools
 
@@ -584,7 +588,7 @@ Two tools join §8's ten. Both are read-only (`readOnlyHint: true`), pass the th
 | `list_references` | `connectionId`, `database?`, `collection?` | The Connection's effective Reference Rules ([X05](./X05-document-references.md), [X23](./X23-connection-families.md)): source database, collection and field, target database, collection and field, and whether the rule is enabled. A rule with either end in a §7.4 namespace is left out. No Mongo call. |
 | `suggest_references` | `connectionId`, `database`, `collection`, `sampleSize?` (default 25, as X05 §5 samples; max 200) | Candidate rules: `sourceField`, `targetDb`, `targetCollection`, `targetField`, `alreadyConfigured`. Candidates whose target is a §7.4 namespace are dropped. |
 
-`suggest_references` does **not** call `ReferenceRulesService.autodetect`. That method takes its handle from `MongoPool.readDb`, which connects a closed Connection on demand and so would let an Agent wake one (§2), and it returns an empty list on any error, which §6.3 forbids for Agents. X05 §5's heuristic is already partly pure (`detectCandidateFieldsFromDocs`); the matching of candidate stems against the collection list is split out the same way, and both paths share it. The Agent path samples through `AgentGate`'s agent client with §6.4's limits and `comment`, and returns errors as §9.4 codes.
+`suggest_references` does **not** call `ReferenceRulesService.autodetect`. That method takes its handle from `MongoPool.readDb`, which connects a closed Connection on demand and so would let an Agent wake one (§2). X05 §5's heuristic is already partly pure (`detectCandidateFieldsFromDocs`); the matching of candidate stems against the collection list is split out the same way, and both paths share it. The Agent path samples through `AgentGate`'s agent client with §6.4's limits and `comment`, and returns errors as §9.4 codes.
 
 The server's `instructions` mention both tools: check `list_references` before sampling to find a relation, and propose a missing rule with [X28](./X28-agent-proposals.md)'s tool rather than describing it in chat.
 
@@ -593,14 +597,15 @@ The server's `instructions` mention both tools: check `list_references` before s
 This replaces §5.2's token window (a native message box with five copy buttons that closed on every press). The token still never reaches the renderer.
 
 - `agentAccess:connect-client` `{ name, client }` (`client` is a `SnippetClient`): main shows a one-question native confirm: "Copy the setup for {client}? It contains a new Agent Token named “{name}”. Paste it into {client} straight away." On confirm, main creates the token, builds the snippet with `configSnippet`, writes it with `clipboard.writeText`, and returns `{ tokenId, copiedAt }`. Cancel returns `{ cancelled: true }` and creates nothing.
-- `agentAccess:copy-setup` `{ id, client }` for an existing Agent: the confirm says the token will be **regenerated** and the Agent's live sessions will end (§5.2). On confirm, main regenerates and copies the same way. A token cannot be copied without being regenerated, because it is never stored.
+- `agentAccess:copy-setup` `{ id, client }` for an existing Agent: the confirm asks "Copy the {client} setup for “{name}”?", says "It contains this Agent's token. Anything that can read your clipboard can use it until you revoke or regenerate it.", and says the token will be **regenerated** and how many of the Agent's live sessions will end (§5.2). Its buttons are Cancel and Copy setup. On confirm, main regenerates and copies the same way. A token cannot be copied without being regenerated, because it is never stored.
+- A failed clipboard write fails the call. After `connect-client` the new token is deleted, since nobody holds it. After `copy-setup` the old token is already gone and its sessions ended, so the error says to copy the setup again.
 - Main resolves the call only after the clipboard write returns, so the renderer reports "copied" only when it is true.
 - **Clearing.** Five minutes after a copy, and at quit, main reads the clipboard and clears it only if it still holds exactly the text main wrote. Anything the user copied since is left alone.
 - `agentAccess:add-token` and `agentAccess:regenerate-token`, and the message box behind them, are removed. `agentAccess:revoke-token` stays.
 
 ### 16.9 IPC
 
-Added, through the 5-file contract and `registerAgentAccessChannels`: `agentAccess:list-calls`, `agentAccess:list-sessions`, `agentAccess:call-event` (push), `agentAccess:dismiss-request`, `agentAccess:connect-client`, `agentAccess:copy-setup`. `agentAccess:get-state` and `agentAccess:state-event` carry §16.4's fields. Removed: `agentAccess:add-token`, `agentAccess:regenerate-token`. No channel carries a secret from the renderer, and none returns a token, so the `SECRET_INPUT` allowlist is unchanged.
+Added, through the 5-file contract and `registerAgentAccessChannels`: `agentAccess:list-calls`, `agentAccess:list-sessions`, `agentAccess:call-event` (push), `agentAccess:end-session`, `agentAccess:dismiss-request`, `agentAccess:connect-client`, `agentAccess:copy-setup`, and [X30 §13](./X30-agents-mode.md)'s `agentAccess:rename-token`. `agentAccess:get-state` and `agentAccess:state-event` carry §16.4's fields. Removed: `agentAccess:add-token`, `agentAccess:regenerate-token`. No channel carries a secret from the renderer, and none returns a token, so the `SECRET_INPUT` allowlist is unchanged.
 
 ### 16.10 Acceptance criteria
 
@@ -610,7 +615,7 @@ Added, through the 5-file contract and `registerAgentAccessChannels`: `agentAcce
 - The bridge sends `protocol: 2` with its working folder, cut to 1,024 bytes. Main accepts protocols 1 and 2 and refuses any other. A line over 4,096 bytes is refused.
 - The folder is stored sealed, and the renderer receives it only in display form, with `~` for the home directory and no control characters.
 - `agentAccess:list-calls` filters by session, token, Connection, namespace, tool and outcome, pages by `(ts, id)` without gaps or repeats, and caps `limit` at 200. `agentAccess:list-sessions` pages the same way on `(started_at, id)`.
-- A `NOT_OPEN` refusal or an `INPUT_REQUIRED` asking round makes one Connection request per session and Connection. A `NOT_SHARED` refusal never makes one. A request ends on open, dismiss, session end, unshare, delete, or 30 minutes of quiet, and a dismissed pair makes no new request in that session.
+- A `NOT_OPEN` refusal or an `INPUT_REQUIRED` asking round makes one Connection request per session and Connection. A `NOT_SHARED` refusal never makes one. A request ends on open, dismiss, session end, unshare, delete, or 30 minutes of quiet, and a dismissed pair makes no new request in that session. Until the user dismisses the request or declines or cancels the question, the Agent is told to try again once the Connection is open. After any of these, it is told not to retry unless the user asks.
 - No Agent call ever connects a Connection.
 - `list_references` returns the effective rules without the §7.4 namespaces. `suggest_references` samples only through the agent client, never connects a closed Connection, and returns errors as codes instead of an empty list.
 - `connect-client` and `copy-setup` create or regenerate a token only after main's confirm, write it only to the clipboard, and resolve only after the write. Cancel changes nothing. The clipboard is cleared after five minutes and at quit only if it still holds what main wrote.
@@ -620,7 +625,7 @@ Added, through the 5-file contract and `registerAgentAccessChannels`: `agentAcce
 
 **Unit**
 
-- `agent-handshake.spec.ts` (extend): protocol 1 without a folder and protocol 2 with one are accepted; protocol 3 is refused; a 4,097-byte line is refused; a folder with control characters is cleaned.
+- `agent-token.spec.ts` (the handshake parser's spec): protocol 1 without a folder and protocol 2 with one are accepted; protocol 3 is refused; a 4,097-byte line is refused. A folder with control characters is cleaned: `agent-folder-display.spec.ts`.
 - `agent-folder-display.spec.ts`: the home directory becomes `~` on each platform's path form; a path outside home is shown as it is; the cut happens at a character boundary.
 - `agent-connection-requests.spec.ts`: one request per (session, Connection), from a `NOT_OPEN` row or an `INPUT_REQUIRED` row; a paused call's two rows make one request; a repeat bumps `count`; `NOT_SHARED` makes none; each ending condition removes it; after a dismissal the same pair makes none for that session; the 30-minute expiry uses an injected clock.
 - `reference-candidates.spec.ts`: the split-out stem matching gives the same candidates `autodetect` gave on the existing fixtures.
@@ -634,7 +639,7 @@ Added, through the 5-file contract and `registerAgentAccessChannels`: `agentAcce
 
 **Integration**
 
-- `agent-sessions.spec.ts`: rows written on the first non-discovery request in both eras, and none for a discovery-only probe; client info from `initialize` or the first envelope carrying it; rows closed; the session-row write failing refuses the session with the fixed `-32003` line, both as the first request and after a `server/discover` on the same socket; a crash-left row closed at launch; pruning at 90 days; log rows carry `session_id`.
+- `agent-sessions.spec.ts`: rows written on the first non-discovery request in both eras, and none for a discovery-only probe; client info from `initialize` or the first envelope carrying it; rows closed; the session-row write failing refuses the session with the fixed `-32003` line, both as the first request and after a `server/discover` on the same socket; a crash-left row closed at launch; log rows carry `session_id`. Pruning sessions at 90 days is in `agent-read-log.spec.ts`.
 - `agent-read-log.spec.ts` (extend): `list-calls` filters and keyset paging; `list-sessions` paging past 200 sessions of one token, including sessions sharing a `started_at`; `request` decrypted only in the response, and a truncated request flagged.
 - `agent-tools.spec.ts` (extend): `list_references` with Connection and Family rules and a denied namespace; `suggest_references` on a sampled collection; with the Connection closed it returns `NOT_OPEN` and the pool's status never changes to connecting.
 - `agent-access-handlers.spec.ts` (extend): validation of the new channels; `connect-client` with a stubbed confirm creates and copies on yes and does nothing on no; the clipboard clear leaves a changed clipboard alone.

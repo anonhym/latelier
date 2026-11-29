@@ -14,6 +14,17 @@
     "break": 90
   },
   "mutate": [
+    "src/features/agents/agentsPage.ts",
+    "src/features/agents/agentsTime.ts",
+    "src/features/agents/connectPanel.ts",
+    "src/features/agents/homeModel.ts",
+    "src/features/agents/needsYou.ts",
+    "src/features/agents/agentToasts.ts",
+    "src/features/agents/activityRow.ts",
+    "src/features/agents/historyMerge.ts",
+    "src/features/agents/proposalView.ts",
+    "src/features/agents/sidebarModel.ts",
+    "src/features/agents/tabOrder.ts",
     "src/pages/Workspace/helperLine.ts",
     "src/pages/Workspace/kindChange.ts",
     "src/pages/Workspace/objectIdDate.ts",
@@ -54,6 +65,7 @@
     "src/pages/Workspace/builderToPipeline.ts",
     "src/pages/Workspace/queryCaps.ts",
     "electron/services/referencePairing.ts",
+    "electron/services/referenceCandidates.ts",
     "src/pages/Workspace/toolbarLayout.ts",
     "src/pages/Workspace/resultPaneState.ts",
     "src/pages/Workspace/optionPills.ts",
@@ -182,6 +194,11 @@
     "electron/agent/snippets.ts",
     "electron/agent/bridgePaths.ts",
     "electron/agent/safeText.ts",
-    "electron/agent/openConnectionPause.ts"
+    "electron/agent/openConnectionPause.ts",
+    "electron/agent/folderDisplay.ts",
+    "electron/agent/callQuery.ts",
+    "electron/agent/connectionRequests.ts",
+    "electron/agent/proposalInput.ts",
+    "electron/agent/proposalLifecycle.ts"
   ]
 }

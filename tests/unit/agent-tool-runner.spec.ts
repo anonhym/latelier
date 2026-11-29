@@ -1,9 +1,21 @@
 import { describe, it, expect } from 'vitest';
+import { z } from 'zod';
+import type { AgentCallSummary } from '@shared/types';
 import { AgentToolRunner, requestJsonOf } from '../../electron/agent/AgentToolRunner';
 import type { AgentGate, AgentSessionIdentity } from '../../electron/agent/AgentGate';
 import type { AgentReadLogEntry } from '../../electron/db/repositories/AgentReadLogRepo';
 import { AGENT_TOOLS } from '../../electron/agent/tools';
-import { AgentToolError } from '../../electron/agent/errorMap';
+import { AgentToolError, defaultAgentMessage, NOT_OPEN_DECLINED_MESSAGE } from '../../electron/agent/errorMap';
+
+/** No test here files or reads a Proposal: a call that reaches one is a bug in the test. */
+const NO_PROPOSALS = {
+  propose: (): never => {
+    throw new Error('no Proposals in this test');
+  },
+  statusFor: (): never => {
+    throw new Error('no Proposals in this test');
+  },
+};
 
 const session: AgentSessionIdentity = {
   sessionId: 's',
@@ -30,6 +42,8 @@ function runner(rows: AgentReadLogEntry[]) {
     tokens: { touchLastUsed: () => undefined },
     connections: { findById: () => null },
     log: { warn: () => undefined, error: () => undefined },
+    refs: { effective: () => [] },
+      proposals: NO_PROPOSALS,
   });
 }
 
@@ -71,9 +85,18 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
   const findArgs = { connectionId: CONNECTION, database: 'd', collection: 'c' };
   const signal = new AbortController().signal;
 
-  function pausing(opts: { token?: () => 'ok' | 'ACCESS_OFF'; name?: string | null; insert?: (row: AgentReadLogEntry) => void } = {}) {
+  function pausing(
+    opts: {
+      token?: () => 'ok' | 'ACCESS_OFF';
+      name?: string | null;
+      insert?: (row: AgentReadLogEntry) => void;
+      declined?: (sessionId: string, connectionId: string) => boolean;
+    } = {},
+  ) {
     const rows: AgentReadLogEntry[] = [];
     const written: string[] = [];
+    const summaries: AgentCallSummary[] = [];
+    const answered: boolean[] = [];
     let acquired = 0;
     const gate = {
       checkToken: opts.token ?? (() => 'ok'),
@@ -90,16 +113,31 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
         insert: (row) => {
           opts.insert?.(row);
           rows.push(row);
-          return 'id';
+          return `row-${rows.length}`;
         },
       },
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => (opts.name === null ? null : { id: CONNECTION, name: opts.name ?? 'prod' }) },
       log: { warn: () => undefined, error: () => undefined },
-      onRowWritten: (outcome) => written.push(outcome),
+      refs: { effective: () => [] },
+      proposals: NO_PROPOSALS,
+      onRowWritten: (row, call) => {
+        summaries.push(row);
+        written.push(row.outcome);
+        answered.push(call.answered);
+      },
+      ...(opts.declined ? { openDeclined: opts.declined } : {}),
     });
-    return { r, rows, written, acquired: () => acquired };
+    return { r, rows, written, summaries, answered, acquired: () => acquired };
   }
+
+  it("marks only a paused call's retry, the call carrying an answer, as answered", async () => {
+    const { r, answered } = pausing();
+    await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'none' });
+    await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'refused' });
+    await r.call(session, 'find', findArgs, signal, { canAsk: false, answer: 'none' });
+    expect(answered).toEqual([false, true, false]);
+  });
 
   it('asks when it may, writing an INPUT_REQUIRED row with no data first', async () => {
     const { r, rows, written } = pausing();
@@ -109,12 +147,44 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
     expect(written).toEqual(['INPUT_REQUIRED']);
   });
 
+  it('writes the session on every row, and hands the stored row, id included and request left out, to onRowWritten', async () => {
+    const { r, rows, summaries } = pausing();
+    await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'none' });
+    await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'refused' });
+    expect(rows.map((row) => row.sessionId)).toEqual(['s', 's']);
+    expect(summaries).toEqual([
+      {
+        id: 'row-1',
+        sessionId: 's',
+        ts: rows[0]!.ts,
+        tokenId: 't',
+        tokenName: 'Claude Code',
+        clientName: null,
+        clientVersion: null,
+        connectionId: CONNECTION,
+        connectionName: 'prod',
+        database: 'd',
+        collection: 'c',
+        tool: 'find',
+        docCount: 0,
+        bytes: 0,
+        durationMs: rows[0]!.durationMs,
+        outcome: 'INPUT_REQUIRED',
+        truncated: false,
+      },
+      expect.objectContaining({ id: 'row-2', sessionId: 's', outcome: 'NOT_OPEN', bytes: rows[1]!.bytes }),
+    ]);
+    expect(rows[1]!.bytes).toBeGreaterThan(0);
+    for (const summary of summaries) expect(summary).not.toHaveProperty('requestJson');
+  });
+
   it('fails NOT_OPEN when it may not ask, or was already answered', async () => {
     for (const ask of [undefined, { canAsk: false, answer: 'none' as const }, { canAsk: true, answer: 'accept' as const }]) {
       const { r, rows, written, acquired } = pausing();
       const reply = await r.call(session, 'find', findArgs, signal, ask);
       expect(reply.kind).toBe('result');
-      if (reply.kind === 'result') expect(reply.result.content[0]!.text).toMatch(/^NOT_OPEN: /);
+      // Nothing declined: the Agent is told the user has been asked (X27 §16.6).
+      if (reply.kind === 'result') expect(reply.result.content[0]!.text).toBe(`NOT_OPEN: ${defaultAgentMessage('NOT_OPEN')}`);
       expect(rows.map((row) => row.outcome)).toEqual(['NOT_OPEN']);
       expect(rows[0]!.bytes).toBeGreaterThan(0);
       expect(written).toEqual(['NOT_OPEN']);
@@ -126,8 +196,34 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
     const { r, rows, acquired } = pausing();
     const reply = await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'refused' });
     expect(reply.kind === 'result' && reply.result.isError).toBe(true);
+    // The user declined in the Agent's host: the Agent is told not to retry, never that the user was asked.
+    if (reply.kind === 'result') expect(reply.result.content[0]!.text).toBe(`NOT_OPEN: ${NOT_OPEN_DECLINED_MESSAGE}`);
     expect(rows.map((row) => row.outcome)).toEqual(['NOT_OPEN']);
     expect(acquired()).toBe(0);
+  });
+
+  it('tells the Agent not to retry when the user dismissed the request for this session and Connection', async () => {
+    const seen: Array<[string, string]> = [];
+    const { r, rows } = pausing({ declined: (s, c) => (seen.push([s, c]), true) });
+    const reply = await r.call(session, 'find', findArgs, signal);
+    if (reply.kind !== 'result') throw new Error('expected a result');
+    expect(reply.result.content[0]!.text).toBe(
+      'NOT_OPEN: The Connection is shared but not open, and the user chose not to open it now. Do not retry unless the user asks you to.',
+    );
+    expect(seen).toEqual([['s', CONNECTION]]);
+    expect(rows.map((row) => row.outcome)).toEqual(['NOT_OPEN']);
+    expect(rows[0]!.bytes).toBe(Buffer.byteLength(reply.result.content[0]!.text));
+  });
+
+  it('keeps the asked text when the pair was not dismissed, and never consults dismissal for another refusal', async () => {
+    const seen: string[] = [];
+    const { r } = pausing({ declined: (_s, c) => (seen.push(c), false) });
+    const reply = await r.call(session, 'find', findArgs, signal);
+    if (reply.kind === 'result') expect(reply.result.content[0]!.text).toBe(`NOT_OPEN: ${defaultAgentMessage('NOT_OPEN')}`);
+    expect(seen).toEqual([CONNECTION]);
+    const other = await r.call(session, 'find', { ...findArgs, database: 'admin' }, signal);
+    if (other.kind === 'result') expect(other.result.content[0]!.text).toMatch(/^NAMESPACE_DENIED: /);
+    expect(seen).toEqual([CONNECTION]);
   });
 
   it('ignores a refused answer on a tool that names no Connection', async () => {
@@ -175,9 +271,185 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => ({ id: CONNECTION, name: 'prod' }) },
       log: { warn: () => undefined, error: () => undefined },
+      refs: { effective: () => [] },
+      proposals: NO_PROPOSALS,
     });
     const reply = await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'none' });
     expect(reply.kind).toBe('result');
     expect(rows.map((row) => row.outcome)).toEqual(['NOT_SHARED']);
+  });
+});
+
+describe('AgentToolRunner tool context', () => {
+  it('hands a tool the Reference Rules and the Proposals it was built with', async () => {
+    const refs = { effective: () => [] };
+    const proposals = { ...NO_PROPOSALS };
+    let seen: { refs: unknown; proposals: unknown } | null = null;
+    const r = new AgentToolRunner({
+      gate: { checkToken: () => 'ok' } as unknown as AgentGate,
+      tools: [
+        {
+          name: 'probe',
+          description: 'probe',
+          inputSchema: z.strictObject({}),
+          annotations: { readOnlyHint: true, openWorldHint: false },
+          run: (_input, ctx) => {
+            seen = { refs: ctx.refs, proposals: ctx.proposals };
+            return { text: 'x', count: 0 };
+          },
+        },
+      ],
+      readLog: { insert: () => 'id' },
+      tokens: { touchLastUsed: () => undefined },
+      connections: { findById: () => null },
+      log: { warn: () => undefined, error: () => undefined },
+      refs,
+      proposals,
+    });
+    await r.call(session, 'probe', {}, new AbortController().signal);
+    expect(seen).toEqual({ refs, proposals });
+    expect(seen!.refs).toBe(refs);
+    expect(seen!.proposals).toBe(proposals);
+  });
+
+  it('refuses a Proposal ACCESS_OFF once the token is no longer valid, and never reaches the Proposals', async () => {
+    const rows: AgentReadLogEntry[] = [];
+    const r = new AgentToolRunner({
+      gate: { checkToken: () => 'ACCESS_OFF', assertConnection: () => undefined } as unknown as AgentGate,
+      tools: AGENT_TOOLS,
+      readLog: { insert: (row) => (rows.push(row), 'id') },
+      tokens: { touchLastUsed: () => undefined },
+      connections: { findById: () => null },
+      log: { warn: () => undefined, error: () => undefined },
+      refs: { effective: () => [] },
+      proposals: NO_PROPOSALS,
+    });
+    const args = {
+      connectionId: '2b1f6a3e-6f0e-4c1e-9b7a-0d6f7b5e9a11',
+      sourceDb: 'shop',
+      sourceCollection: 'orders',
+      sourceField: 'customerId',
+      targetDb: 'shop',
+      targetCollection: 'customers',
+      reason: 'ids match',
+    };
+    for (const [name, input] of [['propose_reference_rule', args], ['get_proposal', { proposalId: '9b2f5c0e-8c1d-4b8e-9a39-1c3f9d2e7a10' }]] as const) {
+      const reply = await r.call(session, name, input, new AbortController().signal);
+      expect(reply).toMatchObject({ kind: 'result', closeSession: true, result: { isError: true } });
+    }
+    expect(rows.map((row) => row.outcome)).toEqual(['ACCESS_OFF', 'ACCESS_OFF']);
+  });
+
+  it("logs a Proposal under its source namespace, which the call names as sourceDb and sourceCollection", async () => {
+    const CONNECTION = '2b1f6a3e-6f0e-4c1e-9b7a-0d6f7b5e9a11';
+    const rows: AgentReadLogEntry[] = [];
+    const r = new AgentToolRunner({
+      gate: { checkToken: () => 'ok', assertConnection: () => undefined } as unknown as AgentGate,
+      tools: AGENT_TOOLS,
+      readLog: { insert: (row) => (rows.push(row), 'id') },
+      tokens: { touchLastUsed: () => undefined },
+      connections: { findById: () => ({ id: CONNECTION, name: 'prod' }) },
+      log: { warn: () => undefined, error: () => undefined },
+      refs: { effective: () => [] },
+      proposals: { ...NO_PROPOSALS, propose: () => ({ id: '9b2f5c0e-8c1d-4b8e-9a39-1c3f9d2e7a10' }) },
+    });
+    const args = {
+      connectionId: CONNECTION,
+      sourceDb: 'shop',
+      sourceCollection: 'orders',
+      sourceField: 'customerId',
+      targetDb: 'shop',
+      targetCollection: 'customers',
+      reason: 'ids match',
+    };
+    await r.call(session, 'propose_reference_rule', args, new AbortController().signal);
+    expect(rows[0]).toMatchObject({ tool: 'propose_reference_rule', outcome: 'ok', database: 'shop', collection: 'orders', connectionName: 'prod' });
+  });
+});
+
+describe('AgentToolRunner committing a tool write with its row', () => {
+  function writing(opts: { tool: (log: string[]) => { text: string; count: number; commit?: () => void; afterCommit?: () => void }; insert?: () => string; withTransaction?: boolean }) {
+    const events: string[] = [];
+    const warned: unknown[] = [];
+    const readLog = {
+      insert: () => {
+        events.push('insert');
+        return opts.insert ? opts.insert() : 'row';
+      },
+      ...(opts.withTransaction === false
+        ? {}
+        : {
+            transaction: <T>(fn: () => T): T => {
+              events.push('begin');
+              try {
+                const out = fn();
+                events.push('commit');
+                return out;
+              } catch (err) {
+                events.push('rollback');
+                throw err;
+              }
+            },
+          }),
+    };
+    const r = new AgentToolRunner({
+      gate: { checkToken: () => 'ok' } as unknown as AgentGate,
+      tools: [{ name: 'write', description: 'write', inputSchema: z.strictObject({}), annotations: { readOnlyHint: false, openWorldHint: false }, run: () => opts.tool(events) }],
+      readLog,
+      tokens: { touchLastUsed: () => undefined },
+      connections: { findById: () => null },
+      log: { warn: (_s: string, _m: string, ctx?: unknown) => void warned.push(ctx), error: () => undefined },
+      refs: { effective: () => [] },
+      proposals: NO_PROPOSALS,
+    });
+    return { events, warned, call: () => r.call(session, 'write', {}, new AbortController().signal) };
+  }
+  const plan = (log: string[]) => ({ text: 'done', count: 1, commit: () => void log.push('write'), afterCommit: () => void log.push('announce') });
+
+  it('runs the write and the row in one transaction, and announces only once it committed', async () => {
+    const w = writing({ tool: plan });
+    const reply = await w.call();
+    expect(w.events).toEqual(['begin', 'write', 'insert', 'commit', 'announce']);
+    expect(reply).toMatchObject({ kind: 'result', result: { content: [{ text: expect.stringMatching(/^done\n/) }] } });
+  });
+
+  it('rolls the write back and announces nothing when the row cannot be written', async () => {
+    const w = writing({
+      tool: plan,
+      insert: () => {
+        throw new Error('disk I/O error');
+      },
+    });
+    const reply = await w.call();
+    expect(w.events).toEqual(['begin', 'write', 'insert', 'rollback']);
+    expect(reply).toMatchObject({ kind: 'result', result: { isError: true, content: [{ text: expect.stringMatching(/^DB_ERROR: /) }] } });
+  });
+
+  it('opens no transaction for a call that writes nothing', async () => {
+    const w = writing({ tool: () => ({ text: 'read', count: 0 }) });
+    await w.call();
+    expect(w.events).toEqual(['insert']);
+  });
+
+  it('still writes and answers when the log has no transaction to offer', async () => {
+    const w = writing({ tool: plan, withTransaction: false });
+    await w.call();
+    expect(w.events).toEqual(['write', 'insert', 'announce']);
+  });
+
+  it('logs an announcement that fails, by its class only, and still answers: the write already committed', async () => {
+    const w = writing({
+      tool: (log) => ({
+        ...plan(log),
+        afterCommit: () => {
+          throw new TypeError('renderer gone: secret detail');
+        },
+      }),
+    });
+    const reply = await w.call();
+    expect(w.events).toEqual(['begin', 'write', 'insert', 'commit']);
+    expect(w.warned).toEqual([{ errName: 'TypeError' }]);
+    expect(reply).toMatchObject({ kind: 'result', result: { content: [{ text: expect.stringMatching(/^done\n/) }] } });
+    expect((reply as { result: { isError?: boolean } }).result.isError).toBeUndefined();
   });
 });
