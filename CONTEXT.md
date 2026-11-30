@@ -1,6 +1,6 @@
 # L'Atelier — domain vocabulary
 
-A desktop app for connecting to MongoDB servers and exploring/editing their data. This glossary pins down the vocabulary the UI and code should use consistently.
+A desktop app for connecting to database servers — MongoDB and the SQL Engines — and exploring/editing their data. This glossary pins down the vocabulary the UI and code should use consistently.
 
 The decisions behind this vocabulary live in `docs/adr/`. Two shape it most: [ADR 0001](./docs/adr/0001-data-view-home-connection-switcher.md) made the Data View the app's home, and [ADR 0006](./docs/adr/0006-multi-connection-data-view.md) moved connection identity from the view onto the tab — which is why **Active Connection** is not a term here and **Open Connection** and **Focused Tab** are.
 
@@ -9,15 +9,28 @@ The decisions behind this vocabulary live in `docs/adr/`. Two shape it most: [AD
 ### Connections and data
 
 **Connection**:
-A saved definition of how to reach one MongoDB server or cluster — host, auth, TLS, SSH. Creating one is what the `NewConnection` form does. A Connection is a *saved* record; being *connected* (a live pooled client) is a separate runtime status.
+A saved definition of how to reach one database server or cluster — its Engine, host, auth, TLS, SSH. Creating one is what the `NewConnection` form does. A Connection is a *saved* record; being *connected* (a live pooled client) is a separate runtime status.
 _Avoid_: db, database, server profile, instance
+
+**Engine**:
+The kind of server a Connection reaches: MongoDB, PostgreSQL or MySQL. Fixed for the life of a Connection. PostgreSQL and MySQL are the **SQL Engines**.
+_Avoid_: driver, backend, database type, dialect
+
+**Dialect**:
+The differences in SQL grammar and built-in types between the SQL Engines — how each spells a regex match, an array unnest or a JSON path. Only SQL Engines have a Dialect; MongoDB is an Engine, never a Dialect.
+_Avoid_: engine (when only the grammar differs), flavour
 
 **Database**:
 One namespace *inside* a connected server, containing collections. Surfaced in the workspace navigator tree under its Connection's root once that Connection is open. Never call this a "connection."
 _Avoid_: db (as a synonym for connection)
 
 **Collection**:
-A container of documents inside a Database. The unit a workspace tab is opened against.
+A container of documents inside a Database, on the MongoDB Engine only. The unit a MongoDB workspace tab is opened against.
+_Avoid_: table (that is the SQL Engines' word)
+
+**Table**:
+A container of rows with declared, typed columns, on a SQL Engine. The unit a SQL workspace tab is opened against — the SQL Engines' counterpart of a Collection, never called one.
+_Avoid_: collection, relation
 
 **Structure**:
 The view within a Collection tab showing the collection's *observed shape* (sampled schema) and its *access paths* (indexes) — as opposed to Documents, which shows contents. One stacked pane, not a set of tabs: the insight it exists to produce is the join between the two ("this field is filtered on, and nothing indexes it"). Replaces the former Schema view, which becomes a section within it. Its label in the UI is "Schema & indexes"; Structure stays the name in code, in stored tab state and in this vocabulary.
