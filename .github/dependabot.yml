@@ -19,6 +19,19 @@ updates:
       mantine:
         patterns:
           - "@mantine/*"
+      # `@playwright/test` bundles its own `playwright-core`. Bumped apart from
+      # `playwright`, two copies install and every e2e `Page` stops type-checking.
+      playwright:
+        patterns:
+          - "playwright"
+          - "playwright-core"
+          - "@playwright/*"
+      # Every `@vitest/*` package peers on the exact `vitest` major, so a
+      # one-package major bump cannot `npm ci` (ERESOLVE).
+      vitest:
+        patterns:
+          - "vitest"
+          - "@vitest/*"
 
   # Every `uses:` in .github/workflows is pinned to a commit SHA rather than a
   # tag, because a tag is mutable and a compromised action rewrites it. That

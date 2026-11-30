@@ -1,0 +1,102 @@
+name: Dependabot auto-merge
+
+# Approves a Dependabot patch or minor bump and turns on auto-merge (squash)
+# once the whole CI workflow has passed on the PR's current head. GitHub then
+# merges it when the Main ruleset is satisfied: SonarCloud, code scanning,
+# resolved review threads, and the branch up to date with main. Majors are
+# left for a human.
+#
+# Why `workflow_run` on CI, not auto-merge straight from `pull_request`:
+# auto-merge waits only for *required* checks, and the ruleset requires
+# SonarCloud but not lint, the test suites or e2e. Those jobs cannot be made
+# required, because CI skips docs-only PRs and a required check that never
+# reports blocks those PRs forever. So "CI succeeded on this exact commit" is
+# the gate, checked here before auto-merge is turned on.
+#
+# READ THIS BEFORE CHANGING IT — this repository is public.
+# `workflow_run` runs the definition on the default branch with a write token,
+# whatever the triggering branch contains. This job never checks out or runs
+# PR code. It reads metadata through the API and acts only on a PR that
+# Dependabot opened from a same-repo `dependabot/*` branch, whose head commit
+# Dependabot authored and is the exact commit CI passed on. A human push on
+# top of a Dependabot PR therefore turns this off for that PR.
+#
+# Repo settings this depends on: "Allow auto-merge", and "Allow GitHub
+# Actions to create and approve pull requests". The ruleset requires one
+# approval, and this job supplies it.
+#
+# Known limits:
+#   - The ruleset requires the branch to be up to date with main. After one
+#     bump merges, the others wait for a rebase. Dependabot rebases a PR on
+#     its own when it conflicts, as lockfile bumps usually do. A PR that is
+#     merely behind needs a `@dependabot rebase` comment.
+#   - A merge done through GITHUB_TOKEN starts no workflows, so `main` gets no
+#     CI or SonarCloud run for it. The next human push to main covers it.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  approve-and-enable:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: dependabot-auto-merge-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    permissions:
+      contents: write # enable auto-merge
+      pull-requests: write # approve, enable auto-merge
+    steps:
+      # Every value comes in through env, never interpolated into the script.
+      - name: Validate, then approve and enable auto-merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+
+          pr="$RUN_PR"
+          if [ -z "$pr" ]; then
+            pr=$(gh pr list -R "$REPO" --head "$RUN_BRANCH" --state open --json number --jq '.[0].number // empty')
+          fi
+          if [ -z "$pr" ]; then
+            echo "::notice::No open PR for '$RUN_BRANCH'; nothing to do."
+            exit 0
+          fi
+
+          json=$(gh pr view "$pr" -R "$REPO" --json state,author,isCrossRepository,baseRefName,headRefOid)
+          skip() { echo "::notice::PR #$pr: $1; leaving it for a human."; exit 0; }
+          [ "$(jq -r .state <<<"$json")" = OPEN ] || skip "not open"
+          [ "$(jq -r .author.login <<<"$json")" = app/dependabot ] || skip "not opened by Dependabot"
+          [ "$(jq -r .isCrossRepository <<<"$json")" = false ] || skip "head is in a fork"
+          [ "$(jq -r .baseRefName <<<"$json")" = main ] || skip "does not target main"
+          [ "$(jq -r .headRefOid <<<"$json")" = "$RUN_SHA" ] || skip "head moved past the commit CI passed on"
+
+          commit=$(gh api "repos/$REPO/commits/$RUN_SHA")
+          [ "$(jq -r '.author.login // empty' <<<"$commit")" = 'dependabot[bot]' ] \
+            || skip "head commit was not authored by Dependabot"
+
+          # Dependabot writes one `- dependency-name:` entry per updated package,
+          # each with an `update-type:` line. Every entry must be a patch or
+          # minor; a missing or major update-type leaves the PR alone.
+          message=$(jq -r .commit.message <<<"$commit")
+          deps=$(grep -cE '^- dependency-name: ' <<<"$message" || true)
+          safe=$(grep -cE '^  update-type: version-update:semver-(patch|minor)$' <<<"$message" || true)
+          [ "$deps" -gt 0 ] || skip "no Dependabot metadata in the head commit"
+          [ "$deps" -eq "$safe" ] || skip "$((deps - safe)) of $deps updates are major or unclassified"
+
+          gh pr review "$pr" -R "$REPO" --approve \
+            --body "CI passed on $RUN_SHA; patch/minor Dependabot bump. Approved by the auto-merge workflow."
+          gh pr merge "$pr" -R "$REPO" --auto --squash
+          echo "::notice::PR #$pr approved; auto-merge (squash) enabled."
