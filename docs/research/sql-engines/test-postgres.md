@@ -5,7 +5,7 @@ Research for issue #875 (map: #872). Date of research: 2026-11-30. Host of the p
 ## Recommendation
 
 1. **Use `embedded-postgres` for integration and e2e tests.** It starts a real, unmodified PostgreSQL server (separate OS process, real TCP, real backends), which is the only candidate here that behaves like the server a user connects to. Every behavior the app needs passed on it (table below).
-2. **Do not use PGlite as the test server.** It is a single backend: two client connections shared one backend pid, and query cancellation does not work (`pg_cancel_backend` returned `false`; a wire `CancelRequest` is read and dropped by the socket server). The app's cancel feature cannot be tested against it. It only offers PostgreSQL 17.5 / 18.7 / 19.0, never 14.
+2. **Do not use PGlite as the test server.** It is a single backend: two client connections shared one backend pid, and query cancellation does not work (`pg_cancel_backend` returned `false`; a wire `CancelRequest` is read and dropped by the socket server). The app's cancel feature cannot be tested against it. No release I probed (0.3.16 through 0.6.1) carries PostgreSQL 14: they report 17.5, 18.7 and 19.0.
 3. **testcontainers stays optional**, for an e2e path where someone wants an exact upstream image (`postgres:14-alpine`). It needs a Docker-compatible socket on the machine, so it cannot be the default under the "no Docker" constraint.
 4. **Shape that fits this repo**: one cluster per run started from a vitest `globalSetup` (same pattern as `tests/helpers/mongoGlobalSetup.ts`), `inject('pgPort')` in files, one database per test file (`create database file_N`). Probe: 8 databases created and used in parallel took 338 ms.
 5. **Install-time gotchas to design for**: CI runs `npm ci --ignore-scripts`; on Linux that makes `embedded-postgres` throw `Missing symlink "native/lib/libecpg.so"` unless the constructor gets `autoRehydrateSymlinks: true` (verified fixed in a container). Version is chosen by npm package version, one major per package; two majors side by side via npm aliases worked (probe below). Server majors 14 through 19 are published; the `latest` dist-tag is `19.0.0-beta.20`, so pin an exact version (for example `17.12.0-beta.19`), do not take `latest`.
@@ -21,10 +21,10 @@ Research for issue #875 (map: #872). Date of research: 2026-11-30. Host of the p
 | `EXPLAIN (FORMAT JSON)`, `ANALYZE, BUFFERS` | yes | yes | yes (same server) |
 | Cancel (`pg_cancel_backend`, wire CancelRequest) | yes, SQLSTATE 57014 after 306 ms | no, still running at 5 s, `pg_cancel_backend` returned `false` | yes (real server) |
 | Prepared statement Describe (param OIDs 23, 25) | yes | yes | yes |
-| Extensions | contrib set (pg_trgm, hstore, citext, pgcrypto, uuid-ossp, pg_stat_statements, ...); no postgis, no pgvector | contrib subset as separate bundles; no pg_stat_statements; no postgis/pgvector in the probe | whatever the image has (postgis/pgvector images exist) |
-| Majors | 14.25, 15.20, 16.16, 17.12, 18.7, 19.0 | 17.5 (0.3.16, 0.4.5), 18.7 (0.5.17), 19.0 (0.6.1); 14 no | any Docker Hub tag |
+| Extensions | contrib set (pg_trgm, hstore, citext, pgcrypto, uuid-ossp, pg_stat_statements, ...); no postgis, no pgvector | contrib subset as separate bundles, each registered in `extensions` (pg_stat_statements included, re-probed OK); no postgis/pgvector | whatever the image has (postgis/pgvector images exist) |
+| Majors | 14.25, 15.20, 16.16, 17.12, 18.7, 19.0 | 17.5 (0.3.16, 0.4.5), 18.7 (0.5.17), 19.0 (0.6.1); 14 in none of those | any Docker Hub tag |
 | Startup (probe) | cold first run 2.5 to 2.9 s (initdb), warm 0.45 to 0.55 s | 0.43 to 0.65 s | 6.8 to 7.2 s with image pull, 1.5 to 2.2 s warm |
-| Linux CI (GitHub Actions) | yes, verified in a Linux container, needs the symlink fix | pure JS/WASM, no platform step | ubuntu-latest has Docker |
+| Linux CI (GitHub Actions) | yes, verified in a Linux container, needs the symlink fix | pure JS/WASM, no platform step | Docker on ubuntu-latest not verified here |
 | macOS arm64 contributor | yes, verified | yes, verified | needs Docker Desktop/Colima/Rancher |
 
 ## What the app needs, probe by probe
@@ -50,7 +50,7 @@ stop 44 ms
 
 The 14.25.0-beta.19 run gave the same results (initdb 2518 ms cold; `server_version_num 140025`).
 
-Parallelism probe (17.12): one shared cluster ready in 551 ms; `max_connections` 100; 8 per-file databases created and exercised in parallel in 338 ms; 4 extra clusters (initdb + start) in parallel in 740 ms. So both "one cluster, database per file" and "cluster per worker" are cheap.
+Parallelism probe (17.12): one shared cluster ready in 551 ms; `max_connections` 100; 8 per-file databases created and exercised in 338 ms (the `create database` statements went through one admin client and so queued; only the per-database work was concurrent); 4 extra clusters (initdb + start) in parallel in 740 ms. So both "one cluster, database per file" and "cluster per worker" are cheap.
 
 Linux probe (`node:24-slim`, user `node`, `npm i --ignore-scripts`):
 
@@ -63,9 +63,9 @@ With `autoRehydrateSymlinks: true`: `PostgreSQL 17.12 on aarch64-unknown-linux-g
 Multiple majors in one install (npm aliases `embedded-postgres-14@npm:embedded-postgres@14.25.0-beta.19` and `embedded-postgres-17@npm:...@17.12.0-beta.19`): started both, `show server_version` returned `14.25` and `17.12`.
 
 Provenance and behavior, from source:
-- Binaries are the zonky Maven jars: `packages/downloader/src/index.ts` line 118 builds `https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-...` (repo `leinelissen/embedded-postgres`, HEAD 5bff052, 2026-11-23). They ship inside per-platform npm packages (`@embedded-postgres/<os>-<arch>`), so no first-use download, unlike `mongodb-memory-server`. Sizes: unpacked 278 MB (darwin-arm64, 17.x) and about 58 MB (linux-x64 / linux-arm64).
+- Binaries are the zonky Maven jars: `packages/downloader/src/index.ts` line 118 builds `https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-...` (repo `leinelissen/embedded-postgres`, HEAD 5bff052, 2026-11-23). They ship inside per-platform npm packages (`@embedded-postgres/<os>-<arch>`), so no first-use download, unlike `mongodb-memory-server`. Sizes on disk: darwin-arm64 278 MB (14.25), 298 MB (17.12), 340 MB (19.0); unpacked linux packages about 58 MB (linux-x64 / linux-arm64).
 - Its README lists the matrix 14.25.0, 15.20.0, 16.16.0, 17.12.0, 18.7.0, 19.0.0 across darwin x64/arm64, windows x64, linux x64/arm/arm64/ia32/ppc64 (README "PostgresQL Versions"). Its own CI matrix is ubuntu-latest, windows-latest, macos-latest (`.github/workflows/test.yml` lines 11 to 13).
-- It spawns `postgres -p <port>` and resolves `start()` when the log shows "database system is ready to accept connections" (`dist/index.js`, lines 210 to 223 in the published 19.0.0-beta.20 build); `initdb` gets `--auth` and a password file. It refuses to run as root (README `createPostgresUser`), so a root-only container needs that option.
+- It spawns `postgres -p <port>` and resolves `start()` when the log shows "database system is ready to accept connections" (`dist/index.js`, lines 210 to 223 in the installed 17.12.0-beta.19 build); `initdb` gets `--auth` and a password file. It refuses to run as root (README `createPostgresUser`), so a root-only container needs that option.
 - README note: the postinstall script hydrates symlinks because npm tarballs cannot carry them; `autoRehydrateSymlinks: true` recreates them on demand.
 - PostgreSQL 14 reached its final release on 2026-11-12 and is marked unsupported at https://www.postgresql.org/support/versioning/ (current minors 14.25, 15.20, 16.16, 17.12, 18.7, 19.0 released 2026-11-19). The package still publishes 14.25.
 
@@ -76,7 +76,8 @@ PGlite.create 654 ms ; socket server up 658 ms ; connect 661 ms
 PostgreSQL 19.0 (PGlite 0.6.1) on wasm32-unknown-emscripten ... 32-bit
 explain json ok ; explain analyze ok ; prepared [23, 25] ok
 ext pg_trgm, hstore, citext, pgcrypto, uuid-ossp OK (loaded as JS bundles from @electric-sql/pglite/contrib/*)
-ext postgis, vector, pg_stat_statements: "is not available"
+ext postgis, vector: "is not available"
+ext pg_stat_statements: "is not available" in that run only because I had not registered the bundle; re-probe with `import { pg_stat_statements } from '@electric-sql/pglite/contrib/pg_stat_statements'` passed to `extensions` gave `create extension` OK
 c in txn; c2 select while c in txn: TIMEOUT after 4 s   (a normal server returns 0 immediately)
 backend pids 42 42                                         (two connections, one backend)
 pg_cancel_backend result: STILL RUNNING after 5s ... returned { pg_cancel_backend: false }
@@ -114,6 +115,7 @@ Docs (https://node.testcontainers.org/supported-container-runtimes/): Docker, Po
 - The cold-start gap (2.5 to 2.9 s vs 0.45 s warm) is my reading of macOS first-exec scanning of the unpacked binaries. I did not isolate the cause (for example by comparing a re-copied binary directory).
 - `latest` on npm is a `19.0.0-beta.*` build; the `-beta.N` suffix is the packaging revision, not a PostgreSQL pre-release (the server printed `17.12`, `14.25`). I did not find the maintainers' statement on what the suffix means.
 - Maintenance risk of `embedded-postgres`: single-maintainer wrapper over zonky binaries (README credits both). Last commit seen 2026-11-23; I did not assess issue backlog or bus factor.
+- Docker availability on GitHub's macOS hosted runners and on ubuntu-latest was not checked against actions/runner-images.
 - Memory footprint and per-cluster resource use under a full parallel vitest run were not measured; only the 4-cluster and 8-database probes above.
 - PGlite versions before 0.3.x (which PostgreSQL major they carry) were not probed; the claim "never 14" rests on the releases I listed.
 - Extensions beyond contrib (postgis, pgvector) are absent in both no-Docker candidates; if the app ever needs them in tests, that case falls to testcontainers.
