@@ -1,10 +1,12 @@
 name: Dependabot auto-merge
 
-# Approves a Dependabot patch or minor bump and turns on auto-merge (squash)
-# once the whole CI workflow has passed on the PR's current head. GitHub then
-# merges it when the Main ruleset is satisfied: SonarCloud, code scanning,
-# resolved review threads, and the branch up to date with main. Majors are
-# left for a human.
+# Approves a Dependabot npm patch or minor bump and turns on auto-merge
+# (squash) once the whole CI workflow has passed on the PR's current head.
+# GitHub then merges it when the Main ruleset is satisfied: SonarCloud, code
+# scanning, resolved review threads, and the branch up to date with main.
+# Majors, GitHub Actions bumps and any PR touching more than package.json and
+# package-lock.json are left for a human. CLAUDE.md's Definition of done
+# records the gate exemption these merges rely on.
 #
 # Why `workflow_run` on CI, not auto-merge straight from `pull_request`:
 # auto-merge waits only for *required* checks, and the ruleset requires
@@ -83,6 +85,14 @@ jobs:
           [ "$(jq -r .isCrossRepository <<<"$json")" = false ] || skip "head is in a fork"
           [ "$(jq -r .baseRefName <<<"$json")" = main ] || skip "does not target main"
           [ "$(jq -r .headRefOid <<<"$json")" = "$RUN_SHA" ] || skip "head moved past the commit CI passed on"
+
+          # Only npm manifest bumps. CLAUDE.md exempts exactly these from the
+          # two gates CI does not run, and the exemption holds only while the
+          # diff touches no source. This also keeps GitHub Actions bumps out:
+          # a compromised action release would run with this repo's secrets.
+          other=$(gh api "repos/$REPO/pulls/$pr/files" --paginate --jq '
+            .[].filename | select(. != "package.json" and . != "package-lock.json")')
+          [ -z "$other" ] || skip "changes files beyond package.json/package-lock.json: $(tr '\n' ' ' <<<"$other")"
 
           # A commit's author is just an email anyone with push access can set.
           # GitHub signs every commit Dependabot makes (committer `web-flow`,

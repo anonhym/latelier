@@ -6,6 +6,12 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Proposes a release only once it is 3 days old. Patch and minor bumps
+    # auto-merge (.github/workflows/dependabot-auto-merge.yml), and most
+    # malicious npm releases are pulled within days. Security updates ignore
+    # cooldown and still arrive at once.
+    cooldown:
+      default-days: 3
     # The @types/node major follows the Node that Electron embeds (Node 24 for
     # Electron 44), not the latest Node release: newer typings let tsc accept
     # APIs that throw at runtime in main and in tests. Bump it by hand together
