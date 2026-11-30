@@ -21,7 +21,7 @@ The differences in SQL grammar and built-in types between the SQL Engines — ho
 _Avoid_: engine (when only the grammar differs), flavour
 
 **Database**:
-One namespace *inside* a connected server, containing collections. Surfaced in the workspace navigator tree under its Connection's root once that Connection is open. Never call this a "connection."
+One namespace *inside* a connected server, containing Collections on MongoDB, Schemas on PostgreSQL and Tables directly on MySQL (whose own word "schema" means a Database). Surfaced in the workspace navigator tree under its Connection's root once that Connection is open. Never call this a "connection."
 _Avoid_: db (as a synonym for connection)
 
 **Collection**:
@@ -32,9 +32,15 @@ _Avoid_: table (that is the SQL Engines' word)
 A container of rows with declared, typed columns, on a SQL Engine. The unit a SQL workspace tab is opened against — the SQL Engines' counterpart of a Collection, never called one.
 _Avoid_: collection, relation
 
+A View or Materialized View opens the same kind of tab as a Table, with row editing off — a badged variant, as a MongoDB view is of a Collection.
+
+**Schema**:
+A named namespace of Tables inside a PostgreSQL Database — the level between Database and Table in the navigator and the Location Bar. MySQL has none. Bare *schema* always means this; the MongoDB section of Structure is the *sampled schema*, always qualified.
+_Avoid_: namespace (that is `database.collection` on MongoDB)
+
 **Structure**:
-The view within a Collection tab showing the collection's *observed shape* (sampled schema) and its *access paths* (indexes) — as opposed to Documents, which shows contents. One stacked pane, not a set of tabs: the insight it exists to produce is the join between the two ("this field is filtered on, and nothing indexes it"). Replaces the former Schema view, which becomes a section within it. Its label in the UI is "Schema & indexes"; Structure stays the name in code, in stored tab state and in this vocabulary.
-_Avoid_: schema (that is one section of it), info, overview (collides with the server tab's section of that name)
+The view within a Collection tab showing the collection's *observed shape* (the sampled schema) and its *access paths* (indexes) — as opposed to Documents, which shows contents. One stacked pane, not a set of tabs: the insight it exists to produce is the join between the two ("this field is filtered on, and nothing indexes it"). Replaces the former Schema view, which becomes a section within it. Its label in the UI is "Schema & indexes"; Structure stays the name in code, in stored tab state and in this vocabulary.
+_Avoid_: schema (unqualified — that is the PostgreSQL level; this view's section is the *sampled schema*), info, overview (collides with the server tab's section of that name)
 
 **Data View** (a.k.a. **Workspace**):
 The tabbed, IDE-like screen where the user browses Databases/Collections and runs queries. It holds one navigator root per Open Connection, and one tab strip whose tabs may belong to different Connections.
