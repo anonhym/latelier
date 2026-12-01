@@ -156,7 +156,7 @@ Accepted on the four read-query surfaces (Filter Bar, sort, projection, aggregat
 _Avoid_: relaxed MQL, loose JSON, JS syntax
 
 **Canonical EJSON**:
-Extended JSON v2 in canonical form — strict JSON with explicit type sentinels (`{"$oid": …}`, `{"$date": …}`). The single wire format between renderer and main, and the only form a query surface stores. Corresponds to `relaxed: false` in `bson`.
+Extended JSON v2 in canonical form — strict JSON with explicit type sentinels (`{"$oid": …}`, `{"$date": …}`). The single wire format for MongoDB values between renderer and main, and the only form a MongoDB query surface stores. Values on a SQL Engine never travel as EJSON. Corresponds to `relaxed: false` in `bson`.
 _Avoid_: strict JSON, EJSON (unqualified)
 
 **Relaxed EJSON**:
@@ -165,6 +165,10 @@ Extended JSON v2 in relaxed form, where some types collapse to plain JSON values
 **Readable EJSON**:
 Canonical EJSON with only the sentinels that re-parse to the identical BSON unwrapped (an Int32 as a plain number, a date as `{"$date": "<ISO>"}`). It is the default form of a copied document and of the Document Editor's JSON view. Unlike Relaxed EJSON it never loses a type or a digit.
 _Avoid_: relaxed JSON, pretty EJSON
+
+**Server Text**:
+The exact text a SQL Engine's server prints for a value, under the output settings L'Atelier fixes for every session (UTC, ISO dates). It is the only form a SQL value takes between renderer and main, in both directions: read from a cell, and sent back as an edit, a new row or a Query Builder value, which the server then parses as the column's type. It never loses a digit or a microsecond. NULL is a separate marker, never a Server Text, and is never an empty string.
+_Avoid_: raw value, string value, SQL EJSON
 
 **Filter Bar**:
 The single-line text surface in the Data View that holds a find filter as Canonical EJSON. The text it holds is what the query actually runs.
