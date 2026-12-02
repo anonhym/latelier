@@ -92,6 +92,36 @@ function buildJsonTree(tokens: Token[]): JsonNode[] {
   return parseNodes();
 }
 
+// The text a card renders. The card and the menu's Expand/Collapse all both
+// read group ids off this one string, so they always agree on which `{`/`[`
+// an id names.
+function cardJsonText(doc: unknown, hide: FieldHider | null, canonical: boolean): string {
+  const visible = redactHidden(doc, hide);
+  try {
+    return canonical ? ejsonStringify(visible, 2) : toMongoshLiteral(visible);
+  } catch {
+    return JSON.stringify(visible, null, 2);
+  }
+}
+
+// Every foldable group below the document's own braces. Collapse all folds
+// these and leaves the outer braces open, so the card still lists its
+// top-level fields instead of shrinking to `{ …N }`.
+function nestedFoldableIds(json: string, shell: boolean): number[] {
+  const ids: number[] = [];
+  const visit = (nodes: JsonNode[]) => {
+    for (const n of nodes) {
+      if (n.kind !== 'group') continue;
+      if (n.entries > 0) ids.push(n.id);
+      visit(n.children);
+    }
+  };
+  for (const top of buildJsonTree(tokenizeJson(json, { shell }))) {
+    if (top.kind === 'group') visit(top.children);
+  }
+  return ids;
+}
+
 function JsonToken({ token }: { token: Token }) {
   return (
     <span style={{ color: tokenColor(token.kind), fontWeight: tokenWeight(token.kind) }}>
@@ -117,6 +147,22 @@ function JsonTreeNodes({
     <>
       {nodes.map((node, i) => {
         if (node.kind === 'leaf') return <JsonToken key={i} token={node.token} />;
+        // An empty `{}` / `[]` has nothing to fold, so it is plain text.
+        if (node.entries === 0) {
+          return (
+            <React.Fragment key={i}>
+              <JsonToken token={node.open} />
+              <JsonTreeNodes
+                nodes={node.children}
+                docKey={docKey}
+                collapsedKeys={collapsedKeys}
+                onToggle={onToggle}
+                tabIndex={tabIndex}
+              />
+              <JsonToken token={node.close} />
+            </React.Fragment>
+          );
+        }
         const nodeKey = `${docKey}:${node.id}`;
         const collapsed = collapsedKeys.has(nodeKey);
         const toggle = (e: React.SyntheticEvent) => {
@@ -137,10 +183,28 @@ function JsonTreeNodes({
                 }
               }}
               aria-label={collapsed ? 'Expand' : 'Collapse'}
+              aria-expanded={!collapsed}
               style={{ cursor: 'pointer' }}
             >
+              {/* The chevron is an svg, so a text selection copied out of
+                  the card never picks it up. */}
+              <span
+                aria-hidden="true"
+                data-testid="json-fold-chevron"
+                style={{
+                  display: 'inline-flex',
+                  verticalAlign: 'middle',
+                  marginRight: 1,
+                  color: 'var(--atelier-text-ghost)',
+                  transform: collapsed ? 'rotate(-90deg)' : undefined,
+                  transition: 'transform 120ms',
+                  userSelect: 'none',
+                }}
+              >
+                {I.chevDxs}
+              </span>
               <JsonToken token={node.open} />
-              {collapsed && node.entries > 0 && (
+              {collapsed && (
                 <span style={{ color: 'var(--atelier-text-ghost)', fontStyle: 'italic' }}>
                   {` …${node.entries} `}
                 </span>
@@ -260,14 +324,7 @@ function DocCard({
   const buttonTabIndex = isTabStop ? undefined : -1;
   const [copyFormat] = useCopyFormat();
   const copyLabel = COPY_ACTION_LABELS[copyFormat];
-  const json = React.useMemo(() => {
-    const visible = redactHidden(doc, hide);
-    try {
-      return canonical ? ejsonStringify(visible, 2) : toMongoshLiteral(visible);
-    } catch {
-      return JSON.stringify(visible, null, 2);
-    }
-  }, [doc, hide, canonical]);
+  const json = React.useMemo(() => cardJsonText(doc, hide, canonical), [doc, hide, canonical]);
 
   // The card's actions show on hover, on focus within it and on the active
   // card (W06 §8.11), and stay for a selected one. Hidden by opacity alone, so
@@ -503,9 +560,14 @@ export function JsonView({ documents }: JsonViewProps) {
   // subtree. Reset rather than try to remap ids across a hidden-fields
   // change. "Adjust state during render" pattern (see TreeView's
   // prevDocuments reset), not a useEffect, to avoid a cascading render cycle.
+  // Switching between shell and Canonical EJSON shifts them too: canonical
+  // writes `_id` as an `{"$oid": …}` group that shell form has no braces for.
+  const canonical = state.jsonDisplay === 'canonical';
   const [prevHiddenNames, setPrevHiddenNames] = React.useState(hiddenNames);
-  if (prevHiddenNames !== hiddenNames) {
+  const [prevCanonical, setPrevCanonical] = React.useState(canonical);
+  if (prevHiddenNames !== hiddenNames || prevCanonical !== canonical) {
     setPrevHiddenNames(hiddenNames);
+    setPrevCanonical(canonical);
     setCollapsedKeys(new Set());
   }
   const toggleCollapse = React.useCallback((key: string) => {
@@ -516,6 +578,25 @@ export function JsonView({ documents }: JsonViewProps) {
       return next;
     });
   }, []);
+
+  // The document menu's Expand all / Collapse all (W06 §8). Both act on one
+  // card's keys only and leave every other card as it was.
+  const setDocFolded = React.useCallback(
+    (doc: unknown, folded: boolean) => {
+      const idx = documents.indexOf(doc);
+      if (idx < 0) return;
+      const prefix = `${docKey(doc, idx)}:`;
+      const ids = folded ? nestedFoldableIds(cardJsonText(doc, hide, canonical), !canonical) : [];
+      setCollapsedKeys((prev) => {
+        const next = new Set([...prev].filter((k) => !k.startsWith(prefix)));
+        for (const id of ids) next.add(`${prefix}${id}`);
+        return next;
+      });
+    },
+    [documents, hide, canonical],
+  );
+  const handleExpandAll = React.useCallback((doc: unknown) => setDocFolded(doc, false), [setDocFolded]);
+  const handleCollapseAll = React.useCallback((doc: unknown) => setDocFolded(doc, true), [setDocFolded]);
 
   const copyDoc = React.useCallback((doc: unknown, idx: number) => {
     // The badge is the success feedback, so it waits for the write to
@@ -681,6 +762,8 @@ export function JsonView({ documents }: JsonViewProps) {
               onEdit: onEditDoc,
               onDuplicate: onDuplicateDoc,
               onDelete: onDeleteDoc,
+              onExpandAll: handleExpandAll,
+              onCollapseAll: handleCollapseAll,
               isReadOnly: meta.isReadOnly,
               isView: meta.isView,
               origin: meta,
