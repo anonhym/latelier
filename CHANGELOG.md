@@ -22,6 +22,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] — 2026-12-01
+
+### Added
+
+- **Fold nested values in the JSON view.** Every non-empty object and array in
+  a JSON card, array items included, now has a chevron before its `{` or `[`.
+  Click it, or press Enter or Space on it, to fold it to `{ …N }`. Each card's
+  `⋯` menu also has Expand all and Collapse all. Collapse all folds every
+  nested value and keeps the document's top-level fields in view. The Tree
+  view already worked this way.
+
+### Fixed
+
+- **JSON view folds after a display switch.** Switching a JSON card between
+  shell form and Canonical EJSON could leave a fold on the wrong part of the
+  document. Folds now clear when the display changes.
+
 ## [0.23.0] — 2026-11-29
 
 ### Added
