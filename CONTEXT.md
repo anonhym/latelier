@@ -171,12 +171,16 @@ The exact text a SQL Engine's server prints for a value, under the output settin
 _Avoid_: raw value, string value, SQL EJSON
 
 **Filter Bar**:
-The single-line text surface in the Data View that holds a find filter as Canonical EJSON. The text it holds is what the query actually runs.
+The single-line text surface in the Data View that holds a tab's filter: a find filter as Canonical EJSON on a Collection, a SQL condition (the body of a WHERE clause, without the keyword) on a Table. The text it holds is what the query actually runs. It holds the filter only; sort, the column or field list and paging each have their own surface.
 _Avoid_: query bar, search box
 
 **Query Builder**:
-The structured, row-per-condition panel beside the Filter Bar. It presents the same filter as editable rows, and stays in two-way sync with the Filter Bar.
+The structured, row-per-condition panel beside the Filter Bar. It presents the same filter as editable rows, and stays in two-way sync with the Filter Bar. It is a view of the Filter Bar's text, never a second copy of the filter: on every Engine the text is the truth.
 _Avoid_: filter panel, builder pane
+
+**Raw Clause**:
+A part of the filter that the Query Builder shows as editable text, because it cannot present it as a row: a MongoDB operator it does not model, or a SQL condition that is not a column compared with values. It runs exactly as written.
+_Avoid_: raw node, custom row, SQL row
 
 **Row Summary**:
 The fields a collapsed row in the Tree view shows beside its `_id`. A saved, per-Collection choice, shareable through a Connection Family; with none saved, the row shows the first visible fields of the tab's Fields list. Independent of the Fields list otherwise: choosing a Row Summary hides no column and changes no projection.
@@ -208,7 +212,7 @@ _Avoid_: action, event, mutation, write
 A read the user might want to run again. The unit of recent queries, and never an Operation — the two histories are separate on purpose.
 
 **Run**:
-Executing the Focused Tab's current Query — the Filter Bar's filter plus sort and projection — against its Collection. Always a read, never an Operation. It always includes the latest Query Builder edits; there is no separate "apply" step before it.
+Executing the Focused Tab's current Query — the Filter Bar's filter plus sort and projection — against its Collection or Table. Always a read, never an Operation, on every Connection: on a SQL Engine it runs in a read-only transaction whether or not the Connection is a Read-Only Connection, because a SQL condition can call a function that writes. It always includes the latest Query Builder edits; there is no separate "apply" step before it.
 _Avoid_: execute, search, apply
 
 **Audit Log**:
