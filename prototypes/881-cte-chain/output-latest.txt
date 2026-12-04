@@ -1,0 +1,193 @@
+############ PostgreSQL 19.0  (embedded-postgres alias epLatest, port 54882) ############
+seeded in 1492.9ms: {"o":"150000","oi":"300000","c":"5000","p":"500"}
+
+=== 1. Describe without running (Parse + Describe(S) + Sync) ===
+[PASS] describe == "SELECT * FROM (...) q LIMIT 0" field info  [plain-ref + computed columns]  describe took 0.2ms, params=[]
+      SQL: WITH s1 AS ( SELECT id, customer_id, status, amount, amount*2 AS dbl, upper(status) AS st, created_at FROM "orders" AS prev ) SELECT * FROM s1
+      id                 integer          typmod=-1      origin=orders.id
+      customer_id        integer          typmod=-1      origin=orders.customer_id
+      status             text             typmod=-1      origin=orders.status
+      amount             numeric(12,2)    typmod=786438  origin=orders.amount
+      dbl                numeric          typmod=-1      origin=-
+      st                 text             typmod=-1      origin=-
+      created_at         timestamp with time zone typmod=-1      origin=orders.created_at
+[PASS] describe == "SELECT * FROM (...) q LIMIT 0" field info  [heavy join+group+sort]  describe took 0.2ms, params=[]
+      SQL: WITH s1 AS ( SELECT prev.*, "orders"."id" AS "orders_id", "orders"."customer_id" AS "orders_customer_id", "orders"."created_at" AS "orders_created_at", "orders"."status" AS "orders_status", "orders"."amount" AS "orders_amount" FROM "order_items" AS prev JOIN "orders" AS "orders" ON prev.order_id = orders.id ), s2 AS ( SELECT orders_customer_id, sum(qty*unit_price) AS revenue, count(*) AS n FROM s1 AS prev GROUP BY 1 ), s3 AS ( SELECT * FROM s2 AS prev ORDER BY revenue DESC ) SELECT * FROM s3
+      orders_customer_id integer          typmod=-1      origin=orders.customer_id
+      revenue            numeric          typmod=-1      origin=-
+      n                  bigint           typmod=-1      origin=-
+[PASS] describe does not execute
+      heavy pipeline: describe 0.1ms vs execute 41.0ms
+      pipeline containing pg_sleep(30) described in 0.3ms (fields: id,customer_id,created_at,status,amount,z)
+[INFO] pg_prepared_statements.result_types exists: true
+      SQL-level PREPARE gives types only (no names/typmod/origin): {integer,integer,text,numeric,numeric,text,"timestamp with time zone"}
+      columns: name, statement, prepare_time, parameter_types, result_types, from_sql, generic_plans, custom_plans
+[PASS] describe surfaces errors with code+position
+      code=42P01 position=15 message=relation "nope" does not exist
+
+=== 2. CTE inlining ===
+  -- A single-ref, side-effect-free chain (filter>columns>filter)
+     default            : CTE Scan=false  exec=5.5ms  shape=Seq Scan
+     NOT MATERIALIZED   : CTE Scan=false  exec=5.2ms  shape=Seq Scan
+  -- B stage referenced twice via Union(stage:a)
+     default            : CTE Scan=true  exec=21.3ms  shape=Append > Seq Scan > CTE Scan > CTE Scan
+     NOT MATERIALIZED   : CTE Scan=false  exec=10.1ms  shape=Append > Seq Scan > Seq Scan
+  -- C stage referenced twice via Raw {{stage:a}}
+     default            : CTE Scan=true  exec=13.4ms  shape=Append > Seq Scan > CTE Scan > CTE Scan
+     NOT MATERIALIZED   : CTE Scan=false  exec=10.4ms  shape=Append > Seq Scan > Seq Scan
+  -- D volatile random() in a stage, single ref
+     default            : CTE Scan=true  exec=25.2ms  shape=CTE Scan > Seq Scan
+     NOT MATERIALIZED   : CTE Scan=true  exec=25.7ms  shape=CTE Scan > Seq Scan
+[PASS] A: single-ref side-effect-free chain has no CTE Scan (fully inlined)
+[PASS] volatile stage referenced twice: PG ignores NOT MATERIALIZED and keeps the CTE (shared random() values)
+      rows where both references saw the same random(): materialized=1000/1000, NOT MATERIALIZED=1000/1000; CTE Scan still in plan with NOT MATERIALIZED: true
+      So emitting NOT MATERIALIZED never changes volatile semantics (the planner refuses to inline volatile CTEs). Remaining caveat: a stage with LIMIT but no total ORDER BY referenced twice could in theory pick different rows per reference once inlined; and each reference re-runs the stage (exec times above: B/C).
+
+=== 3. Preview up to stage k (+ LIMIT 50) ===
+  -- sort+limit: filter > sort(amount DESC)
+     preview() wall=8.6ms (cursor read(50), incl. BEGIN/ROLLBACK/DISCARD)  EXPLAIN ANALYZE exec=6.8ms  base-scan rows read=134776  sorts=["Sort:top-N heapsort"]
+     shape=Limit > Gather Merge > Sort > Seq Scan
+  -- baseline: filter only
+     preview() wall=0.5ms (cursor read(50), incl. BEGIN/ROLLBACK/DISCARD)  EXPLAIN ANALYZE exec=0.0ms  base-scan rows read=50  sorts=[]
+     shape=Limit > Seq Scan
+  -- group (indexed key): group by customer_id
+     preview() wall=0.6ms (cursor read(50), incl. BEGIN/ROLLBACK/DISCARD)  EXPLAIN ANALYZE exec=0.5ms  base-scan rows read=1447  sorts=[]
+     shape=Limit > Aggregate > Index Scan
+  -- group (unindexed key): group by amount
+     preview() wall=14.0ms (cursor read(50), incl. BEGIN/ROLLBACK/DISCARD)  EXPLAIN ANALYZE exec=14.4ms  base-scan rows read=150000  sorts=[]
+     shape=Limit > Aggregate > Seq Scan
+  -- window (indexed order): row_number over customer
+     preview() wall=0.7ms (cursor read(50), incl. BEGIN/ROLLBACK/DISCARD)  EXPLAIN ANALYZE exec=0.1ms  base-scan rows read=82  sorts=[]
+     shape=Limit > WindowAgg > Incremental Sort > Index Scan
+  -- window (unindexed): rank over status by amount
+     preview() wall=103.1ms (cursor read(50), incl. BEGIN/ROLLBACK/DISCARD)  EXPLAIN ANALYZE exec=63.6ms  base-scan rows read=150000  sorts=["Sort:external merge"]
+     shape=Limit > WindowAgg > Gather Merge > Sort > Seq Scan
+  -- distinct (indexed key): customer_id, status
+     preview() wall=0.6ms (cursor read(50), incl. BEGIN/ROLLBACK/DISCARD)  EXPLAIN ANALYZE exec=0.3ms  base-scan rows read=395  sorts=[]
+     shape=Limit > Unique > Incremental Sort > Index Scan
+  -- distinct (unindexed): status, amount
+     preview() wall=18.1ms (cursor read(50), incl. BEGIN/ROLLBACK/DISCARD)  EXPLAIN ANALYZE exec=17.0ms  base-scan rows read=150000  sorts=[]
+     shape=Limit > Aggregate > Seq Scan
+  -- heavy group over join: orders x orders on customer_id
+     preview() wall=313.8ms (cursor read(50), incl. BEGIN/ROLLBACK/DISCARD)  EXPLAIN ANALYZE exec=176.6ms  base-scan rows read=300000  sorts=["Sort:quicksort"]
+     shape=Limit > Aggregate > Gather Merge > Sort > Aggregate > Hash Join > Seq Scan > Hash > Seq Scan
+[PASS] Sort+Limit uses top-N heapsort
+      Sort:top-N heapsort
+[PASS] group (unindexed key): LIMIT does not cross the stage (whole input processed to return 50 rows)
+      base rows read=150000 exec=14.4ms
+[PASS] window (unindexed): LIMIT does not cross the stage (whole input processed to return 50 rows)
+      base rows read=150000 exec=64.7ms
+[PASS] distinct (unindexed): LIMIT does not cross the stage (whole input processed to return 50 rows)
+      base rows read=150000 exec=17.5ms
+[INFO] group (indexed key): planner MAY stream when an index delivers the order, so the LIMIT does cross — a plan accident, not a guarantee
+      base rows read=1447 exec=0.5ms
+[INFO] window (indexed order): planner MAY stream when an index delivers the order, so the LIMIT does cross — a plan accident, not a guarantee
+      base rows read=82 exec=0.0ms
+[INFO] distinct (indexed key): planner MAY stream when an index delivers the order, so the LIMIT does cross — a plan accident, not a guarantee
+      base rows read=395 exec=0.1ms
+
+=== 4. Time cap: READ ONLY + SET LOCAL statement_timeout=200 ===
+[INFO] cursor previews run without parallel workers (portal with row limit)
+      same heavy query: plain query 161.3ms; plain with max_parallel_workers_per_gather=0 254.0ms; via preview() cursor 302.0ms
+[PASS] heavy group preview killed at 200ms cap (same preview with no cap takes 302.0ms)
+      SQLSTATE=57014 message="canceling statement due to statement timeout" wall=202.9ms
+[PASS] same client after ROLLBACK + DISCARD ALL runs a normal query; SET LOCAL did not leak
+      rows=[{"id":1,"status":"cancelled"},{"id":2,"status":"paid"},{"id":3,"status":"pending"}] statement_timeout now=0
+[PASS] READ ONLY wrapper rejects writes (Raw stage safety net)
+      SQLSTATE=25006 cannot execute DELETE in a read-only transaction
+      refunds rows still 5000
+
+=== 5. Disabled stages + error mapping via spans ===
+[PASS] all enabled: describes fine
+      id,customer_id,status,amount,status_u
+      SQL with stage `cols` disabled:
+        | WITH s1 AS (
+        |   SELECT * FROM "orders" AS prev
+        |   WHERE (status_u = 'PAID')
+        | ),
+        | s2 AS (
+        |   SELECT * FROM s1 AS prev
+        |   ORDER BY amount DESC
+        | )
+        | SELECT * FROM s2
+[PASS] describe error mapped back to the stage
+      error: 42703 "column "status_u" does not exist" position=56
+        WHERE (status_u = 'PAID')
+               ^
+      blamed stage: flt (filter, s1); disabled stages mentioning "status_u": ["cols"]
+[PASS] second error shape (sort key typo) also mapped
+      42703 "column "no_such_col" does not exist" -> stage b
+
+=== 6. Join column collisions ===
+[INFO] raw mode (SELECT prev.*, customers.*): CTE with duplicate column names is accepted
+      SQL: WITH s1 AS ( SELECT prev.*, "customers".* FROM "orders" AS prev JOIN "customers" AS "customers" ON prev.customer_id = customers.id ) SELECT * FROM s1
+      RowDescription names: id,customer_id,created_at,status,amount,id,name,country,email
+      row as array has 9 values; as object only 8 keys -> object-mode clients silently lose a duplicate column
+[PASS] next stage referencing `id` -> ambiguous
+      42702 "column reference "id" is ambiguous" -> blames stage f
+[PASS] prefix rule: prev.* kept as-is, joined columns emitted as <alias>_<col>
+      SQL: WITH s1 AS ( SELECT prev.*, "customers"."id" AS "customers_id", "customers"."name" AS "customers_name", "customers"."country" AS "customers_country", "customers"."email" AS "customers_email" FROM "orders" AS prev JOIN "customers" AS "customers" ON prev.customer_id = customers.id ), s2 AS ( SELECT * FROM s1 AS prev WHERE (id > 10 AND customers_country = 'CA') ) SELECT * FROM s2
+      columns: id,customer_id,created_at,status,amount,customers_id,customers_name,customers_country,customers_email
+[INFO] prefix rule still collides when the same table is joined twice with no alias (and prev already has customers_*)
+      duplicate names in RowDescription: ["customers_id","customers_name","customers_country","customers_email"] -> require unique alias; detect duplicates generically from describe
+
+=== 7. Unnest keep/drop empty ===
+      products: {"total":500,"tags_null":50,"tags_empty":50,"tag_elems":799,"attrs_null":50,"attrs_empty":50,"attr_elems":800}
+[PASS] array (tags): CROSS JOIN LATERAL drops, LEFT JOIN LATERAL ... ON true keeps
+      rows drop=799 (= element count 799); keep=899 (= 799 + 50 NULL + 50 empty)
+      keep SQL: WITH s1 AS ( SELECT prev.*, u."el" FROM "products" AS prev LEFT JOIN LATERAL unnest(prev."tags") AS u("el") ON true ) SELECT * FROM s1
+[PASS] jsonb (attrs): CROSS JOIN LATERAL drops, LEFT JOIN LATERAL ... ON true keeps
+      rows drop=800 (= element count 800); keep=900 (= 800 + 50 NULL + 50 empty)
+      keep SQL: WITH s1 AS ( SELECT prev.*, u."el" FROM "products" AS prev LEFT JOIN LATERAL jsonb_array_elements(prev."attrs") AS u("el") ON true ) SELECT * FROM s1
+[INFO] jsonb column holding a scalar/object makes jsonb_array_elements fail at run time (not at describe)
+      22023 cannot extract elements from a scalar
+
+=== 8. Filter after Group / Window (plain WHERE on CTE column) ===
+[PASS] Filter after Group
+      rows chain=812 vs HAVING=812
+      PG folded the WHERE into: Aggregate Filter: (count(*) > 35)
+      SQL: WITH s1 AS ( SELECT customer_id, count(*) AS n FROM "orders" AS prev GROUP BY 1 ), s2 AS ( SELECT * FROM s1 AS prev WHERE (n > 35) ) SELECT * FROM s2
+[PASS] Filter after Window
+      rows=15000 max(rn)=3
+      window run-condition pushdown: WindowAgg Run Condition: (row_number() OVER w1 <= 3)
+      SQL: WITH s1 AS ( SELECT prev.*, row_number() OVER (PARTITION BY customer_id ORDER BY amount DESC, id) AS "rn" FROM "orders" AS prev ), s2 AS ( SELECT * FROM s1 AS prev WHERE (rn <= 3) ) SELECT * FROM s2
+
+=== 9. CTE chain vs hand-written SQL ===
+[PASS] P1 filter>join>group>sort>limit
+      cost  chain=4260.5  hand=4260.5
+      exec  chain=10.6ms  hand=10.2ms  (median of 3, warm)
+      shape identical=true; identical ignoring Subquery/CTE Scan=true
+      chain: Limit > Sort > Aggregate > Gather Merge > Sort > Aggregate > Hash Join > Seq Scan > Hash > Seq Scan
+      hand : Limit > Sort > Aggregate > Gather Merge > Sort > Aggregate > Hash Join > Seq Scan > Hash > Seq Scan
+      results equal=true (rows 6 vs 6)
+[PASS] P2 window rank per customer, rank<=3
+      cost  chain=15946.3  hand=15946.3
+      exec  chain=48.4ms  hand=53.7ms  (median of 3, warm)
+      shape identical=true; identical ignoring Subquery/CTE Scan=true
+      chain: WindowAgg > Incremental Sort > Index Scan
+      hand : WindowAgg > Incremental Sort > Index Scan
+      results equal=true (rows 15000 vs 15000)
+[PASS] P3 unnest tags > group count > sort > limit
+      cost  chain=38.0  hand=38.0
+      exec  chain=0.1ms  hand=0.1ms  (median of 3, warm)
+      shape identical=true; identical ignoring Subquery/CTE Scan=true
+      chain: Limit > Sort > Aggregate > Nested Loop > Seq Scan > Memoize > Function Scan
+      hand : Limit > Sort > Aggregate > Nested Loop > Seq Scan > Memoize > Function Scan
+      results equal=true (rows 6 vs 6)
+[PASS] P4 distinct on (latest order per customer)
+      cost  chain=13321.3  hand=13321.3
+      exec  chain=28.2ms  hand=28.9ms  (median of 3, warm)
+      shape identical=true; identical ignoring Subquery/CTE Scan=true
+      chain: Unique > Incremental Sort > Index Scan
+      hand : Unique > Incremental Sort > Index Scan
+      results equal=true (rows 5000 vs 5000)
+[PASS] P5 columns>filter>union all (refunds)>group>sort>limit
+      cost  chain=3879.8  hand=3877.5
+      exec  chain=11.2ms  hand=11.5ms  (median of 3, warm)
+      shape identical=true; identical ignoring Subquery/CTE Scan=true
+      chain: Limit > Sort > Aggregate > Gather Merge > Sort > Aggregate > Append > Seq Scan > Seq Scan
+      hand : Limit > Sort > Aggregate > Gather Merge > Sort > Aggregate > Append > Seq Scan > Seq Scan
+      results equal=true (rows 20 vs 20)
+[INFO] Sort stage followed by Distinct-on WITHOUT its own orderBy: matches the explicit-ORDER-BY result = true (a plan accident, not a guarantee)
+      chain shape: Unique > Incremental Sort > Index Scan
+      Rule: Distinct ON stage must carry its own orderBy; ORDER BY in an earlier stage is a hint at best.
