@@ -120,6 +120,6 @@ describe('list_connections when the world changes during the call', () => {
       tool.run({}, context({ shared: [{ id: 'a', name: 'n' }], databases: () => ['d'], tokenOk: () => !revoked, afterReads: () => undefined })),
     ).resolves.toBeDefined();
     revoked = true;
-    await expect(tool.run({}, context({ shared: [{ id: 'a', name: 'n' }], databases: () => ['d'], tokenOk: () => !revoked }))).rejects.toMatchObject({ code: 'CANCELLED' });
+    await expect(tool.run({}, context({ shared: [{ id: 'a', name: 'n' }], databases: () => ['d'], tokenOk: () => !revoked }))).rejects.toMatchObject({ code: 'ACCESS_OFF' });
   });
 });

@@ -65,9 +65,7 @@ export async function withLease<T>(
     lease.assertStill();
     return result;
   } catch (err) {
-    if (lease.signal.aborted && !(err instanceof AgentToolError)) {
-      throw new AgentToolError('CANCELLED', undefined, undefined, { cause: err });
-    }
+    if (lease.signal.aborted && !(err instanceof AgentToolError)) throw lease.stopReason(err);
     throw err;
   } finally {
     lease.release();

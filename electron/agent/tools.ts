@@ -152,7 +152,7 @@ const listConnections = defineTool({
       }),
     );
     // The awaits above are the window in which a Connection can be unshared or the token revoked: neither name nor databases may leave after that.
-    if (ctx.gate.checkToken(ctx.session) !== 'ok') throw new AgentToolError('CANCELLED');
+    if (ctx.gate.checkToken(ctx.session) !== 'ok') throw new AgentToolError('ACCESS_OFF');
     const nowState = new Map(ctx.gate.listShared().map((c) => [c.id, c.state] as const));
     // A Connection can close after its own lookup finished, with its lease already released, so revocation cannot reach that buffered result: drop its database names against the state as it is now.
     const rows = built
