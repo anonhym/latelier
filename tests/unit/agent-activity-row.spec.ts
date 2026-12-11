@@ -6,6 +6,8 @@ import {
   callMatches,
   callsQuery,
   deletedConnectionText,
+  inWindow,
+  withinWindow,
   compareCallRows,
   insertCallRow,
   endReasonWords,
@@ -362,6 +364,44 @@ describe('callMatches with a Time window', () => {
   it('reads the clock when none is given', () => {
     expect(callMatches(callRow({ ts: new Date().toISOString() }), { outcome: 'all', within: 'hour' })).toBe(true);
     expect(callMatches(callRow({ ts: new Date(Date.now() - 2 * 3_600_000).toISOString() }), { outcome: 'all', within: 'hour' })).toBe(false);
+  });
+});
+
+describe('withinWindow', () => {
+  const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
+  const at = (msAgo: number) => ({ ts: new Date(NOW - msAgo).toISOString() });
+
+  it('drops the rows older than the window start, keeping the boundary and the order', () => {
+    const rows = [at(0), at(1_800_000), at(3_600_000), at(3_600_001), at(9_000_000)];
+    expect(withinWindow(rows, 'hour', NOW)).toEqual(rows.slice(0, 3));
+  });
+
+  it('answers the very array it was given when no row left, and for no window at all', () => {
+    const rows = [at(0), at(60_000)];
+    expect(withinWindow(rows, 'hour', NOW)).toBe(rows);
+    expect(withinWindow(rows, undefined, NOW)).toBe(rows);
+    expect(withinWindow([at(1e12)], undefined, NOW)).toHaveLength(1);
+  });
+
+  it('ages rows out as the clock moves', () => {
+    const rows = [at(0), at(3_000_000)];
+    expect(withinWindow(rows, 'hour', NOW)).toHaveLength(2);
+    expect(withinWindow(rows, 'hour', NOW + 700_000)).toHaveLength(1);
+    expect(withinWindow(rows, 'hour', NOW + 3_700_000)).toHaveLength(0);
+  });
+
+  it('answers an empty list as it is', () => {
+    const rows: Array<{ ts: string }> = [];
+    expect(withinWindow(rows, 'day', NOW)).toBe(rows);
+  });
+});
+
+describe('inWindow', () => {
+  it('is true with no window, and bounds a call by the window start', () => {
+    const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
+    expect(inWindow({ ts: '2000-01-01T00:00:00.000Z' }, undefined, NOW)).toBe(true);
+    expect(inWindow({ ts: new Date(NOW - 3_600_000).toISOString() }, 'hour', NOW)).toBe(true);
+    expect(inWindow({ ts: new Date(NOW - 3_600_001).toISOString() }, 'hour', NOW)).toBe(false);
   });
 });
 

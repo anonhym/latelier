@@ -256,6 +256,48 @@ describe('All activity: the filters', () => {
   });
 });
 
+describe('All activity: the Time window moves with the clock', () => {
+  const advance = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const ids = () => gridRows().map((r) => r.dataset.callId);
+
+  it('drops a row once it is older than the window, on the clock tick, without another read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const m = mount({
+      page: { kind: 'activity', since: 'hour' },
+      rows: [callRow({ id: 'fresh', ts: ago(5 * 60) }), callRow({ id: 'old', ts: ago(55 * 60) })],
+    });
+    await waitFor(() => expect(ids()).toEqual(['fresh', 'old']));
+    await advance(2 * 60_000);
+    expect(ids()).toEqual(['fresh', 'old']);
+    await advance(5 * 60_000);
+    expect(ids()).toEqual(['fresh']);
+    expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('2');
+    // No newest-page read again: only the ask for older rows past the end.
+    expect(m.queries.filter((q) => !q.before)).toHaveLength(1);
+  });
+
+  it('keeps every row of a list with no window, however old', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mount({ rows: [callRow({ id: 'a', ts: ago(5 * 60) }), callRow({ id: 'ancient', ts: '2020-01-01T00:00:00.000Z' })] });
+    await waitFor(() => expect(ids()).toEqual(['a', 'ancient']));
+    await advance(2 * 3_600_000);
+    expect(ids()).toEqual(['a', 'ancient']);
+  });
+
+  it('reads older rows from the oldest one still inside the window', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // One a minute: row i is i + 1 minutes old, so a page of 50 ends 50 minutes back.
+    const m = mount({ page: { kind: 'activity', since: 'hour' }, rows: calls(90, (i) => ({ ts: ago((i + 1) * 60) })) });
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51'));
+    // 12 minutes on, the rows 49 and 50 minutes old are over the hour.
+    await advance(12 * 60_000);
+    expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('49');
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }));
+    await waitFor(() => expect(m.queries.some((q) => q.before)).toBe(true));
+    expect(m.queries.find((q) => q.before)!.before!.id).toBe('k0047');
+  });
+});
+
 describe('All activity: facets that move', () => {
   const FACETS = { connections: [{ id: 'c-shop', name: 'Shop' }], tools: ['find'] };
   const toolLabels = () => [...(screen.getByLabelText('Tool') as HTMLSelectElement).options].map((o) => o.textContent);
