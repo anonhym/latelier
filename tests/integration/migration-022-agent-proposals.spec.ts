@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { createTempDb, type TempDb } from '../helpers/db';
+import { createTempDb, type TempDb, latestMigrationVersion } from '../helpers/db';
 
 describe('migration 022: Agent Proposals', () => {
   let tmp: TempDb;
@@ -35,7 +35,7 @@ describe('migration 022: Agent Proposals', () => {
         'idx_agent_proposal_backers_session',
       ]),
     );
-    expect((tmp.db.prepare('SELECT version FROM schema_version').get() as { version: number }).version).toBe(23);
+    expect((tmp.db.prepare('SELECT version FROM schema_version').get() as { version: number }).version).toBe(latestMigrationVersion());
   });
 
   it('accepts each status and refuses any other, or none', () => {

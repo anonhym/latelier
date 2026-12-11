@@ -11,7 +11,7 @@ import {
   DB_FILENAME,
   LEGACY_DB_FILENAME,
 } from '../../electron/db/sqlite';
-import { createTempDb, type TempDb } from '../helpers/db';
+import { createTempDb, type TempDb, latestMigrationVersion } from '../helpers/db';
 
 describe('sqlite bootstrap', () => {
   let tmp: TempDb | null = null;
@@ -64,7 +64,7 @@ describe('sqlite bootstrap', () => {
       .map((r) => (r as { name: string }).name);
     expect(names).not.toContain('preview_fields');
     const version = tmp.db.prepare('SELECT version FROM schema_version').get() as { version: number };
-    expect(version.version).toBe(23);
+    expect(version.version).toBe(latestMigrationVersion());
   });
 
   it('reopening an existing DB does not re-run migrations', () => {

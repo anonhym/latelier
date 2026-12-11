@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { createTempDb, type TempDb } from '../helpers/db';
+import { createTempDb, type TempDb, latestMigrationVersion } from '../helpers/db';
 
 describe('migration 021: Agent sessions', () => {
   let tmp: TempDb;
@@ -22,7 +22,7 @@ describe('migration 021: Agent sessions', () => {
         'idx_agent_read_log_conn',
       ]),
     );
-    expect((tmp.db.prepare('SELECT version FROM schema_version').get() as { version: number }).version).toBe(23);
+    expect((tmp.db.prepare('SELECT version FROM schema_version').get() as { version: number }).version).toBe(latestMigrationVersion());
   });
 
   it('adds a nullable session_id to the read log', () => {

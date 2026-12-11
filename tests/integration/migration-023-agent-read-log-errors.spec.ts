@@ -5,7 +5,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import BetterSqlite3 from 'better-sqlite3';
 import { runMigrations } from '../../electron/db/migrationRunner';
 import { AgentReadLogRepo } from '../../electron/db/repositories/AgentReadLogRepo';
-import { createTempCipher, loadMigrationsFromDisk } from '../helpers/db';
+import { createTempCipher, loadMigrationsFromDisk, latestMigrationVersion } from '../helpers/db';
 
 describe('migration 023: error detail on the Agent Read Log', () => {
   let db: BetterSqlite3.Database | null = null;
@@ -41,7 +41,7 @@ describe('migration 023: error detail on the Agent Read Log', () => {
     expect(by('server_code')).toMatchObject({ type: 'INTEGER', notnull: 0 });
     expect(by('code_name')).toMatchObject({ type: 'TEXT', notnull: 0 });
     expect(by('error_message')).toMatchObject({ type: 'BLOB', notnull: 0 });
-    expect((d.prepare('SELECT version FROM schema_version').get() as { version: number }).version).toBe(23);
+    expect((d.prepare('SELECT version FROM schema_version').get() as { version: number }).version).toBe(latestMigrationVersion());
   });
 
   it('keeps rows written before it unchanged, with null error fields, and reads them as no detail recorded', () => {

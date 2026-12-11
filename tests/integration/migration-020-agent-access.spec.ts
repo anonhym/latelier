@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { ConnectionRepo, inputToRow, rowToConnection } from '../../electron/db/repositories/ConnectionRepo';
 import type { ConnectionInput } from '@shared/types';
-import { createTempDb, insertConnectionRow, type TempDb } from '../helpers/db';
+import { createTempDb, insertConnectionRow, type TempDb, latestMigrationVersion } from '../helpers/db';
 
 const input: ConnectionInput = {
   name: 'A',
@@ -33,7 +33,7 @@ describe('migration 020: Agent Access', () => {
   it('creates the two tables and the log index, and the schema reaches the latest version', () => {
     const names = (tmp.db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','index')").all() as { name: string }[]).map((r) => r.name);
     expect(names).toEqual(expect.arrayContaining(['agent_tokens', 'agent_read_log', 'idx_agent_read_log_ts']));
-    expect((tmp.db.prepare('SELECT version FROM schema_version').get() as { version: number }).version).toBe(23);
+    expect((tmp.db.prepare('SELECT version FROM schema_version').get() as { version: number }).version).toBe(latestMigrationVersion());
   });
 
   it('adds share_with_agents defaulting to 0 for an existing row', () => {
