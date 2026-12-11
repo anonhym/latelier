@@ -45,7 +45,7 @@ export const MAX_JSON_DEPTH = 100;
  * Keyed by the stage, held as an own-property record so no inherited name matches.
  */
 export const STAGE_ALTERNATIVES: Readonly<Record<string, string>> = Object.freeze({
-  $collStats: 'Use count for a document count, or collection_schema for the shape.',
+  $collStats: 'Use count for a document count, collection_stats for sizes and indexes, or collection_schema for the shape.',
   $indexStats: 'list_indexes lists the indexes.',
   $out: 'Agents are read-only.',
   $merge: 'Agents are read-only.',

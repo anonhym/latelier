@@ -32,7 +32,7 @@ const noop = () => undefined;
 
 describe('what a refused stage says (X27 §17.2)', () => {
   it.each([
-    ['$collStats', 'Use count for a document count, or collection_schema for the shape.'],
+    ['$collStats', 'Use count for a document count, collection_stats for sizes and indexes, or collection_schema for the shape.'],
     ['$indexStats', 'list_indexes lists the indexes.'],
     ['$out', 'Agents are read-only.'],
     ['$merge', 'Agents are read-only.'],

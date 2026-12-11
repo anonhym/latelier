@@ -6,25 +6,35 @@ import type { AgentLease } from './AgentGate.ts';
 import { wrap } from './envelope.ts';
 import { AgentToolError } from './errorMap.ts';
 import { redactExplain } from './explainRedact.ts';
+import { COLL_STATS_PIPELINE, foldCollStats } from './collectionStats.ts';
 import {
+  assertDistinctField,
   guardFilterShape,
   guardPipeline,
   type AggregateInput,
   type CollectionSchemaInput,
+  type CollectionStatsInput,
   type CountInput,
+  type DistinctInput,
   type ExplainAggregateInput,
   type FindInput,
   type ListCollectionsInput,
   type ListDatabasesInput,
   type ListIndexesInput,
+  type ServerInfoInput,
 } from './findOptions.ts';
 import { assertTargetAllowed, cutName, visibleCollections, visibleDatabaseNames } from './namespaceGuard.ts';
-import { describeResult, MAX_RESPONSE_BYTES, takeWithinBudget, type AppliedLimit, type NextPage } from './resultBudget.ts';
+import { describeResult, describeValues, MAX_RESPONSE_BYTES, takeWithinBudget, type AppliedLimit, type NextPage } from './resultBudget.ts';
 import { SchemaAccumulator } from './schemaInfer.ts';
+import { pickBuildInfo, readTopology, topologyKind } from './serverInfo.ts';
 import type { ToolContext, ToolOutcome } from './tools.ts';
 
 /** The server's code for a namespace that does not exist. */
 const NAMESPACE_NOT_FOUND = 26;
+
+function isNamespaceNotFound(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === NAMESPACE_NOT_FOUND;
+}
 
 /** X27 §6.4: on every command an Agent runs. */
 export const AGENT_COMMENT = 'latelier-agent';
@@ -275,7 +285,7 @@ export function runListIndexes(input: ListIndexesInput, ctx: ToolContext): Promi
       rows = await lease.client.db(input.database).collection(input.collection).listIndexes(readOptions).toArray();
     } catch (err) {
       // A collection that does not exist has no indexes: an empty answer with the note, like every other tool, not an error.
-      if (lease.signal.aborted || (err as { code?: unknown } | null)?.code !== NAMESPACE_NOT_FOUND) throw err;
+      if (lease.signal.aborted || !isNamespaceNotFound(err)) throw err;
       lease.assertStill();
       return listingOutcome([], { one: 'index', many: 'indexes' }, MISSING_COLLECTION_NOTE);
     }
@@ -396,5 +406,64 @@ export async function runExplainAggregate(input: ExplainAggregateInput, ctx: Too
     } finally {
       await closeQuietly(cursor, ctx);
     }
+  });
+}
+
+export async function runDistinct(input: DistinctInput, ctx: ToolContext): Promise<ToolOutcome> {
+  guardFilterShape(input);
+  assertDistinctField(input.field);
+  const filter = input.filter === undefined ? {} : revive(input.filter, 'filter');
+  return withLease(input, ctx, async (lease) => {
+    // The command, not `Collection.distinct`: its options (driver 7.7) take no abort signal, and `Db.command` does.
+    const reply = await lease.client
+      .db(input.database)
+      .command({ distinct: input.collection, key: input.field, query: filter, ...readOptions }, { signal: lease.signal });
+    lease.assertStill();
+    const values: unknown[] = Array.isArray((reply as { values?: unknown }).values) ? (reply as { values: unknown[] }).values : [];
+    // Every value the server sent is read, so a cut at the limit means more exist.
+    const result = await takeWithinBudget(values, { limit: input.limit });
+    const missing = values.length === 0 ? await missingCollectionNote(lease, ctx, input.database, input.collection) : null;
+    return {
+      text: wrap(result.json, { truncationNote: joinNotes(describeValues(result, input.limit), missing) }),
+      count: result.count,
+      truncated: result.truncated,
+      appliedLimits: result.appliedLimits,
+    };
+  });
+}
+
+export function runServerInfo(input: ServerInfoInput, ctx: ToolContext): Promise<ToolOutcome> {
+  return withLease(input, ctx, async (lease) => {
+    // `buildInfo` only: `hello` names hosts, and the feature compatibility version needs `getParameter`, which a read-only user lacks.
+    const reply = await lease.client
+      .db('admin')
+      .command({ buildInfo: 1, ...readOptions }, { signal: lease.signal });
+    lease.assertStill();
+    const info = { ...pickBuildInfo(reply), topology: topologyKind(readTopology(lease.client)) };
+    return { text: wrap(JSON.stringify(info)), count: 1 };
+  });
+}
+
+export function runCollectionStats(input: CollectionStatsInput, ctx: ToolContext): Promise<ToolOutcome> {
+  // The pipeline is the app's, so it skips `guardPipeline`; the target is still the Agent's.
+  assertTargetAllowed(input.database, input.collection);
+  return withLease(input, ctx, async (lease) => {
+    const cursor = lease.client
+      .db(input.database)
+      .collection(input.collection)
+      .aggregate([...COLL_STATS_PIPELINE] as Document[], { ...readOptions, allowDiskUse: false, signal: lease.signal });
+    const replies: Document[] = [];
+    try {
+      for await (const doc of checked(cursor, lease.assertStill)) replies.push(doc);
+    } catch (err) {
+      // A collection that does not exist has no figures: an empty answer with the note, like every other tool, not an error.
+      if (lease.signal.aborted || !isNamespaceNotFound(err)) throw err;
+      lease.assertStill();
+      return { text: wrap('{}', { truncationNote: MISSING_COLLECTION_NOTE }), count: 0 };
+    } finally {
+      await closeQuietly(cursor, ctx);
+    }
+    lease.assertStill();
+    return { text: wrap(JSON.stringify(foldCollStats(replies))), count: 1 };
   });
 }
