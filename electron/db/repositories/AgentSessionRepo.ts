@@ -124,9 +124,12 @@ export class AgentSessionRepo {
       WHERE token_id = @tokenId AND (started_at > @startedAt OR (started_at = @startedAt AND id > @id))
         AND NOT (ended_at IS NOT NULL AND call_count = 0)
       ORDER BY started_at ASC, id ASC LIMIT 1`);
+    // Shown sessions only: ended ones, and open ones the caller says are live.
     this.countsStmt = db.prepare(`
       SELECT token_id, COUNT(*) AS n, SUM(ended_at IS NOT NULL AND call_count = 0) AS empty
-      FROM agent_sessions WHERE token_id IS NOT NULL GROUP BY token_id`);
+      FROM agent_sessions
+      WHERE token_id IS NOT NULL AND (ended_at IS NOT NULL OR id IN (SELECT value FROM json_each(@live)))
+      GROUP BY token_id`);
   }
 
   /** Throws when the row cannot be written: the caller then refuses the session. */
@@ -191,10 +194,13 @@ export class AgentSessionRepo {
     return row ? { id: row.id, startedAt: row.started_at, endedAt: row.ended_at } : null;
   }
 
-  /** Per token: its sessions, and its ended ones with no call. A token with none is absent. */
-  countsByToken(): Map<string, SessionCounts> {
+  /**
+   * Per token: its sessions, and its ended ones with no call. A token with none is absent.
+   * An open row counts only when its id is in `liveIds`: the lists leave out an open row the app does not hold.
+   */
+  countsByToken(liveIds: readonly string[]): Map<string, SessionCounts> {
     const out = new Map<string, SessionCounts>();
-    for (const row of this.countsStmt.all() as Array<{ token_id: string; n: number; empty: number | null }>) {
+    for (const row of this.countsStmt.all({ live: JSON.stringify(liveIds) }) as Array<{ token_id: string; n: number; empty: number | null }>) {
       out.set(row.token_id, { sessionCount: row.n, emptySessionCount: row.empty ?? 0 });
     }
     return out;

@@ -1018,6 +1018,20 @@ describe('AgentReadLogRepo.sessionReach (X27 §17.7)', () => {
     ]);
   });
 
+  it('takes the newest call time without the asking rounds, as calls and the session’s last call do', () => {
+    const row = (connectionId: string, outcome: AgentReadLogEntry['outcome'], sec: number) =>
+      repo.insert(entry({ sessionId: 's1', connectionId, connectionName: connectionId, outcome, ts: at(sec), requestJson: null }));
+    row('c1', 'ok', 1);
+    row('c1', 'INPUT_REQUIRED', 9);
+    // A Connection only ever asked for has no call; its asking round's time stands in, and it is still listed.
+    row('c2', 'INPUT_REQUIRED', 5);
+    const reach = repo.sessionReach('s1');
+    expect(reach.map((r) => [r.connectionId, r.calls, r.lastAt])).toEqual([
+      ['c2', 0, at(5)],
+      ['c1', 1, at(1)],
+    ]);
+  });
+
   it('is empty for a session that named no Connection and for one that does not exist', () => {
     repo.insert(entry({ sessionId: 's1', connectionId: null }));
     expect(repo.sessionReach('s1')).toEqual([]);
@@ -1111,20 +1125,26 @@ describe('AgentSessionRepo neighbours, token counts and clearing (X27 §17.7)', 
   });
 
   describe('countsByToken', () => {
-    it('counts each Agent’s sessions and its ended ones with no call', () => {
+    it('counts each Agent’s sessions and its ended ones with no call, and open rows only when they are live', () => {
       make('a', 1);
       make('b', 2, { calls: 0 });
       make('c', 3, { calls: 0, ended: false });
       make('d', 4, { token: 't2', calls: 0 });
+      make('held', 5, { calls: 2, ended: false });
       tmp.db.prepare("INSERT INTO agent_sessions (id, started_at) VALUES ('x', ?)").run(at(9));
-      expect(Object.fromEntries(repo.countsByToken())).toEqual({
-        t1: { sessionCount: 3, emptySessionCount: 1 },
+      expect(Object.fromEntries(repo.countsByToken(['c', 'held']))).toEqual({
+        t1: { sessionCount: 4, emptySessionCount: 1 },
+        t2: { sessionCount: 1, emptySessionCount: 1 },
+      });
+      // An open row the app does not hold is in no list, so in no count.
+      expect(Object.fromEntries(repo.countsByToken([]))).toEqual({
+        t1: { sessionCount: 2, emptySessionCount: 1 },
         t2: { sessionCount: 1, emptySessionCount: 1 },
       });
     });
 
     it('is empty with no session', () => {
-      expect(repo.countsByToken().size).toBe(0);
+      expect(repo.countsByToken([]).size).toBe(0);
     });
   });
 

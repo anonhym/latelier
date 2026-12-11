@@ -166,7 +166,8 @@ export class AgentReadLogRepo {
         SUM(CASE WHEN l.outcome <> 'INPUT_REQUIRED' THEN 1 ELSE 0 END) AS calls,
         SUM(CASE WHEN l.${REFUSED_OUTCOME_SQL} THEN 1 ELSE 0 END) AS refused,
         SUM(CASE WHEN l.${FAILED_OUTCOME_SQL} THEN 1 ELSE 0 END) AS failed,
-        MAX(l.ts) AS last_at,
+        -- Not the asking rounds, as calls and the session's last_call_at are. A Connection only ever asked for has no call, so its newest row of any kind stands in.
+        COALESCE(MAX(CASE WHEN l.outcome <> 'INPUT_REQUIRED' THEN l.ts END), MAX(l.ts)) AS last_at,
         (SELECT p.outcome FROM agent_read_log p
           WHERE p.session_id = l.session_id AND p.connection_id = l.connection_id
             AND (p.${REFUSED_OUTCOME_SQL} OR p.${FAILED_OUTCOME_SQL})
@@ -296,7 +297,7 @@ export class AgentReadLogRepo {
 
   /**
    * One entry per Connection the session named, newest first: how many calls,
-   * refusals and failures, the newest row's time, the Connection's name from
+   * refusals and failures, the newest call's time, the Connection's name from
    * its newest row, and the outcome of its newest refused or failed row.
    * Rows with no Connection are left out. One grouped query on the session's index.
    */

@@ -110,6 +110,9 @@ interface SessionStats {
   lastCallAt: string | null;
 }
 
+/** Sessions read per query while a folder search looks for matches: the folder is sealed, so each is opened in main. */
+const FOLDER_SCAN_BATCH = 200;
+
 /** Read counts are pushed at most this often: a burst of tool calls is one update. */
 const READ_COUNT_EMIT_MS = 250;
 
@@ -324,8 +327,10 @@ export class AgentAccessService {
     // or the table runs out: a short or empty page would tell the caller there is nothing older.
     const out: AgentSessionRow[] = [];
     let before = query.before;
+    // A folder search may scan far past the page it fills, so it reads in large batches; without one a batch is the page.
+    const batch = needle === undefined ? query.limit : FOLDER_SCAN_BATCH;
     for (;;) {
-      const page = this.deps.sessionRepo.list({ ...query, ...(before ? { before } : {}) });
+      const page = this.deps.sessionRepo.list({ ...query, limit: batch, ...(before ? { before } : {}) });
       for (const row of page) {
         if (row.endedAt === null && !live.has(row.id)) continue;
         const folder = this.displayFolder(row.folder);
@@ -333,7 +338,7 @@ export class AgentAccessService {
         out.push({ ...row, folder });
       }
       const last = page[page.length - 1];
-      if (out.length >= query.limit || !last || page.length < query.limit) break;
+      if (out.length >= query.limit || !last || page.length < batch) break;
       // From the last row scanned, not the last kept: the rows between were left out for good.
       before = { key: sessionSortKey(last, query.sort), id: last.id };
     }
@@ -377,8 +382,9 @@ export class AgentAccessService {
   clearSessions(input: AgentClearSessionsInput): Promise<AgentClearSessionsResult> {
     const key = JSON.stringify([input.scope, input.days ?? null, input.tokenId ?? null]);
     if (this.clearing) {
-      // Two clicks while the dialog is up are one question; a different request is not asked over it.
-      return this.clearing.key === key ? this.clearing.answer : Promise.resolve({ cancelled: true });
+      // Two clicks while the dialog is up are one question; a different request is refused, not asked over it.
+      // Not `{ cancelled: true }`: the renderer cannot tell that from the user pressing Cancel.
+      return this.clearing.key === key ? this.clearing.answer : Promise.reject(new ConflictError('A clear is already being confirmed.'));
     }
     const answer = this.askToClear(input).finally(() => {
       this.clearing = null;
@@ -424,7 +430,8 @@ export class AgentAccessService {
   }
 
   private sessionCounts(): Map<string, SessionCounts> {
-    this.tokenCounts ??= this.deps.sessionRepo.countsByToken();
+    // Only what the lists show: an open row the server does not hold is left out of them, so out of the counts too.
+    this.tokenCounts ??= this.deps.sessionRepo.countsByToken(this.server.liveSessions().map((s) => s.id));
     return this.tokenCounts;
   }
 
@@ -767,6 +774,8 @@ export class AgentAccessService {
     if (row.outcome !== 'INPUT_REQUIRED') {
       this.readCount += 1;
       const stats = row.sessionId === null ? undefined : this.sessionStats.get(row.sessionId);
+      // A call that finished after its session ended: the session's stored count moved, and the cached read took the session as empty.
+      if (row.sessionId !== null && !stats) this.tokenCounts = null;
       if (stats) {
         stats.callCount += 1;
         const kind = outcomeKind(row.outcome);
