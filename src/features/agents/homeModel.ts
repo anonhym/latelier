@@ -1,13 +1,9 @@
 import type { AgentAccessState, AgentCallSummary, ConnectionSummary, PrivilegeResult } from '@shared/types';
 import { ago } from './agentsTime';
+import { outcomeKind } from './outcomeClass';
 
 /** "Used now by" counts the live sessions that called a Connection within this window (X30 §5.1). */
 export const USED_NOW_WINDOW_MS = 5 * 60_000;
-
-/** The X27 §16.5 refused bucket: every outcome but `ok` and a paused call's `INPUT_REQUIRED`. */
-export function isRefusedOutcome(outcome: string): boolean {
-  return outcome !== 'ok' && outcome !== 'INPUT_REQUIRED';
-}
 
 /** Home's one status line (X30 §5.1). */
 export function homeStatusLine(state: Pick<AgentAccessState, 'enabled' | 'bridgeInstalled' | 'sessions'>): string {
@@ -120,11 +116,12 @@ export function usedNowText(
   return `${callers.length} ${callers.length === 1 ? 'session' : 'sessions'} · ${names.join(', ')}`;
 }
 
-/** "2m ago", "refused · 2m ago", or "never". */
+/** "2m ago", "refused · 2m ago", "failed · 2m ago", or "never". */
 export function lastCallText(activity: ConnectionActivity | undefined, now: number): string {
   if (!activity) return 'never';
   const when = ago(activity.lastAt, now);
-  return isRefusedOutcome(activity.lastOutcome) ? `refused · ${when}` : when;
+  const kind = outcomeKind(activity.lastOutcome);
+  return kind === 'refused' || kind === 'failed' ? `${kind} · ${when}` : when;
 }
 
 /**

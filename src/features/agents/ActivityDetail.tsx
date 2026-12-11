@@ -4,7 +4,7 @@ import { themeVars } from '../../theme/themeVars';
 import { copyToClipboard } from '../../utils/clipboard';
 import { humanBytes } from '../../utils/humanBytes';
 import type { AgentCallRow } from '@shared/types';
-import { isRefusedRow, outcomeWords, querySeed, requestText, type QuerySeed } from './activityRow';
+import { outcomeTint, outcomeWords, querySeed, requestText, rowKind, type QuerySeed } from './activityRow';
 
 const T = themeVars;
 const MONO = 'var(--atelier-font-mono, "JetBrains Mono", monospace)';
@@ -12,7 +12,7 @@ const MONO = 'var(--atelier-font-mono, "JetBrains Mono", monospace)';
 function outcomeLine(row: AgentCallRow): string {
   if (row.outcome === 'ok') return 'ok';
   if (row.outcome === 'INPUT_REQUIRED') return `asked you to open ${row.connectionName ?? 'the Connection'}`;
-  return `refused · ${outcomeWords(row.outcome)} (${row.outcome})`;
+  return `${rowKind(row)} · ${outcomeWords(row.outcome)} (${row.outcome})`;
 }
 
 /**
@@ -38,7 +38,7 @@ export function ActivityDetail({ row, pending, onOpenQuery }: { row: AgentCallRo
       style={{
         padding: '10px 14px 12px',
         borderTop: `1px solid ${T.border}`,
-        background: isRefusedRow(row) ? T.warnSoft : T.surfaceRaised,
+        background: outcomeTint(rowKind(row))?.background ?? T.surfaceRaised,
         display: 'flex',
         flexDirection: 'column',
         gap: themeVars.gapSm,

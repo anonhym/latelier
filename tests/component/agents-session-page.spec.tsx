@@ -9,6 +9,7 @@ import { SessionPage } from '../../src/features/agents/SessionPage';
 import { resetProposalStore, setOpenProposals } from '../../src/features/agents/proposalStore';
 import type { AgentAccessState, AgentCallRow, AgentCallSummary, AgentCallsQuery, AgentSessionRow } from '@shared/types';
 import type { QuerySeed } from '../../src/features/agents/activityRow';
+import { outcomeKind } from '../../src/features/agents/outcomeClass';
 
 afterEach(() => {
   uninstallAtelierMock();
@@ -34,6 +35,7 @@ const storedRow = (over: Partial<AgentSessionRow> = {}): AgentSessionRow => ({
   endReason: 'client-closed',
   callCount: 3,
   refusedCount: 1,
+  failedCount: 0,
   lastCallAt: ago(12),
   ...over,
 });
@@ -60,7 +62,7 @@ function mount(
       return older.slice(0, q.limit);
     }
     if (q.before) return [];
-    return calls.filter((c) => (q.outcome === 'refused' ? c.outcome !== 'ok' && c.outcome !== 'INPUT_REQUIRED' : true));
+    return calls.filter((c) => (q.outcome === 'refused' || q.outcome === 'failed' ? outcomeKind(c.outcome) === q.outcome : true));
   });
   const endSession = vi.fn(async () => ({ ok: true as const }));
   const revokeToken = vi.fn(async () => ({ ok: true as const }));
@@ -115,7 +117,18 @@ describe('the session page', () => {
     expect(identity.textContent).toContain('~/Projects/shop-api');
     expect(identity.textContent).toContain('reported by the bridge');
     expect(screen.getByTestId('session-when').textContent).toMatch(/^s1 · connected .* · live$/);
-    expect(screen.getByTestId('session-counts').textContent).toBe('3 calls · 1 refused');
+    expect(screen.getByTestId('session-counts').textContent).toBe('3 calls · 1 refused · 0 failed');
+    // The refused part takes the warning style once it is non-zero, the failed part stays plain at zero.
+    expect(screen.getByTestId('session-refused').dataset.tone).toBe('warn');
+    expect(screen.getByTestId('session-failed').dataset.tone).toBe('neutral');
+  });
+
+  it('reads the failed count in the error style, apart from the refused one', async () => {
+    mount({ state: agentState({ sessions: [liveSession({ id: 's1', callCount: 5, refusedCount: 0, failedCount: 2 })], tokens: [token('t1', 'laptop-claude')] }) });
+    await screen.findByTestId('session-identity');
+    expect(screen.getByTestId('session-counts').textContent).toBe('5 calls · 0 refused · 2 failed');
+    expect(screen.getByTestId('session-refused').dataset.tone).toBe('neutral');
+    expect(screen.getByTestId('session-failed').dataset.tone).toBe('error');
   });
 
   it('reads a folder the bridge did not report as not reported, with no source note', async () => {
@@ -125,16 +138,18 @@ describe('the session page', () => {
     expect(identity.textContent).not.toContain('reported by the bridge');
   });
 
-  it('pills each Connection reached, a refused one in words and the warning style', async () => {
+  it('pills each Connection reached, a refused one in words and the warning style, a failed one in the error style', async () => {
     mount({
       calls: [
         callRow({ id: 'a', connectionId: 'c-local', connectionName: 'Local dev', outcome: 'ok' }),
         callRow({ id: 'b', connectionId: 'c-shop', connectionName: 'Shop (prod)', outcome: 'NOT_OPEN' }),
+        callRow({ id: 'c', connectionId: 'c-arch', connectionName: 'Archive', outcome: 'TIMEOUT' }),
       ],
     });
-    await waitFor(() => expect(screen.getAllByTestId('session-reached')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByTestId('session-reached')).toHaveLength(3));
     const pills = screen.getAllByTestId('session-reached');
     expect(pills.map((p) => [p.textContent, p.dataset.tone])).toEqual([
+      ['Archive · failed, timed out', 'error'],
       ['Local dev', 'ok'],
       ['Shop (prod) · refused, not open', 'warn'],
     ]);
@@ -180,28 +195,52 @@ describe('the session page', () => {
     await waitFor(() => expect(screen.getByTestId('activity-request').textContent).toContain('"filter"'));
   });
 
-  it('shows the result in words, and tints a refused row', async () => {
+  it('shows the result in words, and tints a refused row and a failed row apart', async () => {
     mount({
       calls: [
-        callRow({ id: 'ok', ts: ago(3) }),
-        callRow({ id: 'no', ts: ago(2), outcome: 'NOT_OPEN' }),
+        callRow({ id: 'ok', ts: ago(4) }),
+        callRow({ id: 'no', ts: ago(3), outcome: 'NOT_OPEN' }),
+        callRow({ id: 'late', ts: ago(2), outcome: 'TIMEOUT' }),
         callRow({ id: 'ask', ts: ago(1), outcome: 'INPUT_REQUIRED' }),
       ],
     });
-    await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(3));
+    await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(4));
     const results = screen.getAllByTestId('activity-result').map((r) => r.textContent);
-    expect(results).toEqual(['asked you to open Shop (prod)', 'refused · not open', '50 docs · 38 ms']);
-    expect(screen.getAllByTestId('activity-row').map((r) => r.dataset.refused ?? null)).toEqual([null, 'true', null]);
+    expect(results).toEqual(['asked you to open Shop (prod)', 'failed · timed out', 'refused · not open', '50 docs · 38 ms']);
+    const rows = screen.getAllByTestId('activity-row');
+    expect(rows.map((r) => r.dataset.refused ?? null)).toEqual([null, null, 'true', null]);
+    expect(rows.map((r) => r.dataset.failed ?? null)).toEqual([null, 'true', null, null]);
+    const background = (r: HTMLElement) => within(r).getAllByRole('button')[0]!.style.background;
+    expect(background(rows[2]!)).toContain('--atelier-warn-soft');
+    expect(background(rows[1]!)).toContain('--atelier-red-soft');
+    expect(background(rows[3]!)).toBe('');
   });
 
-  it('filters Refused only through the Read Log', async () => {
-    const m = mount({ calls: [callRow({ id: 'ok' }), callRow({ id: 'no', outcome: 'TIMEOUT' })] });
-    await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(2));
-    const toggle = screen.getByRole('button', { name: 'Refused only' });
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  it('offers the outcome filter All, OK, Refused and Failed, each read through the Read Log', async () => {
+    const m = mount({
+      calls: [callRow({ id: 'ok', ts: ago(3) }), callRow({ id: 'no', ts: ago(2), outcome: 'NOT_OPEN' }), callRow({ id: 'late', ts: ago(1), outcome: 'TIMEOUT' })],
+    });
+    await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(3));
+    const filter = screen.getByTestId('activity-outcome');
+    expect(within(filter).getAllByRole('radio').map((r) => (r as HTMLInputElement).value)).toEqual(['all', 'ok', 'refused', 'failed']);
+    expect(screen.queryByRole('button', { name: 'Refused only' })).toBeNull();
+    fireEvent.click(within(filter).getByLabelText('Failed'));
+    await waitFor(() => expect(screen.getAllByTestId('activity-row').map((r) => r.dataset.callId)).toEqual(['late']));
+    expect(m.queries.at(-1)).toMatchObject({ sessionId: 's1', outcome: 'failed' });
+    fireEvent.click(within(filter).getByLabelText('Refused'));
     await waitFor(() => expect(screen.getAllByTestId('activity-row').map((r) => r.dataset.callId)).toEqual(['no']));
     expect(m.queries.at(-1)).toMatchObject({ sessionId: 's1', outcome: 'refused' });
+    expect(screen.queryByText('No failed call in this session.')).toBeNull();
+  });
+
+  it('says which filter found nothing', async () => {
+    mount({ calls: [callRow({ id: 'ok' })] });
+    await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(1));
+    const filter = screen.getByTestId('activity-outcome');
+    fireEvent.click(within(filter).getByLabelText('Failed'));
+    expect(await screen.findByText('No failed call in this session.')).toBeTruthy();
+    fireEvent.click(within(filter).getByLabelText('Refused'));
+    expect(await screen.findByText('No refused call in this session.')).toBeTruthy();
   });
 
   it('loads older rows until a page comes back empty', async () => {

@@ -1,10 +1,19 @@
-import type { AgentCallRow, AgentCallSummary, AgentCallsQuery, AgentSessionEndReason, Stage } from '@shared/types';
+import type {
+  AgentCallRow,
+  AgentCallSummary,
+  AgentCallsQuery,
+  AgentFailedCode,
+  AgentRefusedCode,
+  AgentSessionEndReason,
+  Stage,
+} from '@shared/types';
 import { ejsonParse, ejsonStringifyReadable, isPlainDocument } from '../../utils/ejson';
 import { prettyPrintJsonKeepingBigInts } from '../../utils/bigIntJson';
 import { humanBytes } from '../../utils/humanBytes';
 import { isWriteStage } from '../../pages/Workspace/Aggregation/pipeline';
 import type { LegacySavedFindPayload } from '../../pages/Workspace/legacyBuilder';
-import { isRefusedOutcome } from './homeModel';
+import { themeVars } from '../../theme/themeVars';
+import { outcomeKind, type OutcomeKind } from './outcomeClass';
 
 /**
  * One Agent Read Log row as Activity and History show it (X30 §5.2, §9).
@@ -12,8 +21,8 @@ import { isRefusedOutcome } from './homeModel';
  * is untrusted text.
  */
 
-/** Each refusal code in words. Mirrors X27 §9.4's codes; an unknown code is shown as it is. */
-const REFUSAL_WORDS: Readonly<Record<string, string>> = {
+/** Each outcome code in words, for a refusal or a failure alike. A code a later version adds is shown as it is. */
+const OUTCOME_WORDS: Readonly<Record<AgentRefusedCode | AgentFailedCode, string>> = {
   NOT_SHARED: 'not shared',
   NOT_OPEN: 'not open',
   ACCESS_OFF: 'Agent Access off',
@@ -21,25 +30,32 @@ const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   STAGE_NOT_ALLOWED: 'stage not allowed',
   JS_NOT_ALLOWED: 'server-side JavaScript',
   INVALID_INPUT: 'invalid input',
-  BUSY: 'busy',
-  TIMEOUT: 'timed out',
-  CANCELLED: 'cancelled',
-  UNREACHABLE: 'Connection unreachable',
-  INTERNAL: 'internal error',
-  DB_ERROR: 'database error',
   PROPOSAL_DECLINED: 'pair declined',
   ALREADY_CONFIGURED: 'already configured',
   PROPOSAL_LIMIT: 'too many open Proposals',
+  BUSY: 'busy',
+  TIMEOUT: 'timed out',
+  CANCELLED: 'cancelled',
+  UNREACHABLE: 'server unreachable',
+  INTERNAL: 'internal error',
+  DB_ERROR: 'database error',
 };
 
-/** A refusal code in words: `NOT_OPEN` → "not open". */
+/** A code in words: `NOT_OPEN` → "not open". */
 export function outcomeWords(outcome: string): string {
-  return Object.hasOwn(REFUSAL_WORDS, outcome) ? REFUSAL_WORDS[outcome]! : outcome;
+  return Object.hasOwn(OUTCOME_WORDS, outcome) ? OUTCOME_WORDS[outcome as keyof typeof OUTCOME_WORDS] : outcome;
 }
 
-/** X27 §16.5's refused bucket: anything but `ok` and a paused call's asking round. */
-export function isRefusedRow(row: Pick<AgentCallSummary, 'outcome'>): boolean {
-  return isRefusedOutcome(row.outcome);
+/** X27 §17.5's kind of a row: `ok`, `asked` (a paused call's asking round), `refused` or `failed`. */
+export function rowKind(row: Pick<AgentCallSummary, 'outcome'>): OutcomeKind {
+  return outcomeKind(row.outcome);
+}
+
+/** The row background and result colour of a refusal (warning) or a failure (error); null for any other kind. */
+export function outcomeTint(kind: OutcomeKind): { background: string; color: string } | null {
+  if (kind === 'refused') return { background: themeVars.warnSoft, color: themeVars.warnText };
+  if (kind === 'failed') return { background: themeVars.redSoft, color: themeVars.redText };
+  return null;
 }
 
 /** `shop.orders`, `shop`, or the Connection's name for a call that names no database. */
@@ -50,14 +66,15 @@ export function targetText(row: Pick<AgentCallSummary, 'database' | 'collection'
 
 /**
  * The result column: `50 docs · 38 ms`, `truncated · 1.0 MB`,
- * `refused · not open`, or `asked you to open Shop` for a paused call's
+ * `refused · not open`, `failed · timed out`, or `asked you to open Shop` for a paused call's
  * asking round (X29 §5).
  */
 export function resultText(
   row: Pick<AgentCallSummary, 'outcome' | 'docCount' | 'durationMs' | 'truncated' | 'bytes' | 'connectionName'>,
 ): string {
   if (row.outcome === 'INPUT_REQUIRED') return `asked you to open ${row.connectionName ?? 'the Connection'}`;
-  if (isRefusedOutcome(row.outcome)) return `refused · ${outcomeWords(row.outcome)}`;
+  const kind = outcomeKind(row.outcome);
+  if (kind === 'refused' || kind === 'failed') return `${kind} · ${outcomeWords(row.outcome)}`;
   if (row.truncated) return `truncated · ${humanBytes(row.bytes)}`;
   return `${row.docCount} ${row.docCount === 1 ? 'doc' : 'docs'} · ${row.durationMs} ms`;
 }
@@ -192,40 +209,48 @@ export type ActivityFilter = Omit<AgentCallsQuery, 'before' | 'limit'>;
 
 /** Whether a call pushed live belongs in a list read with `filter`, as main's own filter would answer. */
 export function callMatches(call: AgentCallSummary, filter: ActivityFilter): boolean {
-  if (filter.outcome === 'ok' && call.outcome !== 'ok') return false;
-  if (filter.outcome === 'refused' && !isRefusedOutcome(call.outcome)) return false;
+  if ((filter.outcome === 'ok' || filter.outcome === 'refused' || filter.outcome === 'failed') && outcomeKind(call.outcome) !== filter.outcome) return false;
   const keys = ['sessionId', 'tokenId', 'connectionId', 'database', 'collection', 'tool'] as const;
   return keys.every((k) => filter[k] === undefined || filter[k] === call[k]);
 }
 
-/** One Connection a session called, as a pill: reached, or refused with the code in words. */
+/** One Connection a session called, as a pill: reached, or refused or failed with the code in words. */
 export interface ReachedConnection {
   connectionId: string;
   label: string;
-  tone: 'ok' | 'warn';
+  tone: 'ok' | 'warn' | 'error';
+}
+
+interface NewestOutcome {
+  ts: string;
+  outcome: string;
 }
 
 /**
  * The Connections a session reached (X30 §5.2), by name: one an `ok` call
- * reached is a plain pill; one only refused reads "refused, not open" from
- * its newest refusal; one only asked about reads "asked to open". Sorted by
- * name.
+ * reached is a plain pill; one never reached reads "refused, not open" from
+ * its newest refusal, else "failed, timed out" from its newest failure (a
+ * refusal outranks a failure, whatever their order); one only asked about
+ * reads "asked to open". Sorted by name.
  */
 export function reachedConnections(
   calls: ReadonlyArray<Pick<AgentCallSummary, 'connectionId' | 'connectionName' | 'outcome' | 'ts'>>,
 ): ReachedConnection[] {
-  const by = new Map<string, { name: string; ok: boolean; refusal: { ts: string; outcome: string } | null }>();
+  const by = new Map<string, { name: string; ok: boolean; refusal: NewestOutcome | null; failure: NewestOutcome | null }>();
   for (const c of calls) {
     if (!c.connectionId) continue;
-    const seen = by.get(c.connectionId) ?? { name: c.connectionName ?? 'Connection', ok: false, refusal: null };
-    if (c.outcome === 'ok') seen.ok = true;
-    else if (isRefusedOutcome(c.outcome) && (seen.refusal === null || c.ts > seen.refusal.ts)) seen.refusal = { ts: c.ts, outcome: c.outcome };
+    const seen = by.get(c.connectionId) ?? { name: c.connectionName ?? 'Connection', ok: false, refusal: null, failure: null };
+    const kind = outcomeKind(c.outcome);
+    if (kind === 'ok') seen.ok = true;
+    else if (kind === 'refused' && (seen.refusal === null || c.ts > seen.refusal.ts)) seen.refusal = { ts: c.ts, outcome: c.outcome };
+    else if (kind === 'failed' && (seen.failure === null || c.ts > seen.failure.ts)) seen.failure = { ts: c.ts, outcome: c.outcome };
     by.set(c.connectionId, seen);
   }
   return [...by.entries()]
     .map(([connectionId, s]): ReachedConnection => {
       if (s.ok) return { connectionId, label: s.name, tone: 'ok' };
       if (s.refusal) return { connectionId, label: `${s.name} · refused, ${outcomeWords(s.refusal.outcome)}`, tone: 'warn' };
+      if (s.failure) return { connectionId, label: `${s.name} · failed, ${outcomeWords(s.failure.outcome)}`, tone: 'error' };
       return { connectionId, label: `${s.name} · asked to open`, tone: 'warn' };
     })
     .sort((a, b) => a.label.localeCompare(b.label));
