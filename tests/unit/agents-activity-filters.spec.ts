@@ -19,13 +19,17 @@ describe('connectionOptions', () => {
     ]);
   });
 
-  it('reads a deleted Connection whose rows held no name as "(deleted Connection)"', () => {
-    expect(connectionOptions([{ id: 'gone', name: null }], [], undefined)).toEqual([{ value: 'gone', label: '(deleted Connection)' }]);
-    expect(connectionOptions([{ id: 'gone', name: '' }], [], undefined)).toEqual([{ value: 'gone', label: '(deleted Connection)' }]);
+  it('reads a deleted Connection whose rows held no name as "(deleted Connection <short id>)", so two such are told apart', () => {
+    expect(connectionOptions([{ id: 'gone-1234-5678', name: null }], [], undefined)).toEqual([{ value: 'gone-1234-5678', label: '(deleted Connection gone-123)' }]);
+    expect(connectionOptions([{ id: 'gone-1234-5678', name: '' }], [], undefined)).toEqual([{ value: 'gone-1234-5678', label: '(deleted Connection gone-123)' }]);
+    expect(connectionOptions([{ id: 'aaaaaaaa-1', name: null }, { id: 'bbbbbbbb-2', name: null }], [], undefined).map((o) => o.label)).toEqual([
+      '(deleted Connection aaaaaaaa)',
+      '(deleted Connection bbbbbbbb)',
+    ]);
   });
 
   it('always offers the selected Connection, so the select does not show another one', () => {
-    expect(connectionOptions([], [], 'c9')).toEqual([{ value: 'c9', label: '(deleted Connection)' }]);
+    expect(connectionOptions([], [], 'c9')).toEqual([{ value: 'c9', label: '(deleted Connection c9)' }]);
     // A selected one the app holds keeps its name, once.
     expect(connectionOptions([], [{ id: 'c1', name: 'Shop' }], 'c1')).toEqual([{ value: 'c1', label: 'Shop' }]);
     expect(connectionOptions([{ id: 'c1', name: 'Shop' }], [], 'c1')).toEqual([{ value: 'c1', label: 'Shop (deleted)' }]);

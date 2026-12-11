@@ -97,12 +97,12 @@ describe('All activity: the table', () => {
     expect(cells.slice(1)).toEqual(['laptop-claude · claude-code', 'find', 'Shop (prod) › shop.orders', '50 docs · 38 ms']);
   });
 
-  it('reads a row whose Connection is gone as "(deleted Connection)", and one with no token as an unknown Agent', async () => {
-    mount({ rows: [callRow({ id: 'a', connectionName: null, tokenName: null, clientName: null })] });
+  it('reads a row whose Connection is gone as "(deleted Connection <short id>)", and one with no token as an unknown Agent', async () => {
+    mount({ rows: [callRow({ id: 'a', connectionId: 'c-gone-12345', connectionName: null, tokenName: null, clientName: null })] });
     await waitFor(() => expect(gridRows()).toHaveLength(1));
     const cells = within(rowOf('a')).getAllByRole('gridcell').map((c) => c.textContent);
     expect(cells[1]).toBe('Unknown Agent');
-    expect(cells[3]).toBe('(deleted Connection) › shop.orders');
+    expect(cells[3]).toBe('(deleted Connection c-gone-1) › shop.orders');
   });
 
   it('shows an Agent or Connection name as text, never as markup', async () => {
@@ -162,7 +162,7 @@ describe('All activity: the filters', () => {
     await waitFor(() => expect((screen.getByLabelText('Tool') as HTMLSelectElement).options.length).toBe(3));
     const labels = (name: string) => [...(screen.getByLabelText(name) as HTMLSelectElement).options].map((o) => o.textContent);
     expect(labels('Tool')).toEqual(['Every tool', 'aggregate', 'find']);
-    expect(labels('Connection')).toEqual(['Every Connection', '(deleted Connection)', 'Legacy (deleted)', 'Shop']);
+    expect(labels('Connection')).toEqual(['Every Connection', '(deleted Connection c-namele)', 'Legacy (deleted)', 'Shop']);
   });
 
   it('keeps the Connections the app holds when the facets read fails', async () => {
@@ -176,7 +176,7 @@ describe('All activity: the filters', () => {
     mount({ page: { kind: 'activity', connectionId: 'c-elsewhere' }, connections: [] });
     const select = screen.getByLabelText('Connection') as HTMLSelectElement;
     expect(select.value).toBe('c-elsewhere');
-    expect(select.selectedOptions[0]!.textContent).toBe('(deleted Connection)');
+    expect(select.selectedOptions[0]!.textContent).toBe('(deleted Connection c-elsewh)');
   });
 
   it('puts the tool, the session and the time into the page, and each is read through the log', async () => {
@@ -467,9 +467,13 @@ describe('All activity: the Agents tab around it', () => {
 });
 
 describe('All activity: the filter row', () => {
-  it('names the Agent, Connection, Tool, Time and Outcome filters', () => {
+  it('names the Agent, Connection, Tool, Outcome and Time filters, in that order (X30 §19.6)', () => {
     mount();
     for (const label of ['Agent', 'Connection', 'Tool', 'Time']) expect(screen.getByLabelText(label)).toBeTruthy();
     expect(within(screen.getByLabelText('Outcome')).getAllByRole('radio')).toHaveLength(4);
+    const order = [screen.getByLabelText('Agent'), screen.getByLabelText('Connection'), screen.getByLabelText('Tool'), screen.getByLabelText('Outcome'), screen.getByLabelText('Time')];
+    for (let i = 1; i < order.length; i++) {
+      expect(order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
   });
 });

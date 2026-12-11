@@ -1,5 +1,5 @@
 import type { AgentCallFacets } from '@shared/types';
-import { DELETED_CONNECTION } from './activityRow';
+import { deletedConnectionText } from './activityRow';
 
 /**
  * The options of All activity's Connection and Tool filters (X30 §19.6), from
@@ -31,9 +31,9 @@ export function connectionOptions(
   const liveIds = new Set(live.map((c) => c.id));
   for (const f of facets) {
     if (liveIds.has(f.id)) continue;
-    options.set(f.id, f.name ? `${f.name} (deleted)` : DELETED_CONNECTION);
+    options.set(f.id, f.name ? `${f.name} (deleted)` : deletedConnectionText(f.id));
   }
-  if (selected !== undefined && !options.has(selected)) options.set(selected, DELETED_CONNECTION);
+  if (selected !== undefined && !options.has(selected)) options.set(selected, deletedConnectionText(selected));
   return [...options].map(([value, label]) => ({ value, label })).sort(byLabel);
 }
 

@@ -60,16 +60,21 @@ export function outcomeTint(kind: OutcomeKind): { background: string; color: str
   return null;
 }
 
-/** What a Connection reads as in a row: its name, "(deleted Connection)" when the row names one that no longer has a name, nothing for a row with none. */
-export const DELETED_CONNECTION = '(deleted Connection)';
+/**
+ * A Connection the log names only by id: "(deleted Connection 1a2b3c4d)". The
+ * short id tells two such Connections apart, in a row and in the filter.
+ */
+export function deletedConnectionText(connectionId: string): string {
+  return `(deleted Connection ${shortId(connectionId)})`;
+}
 
 /**
- * The target column (X30 §19.6): the Connection, then `db.collection`, as
+ * The target column (X30 §19.6, a row's Connection with no name read as {@link deletedConnectionText}): the Connection, then `db.collection`, as
  * "Shop › shop.orders". A call that names no database or collection reads as
  * the Connection alone, and one with neither as nothing.
  */
 export function targetText(row: Pick<AgentCallSummary, 'database' | 'collection' | 'connectionName' | 'connectionId'>): string {
-  const connection = row.connectionName ?? (row.connectionId ? DELETED_CONNECTION : null);
+  const connection = row.connectionName ?? (row.connectionId ? deletedConnectionText(row.connectionId) : null);
   const namespace = row.database && row.collection ? `${row.database}.${row.collection}` : (row.database ?? row.collection);
   if (connection && namespace) return `${connection} › ${namespace}`;
   return connection ?? namespace ?? '';

@@ -5,6 +5,7 @@ import { Decimal128, Long, ObjectId } from 'bson';
 import {
   callMatches,
   callsQuery,
+  deletedConnectionText,
   compareCallRows,
   insertCallRow,
   endReasonWords,
@@ -141,9 +142,12 @@ describe('result text', () => {
     expect(targetText(callRow({ database: null, collection: null }))).toBe('Shop (prod)');
   });
 
-  it('says "(deleted Connection)" for a row that names a Connection with no name, and leaves a row with none out', () => {
-    expect(targetText(callRow({ connectionName: null }))).toBe('(deleted Connection) › shop.orders');
-    expect(targetText(callRow({ database: null, collection: null, connectionName: null }))).toBe('(deleted Connection)');
+  it('says "(deleted Connection <short id>)" for a row that names a Connection with no name, and leaves a row with none out', () => {
+    expect(targetText(callRow({ connectionId: '1a2b3c4d-0000-4000-8000-000000000000', connectionName: null }))).toBe('(deleted Connection 1a2b3c4d) › shop.orders');
+    expect(targetText(callRow({ connectionId: '1a2b3c4d-0000-4000-8000-000000000000', database: null, collection: null, connectionName: null }))).toBe(
+      '(deleted Connection 1a2b3c4d)',
+    );
+    expect(deletedConnectionText('abc')).toBe('(deleted Connection abc)');
     expect(targetText(callRow({ connectionId: null, connectionName: null }))).toBe('shop.orders');
     expect(targetText(callRow({ connectionId: null, connectionName: null, database: null, collection: null }))).toBe('');
     // A name with no id is still a name.

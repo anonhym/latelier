@@ -75,13 +75,6 @@ export function AllActivityPage({
           data={[{ value: '', label: 'Every tool' }, ...toolChoices]}
           onChange={(e) => set({ tool: e.currentTarget.value || undefined })}
         />
-        <NativeSelect
-          size="xs"
-          label="Time"
-          value={page.since ?? ''}
-          data={SINCE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
-          onChange={(e) => set({ since: asSinceWindow(e.currentTarget.value) })}
-        />
         <div>
           <div id="activity-outcome-label" style={{ fontSize: T.fsSm, fontWeight: 500, marginBottom: 2 }}>
             Outcome
@@ -94,6 +87,13 @@ export function AllActivityPage({
             onChange={(v) => set({ outcome: v as AgentCallOutcomeFilter })}
           />
         </div>
+        <NativeSelect
+          size="xs"
+          label="Time"
+          value={page.since ?? ''}
+          data={SINCE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+          onChange={(e) => set({ since: asSinceWindow(e.currentTarget.value) })}
+        />
         {namespace && (
           <Chip testId="activity-namespace" text={namespace} closeLabel={`Show every collection, not only ${namespace}`} onClose={() => set({ database: undefined, collection: undefined })} />
         )}
