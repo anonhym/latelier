@@ -13,7 +13,7 @@ const PAGE = 20;
  */
 export async function readEndedSessions(tokenId: string): Promise<AgentSessionRow[]> {
   const ended: AgentSessionRow[] = [];
-  let before: { startedAt: string; id: string } | undefined;
+  let before: { key: string; id: string } | undefined;
   for (;;) {
     const page = await api.agentAccess.listSessions({ tokenId, includeEnded: true, limit: PAGE, ...(before ? { before } : {}) });
     if (page.length === 0) return ended;
@@ -22,7 +22,7 @@ export async function readEndedSessions(tokenId: string): Promise<AgentSessionRo
     if (before && last.id === before.id) return ended;
     for (const row of page) if (row.endedAt !== null) ended.push(row);
     if (ended.length > ENDED_SHOWN) return ended;
-    before = { startedAt: last.startedAt, id: last.id };
+    before = { key: last.startedAt, id: last.id };
   }
 }
 

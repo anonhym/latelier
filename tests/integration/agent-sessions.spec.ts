@@ -1,11 +1,15 @@
+import { randomUUID } from 'node:crypto';
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import type { AgentSessionRow, AgentSessionsQuery } from '@shared/types';
 import fs from 'node:fs';
 import net from 'node:net';
 import { createAgentHarness, type AgentHarness, type AgentHarnessOptions } from '../helpers/agentHarness';
 import { connectAgent, handshakeLine, openSocket, type AgentConnection, type ConnectAgentOptions } from '../helpers/agentSocket';
 import { cellType } from '../helpers/db';
 import { sessionRecordFailedLine } from '../../electron/agent/handshake';
-import { NotFoundError } from '../../electron/errors';
+import { NotFoundError, ValidationError } from '../../electron/errors';
+import { sessionSortKey } from '../../electron/agent/callQuery';
+import type { AgentReadLogEntry } from '../../electron/db/repositories/AgentReadLogRepo';
 
 const MODERN = '2026-07-28';
 const SHARED_ID = '2b1f6a3e-6f0e-4c1e-9b7a-0d6f7b5e9a11';
@@ -444,6 +448,456 @@ describe('Agent sessions (X27 §16.2–§16.4)', () => {
       raw.socket.write(`${JSON.stringify({ jsonrpc: '2.0', id: 'req-"1"', method: 'tools/list', params: envelope() })}\n`);
       await raw.closed;
       expect(raw.lines).toEqual([sessionRecordFailedLine('req-"1"').trimEnd()]);
+    });
+  });
+});
+
+describe('Sessions at scale through the service (X27 §17.6, §17.7)', () => {
+  let h: AgentHarness | null = null;
+  const agents: AgentConnection[] = [];
+
+  afterEach(async () => {
+    for (const a of agents.splice(0)) await a.close().catch(() => undefined);
+    await h?.cleanup();
+    h = null;
+  });
+
+  const at = (sec: number) => new Date(Date.UTC(2026, 10, 1, 10, 0, sec)).toISOString();
+
+  function logRow(sessionId: string | null, ts: string, over: Partial<AgentReadLogEntry> = {}): AgentReadLogEntry {
+    return {
+      sessionId,
+      ts,
+      tokenId: 't1',
+      tokenName: 'Claude',
+      clientName: null,
+      clientVersion: null,
+      connectionId: null,
+      connectionName: null,
+      database: null,
+      collection: null,
+      tool: 'find',
+      requestJson: null,
+      docCount: 0,
+      bytes: 0,
+      durationMs: 1,
+      outcome: 'ok',
+      truncated: false,
+      ...over,
+    };
+  }
+
+  /** Seeds an ended (or, with `ended: false`, an open) session of an Agent with `calls` rows. */
+  function seed(
+    id: string,
+    over: { tokenId?: string; sec?: number; calls?: number; folder?: string | null; ended?: boolean; outcomes?: AgentReadLogEntry['outcome'][] } = {},
+  ) {
+    const startedAt = at(over.sec ?? 0);
+    h!.sessionRepo.insert({
+      id,
+      tokenId: over.tokenId ?? 't1',
+      tokenName: 'Claude',
+      clientName: null,
+      clientVersion: null,
+      folder: over.folder === undefined ? null : over.folder,
+      startedAt,
+    });
+    const n = over.calls ?? 0;
+    for (let i = 0; i < n; i++) h!.readLogRepo.insert(logRow(id, at((over.sec ?? 0) + i + 1), { outcome: over.outcomes?.[i] ?? 'ok' }));
+    if (over.ended !== false) h!.sessionRepo.close(id, at((over.sec ?? 0) + 60), 'client-closed');
+  }
+
+  async function startWithAgent() {
+    h = createAgentHarness({ homedir: '/Users/spec' });
+    const added = h.svc.addToken('Claude Code');
+    const socketPath = await h.enable();
+    return { socketPath, token: added.token, tokenId: added.info.id };
+  }
+
+  describe('list-sessions', () => {
+    interface Spec {
+      id: string;
+      sec: number;
+      calls: number;
+      folder: string;
+      tokenId: string;
+    }
+    let specs: Spec[];
+
+    function seedFive00() {
+      h = createAgentHarness({ homedir: '/Users/spec' });
+      specs = [];
+      for (let i = 0; i < 500; i++) {
+        const id = randomUUID();
+        // Twenty sessions share each of 25 starts; calls run 0 to 6 with 0 on 60% of them.
+        const spec: Spec = {
+          id,
+          sec: i % 25,
+          calls: i % 5 < 3 ? 0 : 1 + (i % 7),
+          folder: i % 3 === 0 ? `/Users/spec/Projects/Shop-${i}` : i % 3 === 1 ? `/Users/spec/Work/billing-${i}` : `/srv/data-${i}`,
+          tokenId: i % 2 === 0 ? 't1' : 't2',
+        };
+        specs.push(spec);
+        seed(id, { sec: spec.sec, calls: spec.calls, folder: spec.folder, tokenId: spec.tokenId });
+      }
+    }
+
+    const sortKeyOf = (spec: Spec, sort: NonNullable<AgentSessionsQuery['sort']>): string | number =>
+      sort === 'started' ? at(spec.sec) : sort === 'lastCall' ? (spec.calls > 0 ? at(spec.sec + spec.calls) : at(spec.sec)) : spec.calls;
+    const expectedOrder = (rows: Spec[], sort: NonNullable<AgentSessionsQuery['sort']>) =>
+      [...rows]
+        .sort((a, b) => {
+          const ka = sortKeyOf(a, sort);
+          const kb = sortKeyOf(b, sort);
+          if (ka !== kb) return ka < kb ? 1 : -1;
+          return a.id < b.id ? 1 : -1;
+        })
+        .map((r) => r.id);
+
+    /** Pages to the end the way the Agent page does: on until a page comes back empty. */
+    function pageToEnd(query: Omit<AgentSessionsQuery, 'limit' | 'before'>, limit = 37): AgentSessionRow[] {
+      const out: AgentSessionRow[] = [];
+      let before: AgentSessionsQuery['before'];
+      for (let guard = 0; guard < 200; guard++) {
+        const page = h!.svc.listSessions({ ...query, limit, ...(before ? { before } : {}) });
+        if (page.length === 0) return out;
+        out.push(...page);
+        const last = page[page.length - 1]!;
+        before = { key: sessionSortKey(last, query.sort), id: last.id };
+      }
+      throw new Error('paging did not end');
+    }
+
+    it.each(['started', 'lastCall', 'calls'] as const)('pages 500 sessions by %s with tied keys: no gap, no repeat, in-memory order', (sort) => {
+      seedFive00();
+      const rows = pageToEnd({ includeEnded: true, sort });
+      expect(rows.map((r) => r.id)).toEqual(expectedOrder(specs, sort));
+    });
+
+    it.each(['started', 'lastCall', 'calls'] as const)('hides the ended empty sessions by %s, and the problems filter keeps only sessions with one', (sort) => {
+      seedFive00();
+      const shown = pageToEnd({ includeEnded: true, sort, hideEmpty: true });
+      expect(shown.map((r) => r.id)).toEqual(expectedOrder(specs.filter((s) => s.calls > 0), sort));
+      // Every seeded call is ok: no session has a problem.
+      expect(pageToEnd({ includeEnded: true, sort, hasProblems: true })).toEqual([]);
+    });
+
+    it('matches the folder against its display form, any case, across short pages, and keeps the cursor on the last row scanned', () => {
+      seedFive00();
+      const display = (spec: Spec) => spec.folder.replace('/Users/spec', '~');
+      const wanted = specs.filter((s) => display(s).toLowerCase().includes('shop-'));
+      expect(wanted.length).toBe(Math.ceil(500 / 3));
+      for (const needle of ['SHOP-', 'shop-']) {
+        const rows = pageToEnd({ includeEnded: true, sort: 'calls', folder: needle });
+        expect(rows.map((r) => r.id)).toEqual(expectedOrder(wanted, 'calls'));
+        for (const r of rows) expect(r.folder).toMatch(/^~\/Projects\/Shop-\d+$/);
+      }
+      // Pages of 5 over a third-sized match set are full, however many rows were scanned to fill them.
+      const small = h!.svc.listSessions({ includeEnded: true, folder: 'shop-', limit: 5 });
+      expect(small).toHaveLength(5);
+    });
+
+    it('never matches the folder against the raw path: the home directory is shown as ~', () => {
+      seedFive00();
+      expect(h!.svc.listSessions({ includeEnded: true, folder: 'users/spec', limit: 10 })).toEqual([]);
+      expect(h!.svc.listSessions({ includeEnded: true, folder: '~/projects', limit: 3 })).toHaveLength(3);
+      expect(h!.svc.listSessions({ includeEnded: true, folder: '/srv/data-', limit: 3 })).toHaveLength(3);
+    });
+
+    it('leaves a session with no folder out of a folder search, and combines the folder with the Agent and the sort', () => {
+      seedFive00();
+      seed('no-folder', { sec: 1, calls: 3, folder: null });
+      const rows = pageToEnd({ includeEnded: true, folder: 'billing', tokenId: 't1', sort: 'started' });
+      const wanted = specs.filter((s) => s.tokenId === 't1' && s.folder.includes('billing'));
+      expect(rows.map((r) => r.id)).toEqual(expectedOrder(wanted, 'started'));
+      expect(rows.some((r) => r.id === 'no-folder')).toBe(false);
+    });
+
+    it('refuses a cursor key of the wrong type for the sort', () => {
+      h = createAgentHarness();
+      expect(() => h!.svc.listSessions({ includeEnded: true, limit: 5, sort: 'calls', before: { key: 'x', id: 'i' } })).toThrow(ValidationError);
+      expect(() => h!.svc.listSessions({ includeEnded: true, limit: 5, sort: 'lastCall', before: { key: 3, id: 'i' } })).toThrow(ValidationError);
+      expect(() => h!.svc.listSessions({ includeEnded: true, limit: 5, before: { key: 3, id: 'i' } })).toThrow(/cursor key/);
+      expect(h.svc.listSessions({ includeEnded: true, limit: 5, sort: 'calls', before: { key: 3, id: 'i' } })).toEqual([]);
+    });
+
+    it('shows a live session with no call when empty ones are hidden, and drops an open row the server does not hold', async () => {
+      const { socketPath, token } = await startWithAgent();
+      seed('ended-empty', { sec: 1, calls: 0 });
+      seed('ended-calls', { sec: 2, calls: 2 });
+      seed('unheld-open', { sec: 3, calls: 0, ended: false });
+      const a = await connectAgent(socketPath, token, { name: 'spec-client', version: '1' });
+      agents.push(a);
+      const live = h!.svc.getState().sessions[0]!;
+      expect(live.callCount).toBe(0);
+      for (const sort of ['started', 'lastCall', 'calls'] as const) {
+        const ids = pageToEnd({ includeEnded: true, hideEmpty: true, sort }).map((r) => r.id);
+        expect(ids).toContain(live.id);
+        expect(ids).toContain('ended-calls');
+        expect(ids).not.toContain('ended-empty');
+        expect(ids).not.toContain('unheld-open');
+      }
+    });
+  });
+
+  describe('token session counts', () => {
+    it('count a token’s sessions and its empty ended ones, and follow a session opening, ending and a clear', async () => {
+      const { socketPath, token, tokenId } = await startWithAgent();
+      const counts = () => {
+        const t = h!.svc.getState().tokens.find((x) => x.id === tokenId)!;
+        return [t.sessionCount, t.emptySessionCount];
+      };
+      expect(counts()).toEqual([0, 0]);
+      seed('old-empty', { tokenId, sec: 1, calls: 0 });
+      seed('old-calls', { tokenId, sec: 2, calls: 2 });
+      seed('other-agent', { tokenId: 'someone-else', sec: 3, calls: 0 });
+      // Seeded behind the service's back: it counts only when something drops its cached read.
+      const a = await connectAgent(socketPath, token, { name: 'spec-client', version: '1' });
+      agents.push(a);
+      await until(() => h!.states.at(-1)?.sessions.length === 1);
+      // The pushed state, not a later read, has the session just opened.
+      expect(h!.states.at(-1)!.tokens.find((t) => t.id === tokenId)).toMatchObject({ sessionCount: 3, emptySessionCount: 1 });
+      await a.close();
+      await a.closed;
+      await until(() => h!.states.at(-1)?.sessions.length === 0);
+      // It ended with no call: now empty.
+      expect(h!.states.at(-1)!.tokens.find((t) => t.id === tokenId)).toMatchObject({ sessionCount: 3, emptySessionCount: 2 });
+      h!.answers.push(1);
+      expect(await h!.svc.clearSessions({ scope: 'empty', tokenId })).toEqual({ sessions: 2, calls: 0 });
+      expect(h!.states.at(-1)!.tokens.find((t) => t.id === tokenId)).toMatchObject({ sessionCount: 1, emptySessionCount: 0 });
+      expect(counts()).toEqual([1, 0]);
+    });
+
+    it('are zero for a token just made, and carried by the info a rename or a regeneration returns', () => {
+      h = createAgentHarness();
+      const { info } = h.svc.addToken('A');
+      expect(info).toMatchObject({ sessionCount: 0, emptySessionCount: 0 });
+      seed('s1', { tokenId: info.id, calls: 0 });
+      seed('s2', { tokenId: info.id, calls: 3 });
+      expect(h.svc.renameToken(info.id, 'B')).toMatchObject({ name: 'B', sessionCount: 2, emptySessionCount: 1 });
+      expect(h.svc.regenerateToken(info.id).info).toMatchObject({ sessionCount: 2, emptySessionCount: 1 });
+    });
+  });
+
+  describe('get-session', () => {
+    it('answers null for an unknown id and for an open row the server does not hold', () => {
+      h = createAgentHarness();
+      seed('unheld', { calls: 0, ended: false });
+      expect(h.svc.getSession('nobody')).toBeNull();
+      expect(h.svc.getSession('unheld')).toBeNull();
+    });
+
+    it('returns the session with its counts and its folder in display form only', () => {
+      h = createAgentHarness({ homedir: '/Users/spec' });
+      seed('s1', { sec: 5, calls: 3, folder: '/Users/spec/Projects/shop', outcomes: ['ok', 'NOT_OPEN', 'TIMEOUT'] });
+      const detail = h.svc.getSession('s1')!;
+      expect(detail.session).toMatchObject({ id: 's1', folder: '~/Projects/shop', callCount: 3, refusedCount: 1, failedCount: 1, endReason: 'client-closed' });
+      expect(JSON.stringify(detail)).not.toContain('/Users/spec');
+      expect(detail).toMatchObject({ olderId: null, newerId: null });
+    });
+
+    it('names the Agent’s previous and next sessions by start, skipping empty ended ones, over ties, and no other Agent’s', () => {
+      h = createAgentHarness();
+      seed('a', { sec: 1, calls: 1 });
+      seed('b', { sec: 2, calls: 0 });
+      seed('c', { sec: 3, calls: 1 });
+      seed('d', { sec: 3, calls: 1 });
+      seed('e', { sec: 3, calls: 0 });
+      seed('f', { sec: 4, calls: 2 });
+      seed('x', { sec: 3, calls: 5, tokenId: 't2' });
+      const ids = (id: string) => {
+        const d = h!.svc.getSession(id)!;
+        return [d.olderId, d.newerId];
+      };
+      expect(ids('a')).toEqual([null, 'c']);
+      // c and d share a start, e too but is empty: ties break on id, empties are skipped.
+      expect(ids('c')).toEqual(['a', 'd']);
+      expect(ids('d')).toEqual(['c', 'f']);
+      expect(ids('f')).toEqual(['d', null]);
+      // An empty ended session is still readable, and has neighbours around its place.
+      expect(ids('b')).toEqual(['a', 'c']);
+      expect(ids('x')).toEqual([null, null]);
+    });
+
+    it('steps over an open row the server does not hold', () => {
+      h = createAgentHarness();
+      seed('a', { sec: 1, calls: 1 });
+      seed('ghost', { sec: 2, calls: 1, ended: false });
+      seed('z', { sec: 3, calls: 1 });
+      expect(h.svc.getSession('z')).toMatchObject({ olderId: 'a' });
+      expect(h.svc.getSession('a')).toMatchObject({ newerId: 'z' });
+    });
+  });
+
+  describe('session-reached', () => {
+    it('answers one entry per Connection the session named', () => {
+      h = createAgentHarness();
+      seed('s1', { calls: 0 });
+      const row = (connectionId: string, name: string, outcome: AgentReadLogEntry['outcome'], sec: number) =>
+        h!.readLogRepo.insert(logRow('s1', at(sec), { connectionId, connectionName: name, outcome }));
+      row('c1', 'Orders', 'ok', 1);
+      row('c1', 'Orders', 'TIMEOUT', 2);
+      row('c2', 'Billing', 'NOT_OPEN', 3);
+      row('c3', 'Audit', 'ok', 4);
+      expect(h.svc.sessionReached('s1').map((r) => [r.connectionId, r.calls, r.refused, r.failed, r.lastProblem])).toEqual([
+        ['c3', 1, 0, 0, null],
+        ['c2', 1, 1, 0, 'NOT_OPEN'],
+        ['c1', 2, 0, 1, 'TIMEOUT'],
+      ]);
+      expect(h.svc.sessionReached('other')).toEqual([]);
+    });
+  });
+
+  describe('clear-sessions', () => {
+    const backing = (db: AgentHarness['tmp']['db'], status: string, sessionId: string | null) => {
+      const id = randomUUID();
+      db.prepare(
+        `INSERT INTO agent_proposals (id, kind, status, connection_id, connection_name, source_db, source_collection, source_field,
+           target_db, target_collection, target_field, pair_key, created_at, expires_at)
+         VALUES (?, 'reference_rule', ?, 'c1', 'Orders', 'a', 'b', 'c', 'a', 'd', 'e', ?, ?, ?)`,
+      ).run(id, status, id, at(1), at(59));
+      db.prepare(`INSERT INTO agent_proposal_backers (id, proposal_id, token_id, session_id, reason, created_at) VALUES (?, ?, 't1', ?, x'00', ?)`).run(
+        randomUUID(),
+        id,
+        sessionId,
+        at(1),
+      );
+    };
+    const sessionIds = () => (h!.tmp.db.prepare('SELECT id FROM agent_sessions ORDER BY id').all() as { id: string }[]).map((r) => r.id);
+
+    function world() {
+      h = createAgentHarness();
+      seed('empty-1', { sec: 1, calls: 0 });
+      seed('empty-2', { sec: 2, calls: 0 });
+      seed('had-calls', { sec: 3, calls: 4 });
+      seed('open-live', { sec: 4, calls: 2, ended: false });
+      seed('other', { sec: 5, calls: 0, tokenId: 't2' });
+      h.readLogRepo.insert(logRow(null, at(9)));
+      h.readLogRepo.insert(logRow('no-such-session', at(9)));
+    }
+
+    it('asks first, in main, with the counts and the spec’s words, and deletes only after the confirm', async () => {
+      world();
+      h!.answers.push(1);
+      const result = await h!.svc.clearSessions({ scope: 'ended' });
+      expect(result).toEqual({ sessions: 4, calls: 4 });
+      expect(h!.boxes).toHaveLength(1);
+      expect(h!.boxes[0]).toMatchObject({
+        type: 'warning',
+        buttons: ['Cancel', 'Delete'],
+        defaultId: 0,
+        cancelId: 0,
+        message: 'Delete 4 ended sessions and their 4 Agent Read Log rows? This cannot be undone.',
+      });
+      expect(sessionIds()).toEqual(['open-live']);
+    });
+
+    it('does nothing at all on cancel, whichever button index is not the Delete one', async () => {
+      world();
+      for (const response of [0, 2]) {
+        h!.answers.push(response);
+        expect(await h!.svc.clearSessions({ scope: 'ended' })).toEqual({ cancelled: true });
+      }
+      expect(sessionIds()).toHaveLength(5);
+      expect(h!.readLogRepo.count()).toBe(4 + 2 + 2);
+    });
+
+    it('does not ask when nothing matches, and says so', async () => {
+      h = createAgentHarness();
+      seed('live', { calls: 0, ended: false });
+      expect(await h.svc.clearSessions({ scope: 'ended' })).toEqual({ sessions: 0, calls: 0 });
+      expect(h.boxes).toEqual([]);
+    });
+
+    it('empty scope deletes only ended sessions with no call, and the rows of none', async () => {
+      world();
+      h!.answers.push(1);
+      expect(await h!.svc.clearSessions({ scope: 'empty' })).toEqual({ sessions: 3, calls: 0 });
+      expect(sessionIds()).toEqual(['had-calls', 'open-live']);
+      expect(h!.boxes[0]!.message).toContain('Delete 3 ended sessions and their 0 Agent Read Log rows?');
+    });
+
+    it('limits itself to one Agent when given its token', async () => {
+      world();
+      h!.answers.push(1);
+      expect(await h!.svc.clearSessions({ scope: 'ended', tokenId: 't2' })).toEqual({ sessions: 1, calls: 0 });
+      expect(sessionIds()).toEqual(['empty-1', 'empty-2', 'had-calls', 'open-live']);
+    });
+
+    it('olderThan deletes only sessions that ended before the cutoff', async () => {
+      h = createAgentHarness();
+      const day = 86_400_000;
+      const endedDaysAgo = (id: string, days: number, calls: number) => {
+        seed(id, { calls, sec: 0 });
+        h!.tmp.db.prepare('UPDATE agent_sessions SET ended_at = ? WHERE id = ?').run(new Date(Date.now() - days * day).toISOString(), id);
+      };
+      endedDaysAgo('old', 45, 2);
+      endedDaysAgo('borderline', 29, 1);
+      endedDaysAgo('fresh', 1, 0);
+      h.answers.push(1);
+      expect(await h.svc.clearSessions({ scope: 'olderThan', days: 30 })).toEqual({ sessions: 1, calls: 2 });
+      expect(sessionIds()).toEqual(['borderline', 'fresh']);
+      await expect(h.svc.clearSessions({ scope: 'olderThan' })).rejects.toThrow(ValidationError);
+      await expect(h.svc.clearSessions({ scope: 'ended', days: 3 })).rejects.toThrow(ValidationError);
+    });
+
+    it('never deletes a live session, one backing a pending or later Proposal, or rows with no session', async () => {
+      world();
+      backing(h!.tmp.db, 'pending', 'had-calls');
+      backing(h!.tmp.db, 'later', 'empty-1');
+      backing(h!.tmp.db, 'accepted', 'empty-2');
+      h!.answers.push(1);
+      expect(await h!.svc.clearSessions({ scope: 'ended' })).toEqual({ sessions: 2, calls: 0 });
+      expect(sessionIds()).toEqual(['empty-1', 'had-calls', 'open-live']);
+      const orphanRows = h!.tmp.db.prepare('SELECT COUNT(*) AS n FROM agent_read_log WHERE session_id IS NULL OR session_id = ?').get('no-such-session') as { n: number };
+      expect(orphanRows.n).toBe(2);
+      expect(h!.readLogRepo.listCalls({ outcome: 'all', sessionId: 'had-calls', limit: 10 })).toHaveLength(4);
+    });
+
+    it('deletes exactly the sessions it counted: one that ends while the dialog is up is kept', async () => {
+      world();
+      h!.onBox = () => {
+        // The live session ends, empty-handed of nothing: it had calls, and was not counted.
+        h!.sessionRepo.close('open-live', at(70), 'client-closed');
+      };
+      h!.answers.push(1);
+      expect(await h!.svc.clearSessions({ scope: 'ended' })).toEqual({ sessions: 4, calls: 4 });
+      expect(sessionIds()).toEqual(['open-live']);
+    });
+
+    it('is one question while its dialog is up: the same request joins it, a different one is not asked over it', async () => {
+      world();
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const show = h!.svc['deps'].dialogs.showMessageBox;
+      let shown = 0;
+      h!.svc['deps'].dialogs.showMessageBox = async (box) => {
+        shown += 1;
+        await held;
+        return show(box);
+      };
+      h!.answers.push(1);
+      const first = h!.svc.clearSessions({ scope: 'ended' });
+      const same = h!.svc.clearSessions({ scope: 'ended' });
+      const other = await h!.svc.clearSessions({ scope: 'empty' });
+      expect(other).toEqual({ cancelled: true });
+      release();
+      const [a, b] = await Promise.all([first, same]);
+      expect(a).toEqual(b);
+      expect(a).toEqual({ sessions: 4, calls: 4 });
+      expect(shown).toBe(1);
+    });
+
+    it('pushes the state once cleared, so counts follow', async () => {
+      world();
+      const before = h!.states.length;
+      h!.answers.push(1);
+      await h!.svc.clearSessions({ scope: 'ended' });
+      expect(h!.states.length).toBeGreaterThan(before);
+      h!.answers.push(0);
+      const afterClear = h!.states.length;
+      await h!.svc.clearSessions({ scope: 'ended' });
+      expect(h!.states.length).toBe(afterClear);
     });
   });
 });

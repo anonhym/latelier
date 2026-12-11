@@ -136,6 +136,51 @@ describe('RecentQueryRepo.deleteOlderThan + MaintenanceService.purgeExpired', ()
     expect(ids).toEqual(['read-89d', 'read-now']);
   });
 
+  it('the sweep leaves a session’s stored counters alone when it prunes the log rows they counted', () => {
+    const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
+    const sessions = new AgentSessionRepo(tmp.db, createTempCipher());
+    const log = new AgentReadLogRepo(tmp.db, createTempCipher());
+    sessions.insert({ id: 's1', tokenId: 't1', tokenName: 'A', clientName: null, clientVersion: null, folder: null, startedAt: daysAgo(120) });
+    const entry = (ts: string, outcome: 'ok' | 'TIMEOUT' | 'NOT_OPEN') => ({
+      sessionId: 's1',
+      ts,
+      tokenId: 't1',
+      tokenName: 'A',
+      clientName: null,
+      clientVersion: null,
+      connectionId: null,
+      connectionName: null,
+      database: null,
+      collection: null,
+      tool: 'find',
+      requestJson: null,
+      docCount: 0,
+      bytes: 0,
+      durationMs: 1,
+      outcome,
+      truncated: false,
+    });
+    log.insert(entry(daysAgo(100), 'TIMEOUT'));
+    log.insert(entry(daysAgo(95), 'NOT_OPEN'));
+    const recent = daysAgo(1);
+    log.insert(entry(recent, 'ok'));
+    const store = new Map<string, unknown>();
+    new MaintenanceService({
+      recentRepo: new RecentQueryRepo(tmp.db, createTempCipher()),
+      recentFieldValueRepo: new RecentFieldValueRepo(tmp.db, createTempCipher()),
+      auditRepo: new AuditRepo(tmp.db, createTempCipher()),
+      agentReadLogRepo: log,
+      agentSessionRepo: sessions,
+      agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()),
+      checkpoint: () => {},
+    }).runIfNeeded({
+      get: <T>(key: string) => (store.get(key) ?? null) as T | null,
+      set: <T>(key: string, value: T) => void store.set(key, value),
+    });
+    expect(log.count()).toBe(1);
+    expect(sessions.findById('s1')).toMatchObject({ callCount: 3, refusedCount: 1, failedCount: 1, lastCallAt: recent });
+  });
+
   it('the same sweep deletes Agent sessions that ended over 90 days ago and never a live one', () => {
     const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
     const insertSession = (id: string, endedAt: string | null) =>

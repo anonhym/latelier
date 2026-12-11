@@ -232,7 +232,7 @@ export function useStoredSession(sessionId: string, tokenId: string | null | und
   React.useEffect(() => {
     let live = true;
     void (async () => {
-      let before: { startedAt: string; id: string } | undefined;
+      let before: { key: string; id: string } | undefined;
       try {
         for (;;) {
           const page = await api.agentAccess.listSessions({ includeEnded: true, limit: 200, ...(tokenId ? { tokenId } : {}), ...(before ? { before } : {}) });
@@ -242,7 +242,7 @@ export function useStoredSession(sessionId: string, tokenId: string | null | und
           if (page.length === 0) return setFound((f) => ({ sessionId, row: f.sessionId === sessionId ? f.row : null, done: true }));
           const last = page[page.length - 1]!;
           if (before && last.id === before.id) return setFound((f) => ({ sessionId, row: f.sessionId === sessionId ? f.row : null, done: true }));
-          before = { startedAt: last.startedAt, id: last.id };
+          before = { key: last.startedAt, id: last.id };
         }
       } catch (err) {
         logFailure('finding an Agent session', err);
