@@ -3,7 +3,7 @@ import type { AgentProposalSavedFor, AgentProposalStatus, EffectiveReferenceRule
 import type { AgentGate, AgentSessionIdentity } from './AgentGate.ts';
 import type { Logger } from '../log.ts';
 import { cutName, wrap } from './envelope.ts';
-import { AgentToolError } from './errorMap.ts';
+import { AgentToolError, toAgentError } from './errorMap.ts';
 import { MAX_RESPONSE_BYTES, takeWithinBudget, type AppliedLimit } from './resultBudget.ts';
 import {
   aggregateInputSchema,
@@ -139,7 +139,7 @@ const listConnections = defineTool({
       ctx.gate.listShared().map(async (c) => {
         const row: ConnectionRow = { id: c.id, name: cutName(c.name), state: c.state };
         if (c.state === 'available') {
-          const names = await databasesOrNull(c.id, ctx);
+          const { names, error } = await databasesOrNull(c.id, ctx);
           // The same cut `list_databases` makes, per Connection: one with thousands of databases must not crowd out the rest.
           if (names !== null && names.length > LISTING_LIMIT) {
             row.databases = names.slice(0, LISTING_LIMIT);
@@ -147,6 +147,7 @@ const listConnections = defineTool({
           } else {
             row.databases = names;
           }
+          if (error !== undefined) row.databasesError = error;
         }
         return row;
       }),
@@ -183,7 +184,13 @@ interface ConnectionRow {
   databases?: string[] | null;
   /** Set when `databases` was cut at the listing limit. */
   databasesTruncated?: true;
+  /** Why `databases` is null: the code the Agent would have got from `list_databases`. */
+  databasesError?: DatabasesError;
 }
+
+/** The codes `databasesError` can hold; any other failure shows as DB_ERROR. */
+export type DatabasesError = 'BUSY' | 'TIMEOUT' | 'UNREACHABLE' | 'INTERNAL' | 'DB_ERROR';
+const DATABASES_ERRORS: ReadonlySet<string> = new Set<DatabasesError>(['BUSY', 'TIMEOUT', 'UNREACHABLE', 'INTERNAL', 'DB_ERROR']);
 
 function listConnectionsNote(shown: number, total: number, applied: readonly AppliedLimit[]): string {
   const cuts: string[] = [];
@@ -198,16 +205,20 @@ function listConnectionsNote(shown: number, total: number, applied: readonly App
  * mid-call, a server error) shows `null` rather than failing the whole list;
  * a cancelled call or a switched-off Access still ends it.
  */
-async function databasesOrNull(connectionId: string, ctx: ToolContext): Promise<string[] | null> {
+async function databasesOrNull(
+  connectionId: string,
+  ctx: ToolContext,
+): Promise<{ names: string[] | null; error?: DatabasesError }> {
   try {
-    return await withLease({ connectionId }, ctx, visibleDatabases);
+    return { names: await withLease({ connectionId }, ctx, visibleDatabases) };
   } catch (err) {
     if (ctx.signal.aborted || (err instanceof AgentToolError && err.code === 'ACCESS_OFF')) throw err;
+    const code = toAgentError(err).code;
     ctx.log.warn('agent', 'could not list the databases of a shared Connection', {
       errName: err instanceof Error ? err.name : typeof err,
-      code: err instanceof AgentToolError ? err.code : undefined,
+      code,
     });
-    return null;
+    return { names: null, error: DATABASES_ERRORS.has(code) ? (code as DatabasesError) : 'DB_ERROR' };
   }
 }
 
@@ -358,6 +369,7 @@ export const SERVER_INSTRUCTIONS = [
   'To find how collections relate, call list_references before sampling documents, and suggest_references for fields no rule covers yet. When you find a relation no rule covers, propose the missing rule with propose_reference_rule rather than describing it in chat.',
   "A Proposal is only a suggestion: the user reviews it in L'Atelier and may accept, set aside or decline it, and nothing changes until they accept. propose_reference_rule never reads documents and is the only tool that writes, and it writes only app state. Use get_proposal with the proposalId it returned to see the user's decision. Do not propose a pair again once it is declined.",
   'Before a query that may touch many documents, call explain_find or explain_aggregate and check the plan for a COLLSCAN. A plan is advisory: nothing is refused because of it.',
+  'allowDiskUse is off, so a $sort or $group over more than 100 MB fails; sort on an indexed field, or $match and $limit first. The 10-second limit applies to each call.',
   'Limits: every operation stops after 10 seconds; at most 2 run at once per Connection, up to 4 more wait, and further calls fail with BUSY. find and aggregate return 50 documents by default, at most 200 (limit), and at most 1 MiB of text; a cut is always stated, with truncated and appliedLimits. skip is at most 10000. A pipeline has at most 30 stages and 64 KiB; a filter, projection and sort at most 16 KiB each. collection_schema samples 50 documents by default, at most 200.',
   'Not allowed: the databases admin, local and config; collections whose name starts with system.; write stages and administrative stages ($out, $merge, $collStats, $indexStats, $currentOp, $search and others outside the read allowlist); and server-side JavaScript ($where, $function, $accumulator), where $expr does the same job.',
   'Pass filters, projections, sorts and pipelines as Extended JSON objects (for example {"_id": {"$oid": "..."}} or {"at": {"$date": "2024-01-02T00:00:00Z"}}). Results come back as Relaxed Extended JSON, which does not tell Int32, Int64 and Double apart when the value fits; use collection_schema to see the real BSON types.',

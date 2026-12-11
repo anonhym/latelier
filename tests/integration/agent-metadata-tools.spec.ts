@@ -118,7 +118,7 @@ describe('Agent metadata tools', () => {
       }
     });
 
-    it('shows null for a Connection whose databases could not be listed, and still answers', async () => {
+    it('shows null and why for a Connection whose databases could not be listed, and still answers', async () => {
       f.m.hold.arm('before');
       f.m.hold.failWith = new Error(`Topology is closed ${LEAK}`);
       const pending = f.call('list_connections');
@@ -128,7 +128,7 @@ describe('Agent metadata tools', () => {
       f.m.hold.failWith = null;
       expect(r.isError).toBeUndefined();
       const [row] = body<{ connections: Array<Record<string, unknown>> }>(r).connections;
-      expect(row).toEqual({ id: f.connectionId, name: 'prod', state: 'available', databases: null });
+      expect(row).toEqual({ id: f.connectionId, name: 'prod', state: 'available', databases: null, databasesError: 'INTERNAL' });
       expect(textOf(r)).not.toContain(LEAK);
       expect(f.rows().at(-1)).toMatchObject({ tool: 'list_connections', outcome: 'ok' });
     });
@@ -495,6 +495,26 @@ describe('Agent metadata tools', () => {
         ['list_collections', 'NAMESPACE_DENIED'],
         ['explain_find', 'INVALID_INPUT'],
       ]);
+    });
+
+    it('list_connections says BUSY for a Connection whose slots are all taken, and still answers', async () => {
+      const fx = await createReadFixture();
+      try {
+        fx.m.hold.arm('after');
+        const six = [
+          ...Array.from({ length: 2 }, () => fx.call('list_collections', { connectionId: fx.connectionId, database: fx.dbName })),
+          ...Array.from({ length: 4 }, () => fx.call('list_databases', { connectionId: fx.connectionId })),
+        ];
+        await fx.m.hold.waitEntered(2);
+        const listed = await fx.call('list_connections', {});
+        expect(listed.isError).toBeUndefined();
+        const rows = JSON.parse(envelopeBody(textOf(listed))).connections as Array<Record<string, unknown>>;
+        expect(rows.find((r) => r.id === fx.connectionId)).toMatchObject({ state: 'available', databases: null, databasesError: 'BUSY' });
+        fx.m.hold.release();
+        await Promise.all(six);
+      } finally {
+        await fx.cleanup();
+      }
     });
 
     it('takes a concurrency slot: two parked listings and four waiting leave the seventh call BUSY', async () => {

@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { MongoServerError, MongoServerSelectionError, type TopologyDescription } from 'mongodb';
 import { AGENT_TOOLS, type ToolContext } from '../../electron/agent/tools';
+import { AgentToolError } from '../../electron/agent/errorMap';
 import type { AgentGate, AgentSessionIdentity } from '../../electron/agent/AgentGate';
 import { LISTING_LIMIT } from '../../electron/agent/readOps';
 import { MAX_RESPONSE_BYTES } from '../../electron/agent/resultBudget';
@@ -26,6 +28,9 @@ interface FakeOptions {
   tokenOk?: () => boolean;
   /** Ids that are no longer open by the time the call serialises. */
   closedAfterReads?: string[];
+  /** What opening a lease on this Connection throws, instead of answering. */
+  failWith?: (id: string) => unknown;
+  warned?: unknown[][];
 }
 
 /** A gate whose `listShared` is read once at the start and once at the end, as the tool does. */
@@ -38,18 +43,22 @@ function context(options: FakeOptions): ToolContext {
       return options.shared.map((c) => ({ ...c, state: listed >= 2 && options.closedAfterReads?.includes(c.id) ? ('unavailable' as const) : ('available' as const) }));
     },
     checkToken: () => (options.tokenOk?.() === false ? 'ACCESS_OFF' : 'ok'),
-    acquire: async (id: string) => ({
+    acquire: async (id: string) => {
+      const failure = options.failWith?.(id);
+      if (failure !== undefined) throw failure;
+      return {
       client: { db: () => ({ command: async () => ({ databases: options.databases(id).map((name) => ({ name })) }) }) },
       signal: new AbortController().signal,
       assertStill: () => undefined,
       release: () => undefined,
-    }),
+      };
+    },
   };
-  return { gate: gate as unknown as AgentGate, session, signal: new AbortController().signal, log: { warn: () => undefined }, refs: { effective: () => [] }, proposals: NO_PROPOSALS };
+  return { gate: gate as unknown as AgentGate, session, signal: new AbortController().signal, log: { warn: (...args: unknown[]) => options.warned?.push(args) }, refs: { effective: () => [] }, proposals: NO_PROPOSALS };
 }
 
 const names = (count: number, prefix = 'db'): string[] => Array.from({ length: count }, (_, i) => `${prefix}${String(i).padStart(6, '0')}`);
-const parse = (text: string) => JSON.parse(envelopeBody(text)) as { connections: Array<{ id: string; name: string; databases?: string[] | null; databasesTruncated?: true }> };
+const parse = (text: string) => JSON.parse(envelopeBody(text)) as { connections: Array<{ id: string; name: string; databases?: string[] | null; databasesTruncated?: true; databasesError?: string }> };
 
 describe('list_connections bounds', () => {
   it('cuts a Connection with more databases than the listing limit, and says so', async () => {
@@ -121,5 +130,54 @@ describe('list_connections when the world changes during the call', () => {
     ).resolves.toBeDefined();
     revoked = true;
     await expect(tool.run({}, context({ shared: [{ id: 'a', name: 'n' }], databases: () => ['d'], tokenOk: () => !revoked }))).rejects.toMatchObject({ code: 'ACCESS_OFF' });
+  });
+  describe('a Connection whose databases could not be read', () => {
+    const select = () =>
+      new MongoServerSelectionError('x', { servers: new Map(), type: 'Unknown', stale: false, compatible: true } as unknown as TopologyDescription);
+    const row = async (failWith: () => unknown) => {
+      const warned: unknown[][] = [];
+      const out = await tool.run({}, context({ shared: [{ id: 'a', name: 'n' }], databases: () => [], failWith, warned }));
+      return { row: parse(out.text).connections[0]!, warned };
+    };
+
+    it.each([
+      ['BUSY', () => new AgentToolError('BUSY'), 'BUSY'],
+      ['TIMEOUT', () => new AgentToolError('TIMEOUT'), 'TIMEOUT'],
+      ['UNREACHABLE', () => new AgentToolError('UNREACHABLE'), 'UNREACHABLE'],
+      ['a driver server selection failure', select, 'UNREACHABLE'],
+      ['a server error', () => new MongoServerError({ message: 'm', code: 13, codeName: 'Unauthorized' }), 'DB_ERROR'],
+      ['a plain Error', () => new Error('boom'), 'INTERNAL'],
+      ['any other refusal', () => new AgentToolError('NOT_SHARED'), 'DB_ERROR'],
+      ['a refusal of a namespace', () => new AgentToolError('NAMESPACE_DENIED'), 'DB_ERROR'],
+    ])('says why for %s', async (_what, failWith, code) => {
+      const { row: r } = await row(failWith);
+      expect(r).toEqual({ id: 'a', name: 'n', state: 'available', databases: null, databasesError: code });
+    });
+
+    it('logs the code and the error name, and nothing of the message', async () => {
+      const { warned } = await row(() => new Error('LEAKMSG'));
+      expect(JSON.stringify(warned)).not.toContain('LEAKMSG');
+      expect(warned).toEqual([['agent', 'could not list the databases of a shared Connection', { errName: 'Error', code: 'INTERNAL' }]]);
+    });
+
+    it('leaves the other Connections alone, and shows no error on one that answered', async () => {
+      const out = await tool.run(
+        {},
+        context({
+          shared: [{ id: 'a', name: 'bad' }, { id: 'b', name: 'good' }],
+          databases: () => ['x'],
+          failWith: (id) => (id === 'a' ? new AgentToolError('BUSY') : undefined),
+        }),
+      );
+      const [bad, good] = parse(out.text).connections;
+      expect(bad).toMatchObject({ databases: null, databasesError: 'BUSY' });
+      expect(good).toEqual({ id: 'b', name: 'good', state: 'available', databases: ['x'] });
+    });
+
+    it('still ends the call when Access is switched off', async () => {
+      await expect(tool.run({}, context({ shared: [{ id: 'a', name: 'n' }], databases: () => [], failWith: () => new AgentToolError('ACCESS_OFF') }))).rejects.toMatchObject({
+        code: 'ACCESS_OFF',
+      });
+    });
   });
 });

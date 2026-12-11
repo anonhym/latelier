@@ -322,7 +322,7 @@ describe('Agent server', () => {
       expect(connectionsIn(text)).toEqual([
         { id: 'dormant', name: 'Dormant one', state: 'unavailable' },
         // The fake pool opens no client, so the open one's databases cannot be listed: null, not a failed call.
-        { id: 'open', name: 'Open one', state: 'available', databases: null },
+        { id: 'open', name: 'Open one', state: 'available', databases: null, databasesError: 'UNREACHABLE' },
       ]);
       expect(text).not.toContain('Hidden one');
       expect(text).not.toContain('secret-host');
@@ -394,7 +394,7 @@ describe('Agent server', () => {
       const call = async () => connectionsIn(textOf(await a.client.callTool({ name: 'list_connections', arguments: {} })));
       expect(await call()).toEqual([{ id: 'c1', name: 'Flip', state: 'unavailable' }]);
       h.statuses.set('c1', 'connected');
-      expect(await call()).toEqual([{ id: 'c1', name: 'Flip', state: 'available', databases: null }]);
+      expect(await call()).toEqual([{ id: 'c1', name: 'Flip', state: 'available', databases: null, databasesError: 'UNREACHABLE' }]);
       h.svc.setShared('c1', false);
       expect(await call()).toEqual([]);
     });
@@ -568,6 +568,9 @@ describe('Agent server', () => {
         'nothing is refused because of it',
         'call list_references before sampling documents',
         'suggest_references',
+        'allowDiskUse is off, so a $sort or $group over more than 100 MB fails',
+        'sort on an indexed field, or $match and $limit first',
+        'The 10-second limit applies to each call.',
       ]) {
         expect(text, fact).toContain(fact);
       }
