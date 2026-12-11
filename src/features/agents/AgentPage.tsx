@@ -1,65 +1,36 @@
 import React from 'react';
-import { Button, UnstyledButton } from '@mantine/core';
-import { api } from '../../api/atelier';
-import { logFailure } from '../../utils/rendererLog';
+import { ActionIcon, Button, Checkbox, Menu, NativeSelect, TextInput, UnstyledButton } from '@mantine/core';
+import { IconDots } from '@tabler/icons-react';
 import { themeVars } from '../../theme/themeVars';
-import type { AgentAccessState, AgentSessionRow } from '@shared/types';
-import { endReasonWords } from './activityRow';
+import type { AgentAccessState, AgentSessionRow, AgentSessionSort } from '@shared/types';
+import { endReasonWords, shortId } from './activityRow';
 import { AgentTokenDialogs } from './AgentTokenDialogs';
 import { sessionWhere, type AgentsPage } from './agentsPage';
-import { ago, clock, dayWord } from './agentsTime';
+import { ago, clock, dayAndClock, dayWord, ranFor } from './agentsTime';
+import { ClearSessionsDialog } from './ClearSessionsDialog';
+import { callCountParts, sessionsHeader } from './sessionList';
+import { useAgentSessions } from './useAgentSessions';
 import { useAgentTokenActions } from './useAgentTokenActions';
 import { useNow } from './useNow';
 
 const T = themeVars;
-const PAGE = 20;
+/** How long typing in the folder field waits before it filters. */
+const FOLDER_DEBOUNCE_MS = 250;
+const FOLDER_MAX = 256;
 
-/**
- * An Agent's stored sessions, newest first, a page at a time. Show more reads
- * the next page; only an empty page ends the list. Read again when
- * `refreshKey` changes (a session starting or ending).
- */
-function useAgentSessions(tokenId: string, refreshKey: string) {
-  const [state, setState] = React.useState<{ key: string; rows: AgentSessionRow[]; exhausted: boolean; loading: boolean }>({
-    key: '',
-    rows: [],
-    exhausted: false,
-    loading: true,
-  });
-  const key = `${tokenId}\u0000${refreshKey}`;
-  React.useEffect(() => {
-    let live = true;
-    api.agentAccess.listSessions({ tokenId, includeEnded: true, limit: PAGE }).then(
-      (rows) => live && setState({ key, rows, exhausted: rows.length === 0, loading: false }),
-      (err: unknown) => {
-        logFailure("listing an Agent's sessions", err);
-        if (live) setState({ key, rows: [], exhausted: true, loading: false });
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [key, tokenId]);
-  const current = state.key === key ? state : { key, rows: [], exhausted: false, loading: true };
-  const last = current.rows[current.rows.length - 1];
-  const [moreLoading, setMoreLoading] = React.useState(false);
-  const showMore = () => {
-    if (!last || moreLoading) return;
-    setMoreLoading(true);
-    api.agentAccess
-      .listSessions({ tokenId, includeEnded: true, limit: PAGE, before: { key: last.startedAt, id: last.id } })
-      .then(
-        (page) =>
-          setState((s) => {
-            if (s.key !== key) return s;
-            const ids = new Set(s.rows.map((r) => r.id));
-            return page.length === 0 ? { ...s, exhausted: true } : { ...s, rows: [...s.rows, ...page.filter((r) => !ids.has(r.id))] };
-          }),
-        (err: unknown) => logFailure("listing an Agent's older sessions", err),
-      )
-      .finally(() => setMoreLoading(false));
-  };
-  return { ...current, showMore, moreLoading };
+const SORTS: ReadonlyArray<{ value: AgentSessionSort; label: string }> = [
+  { value: 'started', label: 'Started' },
+  { value: 'lastCall', label: 'Last call' },
+  { value: 'calls', label: 'Calls' },
+];
+
+const TONE_COLOR = { neutral: undefined, warn: T.warnText, error: T.redText } as const;
+
+/** What an empty, successful read says: never "has not connected yet" for an Agent that has sessions. */
+function emptyText(sessionCount: number, hideEmpty: boolean, hasProblems: boolean, folder: string): string {
+  if (folder !== '' || hasProblems) return 'No session matches these filters.';
+  if (sessionCount === 0) return 'This Agent has not connected yet.';
+  return hideEmpty ? 'Every session of this Agent is empty. Turn off Hide empty sessions to see them.' : 'No session to show.';
 }
 
 /**
@@ -78,8 +49,19 @@ export function AgentPage({
 }) {
   const now = useNow();
   const token = state.tokens.find((t) => t.id === page.tokenId);
-  const liveIds = state.sessions.filter((s) => s.tokenId === page.tokenId).map((s) => s.id);
-  const sessions = useAgentSessions(page.tokenId, liveIds.join(','));
+  const liveSessions = state.sessions.filter((s) => s.tokenId === page.tokenId);
+  const liveIds = liveSessions.map((s) => s.id);
+  const [sort, setSort] = React.useState<AgentSessionSort>('started');
+  const [hideEmpty, setHideEmpty] = React.useState(true);
+  const [hasProblems, setHasProblems] = React.useState(false);
+  const [folderInput, setFolderInput] = React.useState('');
+  const [folder, setFolder] = React.useState('');
+  const [clearing, setClearing] = React.useState(false);
+  React.useEffect(() => {
+    const timer = setTimeout(() => setFolder(folderInput.trim()), FOLDER_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [folderInput]);
+  const sessions = useAgentSessions(page.tokenId, liveIds.join(','), { sort, hideEmpty, hasProblems, folder });
   const actions = useAgentTokenActions();
 
   if (!token) {
@@ -90,6 +72,14 @@ export function AgentPage({
     );
   }
   const live = new Set(liveIds);
+  // A live session's counts come from the live list, which moves with each call; the stored row is as old as the last read.
+  const liveById = new Map(liveSessions.map((l) => [l.id, l]));
+  const rows: AgentSessionRow[] = sessions.rows.map((r) => {
+    const l = liveById.get(r.id);
+    return l && r.endedAt === null
+      ? { ...r, callCount: l.callCount, refusedCount: l.refusedCount, failedCount: l.failedCount, lastCallAt: l.lastCallAt }
+      : r;
+  });
 
   return (
     <div data-testid="agents-page-agent" style={{ display: 'flex', flexDirection: 'column', gap: themeVars.gapLg }}>
@@ -114,22 +104,75 @@ export function AgentPage({
       </div>
 
       <section aria-labelledby="agent-sessions-heading" style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: T.r }}>
-        <h2 id="agent-sessions-heading" style={{ margin: 0, padding: '12px 16px 6px', fontSize: T.fsMd, fontWeight: 600 }}>
-          Sessions
-        </h2>
-        {sessions.rows.length === 0 && (
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: themeVars.gapSm, padding: '12px 16px 6px', flexWrap: 'wrap' }}>
+          <h2 id="agent-sessions-heading" style={{ margin: 0, fontSize: T.fsMd, fontWeight: 600 }}>
+            Sessions
+          </h2>
+          <span data-testid="agent-sessions-count" style={{ fontSize: T.fsSm, color: T.textMuted }}>
+            {sessionsHeader(token.sessionCount, token.emptySessionCount, hideEmpty)}
+          </span>
+        </div>
+        <div
+          role="group"
+          aria-label="Session filters"
+          style={{ display: 'flex', alignItems: 'flex-end', gap: themeVars.gapMd, flexWrap: 'wrap', padding: '4px 16px 10px' }}
+        >
+          <NativeSelect
+            size="xs"
+            label="Sort by"
+            value={sort}
+            data={SORTS.map((o) => ({ value: o.value, label: o.label }))}
+            onChange={(e) => setSort(e.currentTarget.value as AgentSessionSort)}
+          />
+          <TextInput
+            size="xs"
+            label="Folder"
+            placeholder="Part of a folder"
+            maxLength={FOLDER_MAX}
+            value={folderInput}
+            onChange={(e) => setFolderInput(e.currentTarget.value)}
+          />
+          <Checkbox size="xs" label="Hide empty sessions" checked={hideEmpty} onChange={(e) => setHideEmpty(e.currentTarget.checked)} />
+          <Checkbox size="xs" label="Only with problems" checked={hasProblems} onChange={(e) => setHasProblems(e.currentTarget.checked)} />
+          <Menu position="bottom-end" withinPortal>
+            <Menu.Target>
+              <ActionIcon variant="subtle" color="gray" size="sm" aria-label="More session actions" style={{ marginLeft: 'auto' }}>
+                <IconDots size={14} />
+              </ActionIcon>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Item onClick={() => setClearing(true)}>Clear ended sessions…</Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        </div>
+        {sessions.failed && (
+          <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapSm, padding: '6px 16px 12px', fontSize: T.fsSm, color: T.redText }}>
+            <span>Could not load this Agent's sessions.</span>
+            <Button size="compact-xs" variant="default" onClick={sessions.reload}>
+              Retry
+            </Button>
+          </div>
+        )}
+        {rows.length === 0 && !sessions.failed && (
           <p style={{ margin: 0, padding: '6px 16px 12px', fontSize: T.fsSm, color: T.textMuted }}>
-            {sessions.loading ? 'Loading…' : 'This Agent has not connected yet.'}
+            {sessions.loading ? 'Loading…' : emptyText(token.sessionCount, hideEmpty, hasProblems, folder)}
           </p>
         )}
         <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-          {sessions.rows.map((s) => {
+          {rows.map((s) => {
             const isLive = live.has(s.id) && s.endedAt === null;
             return (
               <li key={s.id} data-testid="agent-page-session" data-live={isLive || undefined}>
                 <UnstyledButton
                   onClick={() =>
-                    onNavigate({ kind: 'session', sessionId: s.id, agentName: s.tokenName ?? token.name, where: sessionWhere(s), tokenId: token.id })
+                    onNavigate({
+                      kind: 'session',
+                      sessionId: s.id,
+                      agentName: s.tokenName ?? token.name,
+                      where: sessionWhere(s),
+                      tokenId: token.id,
+                      startedAt: s.startedAt,
+                    })
                   }
                   style={{
                     display: 'grid',
@@ -151,22 +194,44 @@ export function AgentPage({
                         : { width: 8, height: 8, borderRadius: 4, border: `1.5px solid ${T.textGhost}`, boxSizing: 'border-box' }
                     }
                   />
-                  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={s.folder ?? undefined}>
-                    {[s.clientName ?? 'unknown client', s.folder].filter(Boolean).join(' · ')}
+                  <span style={{ minWidth: 0 }}>
+                    <span
+                      data-testid="agent-page-session-where"
+                      style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                      title={s.folder ?? undefined}
+                    >
+                      {sessionWhere(s) ?? 'unknown client'}
+                    </span>
+                    <span style={{ display: 'block', fontSize: T.fsSm, color: T.textGhost, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {[
+                        [s.clientName ?? 'unknown client', s.clientVersion].filter(Boolean).join(' '),
+                        isLive
+                          ? `live · since ${clock(s.startedAt)}`
+                          : `${dayAndClock(s.startedAt, now)}–${clock(s.endedAt)} · ran ${ranFor(s.startedAt, s.endedAt)} · ${endReasonWords(s.endReason)}`,
+                      ].join(' · ')}
+                    </span>
                   </span>
-                  <span style={{ fontSize: T.fsSm, color: T.textGhost, whiteSpace: 'nowrap' }}>
-                    {isLive
-                      ? `live · since ${clock(s.startedAt)}`
-                      : `${dayWord(s.startedAt, now)} ${clock(s.startedAt)}–${clock(s.endedAt)} · ${endReasonWords(s.endReason)}`}
-                    {' · '}
-                    {s.callCount} {s.callCount === 1 ? 'call' : 'calls'}
+                  <span style={{ textAlign: 'right', fontSize: T.fsSm, whiteSpace: 'nowrap' }}>
+                    <span data-testid="agent-page-session-counts">
+                      {callCountParts(s).map((part, i) => (
+                        <React.Fragment key={part.text.split(' ')[1]}>
+                          {i > 0 && ' · '}
+                          <span data-tone={part.tone} style={{ color: TONE_COLOR[part.tone] }}>
+                            {part.text}
+                          </span>
+                        </React.Fragment>
+                      ))}
+                    </span>
+                    <span data-testid="agent-page-session-id" style={{ display: 'block', color: T.textGhost, fontFamily: 'var(--atelier-font-mono, monospace)' }}>
+                      {shortId(s.id)}
+                    </span>
                   </span>
                 </UnstyledButton>
               </li>
             );
           })}
         </ul>
-        {sessions.rows.length > 0 && !sessions.exhausted && (
+        {rows.length > 0 && !sessions.exhausted && (
           <div style={{ padding: '8px 16px', borderTop: `1px solid ${T.border}` }}>
             <Button size="compact-xs" variant="subtle" color="gray" disabled={sessions.moreLoading} onClick={sessions.showMore}>
               Show more
@@ -174,6 +239,7 @@ export function AgentPage({
           </div>
         )}
       </section>
+      {clearing && <ClearSessionsDialog tokenId={token.id} onClose={() => setClearing(false)} onCleared={sessions.reload} />}
       <AgentTokenDialogs actions={actions} />
     </div>
   );

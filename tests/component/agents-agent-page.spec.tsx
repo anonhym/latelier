@@ -1,17 +1,20 @@
 // X30 §5.3 and §5.1: an Agent's page (its sessions paged with Show more, and
 // its menu), and All activity with its filters.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '../helpers/render';
+import { act, fireEvent, render, screen, waitFor, within } from '../helpers/render';
 import { connectionFixture, installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { agentState, liveSession, token } from '../helpers/agentsWorkspace';
+import { seedSessions, sessionsFake } from '../helpers/agentSessionsFake';
+import { notifications } from '@mantine/notifications';
 import { AgentPage } from '../../src/features/agents/AgentPage';
 import { AllActivityPage } from '../../src/features/agents/AllActivityPage';
 import type { AgentsPage } from '../../src/features/agents/agentsPage';
-import type { AgentCallsQuery, AgentSessionRow, AgentSessionsQuery } from '@shared/types';
+import type { AgentAccessState, AgentCallsQuery, AgentSessionRow, AgentSessionsQuery } from '@shared/types';
 
 afterEach(() => {
   uninstallAtelierMock();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 const at = (m: number) => new Date(Date.UTC(2026, 10, 27, 10, 0) - m * 60_000).toISOString();
@@ -121,6 +124,289 @@ describe('the Agent page', () => {
   it('says so for an Agent that no longer exists', () => {
     mountAgent([[]], agentState({ tokens: [] }));
     expect(screen.getByTestId('agents-page-agent').textContent).toContain('no longer exists');
+  });
+});
+
+/** Sessions at scale (X30 §19.3): paging, sort, filters, counts, the live merge, failed reads and clearing. */
+describe('the Agent page over many sessions', () => {
+  afterEach(() => notifications.clean());
+
+  /** Every fifth session has calls; the rest ended with none. 300 sessions: 240 empty. */
+  const many = () => seedSessions(300, (i) => (i % 5 === 0 ? { callCount: 2 + (i % 7), lastCallAt: undefined } : { callCount: 0 }));
+  const withCounts = (total: number, empty: number, sessions: AgentAccessState['sessions'] = []) =>
+    agentState({ tokens: [{ ...TOKEN, sessionCount: total, emptySessionCount: empty }], sessions });
+
+  function mountMany(rows: AgentSessionRow[], state: AgentAccessState = withCounts(300, 240), extra: Parameters<typeof installAtelierMock>[0] = {}) {
+    const fake = sessionsFake(rows);
+    installAtelierMock({ agentAccess: { listSessions: fake.listSessions, ...(extra.agentAccess ?? {}) } });
+    const onNavigate = vi.fn<(p: AgentsPage) => void>();
+    const view = render(<AgentPage page={{ kind: 'agent', tokenId: 't1' }} state={state} onNavigate={onNavigate} />);
+    const rerender = (next: AgentAccessState) =>
+      view.rerender(<AgentPage page={{ kind: 'agent', tokenId: 't1' }} state={next} onNavigate={onNavigate} />);
+    return { fake, onNavigate, rerender };
+  }
+  const ids = () => screen.getAllByTestId('agent-page-session').map((el) => within(el).getByTestId('agent-page-session-id').textContent);
+
+  it('hides empty sessions by default, says how many it hides, and pages the rest without gaps or repeats', async () => {
+    const m = mountMany(many());
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    expect(m.fake.queries[0]).toEqual({ tokenId: 't1', includeEnded: true, sort: 'started', hideEmpty: true, hasProblems: false, limit: 20 });
+    expect((screen.getByRole('checkbox', { name: 'Hide empty sessions' }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByTestId('agent-sessions-count').textContent).toBe('300 sessions · 240 empty hidden');
+    for (let page = 2; page <= 3; page++) {
+      fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+      await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20 * page));
+    }
+    const shown = ids();
+    expect(new Set(shown).size).toBe(60);
+    // The 60 newest sessions with calls: every fifth of the 300, in order.
+    expect(shown).toEqual(Array.from({ length: 60 }, (_, i) => `s${String(i * 5).padStart(4, '0')}`));
+    expect(m.fake.queries[2]!.before).toEqual({ key: seedSessions(300)[195]!.startedAt, id: 's0195' });
+  });
+
+  it('shows the empty sessions and drops the hidden count when Hide empty sessions is turned off', async () => {
+    const m = mountMany(many());
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Hide empty sessions' }));
+    await waitFor(() => expect(m.fake.queries.at(-1)).toMatchObject({ hideEmpty: false, sort: 'started' }));
+    await waitFor(() => expect(ids()[1]).toBe('s0001'));
+    expect(screen.getByTestId('agent-sessions-count').textContent).toBe('300 sessions');
+  });
+
+  it('reads the first page again for each sort, and pages by the call count as a number under Calls', async () => {
+    const m = mountMany(many());
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    expect([...(screen.getByLabelText('Sort by') as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(['Started', 'Last call', 'Calls']);
+    fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'calls' } });
+    await waitFor(() => expect(m.fake.queries.at(-1)).toMatchObject({ sort: 'calls', hideEmpty: true }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    const counts = () => screen.getAllByTestId('agent-page-session-counts').map((el) => Number.parseInt(el.textContent!, 10));
+    expect(counts()).toEqual([...counts()].sort((a, b) => b - a));
+    expect(m.fake.queries.at(-1)!.before).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(40));
+    const cursor = m.fake.queries.at(-1)!.before!;
+    expect(typeof cursor.key).toBe('number');
+    expect(cursor.key).toBe(counts()[19]);
+    expect(new Set(ids()).size).toBe(40);
+    fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'lastCall' } });
+    await waitFor(() => expect(m.fake.queries.at(-1)).toMatchObject({ sort: 'lastCall' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+  });
+
+  it('filters by folder 250 ms after typing stops, trimmed, and starts again at the first page', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const rows = seedSessions(60, (i) => (i % 2 === 0 ? { folder: '~/Projects/billing-api' } : {}));
+    const m = mountMany(rows, withCounts(60, 0));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    const before = m.fake.queries.length;
+    fireEvent.change(screen.getByLabelText('Folder'), { target: { value: '  BILLING ' } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(m.fake.queries).toHaveLength(before);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    await waitFor(() => expect(m.fake.queries.at(-1)).toMatchObject({ folder: 'BILLING' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    expect(screen.getAllByTestId('agent-page-session-where').every((el) => el.textContent === 'billing-api')).toBe(true);
+    expect(screen.getByLabelText('Folder').getAttribute('maxlength')).toBe('256');
+    // A cleared field sends no folder at all: main refuses an empty one.
+    fireEvent.change(screen.getByLabelText('Folder'), { target: { value: '   ' } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    await waitFor(() => expect('folder' in m.fake.queries.at(-1)!).toBe(false));
+  });
+
+  it('asks only for sessions with a refusal or a failure under Only with problems', async () => {
+    const rows = seedSessions(40, (i) => (i % 4 === 0 ? { refusedCount: 1 } : {}));
+    const m = mountMany(rows, withCounts(40, 0));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Only with problems' }));
+    await waitFor(() => expect(m.fake.queries.at(-1)).toMatchObject({ hasProblems: true }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(10));
+  });
+
+  it('keeps the second page loaded and adds the new session on top when a session starts', async () => {
+    const rows = seedSessions(100);
+    const m = mountMany(rows, withCounts(100, 0));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(40));
+    const loaded = ids();
+    const fresh: AgentSessionRow = { ...seedSessions(1)[0]!, id: 'newer', startedAt: new Date(Date.UTC(2026, 10, 27, 10, 5)).toISOString(), endedAt: null, endReason: null, callCount: 0 };
+    m.fake.rows.push(fresh);
+    const reads = m.fake.queries.length;
+    m.rerender(withCounts(101, 0, [liveSession({ id: 'newer', tokenId: 't1', startedAt: fresh.startedAt })]));
+    // Not blanked while the head is read.
+    expect(screen.getAllByTestId('agent-page-session')).toHaveLength(40);
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(41));
+    expect(ids()).toEqual(['newer', ...loaded]);
+    // One head read, the first page and no cursor.
+    expect(m.fake.queries).toHaveLength(reads + 1);
+    expect(m.fake.queries.at(-1)!.before).toBeUndefined();
+    expect(screen.queryByText('Loading…')).toBeNull();
+    // Show more goes on from the last page read.
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(61));
+    expect(new Set(ids()).size).toBe(61);
+  });
+
+  it('drops a live session that ended with no call while empties are hidden, and keeps the loaded pages', async () => {
+    const live: AgentSessionRow = { ...seedSessions(1)[0]!, id: 'live', startedAt: new Date(Date.UTC(2026, 10, 27, 11, 0)).toISOString(), endedAt: null, endReason: null, callCount: 0 };
+    const m = mountMany([live, ...seedSessions(60)], withCounts(61, 0, [liveSession({ id: 'live', tokenId: 't1', startedAt: live.startedAt })]));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    expect(ids()[0]).toBe('live');
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(40));
+    m.fake.rows[0] = { ...live, endedAt: new Date(Date.UTC(2026, 10, 27, 11, 1)).toISOString(), endReason: 'client-closed' };
+    m.rerender(withCounts(61, 1, []));
+    await waitFor(() => expect(ids()).not.toContain('live'));
+    expect(screen.getAllByTestId('agent-page-session')).toHaveLength(39);
+  });
+
+  it("shows a session that comes again on a later page once, with its newest counts", async () => {
+    // A live session's key moves between reads, so keyset paging can hand it out twice.
+    const pages: AgentSessionRow[][] = [
+      [row('a', 10, { callCount: 9 }), row('b', 20, { callCount: 5 })],
+      [row('b', 20, { callCount: 11 }), row('c', 30, { callCount: 1 })],
+    ];
+    mountAgent(pages);
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(3));
+    const counts = screen.getAllByTestId('agent-page-session').map((el) => [within(el).getByTestId('agent-page-session-id').textContent, within(el).getByTestId('agent-page-session-counts').textContent]);
+    expect(counts).toEqual([
+      ['a', '9 calls · 0 refused · 0 failed'],
+      ['b', '11 calls · 0 refused · 0 failed'],
+      ['c', '1 call · 0 refused · 0 failed'],
+    ]);
+  });
+
+  it('pages on from the last row a page held, not from where a merged row sorts', async () => {
+    // Under Last call or Calls a live row's key moves, so a page can end with a row that sorts above its neighbours.
+    const pages: AgentSessionRow[][] = [
+      [row('a', 10, { callCount: 9 }), row('b', 20, { callCount: 5 })],
+      [row('c', 30, { callCount: 1 }), row('a', 10, { callCount: 12 })],
+      [row('d', 40, { callCount: 2 })],
+    ];
+    const queries: AgentSessionsQuery[] = [];
+    installAtelierMock({ agentAccess: { listSessions: async (q) => (queries.push(q), pages[queries.length - 1] ?? []) } });
+    render(<AgentPage page={{ kind: 'agent', tokenId: 't1' }} state={agentState({ tokens: [TOKEN] })} onNavigate={() => {}} />);
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(3));
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(queries).toHaveLength(3));
+    expect(queries[1]!.before!.id).toBe('b');
+    expect(queries[2]!.before!.id).toBe('a');
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(4));
+  });
+
+  it('reads a live session\'s counts from the live list, which moves with each call', async () => {
+    const live = liveSession({ id: 'live', tokenId: 't1', callCount: 7, refusedCount: 2, failedCount: 1 });
+    const stored = row('live', 1, { endedAt: null, endReason: null, callCount: 3 });
+    mountAgent([[stored]], agentState({ tokens: [TOKEN], sessions: [live] }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(1));
+    expect(screen.getByTestId('agent-page-session-counts').textContent).toBe('7 calls · 2 refused · 1 failed');
+  });
+
+  it('shows each row with its folder, client, start, calls in tints, and short id, all as text', async () => {
+    const hostile = '~/<img src=x onerror=alert(1)>/shop-api';
+    const { container } = render(<div />);
+    container.remove();
+    mountAgent([[row('0123456789abcdef', 10, { folder: hostile, refusedCount: 2, failedCount: 1, callCount: 5 })]]);
+    const item = (await screen.findAllByTestId('agent-page-session'))[0]!;
+    expect(within(item).getByTestId('agent-page-session-where').textContent).toBe('shop-api');
+    expect(within(item).getByTestId('agent-page-session-where').title).toBe(hostile);
+    expect(item.textContent).toContain('claude-code 2');
+    expect(item.textContent).toMatch(/(today|yesterday|\w{3} \d+) \d\d:\d\d–\d\d:\d\d · ran 5 min · the client closed it/);
+    expect(within(item).getByTestId('agent-page-session-id').textContent).toBe('01234567');
+    const parts = [...within(item).getByTestId('agent-page-session-counts').children].map((c) => [c.textContent, (c as HTMLElement).dataset.tone]);
+    expect(parts).toEqual([['5 calls', 'neutral'], ['2 refused', 'warn'], ['1 failed', 'error']]);
+    expect(item.querySelector('img')).toBeNull();
+  });
+
+  it("says a failed read failed, never \"has not connected yet\", and Retry reads again", async () => {
+    let fail = true;
+    const listSessions = vi.fn(async () => {
+      if (fail) throw new Error('boom');
+      return [row('a', 10)];
+    });
+    installAtelierMock({ agentAccess: { listSessions } });
+    render(<AgentPage page={{ kind: 'agent', tokenId: 't1' }} state={agentState({ tokens: [{ ...TOKEN, sessionCount: 1 }] })} onNavigate={() => {}} />);
+    expect(await screen.findByText("Could not load this Agent's sessions.")).toBeTruthy();
+    expect(screen.queryByText('This Agent has not connected yet.')).toBeNull();
+    expect(screen.queryByText('Loading…')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(1));
+    expect(screen.queryByText("Could not load this Agent's sessions.")).toBeNull();
+  });
+
+  it('says it has not connected yet only when the read succeeded and the Agent has no session', async () => {
+    mountMany([], withCounts(0, 0));
+    expect(await screen.findByText('This Agent has not connected yet.')).toBeTruthy();
+  });
+
+  it('says only empty sessions are left, instead of "not connected", when every session is hidden', async () => {
+    mountMany(seedSessions(5, () => ({ callCount: 0 })), withCounts(5, 5));
+    expect(await screen.findByText(/Every session of this Agent is empty/)).toBeTruthy();
+    expect(screen.queryByText('This Agent has not connected yet.')).toBeNull();
+  });
+
+  describe('Clear ended sessions…', () => {
+    const open = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'More session actions' }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Clear ended sessions…' }));
+      return screen.findByRole('dialog', { name: 'Clear ended sessions' });
+    };
+
+    it.each([
+      ['Empty sessions only', { scope: 'empty', tokenId: 't1' }],
+      ['Ended more than 30 days ago', { scope: 'olderThan', days: 30, tokenId: 't1' }],
+      ['All ended sessions', { scope: 'ended', tokenId: 't1' }],
+    ])('sends %s to main for this Agent, with days only for the age', async (label, input) => {
+      const clearSessions = vi.fn(async () => ({ sessions: 3, calls: 9 }));
+      const m = mountMany(seedSessions(30), withCounts(30, 0), { agentAccess: { clearSessions } as never });
+      await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+      const dialog = await open();
+      expect((within(dialog).getByRole('radio', { name: 'Empty sessions only' }) as HTMLInputElement).checked).toBe(true);
+      fireEvent.click(within(dialog).getByRole('radio', { name: label }));
+      const reads = m.fake.queries.length;
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Continue…' }));
+      await waitFor(() => expect(clearSessions).toHaveBeenCalledWith(input));
+      expect(await screen.findByText('Deleted 3 sessions')).toBeTruthy();
+      // Re-read from the first page, and the dialog is gone.
+      await waitFor(() => expect(m.fake.queries.length).toBeGreaterThan(reads));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+
+    it('does nothing after main\'s dialog is cancelled: no toast, no re-read, the rows stay', async () => {
+      const clearSessions = vi.fn(async () => ({ cancelled: true as const }));
+      const m = mountMany(seedSessions(30), withCounts(30, 0), { agentAccess: { clearSessions } as never });
+      await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+      const reads = m.fake.queries.length;
+      fireEvent.click(within(await open()).getByRole('button', { name: 'Continue…' }));
+      await waitFor(() => expect(clearSessions).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(screen.queryByText(/^Deleted/)).toBeNull();
+      expect(m.fake.queries).toHaveLength(reads);
+      expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20);
+    });
+
+    it('says so when main fails, and keeps the rows', async () => {
+      const clearSessions = vi.fn(async () => {
+        throw new Error('nope');
+      });
+      mountMany(seedSessions(30), withCounts(30, 0), { agentAccess: { clearSessions } as never });
+      await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+      fireEvent.click(within(await open()).getByRole('button', { name: 'Continue…' }));
+      expect(await screen.findByText(/Could not clear the sessions|nope/)).toBeTruthy();
+      expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20);
+    });
   });
 });
 
