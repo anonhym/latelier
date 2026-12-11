@@ -297,7 +297,7 @@ export class AgentReadLogRepo {
 
   /**
    * One entry per Connection the session named, newest first: how many calls,
-   * refusals and failures, the newest row's time, the Connection's name from
+   * refusals and failures, the newest call's time, the Connection's name from
    * its newest row, and the outcome of its newest refused or failed row.
    * Rows with no Connection are left out. One grouped query on the session's index.
    */

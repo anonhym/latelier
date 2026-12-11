@@ -774,6 +774,8 @@ export class AgentAccessService {
     if (row.outcome !== 'INPUT_REQUIRED') {
       this.readCount += 1;
       const stats = row.sessionId === null ? undefined : this.sessionStats.get(row.sessionId);
+      // A call that finished after its session ended: the session's stored count moved, and the cached read took the session as empty.
+      if (row.sessionId !== null && !stats) this.tokenCounts = null;
       if (stats) {
         stats.callCount += 1;
         const kind = outcomeKind(row.outcome);
