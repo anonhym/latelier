@@ -1,8 +1,8 @@
 # X27 — Agent Access: read-only MCP access to shared Connections
 
-> **Status: Implemented.** §1–§16 shipped; where §16 names a part of §4.5, §5.2, §8, §11 or the Scope, §16 is what ships. The UI of §11.3 and §12 is superseded by [X30](./X30-agents-mode.md).
+> **Status: Implemented.** §1–§17 shipped; where §16 names a part of §4.5, §5.2, §8, §11 or the Scope, §16 is what ships. The UI of §11.3 and §12 is superseded by [X30](./X30-agents-mode.md).
 >
-> **Amended 2026-12-10:** §17 is Accepted, not yet shipped.
+> **Amended 2026-12-10:** §17 is Implemented.
 
 ## Purpose
 
@@ -690,7 +690,7 @@ All eight gates in `CLAUDE.md` § Definition of done apply: this is a migration,
 
 ## 17. Amendment — error detail, failed calls, sessions at scale, bridge diagnostics, three more tools
 
-> **Accepted.** Agreed on 2026-12-10 with [X30 §19](./X30-agents-mode.md). It amends §4.2, §6.4, §7.4, §8, §9.4, §11.2, §16.2, §16.4 and §16.5, each of which points here. Everything else in §1–§16 stands. Nothing here lets an Agent write, connect a Connection, or see a host, URI, credential or driver message.
+> **Implemented.** Agreed on 2026-12-10 with [X30 §19](./X30-agents-mode.md). It amends §4.2, §6.4, §7.4, §8, §9.4, §11.2, §16.2, §16.4 and §16.5, each of which points here. Everything else in §1–§16 stands. Nothing here lets an Agent write, connect a Connection, or see a host, URI, credential or driver message.
 
 ### 17.1 Why
 
