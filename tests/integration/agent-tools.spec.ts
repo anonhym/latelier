@@ -353,8 +353,8 @@ describe('Agent read tools', () => {
       ['$graphLookup.from a system collection', 'aggregate', { pipeline: [{ $graphLookup: { from: 'system.js', startWith: '$a', connectFromField: 'a', connectToField: 'b', as: 'x' } }] }, 'NAMESPACE_DENIED'],
       ['$unionWith a system collection as a string', 'aggregate', { pipeline: [{ $unionWith: 'system.views' }] }, 'NAMESPACE_DENIED'],
       ['$unionWith.coll a system collection', 'aggregate', { pipeline: [{ $unionWith: { coll: 'system.views' } }] }, 'NAMESPACE_DENIED'],
-      ['the object form of $lookup.from', 'aggregate', { pipeline: [{ $lookup: { from: { db: 'app', coll: 'orders' }, localField: 'a', foreignField: 'b', as: 'x' } }] }, 'NAMESPACE_DENIED'],
-      ['the object form of $unionWith.coll', 'aggregate', { pipeline: [{ $unionWith: { coll: { db: 'app', coll: 'orders' } } }] }, 'NAMESPACE_DENIED'],
+      ['the object form of $lookup.from', 'aggregate', { pipeline: [{ $lookup: { from: { db: 'app', coll: 'orders' }, localField: 'a', foreignField: 'b', as: 'x' } }] }, 'INVALID_INPUT'],
+      ['the object form of $unionWith.coll', 'aggregate', { pipeline: [{ $unionWith: { coll: { db: 'app', coll: 'orders' } } }] }, 'INVALID_INPUT'],
       // find options
       ...['hint', 'let', 'collation', 'readConcern', 'comment', 'allowDiskUse', 'maxTimeMS', 'batchSize', 'tailable'].map(
         (option): [string, string, Record<string, unknown>, string] => [`the ${option} option`, 'find', { [option]: option === 'tailable' || option === 'allowDiskUse' ? true : 1 }, 'INVALID_INPUT'],
@@ -391,8 +391,42 @@ describe('Agent read tools', () => {
     });
 
     it('names the refused stage and tells the Agent to use $expr for JavaScript', async () => {
-      expect(textOf(await f.call('aggregate', { ...base(), pipeline: [{ $currentOp: {} }] }))).toBe('STAGE_NOT_ALLOWED: The pipeline stage $currentOp is not allowed.');
-      expect(textOf(await f.call('find', { ...base(), filter: { $where: '1' } }))).toContain('Use $expr instead.');
+      expect(textOf(await f.call('aggregate', { ...base(), pipeline: [{ $currentOp: {} }] }))).toMatch(
+        /^STAGE_NOT_ALLOWED: The pipeline stage \$currentOp is not allowed\. Allowed stages: \$match, [^.]*\$geoNear\.$/,
+      );
+      expect(textOf(await f.call('find', { ...base(), filter: { $where: '1' } }))).toBe(
+        'JS_NOT_ALLOWED: $where runs JavaScript on the server and is not allowed. Use $expr instead.',
+      );
+    });
+
+    it('says which stage of the pipeline is malformed, and which one is not valid Extended JSON', async () => {
+      expect(textOf(await f.call('aggregate', { ...base(), pipeline: [{ $match: {} }, { $match: {}, $sort: {} }] }))).toBe(
+        'INVALID_INPUT: pipeline[1]: Each pipeline stage must have exactly one operator.',
+      );
+      expect(textOf(await f.call('aggregate', { ...base(), pipeline: [{ $match: {} }, { $match: { d: { $date: { $numberLong: 'zzz' } } } }] }))).toBe(
+        'INVALID_INPUT: pipeline[1] is not valid Extended JSON.',
+      );
+      expect(textOf(await f.call('aggregate', { ...base(), pipeline: [{ $facet: { out: [{ $match: {} }, { $out: 'x' }] } }] }))).toMatch(
+        /^STAGE_NOT_ALLOWED: The pipeline stage \$out is not allowed\. Agents are read-only\. Allowed stages: /,
+      );
+    });
+
+    it('answers a schema failure field by field and names the tool\u2019s own fields for an unknown one', async () => {
+      expect(textOf(await f.call('find', { ...base(), limit: 999, filter: 'x' }))).toBe(
+        'INVALID_INPUT: The input is invalid. filter: must be a JSON object, not a string; limit: must be at most 200',
+      );
+      expect(textOf(await f.call('find', { ...base(), connectionId: 'prod' }))).toBe(
+        'INVALID_INPUT: The input is invalid. connectionId: must be a Connection id from list_connections',
+      );
+      expect(textOf(await f.call('count', { ...base(), hint: 1 }))).toBe(
+        'INVALID_INPUT: The input is invalid. unknown field hint; allowed: connectionId, database, collection, filter',
+      );
+    });
+
+    it('names the tools when asked for one that does not exist', async () => {
+      const text = textOf(await f.call('findd', base()));
+      expect(text).toMatch(/^INVALID_INPUT: Unknown tool\. The tools are: list_connections, list_databases, /);
+      expect(text).toContain(', find, count, aggregate, ');
     });
   });
 
@@ -400,7 +434,9 @@ describe('Agent read tools', () => {
     it('maps a server error to DB_ERROR with its numeric code and none of its message', async () => {
       const r = await f.call('find', { ...f.on('orders'), filter: { n: { $badOperatorQuux: 'LEAK-CANARY' } } });
       expect(r.isError).toBe(true);
-      expect(textOf(r)).toMatch(/^DB_ERROR: The database returned an error\. \(server code 2\)$/);
+      expect(textOf(r)).toMatch(
+        /^DB_ERROR: The database rejected the operation\. \(server code 2 BadValue\) Hint: The server rejected the query's syntax: check operator names and value types\.$/,
+      );
       expect(textOf(r)).not.toContain('LEAK-CANARY');
       expect(textOf(r)).not.toContain('badOperator');
       expect(f.rows().at(-1)).toMatchObject({ tool: 'find', outcome: 'DB_ERROR' });
@@ -408,8 +444,87 @@ describe('Agent read tools', () => {
 
     it('maps an aggregation error the same way', async () => {
       const r = await f.call('aggregate', { ...f.on('orders'), pipeline: [{ $group: { _id: '$x', v: { $badAccumulatorQuux: 1 } } }] });
-      expect(textOf(r)).toMatch(/^DB_ERROR: The database returned an error\. \(server code \d+\)$/);
+      expect(textOf(r)).toMatch(/^DB_ERROR: The database rejected the operation\. \(server code \d+( [A-Za-z0-9]+)?\)( Hint: .+)?$/);
       expect(textOf(r)).not.toContain('badAccumulator');
+    });
+  });
+
+  describe('the next page', () => {
+    it('tells a find cut at its limit which skip comes next', async () => {
+      const r = await f.call('find', { ...f.on('orders'), sort: { n: 1 }, skip: 5, limit: 20 });
+      expect(outsideEnvelope(textOf(r))).toContain(
+        'Returned 20 documents; stopped at the limit of 20 documents, so more exist. Call again with skip: 25 for the next page.',
+      );
+    });
+
+    it('tells an aggregate cut at its limit how to page', async () => {
+      const r = await f.call('aggregate', { ...f.on('orders'), pipeline: [{ $sort: { n: 1 } }], limit: 10 });
+      expect(outsideEnvelope(textOf(r))).toContain(
+        'stopped at the limit of 10 documents, so more exist. For the next page, add $skip, or a $match on _id greater than the last _id.',
+      );
+    });
+
+    it('says nothing about a next page when nothing was cut', async () => {
+      const r = await f.call('find', { ...f.on('orders'), filter: { n: { $lte: 3 } } });
+      expect(outsideEnvelope(textOf(r))).not.toContain('next page');
+    });
+  });
+
+  describe('a collection that does not exist', () => {
+    const NOTE = 'No collection named this exists in this database; list_collections shows those that do.';
+    const MISSING = 'no_such_collection_quux';
+
+    it.each([
+      ['find', {}],
+      ['count', {}],
+      ['count', { filter: { a: 1 } }],
+      ['aggregate', { pipeline: [{ $match: {} }] }],
+      ['collection_schema', {}],
+    ])('adds the note to an empty %s %j', async (tool, extra) => {
+      const r = await f.call(tool, { ...f.on(MISSING), ...extra });
+      expect(r.isError).toBeUndefined();
+      expect(outsideEnvelope(textOf(r))).toContain(NOTE);
+      // The note never names the namespace the Agent asked about.
+      expect(outsideEnvelope(textOf(r))).not.toContain('quux');
+    });
+
+    it('adds nothing to an empty answer from a collection that exists', async () => {
+      await f.db.createCollection('empty_one');
+      for (const [tool, extra] of [['find', {}], ['count', { filter: { a: 1 } }], ['aggregate', { pipeline: [{ $match: {} }] }], ['collection_schema', {}]] as const) {
+        const r = await f.call(tool, { ...f.on('empty_one'), ...extra });
+        expect(outsideEnvelope(textOf(r))).not.toContain(NOTE);
+      }
+    });
+
+    it('adds nothing to an empty answer from a collection that has documents', async () => {
+      const r = await f.call('find', { ...f.on('orders'), filter: { n: -1 } });
+      expect(docsIn(r)).toEqual([]);
+      expect(outsideEnvelope(textOf(r))).not.toContain(NOTE);
+    });
+
+    it('asks only for the one collection\u2019s name, under the same limits as every other command', async () => {
+      f.m.commands.length = 0;
+      await f.call('find', f.on(MISSING));
+      const listed = f.m.commands.filter((c) => c.name === 'listCollections');
+      expect(listed).toHaveLength(1);
+      expect(listed[0]!.command).toMatchObject({ filter: { name: MISSING }, nameOnly: true, authorizedCollections: true, comment: 'latelier-agent', maxTimeMS: 10_000 });
+    });
+
+    it('does not look when the answer has documents', async () => {
+      f.m.commands.length = 0;
+      await f.call('find', f.on('orders'));
+      expect(f.m.commands.filter((c) => c.name === 'listCollections')).toEqual([]);
+    });
+  });
+
+  describe('a Connection id', () => {
+    it('gets the same NOT_SHARED text whether it is unknown or not shared', async () => {
+      const hidden = '3c1f6a3e-6f0e-4c1e-9b7a-0d6f7b5e9a22';
+      f.h.addConnection(hidden, 'Hidden', { shared: false, status: 'connected' });
+      const unknown = textOf(await f.call('list_databases', { connectionId: '4d2f6a3e-6f0e-4c1e-9b7a-0d6f7b5e9a33' }));
+      const unshared = textOf(await f.call('list_databases', { connectionId: hidden }));
+      expect(unshared).toBe(unknown);
+      expect(unknown).toBe('NOT_SHARED: No shared Connection has this id. Call list_connections for the ids you can use.');
     });
   });
 });

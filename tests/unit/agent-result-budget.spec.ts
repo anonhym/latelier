@@ -246,3 +246,41 @@ describe('describeResult', () => {
     );
   });
 });
+
+describe('describeResult: the next page', () => {
+  const CUT = 'Returned 50 documents; stopped at the limit of 50 documents, so more exist.';
+
+  it('tells a find cut at its limit which skip comes next', () => {
+    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, { skip: 0 })).toBe(`${CUT} Call again with skip: 50 for the next page.`);
+    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, { skip: 120 })).toBe(`${CUT} Call again with skip: 170 for the next page.`);
+  });
+
+  it('still names a skip of exactly 10000, which the tool accepts', () => {
+    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, { skip: 9_950 })).toBe(`${CUT} Call again with skip: 10000 for the next page.`);
+  });
+
+  it('points past 10000 at an _id filter instead of a skip the tool would refuse', () => {
+    const past = 'skip stops at 10000: sort on _id and filter on _id greater than the last _id returned for later pages.';
+    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, { skip: 9_951 })).toBe(`${CUT} ${past}`);
+    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, { skip: 10_000 })).toBe(`${CUT} ${past}`);
+  });
+
+  it('tells an aggregate cut at its limit how to page', () => {
+    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, 'aggregate')).toBe(
+      `${CUT} For the next page, add $skip, or a $match on _id greater than the last _id.`,
+    );
+  });
+
+  it('adds nothing when the cut was not the limit, or nothing was cut, or no page was asked about', () => {
+    expect(describeResult({ count: 3, appliedLimits: ['bytes'] }, 50, { skip: 0 })).toBe('Returned 3 documents; stopped at the 1 MiB size limit.');
+    expect(describeResult({ count: 3, appliedLimits: [] }, 50, { skip: 0 })).toBe('Returned 3 documents.');
+    expect(describeResult({ count: 3, appliedLimits: [] }, 50, 'aggregate')).toBe('Returned 3 documents.');
+    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50)).toBe(CUT);
+  });
+
+  it('says it once when the size limit hit as well as the limit', () => {
+    expect(describeResult({ count: 1, appliedLimits: ['limit', 'bytes'] }, 1, { skip: 4 })).toBe(
+      'Returned 1 document; stopped at the limit of 1 documents, so more exist and stopped at the 1 MiB size limit. Call again with skip: 5 for the next page.',
+    );
+  });
+});
