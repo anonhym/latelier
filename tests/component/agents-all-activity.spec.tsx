@@ -636,9 +636,50 @@ describe('All activity: the grid', () => {
     });
     const grid = screen.getByRole('grid');
     fireEvent.keyDown(grid, { key: 'End' });
-    await waitFor(() => expect(gridRows().some((r) => r.dataset.callId === 'k1999')).toBe(true));
-    expect(gridRows().length).toBeLessThan(100);
-    expect(grid.getAttribute('aria-activedescendant')).toBe(gridRows().find((r) => r.dataset.callId === 'k1999')!.id);
+    // One instant: the list reads its window again when the head refresh (250 ms) lands, and jsdom has no
+    // `scrollTo` to keep the offset the End key set, so a slow run must not look at the window in two steps.
+    await waitFor(() => {
+      const last = gridRows().find((r) => r.dataset.callId === 'k1999');
+      expect(last).toBeDefined();
+      expect(gridRows().length).toBeLessThan(100);
+      expect(grid.getAttribute('aria-activedescendant')).toBe(last!.id);
+    });
+  });
+
+  it('keeps the last row in view through the head refresh that follows the live calls', async () => {
+    // Chromium scrolls the element itself: the offset the End key set is then in the DOM, not only in the list's state.
+    const proto = HTMLElement.prototype as { scrollTo?: unknown };
+    Object.defineProperty(proto, 'scrollTo', {
+      configurable: true,
+      writable: true,
+      value(this: HTMLElement, options: ScrollToOptions) {
+        this.scrollTop = options.top ?? 0;
+        this.dispatchEvent(new Event('scroll'));
+      },
+    });
+    try {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const all = calls(2000);
+      const m = mount({ rows: all.slice(0, 50) });
+      await waitFor(() => expect(gridRows().length).toBeGreaterThan(0));
+      act(() => {
+        for (const row of all.slice(50)) m.push(row);
+      });
+      const grid = screen.getByRole('grid');
+      fireEvent.keyDown(grid, { key: 'End' });
+      await waitFor(() => expect(gridRows().some((r) => r.dataset.callId === 'k1999')).toBe(true));
+      const readsBefore = m.listCalls.mock.calls.length;
+      // The pushed rows wait 250 ms for their requests: the head is read again and the rows are merged.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(400);
+      });
+      expect(m.listCalls.mock.calls.length).toBeGreaterThan(readsBefore);
+      const last = gridRows().find((r) => r.dataset.callId === 'k1999');
+      expect(last).toBeDefined();
+      expect(grid.getAttribute('aria-activedescendant')).toBe(last!.id);
+    } finally {
+      delete proto.scrollTo;
+    }
   });
 });
 

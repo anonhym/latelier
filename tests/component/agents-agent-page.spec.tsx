@@ -371,6 +371,12 @@ describe('the Agent page over many sessions', () => {
     endReason: 'client-closed',
     ...over,
   });
+  /**
+   * The live session for a stored row, started when the row says. One whose start is newer than the row sorts above the pages
+   * not read yet, so it counts as climbing and is read by id once the climb window (400 ms) ends: a slow run then makes extra reads.
+   */
+  const liveOf = (rows: readonly AgentSessionRow[]) => (id: string) =>
+    liveSession({ id, tokenId: 't1', startedAt: rows.find((r) => r.id === id)!.startedAt });
   const idsText = () => screen.queryAllByTestId('agent-page-session').map((el) => within(el).getByTestId('agent-page-session-id').textContent);
 
   it('leaves out of a folder-filtered list a session of another folder that ended outside the head', async () => {
@@ -413,7 +419,7 @@ describe('the Agent page over many sessions', () => {
 
   it('reads every session that left the live set when it changes twice before the head read answers', async () => {
     const rows = seedSessions(40).map((r) => (r.id === 's0025' || r.id === 's0026' ? open(r, { callCount: 0 }) : r));
-    const state = (live: string[]) => withCounts(40, 0, live.map((id) => liveSession({ id, tokenId: 't1' })));
+    const state = (live: string[]) => withCounts(40, 0, live.map(liveOf(rows)));
     const m = mountMany(rows, state(['s0025', 's0026']));
     await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
     fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
@@ -442,7 +448,7 @@ describe('the Agent page over many sessions', () => {
 
   it('reads again, at the next change, a session whose read by id failed', async () => {
     const rows = seedSessions(40).map((r) => (r.id === 's0025' ? open(r, { callCount: 0 }) : r));
-    const state = (live: string[]) => withCounts(40, 0, live.map((id) => liveSession({ id, tokenId: 't1' })));
+    const state = (live: string[]) => withCounts(40, 0, live.map(liveOf(rows)));
     const m = mountMany(rows, state(['s0025']));
     await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
     fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
