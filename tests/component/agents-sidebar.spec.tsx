@@ -301,6 +301,21 @@ describe('the Agents sidebar over many sessions', () => {
     expect(screen.getByTestId('agents-sidebar-ended-session').title).toContain('full');
   });
 
+  it('lists a session that comes on two pages once, with its newer counts', async () => {
+    const pages: AgentSessionRow[][] = [
+      [0, 1, 2, 3, 4].map((i) => ({ ...ended(i), callCount: 3 })),
+      [{ ...ended(4), callCount: 9 }, ended(5), ended(6)],
+    ];
+    let n = 0;
+    installAtelierMock({ agentAccess: { listSessions: vi.fn(async () => pages[n++] ?? []) } });
+    render(<AgentsSidebar state={agentState({ tokens: [token('t1', 'laptop-claude', { sessionCount: 7 })], sessions: [liveSession({ id: 'l1', tokenId: 't1' })] })} page={null} onNavigate={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId('sidebar-show-all')).toBeTruthy());
+    const rows = screen.getAllByTestId('agents-sidebar-ended-session');
+    expect(rows).toHaveLength(5);
+    expect(rows.filter((r) => r.title.endsWith('e4'))).toHaveLength(1);
+    expect(rows.find((r) => r.title.endsWith('e4'))!.textContent).toContain('9 calls');
+  });
+
   describe('a session event', () => {
     const two = (live: Array<[string, string]>) =>
       agentState({
@@ -351,13 +366,28 @@ describe('the Agents sidebar over many sessions', () => {
       expect(reads(m.fake, 't1')).toBe(a + 2);
     });
 
+    it("re-reads an Agent whose stored sessions were cleared, though its live set did not change", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const fake = sessionsFake([]);
+      installAtelierMock({ agentAccess: { listSessions: fake.listSessions } });
+      const withCount = (count: number) => agentState({ tokens: [token('t1', 'alpha', { sessionCount: count }), token('t2', 'beta')], sessions: [liveSession({ id: 'a1', tokenId: 't1' })] });
+      const view = render(<AgentsSidebar state={withCount(30)} page={null} onNavigate={() => {}} />);
+      await waitFor(() => expect(reads(fake, 't1')).toBeGreaterThan(0));
+      const a = reads(fake, 't1');
+      view.rerender(<AgentsSidebar state={withCount(3)} page={null} onNavigate={() => {}} />);
+      await advance(600);
+      expect(reads(fake, 't1')).toBe(a + 1);
+    });
+
     it('reads an Agent that is just expanded at once, not after the window', async () => {
       const m = mountTwo();
       await waitFor(() => expect(reads(m.fake, 't1')).toBeGreaterThan(0));
       fireEvent.click(screen.getByRole('button', { name: 'Collapse alpha' }));
       const before = reads(m.fake, 't1');
       fireEvent.click(screen.getByRole('button', { name: 'Expand alpha' }));
-      await waitFor(() => expect(reads(m.fake, 't1')).toBe(before + 1));
+      // Well inside the 500 ms window.
+      await advance(50);
+      expect(reads(m.fake, 't1')).toBe(before + 1);
     });
   });
 });

@@ -77,29 +77,51 @@ export function useAgentSessions(tokenId: string, liveKey: string, query: Sessio
   const seenLive = React.useRef(liveKey);
   React.useEffect(() => {
     if (seenLive.current === liveKey) return;
+    const idsOf = (k: string) => (k === '' ? [] : k.split(','));
+    const liveIds = new Set(idsOf(liveKey));
+    // Sessions that were live and are not now: one the head read does not reach is read by id.
+    const left = idsOf(seenLive.current).filter((id) => !liveIds.has(id));
     seenLive.current = liveKey;
     let live = true;
     const q = latest.current.query;
-    const liveIds = new Set(liveKey === '' ? [] : liveKey.split(','));
-    api.agentAccess.listSessions(request(tokenId, q)).then(
-      (head) => {
-        if (!live) return;
-        setState((s) => {
-          if (s.key !== latest.current.key) return s;
-          const kept = dropVanished(s.rows, head, q.sort, SESSIONS_PAGE, (id) => liveIds.has(id));
-          const last = head[head.length - 1];
-          return {
-            ...s,
-            rows: mergeSessions(kept, head, q.sort, q),
-            // Pages were read before: only a list that had none takes the head's cursor.
-            cursor: s.cursor ?? (last ? sessionCursor(last, q.sort) : null),
-            loading: false,
-            failed: false,
-          };
-        });
-      },
-      (err: unknown) => logFailure("refreshing an Agent's sessions", err),
-    );
+    // An answer is for the query it was asked for, not the one on screen when it lands.
+    const askedKey = latest.current.key;
+    void (async () => {
+      let head: AgentSessionRow[];
+      try {
+        head = await api.agentAccess.listSessions(request(tokenId, q));
+      } catch (err) {
+        logFailure("refreshing an Agent's sessions", err);
+        return;
+      }
+      const reached = new Set(head.map((r) => r.id));
+      const outside = left.filter((id) => !reached.has(id));
+      // `null`: gone from the log, so no row. A failed read keeps the row as it was.
+      const fetched = new Map<string, AgentSessionRow | null>();
+      await Promise.all(
+        outside.map(async (id) => {
+          try {
+            fetched.set(id, (await api.agentAccess.getSession({ id }))?.session ?? null);
+          } catch (err) {
+            logFailure('reading an Agent session that ended', err);
+          }
+        }),
+      );
+      if (!live) return;
+      setState((s) => {
+        if (s.key !== askedKey) return s;
+        const kept = dropVanished(s.rows, head, q.sort, SESSIONS_PAGE, (id) => liveIds.has(id)).filter((r) => fetched.get(r.id) !== null);
+        const last = head[head.length - 1];
+        return {
+          ...s,
+          rows: mergeSessions(kept, [...head, ...[...fetched.values()].filter((r): r is AgentSessionRow => r !== null)], q.sort, q),
+          // Pages were read before: only a list that had none takes the head's cursor.
+          cursor: s.cursor ?? (last ? sessionCursor(last, q.sort) : null),
+          loading: false,
+          failed: false,
+        };
+      });
+    })();
     return () => {
       live = false;
     };

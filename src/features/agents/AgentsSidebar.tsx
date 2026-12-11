@@ -111,7 +111,14 @@ export function AgentsSidebar({
   const rows = React.useMemo(() => agentRows(tokens, state?.sessions ?? [], now), [tokens, state, now]);
   const expandedIds = rows.filter((r) => isExpanded(r, choices)).map((r) => r.id);
   // A session starting or ending changes what the log holds for its own Agent only.
-  const liveByToken = React.useMemo(() => new Map(rows.map((r) => [r.id, r.live.map((s) => s.id).sort((a, b) => a.localeCompare(b)).join(',')])), [rows]);
+  // A clear changes an Agent's stored count and not its live set; the count is part of what is read again.
+  const liveByToken = React.useMemo(
+    () =>
+      new Map(
+        rows.map((r) => [r.id, `${r.live.map((s) => s.id).sort((a, b) => a.localeCompare(b)).join(',')}|${tokens.find((t) => t.id === r.id)?.sessionCount ?? 0}`]),
+      ),
+    [rows, tokens],
+  );
   const ended = useEndedSessions(expandedIds, liveByToken);
   const proposals = useOpenProposals().list;
   const requests = needsYouBySession(state, proposals);

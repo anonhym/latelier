@@ -16,16 +16,17 @@ export const ENDED_REFRESH_MS = 500;
  * not the end: only an empty page is.
  */
 export async function readEndedSessions(tokenId: string): Promise<AgentSessionRow[]> {
-  const ended: AgentSessionRow[] = [];
+  // By id, the later copy winning: a row whose key moved between two reads can come on a second page.
+  const ended = new Map<string, AgentSessionRow>();
   let before: { key: string | number; id: string } | undefined;
   for (;;) {
     const page = await api.agentAccess.listSessions({ tokenId, includeEnded: true, hideEmpty: true, limit: PAGE, ...(before ? { before } : {}) });
-    if (page.length === 0) return ended;
+    if (page.length === 0) return [...ended.values()];
     const last = page[page.length - 1]!;
     // A page that does not move past the last one would loop forever.
-    if (before && last.id === before.id) return ended;
-    for (const row of page) if (row.endedAt !== null) ended.push(row);
-    if (ended.length > ENDED_SHOWN) return ended;
+    if (before && last.id === before.id) return [...ended.values()];
+    for (const row of page) if (row.endedAt !== null) ended.set(row.id, row);
+    if (ended.size > ENDED_SHOWN) return [...ended.values()];
     before = sessionCursor(last, 'started');
   }
 }

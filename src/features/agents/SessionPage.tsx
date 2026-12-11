@@ -111,7 +111,7 @@ export function SessionPage({ page, state, openConnection, onOpenQuery, onNaviga
   // A page opened by an id alone (Previous, Next, a toast) learns its Agent, folder and start from the
   // session once read, so the tab's label tells it from the others. Only a difference is sent: no loop.
   const learned = known
-    ? { agentName: page.agentName ?? known.tokenName, where: page.where ?? sessionWhere(known), startedAt: page.startedAt ?? known.startedAt }
+    ? { agentName: known.tokenName ?? page.agentName, where: sessionWhere(known) ?? page.where, startedAt: known.startedAt }
     : null;
   const shown = learned !== null && (learned.agentName !== page.agentName || learned.where !== page.where || learned.startedAt !== page.startedAt);
   React.useEffect(() => {

@@ -2,13 +2,15 @@
 // cursor, hidden empties, only-with-problems and the folder match, so a
 // component test over hundreds of sessions exercises real paging.
 import { vi } from 'vitest';
-import type { AgentSessionRow, AgentSessionsQuery } from '@shared/types';
+import type { AgentSessionDetail, AgentSessionRow, AgentSessionsQuery } from '@shared/types';
 import { compareSessions, sessionKey } from '../../src/features/agents/sessionList';
 
 export interface SessionsFake {
   rows: AgentSessionRow[];
   queries: AgentSessionsQuery[];
   listSessions: ReturnType<typeof vi.fn<(q: AgentSessionsQuery) => Promise<AgentSessionRow[]>>>;
+  /** One session by id, with no neighbours: what `get-session` answers. */
+  getSession: ReturnType<typeof vi.fn<(input: { id: string }) => Promise<AgentSessionDetail | null>>>;
 }
 
 /** Whether `a` comes after the cursor in the sort's descending order. */
@@ -37,6 +39,10 @@ export function sessionsFake(initial: AgentSessionRow[]): SessionsFake {
         rows = rows.filter((r) => afterCursor(r, sort, before));
       }
       return rows.slice(0, q.limit);
+    }),
+    getSession: vi.fn(async ({ id }: { id: string }) => {
+      const session = fake.rows.find((r) => r.id === id);
+      return session ? { session, olderId: null, newerId: null } : null;
     }),
   };
   return fake;
