@@ -1,4 +1,5 @@
 import type { AgentCopyResult, AgentSessionInfo, SnippetClient } from '@shared/types';
+import { compareCodeUnits } from '../../utils/codeUnitOrder';
 
 /** Agent names are 1 to 64 characters, as `agent_tokens.name`. */
 export const AGENT_NAME_MAX = 64;
@@ -92,7 +93,7 @@ export function firstSessionOf(
   sessions: ReadonlyArray<AgentSessionInfo>,
   tokenId: string | null,
 ): AgentSessionInfo | null {
-  const mine = sessions.filter((s) => s.tokenId === tokenId).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  const mine = sessions.filter((s) => s.tokenId === tokenId).sort((a, b) => compareCodeUnits(a.startedAt, b.startedAt));
   return mine[0] ?? null;
 }
 

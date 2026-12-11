@@ -12,6 +12,7 @@ import { callCountParts, hasProblem, overlayLive, sessionsHeader } from './sessi
 import { useAgentSessions } from './useAgentSessions';
 import { useAgentTokenActions } from './useAgentTokenActions';
 import { useNow } from './useNow';
+import { compareCodeUnits } from '../../utils/codeUnitOrder';
 
 const T = themeVars;
 /** How long typing in the folder field waits before it filters. */
@@ -66,7 +67,7 @@ export function AgentPage({
     ? liveSessions
         .filter(hasProblem)
         .map((l) => l.id)
-        .sort((a, b) => a.localeCompare(b))
+        .sort(compareCodeUnits)
         .join(',')
     : '';
   const sessions = useAgentSessions(page.tokenId, liveIds.join(','), { sort, hideEmpty, hasProblems, folder }, problemKey);
@@ -240,7 +241,14 @@ export function AgentPage({
                 Could not load older sessions.
               </span>
             )}
-            <Button size="compact-xs" variant="subtle" color="gray" disabled={sessions.moreLoading} onClick={sessions.showMore}>
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              color="gray"
+              disabled={sessions.moreLoading}
+              onClick={sessions.showMore}
+              aria-label={sessions.moreFailed ? 'Retry loading older sessions' : undefined}
+            >
               {sessions.moreFailed ? 'Retry' : 'Show more'}
             </Button>
           </div>

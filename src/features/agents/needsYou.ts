@@ -1,6 +1,7 @@
 import type { AgentAccessState, AgentConnectionRequest, AgentProposal, AgentSessionInfo } from '@shared/types';
 import { ago } from './agentsTime';
 import { proposalPairText, proposalWho, reviewSessionId } from './proposalView';
+import { compareCodeUnits } from '../../utils/codeUnitOrder';
 
 /**
  * One open request in Needs you (X30 §8): a Connection request or a Proposal.
@@ -147,7 +148,7 @@ function withStatus(proposals: readonly AgentProposal[], status: OpenProposal['s
 }
 
 function newestFirst<T extends { at: string; key: string }>(items: T[]): T[] {
-  return items.sort((a, b) => compareKeys(b.at, a.at) || compareKeys(a.key, b.key));
+  return items.sort((a, b) => compareCodeUnits(b.at, a.at) || compareCodeUnits(a.key, b.key));
 }
 
 /** Every open request and `pending` Proposal, newest first. */
@@ -155,10 +156,6 @@ export function needsYouItems(state: Requests, now: number, proposals: readonly 
   return newestFirst<NeedsYouItem>([...requestItems(state, now), ...withStatus(proposals, 'pending', now, sessions)]);
 }
 
-/** Code-unit order, as the rest of the renderer orders keys and ids. */
-function compareKeys(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
 
 /**
  * The list's entries (X30 §19.7): the requests of one Connection become one

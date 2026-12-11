@@ -533,7 +533,11 @@ describe('the Agent page over many sessions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
     expect(await screen.findByText('Could not load older sessions.')).toBeTruthy();
     expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20);
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    // Named for what it retries, with the visible word inside the name.
+    const retry = screen.getByRole('button', { name: 'Retry loading older sessions' });
+    expect(retry.textContent).toBe('Retry');
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    fireEvent.click(retry);
     await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(40));
     expect(screen.queryByText('Could not load older sessions.')).toBeNull();
     expect(screen.getByRole('button', { name: 'Show more' })).toBeTruthy();

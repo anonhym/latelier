@@ -131,6 +131,12 @@ describe('needsYouItems', () => {
     expect(items.map((i) => i.key)).toEqual(['proposal:a', 'proposal:b']);
   });
 
+  it('orders a tie by key in code-unit order', () => {
+    const at = minutesAgo(4);
+    const items = needsYouItems(null, NOW, [proposal({ id: 'a', createdAt: at }), proposal({ id: 'B', createdAt: at })], []);
+    expect(items.map((i) => i.key)).toEqual(['proposal:B', 'proposal:a']);
+  });
+
   it('builds a Proposal item: who, the pair, the session Review opens, and its meta', () => {
     const [item] = needsYouItems(null, NOW, [proposal({ createdAt: minutesAgo(2), backers: [backer(), backer({ tokenId: 't2', sessionId: 's2' })] })], [
       { id: 's1', folder: '~/Projects/shop-api' },

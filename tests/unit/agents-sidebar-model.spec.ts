@@ -76,6 +76,9 @@ describe('agentRows', () => {
       ['Zeta', 'never connected'],
     ]);
     expect(rows[2]!.live.map((s) => s.id)).toEqual(['b', 'a']);
+    // Live sessions order by start in code-unit order too: the later start first.
+    const tied = agentRows([token('t1', 'x')], [live({ id: 'p', startedAt: 'B' }), live({ id: 'q', startedAt: 'a' })], NOW);
+    expect(tied[0]!.live.map((s) => s.id)).toEqual(['q', 'p']);
     expect(rows[2]!.id).toBe('t1');
   });
 });

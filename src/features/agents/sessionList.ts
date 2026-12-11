@@ -1,4 +1,5 @@
 import type { AgentSessionInfo, AgentSessionRow, AgentSessionSort } from '@shared/types';
+import { compareCodeUnits } from '../../utils/codeUnitOrder';
 
 /** The sort's cursor key of a row (X27 §17.7): its start, its last call or start, or its call count. */
 export function sessionKey(row: Pick<AgentSessionRow, 'startedAt' | 'lastCallAt' | 'callCount'>, sort: AgentSessionSort): string | number {
@@ -17,12 +18,8 @@ export function sessionCursor(row: Pick<AgentSessionRow, 'id' | 'startedAt' | 'l
  * pages by: `localeCompare` would put a hyphen, a capital or an accent
  * elsewhere and the two lists would disagree on ties.
  */
-const cmp = (a: string | number, b: string | number): number => {
-  if (typeof a === 'number' && typeof b === 'number') return a - b;
-  const x = String(a);
-  const y = String(b);
-  return x < y ? -1 : x > y ? 1 : 0;
-};
+const cmp = (a: string | number, b: string | number): number =>
+  typeof a === 'number' && typeof b === 'number' ? a - b : compareCodeUnits(String(a), String(b));
 
 /** Descending by the sort's key, `id` descending breaking ties, as main orders. */
 export function compareSessions(sort: AgentSessionSort): (a: AgentSessionRow, b: AgentSessionRow) => number {
