@@ -3,7 +3,7 @@ import { api } from '../../api/atelier';
 import { logFailure } from '../../utils/rendererLog';
 import type { AgentCallRow, AgentCallSummary, AgentSessionReach, AgentSessionRow } from '@shared/types';
 import { useLatest } from '../../commands/useLatest';
-import { callMatches, type ActivityFilter } from './activityRow';
+import { callMatches, compareCallRows, insertCallRow, type ActivityFilter } from './activityRow';
 
 const PAGE = 50;
 /** How long live calls wait before the newest page is read again for their requests. */
@@ -42,7 +42,7 @@ function mergeRows(a: readonly AgentCallRow[], b: readonly AgentCallRow[]): Agen
   const byId = new Map<string, AgentCallRow>();
   for (const r of a) byId.set(r.id, r);
   for (const r of b) byId.set(r.id, r);
-  return [...byId.values()].sort((x, y) => y.ts.localeCompare(x.ts) || y.id.localeCompare(x.id));
+  return [...byId.values()].sort(compareCallRows);
 }
 
 interface RowsState {
@@ -130,8 +130,10 @@ export function useActivityRows(filter: ActivityFilter): ActivityRows {
         if (!live || !callMatches(call, query)) return;
         setState((prev) => {
           const s = forKey(prev, key);
-          if (s.rows.some((r) => r.id === call.id)) return s;
-          return { ...s, rows: mergeRows(s.rows, [summaryRow(call)]), pending: new Set(s.pending).add(call.id) };
+          // Newest first: a pushed call is almost always the first row, so it is placed, not sorted in.
+          const rows = insertCallRow(s.rows, summaryRow(call));
+          if (rows === s.rows) return s;
+          return { ...s, rows: rows as AgentCallRow[], pending: new Set(s.pending).add(call.id) };
         });
         if (timer !== null) clearTimeout(timer);
         timer = setTimeout(() => {
@@ -188,14 +190,18 @@ export function useSessionReached(sessionId: string): { reach: readonly AgentSes
   const [state, setState] = React.useState<{ sessionId: string; reach: AgentSessionReach[]; failed: boolean }>({ sessionId, reach: [], failed: false });
   React.useEffect(() => {
     let live = true;
-    const read = () =>
-      api.agentAccess.sessionReached({ sessionId }).then(
-        (reach) => live && setState({ sessionId, reach, failed: false }),
+    // Reads can overlap (a call arrives while one is out): only the latest one asked may answer.
+    let seq = 0;
+    const read = () => {
+      const mine = ++seq;
+      return api.agentAccess.sessionReached({ sessionId }).then(
+        (reach) => live && mine === seq && setState({ sessionId, reach, failed: false }),
         (err: unknown) => {
           logFailure("reading a session's Reached Connections", err);
-          if (live) setState((s) => ({ sessionId, reach: s.sessionId === sessionId ? s.reach : [], failed: true }));
+          if (live && mine === seq) setState((s) => ({ sessionId, reach: s.sessionId === sessionId ? s.reach : [], failed: true }));
         },
       );
+    };
     void read();
     let timer: ReturnType<typeof setTimeout> | null = null;
     let unsubscribe: (() => void) | undefined;

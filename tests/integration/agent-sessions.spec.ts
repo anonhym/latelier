@@ -9,6 +9,7 @@ import { cellType } from '../helpers/db';
 import { sessionRecordFailedLine } from '../../electron/agent/handshake';
 import { ConflictError, NotFoundError, ValidationError } from '../../electron/errors';
 import { sessionSortKey } from '../../electron/agent/callQuery';
+import { compareSessions } from '../../src/features/agents/sessionList';
 import type { AgentReadLogEntry } from '../../electron/db/repositories/AgentReadLogRepo';
 
 const MODERN = '2026-07-28';
@@ -573,6 +574,29 @@ describe('Sessions at scale through the service (X27 §17.6, §17.7)', () => {
       const rows = pageToEnd({ includeEnded: true, sort });
       expect(rows.map((r) => r.id)).toEqual(expectedOrder(specs, sort));
     });
+
+    it.each(['started', 'lastCall', 'calls'] as const)(
+      'orders ties by %s the way the renderer does: compareSessions agrees with the repository, id by id',
+      (sort) => {
+        h = createAgentHarness({ homedir: '/Users/spec' });
+        // Ids that a locale compare would put elsewhere than SQLite's byte order does: capitals, a hyphen, digits, an accent.
+        const idsOf = ['a1', 'B1', 'c-9', 'c1', 'C1', 'É1', 'e1', 'é1', 'Z9', 'z9', '_x', '~y', '0', '10', '9', 'a', 'A', 'ab', 'aB', 'a-b', 'a b'];
+        // Three groups tie on every key: the same start and no call; the same start and calls; the same last call from different starts.
+        idsOf.forEach((id, i) => {
+          const group = i % 3;
+          if (group === 0) seed(id, { sec: 5, calls: 0 });
+          else if (group === 1) seed(id, { sec: 5, calls: 2 });
+          else seed(id, { sec: 4 - (i % 2), calls: 3 + (i % 2) });
+        });
+        const stored = h.svc.listSessions({ includeEnded: true, sort, limit: 200 });
+        expect(stored).toHaveLength(idsOf.length);
+        const rendered = [...stored].reverse().sort(compareSessions(sort));
+        expect(rendered.map((r) => r.id)).toEqual(stored.map((r) => r.id));
+        // The ties are real: the sort alone does not decide the order.
+        const keys = stored.map((r) => sessionSortKey(r, sort));
+        expect(new Set(keys).size).toBeLessThan(stored.length);
+      },
+    );
 
     it.each(['started', 'lastCall', 'calls'] as const)('hides the ended empty sessions by %s, and the problems filter keeps only sessions with one', (sort) => {
       seedFive00();

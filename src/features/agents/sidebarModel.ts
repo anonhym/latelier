@@ -74,6 +74,15 @@ export function sessionMarkers(session: Pick<AgentSessionInfo, 'refusedCount' | 
   return out;
 }
 
+/**
+ * A session row's accessible name: the client, live or ended, the line under
+ * it, then the markers. The markers are drawn as dots, so the name is the only
+ * place a screen reader hears "has refused calls".
+ */
+export function sessionRowLabel(client: string, state: 'live' | 'ended', line: string, markers: ReadonlyArray<SessionMarker>): string {
+  return [client, state, line, ...markers.map((m) => m.label)].join(', ');
+}
+
 /** The tooltip of a session row: the client, the full folder and the short id, one per line. Every part is untrusted text. */
 export function sessionTooltip(session: Pick<AgentSessionInfo, 'id' | 'clientName' | 'clientVersion' | 'folder'>): string {
   const client = [session.clientName ?? 'Unknown client', session.clientVersion].filter(Boolean).join(' ');

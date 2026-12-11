@@ -273,6 +273,59 @@ describe('the Agents sidebar over many sessions', () => {
     expect(labels(screen.getByTestId('agents-sidebar-live-session'))).toEqual(['has failed calls']);
   });
 
+  it('puts the markers in the accessible name of a session row, which hides the dots inside it', async () => {
+    const rows: AgentSessionRow[] = [
+      { ...ended(1), id: 'e-both', refusedCount: 1, failedCount: 1 },
+      { ...ended(2), id: 'e-none' },
+    ];
+    installAtelierMock({ agentAccess: { listSessions: sessionsFake(rows).listSessions } });
+    const state = agentState({ tokens: [token('t1', 'laptop-claude')], sessions: [liveSession({ id: 'l1', tokenId: 't1', failedCount: 2 })] });
+    render(<AgentsSidebar state={state} page={null} onNavigate={() => {}} />);
+    const items = await screen.findAllByTestId('agents-sidebar-ended-session');
+    const name = (id: string) => items.find((el) => el.title.endsWith(id))!.getAttribute('aria-label')!;
+    expect(name('e-both')).toMatch(/^ended-client-1, ended, .*, has refused calls, has failed calls$/);
+    expect(name('e-none')).toMatch(/^ended-client-2, ended, [^,]*$/);
+    expect(name('e-none')).not.toContain('has ');
+    expect(screen.getByTestId('agents-sidebar-live-session').getAttribute('aria-label')).toMatch(/, live, .*, has failed calls$/);
+    expect(screen.getByRole('treeitem', { name: /has refused calls, has failed calls$/ })).toBe(items.find((el) => el.title.endsWith('e-both')));
+  });
+
+  it('offers Retry when the first read of an Agent failed, and reads again from it, by click or key', async () => {
+    const fake = sessionsFake([{ ...ended(1), id: 'e-one' }]);
+    fake.listSessions.mockRejectedValueOnce(new Error('boom'));
+    installAtelierMock({ agentAccess: { listSessions: fake.listSessions } });
+    render(<AgentsSidebar state={agentState({ tokens: [token('t1', 'laptop-claude')], sessions: [liveSession({ id: 'l1', tokenId: 't1' })] })} page={null} onNavigate={() => {}} />);
+    const retry = await screen.findByTestId('sidebar-ended-retry');
+    expect(retry.getAttribute('role')).toBe('treeitem');
+    expect(screen.queryAllByTestId('agents-sidebar-ended-session')).toHaveLength(0);
+    fake.listSessions.mockRejectedValueOnce(new Error('boom again'));
+    fireEvent.keyDown(retry, { key: 'Enter' });
+    await waitFor(() => expect(fake.listSessions).toHaveBeenCalledTimes(2));
+    expect(await screen.findByTestId('sidebar-ended-retry')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('sidebar-ended-retry'));
+    await waitFor(() => expect(screen.getAllByTestId('agents-sidebar-ended-session')).toHaveLength(1));
+    expect(screen.queryByTestId('sidebar-ended-retry')).toBeNull();
+  });
+
+  it('does not offer Retry for an Agent that is collapsed, and reads it afresh when expanded again', async () => {
+    const fake = sessionsFake([{ ...ended(1), id: 'e-one' }]);
+    fake.listSessions.mockRejectedValueOnce(new Error('boom'));
+    installAtelierMock({ agentAccess: { listSessions: fake.listSessions } });
+    render(<AgentsSidebar state={agentState({ tokens: [token('t1', 'laptop-claude')], sessions: [liveSession({ id: 'l1', tokenId: 't1' })] })} page={null} onNavigate={() => {}} />);
+    await screen.findByTestId('sidebar-ended-retry');
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse laptop-claude' }));
+    expect(screen.queryByTestId('sidebar-ended-retry')).toBeNull();
+    // The read on expanding is still out: the old failure is not shown meanwhile.
+    let answer: (rows: AgentSessionRow[]) => void = () => {};
+    fake.listSessions.mockImplementationOnce(() => new Promise<AgentSessionRow[]>((resolve) => (answer = resolve)));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand laptop-claude' }));
+    await waitFor(() => expect(fake.listSessions).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('sidebar-ended-retry')).toBeNull();
+    await act(async () => answer([{ ...ended(1), id: 'e-one' }]));
+    await waitFor(() => expect(screen.getAllByTestId('agents-sidebar-ended-session')).toHaveLength(1));
+    expect(screen.queryByTestId('sidebar-ended-retry')).toBeNull();
+  });
+
   it('reads ended sessions with hideEmpty, lists none that has no call, and shows Show all with the Agent\'s session count', async () => {
     // 200 sessions, 8 with calls: the rest ended empty. The sidebar lists five and reads on for Show all.
     const rows = seedSessions(200, (i) => ({ id: `x${String(i).padStart(3, '0')}`, callCount: i % 25 === 0 ? 4 : 0 }));
@@ -377,6 +430,20 @@ describe('the Agents sidebar over many sessions', () => {
       view.rerender(<AgentsSidebar state={withCount(3)} page={null} onNavigate={() => {}} />);
       await advance(600);
       expect(reads(fake, 't1')).toBe(a + 1);
+    });
+
+    it('does not read an Agent collapsed while its change waited, and reads it when it is expanded again', async () => {
+      const m = mountTwo();
+      await waitFor(() => expect(reads(m.fake, 't1')).toBeGreaterThan(0));
+      const a = reads(m.fake, 't1');
+      m.rerender([['a1', 't1'], ['a2', 't1'], ['b1', 't2']]);
+      await advance(100);
+      fireEvent.click(screen.getByRole('button', { name: 'Collapse alpha' }));
+      await advance(600);
+      expect(reads(m.fake, 't1')).toBe(a);
+      fireEvent.click(screen.getByRole('button', { name: 'Expand alpha' }));
+      await advance(50);
+      expect(reads(m.fake, 't1')).toBe(a + 1);
     });
 
     it('reads an Agent that is just expanded at once, not after the window', async () => {

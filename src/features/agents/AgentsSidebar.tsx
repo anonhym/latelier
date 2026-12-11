@@ -17,6 +17,7 @@ import {
   isExpanded,
   liveSessionLine,
   sessionMarkers,
+  sessionRowLabel,
   sessionTooltip,
   showAllLabel,
   type AgentRow,
@@ -33,13 +34,15 @@ type Item =
   | { kind: 'agent'; key: string; row: AgentRow; expanded: boolean }
   | { kind: 'live'; key: string; parent: string; session: AgentSessionInfo }
   | { kind: 'ended'; key: string; parent: string; session: AgentSessionRow }
-  | { kind: 'more'; key: string; parent: string };
+  | { kind: 'more'; key: string; parent: string }
+  | { kind: 'retry'; key: string; parent: string };
 
 function itemPage(item: Item, tokenName: (id: string) => string): AgentsPage {
   switch (item.kind) {
     case 'agent':
       return { kind: 'agent', tokenId: item.row.id };
     case 'more':
+    case 'retry':
       return { kind: 'agent', tokenId: item.parent };
     case 'live':
       return {
@@ -120,6 +123,7 @@ export function AgentsSidebar({
     [rows, tokens],
   );
   const ended = useEndedSessions(expandedIds, liveByToken);
+  const endedRows = ended.byToken;
   const proposals = useOpenProposals().list;
   const requests = needsYouBySession(state, proposals);
   const tokenName = (id: string) => tokens.find((t) => t.id === id)?.name ?? 'Agent';
@@ -132,9 +136,10 @@ export function AgentsSidebar({
     for (const s of row.live) items.push({ kind: 'live', key: `s:${s.id}`, parent: row.id, session: s });
     // A live session can still be in the stored list until the state catches up; it is drawn once, as live.
     const liveIds = new Set(row.live.map((s) => s.id));
-    const slice = endedSlice((ended.get(row.id) ?? []).filter((r) => !liveIds.has(r.id)));
+    const slice = endedSlice((endedRows.get(row.id) ?? []).filter((r) => !liveIds.has(r.id)));
     for (const s of slice.shown) items.push({ kind: 'ended', key: `e:${s.id}`, parent: row.id, session: s });
     if (slice.more) items.push({ kind: 'more', key: `m:${row.id}`, parent: row.id });
+    if (ended.failed.has(row.id)) items.push({ kind: 'retry', key: `r:${row.id}`, parent: row.id });
   }
 
   const tabStop = items.some((i) => i.key === focusKey) ? focusKey : (items[0]?.key ?? null);
@@ -145,6 +150,12 @@ export function AgentsSidebar({
   };
 
   const setExpanded = (id: string, value: boolean) => setChoices((prev) => new Map(prev).set(id, value));
+
+  /** A row opens its page; the retry row reads the Agent's ended sessions again. */
+  const activate = (item: Item) => {
+    if (item.kind === 'retry') ended.retry(item.parent);
+    else onNavigate(itemPage(item, tokenName));
+  };
 
   const onItemKeyDown = (e: React.KeyboardEvent, item: Item, index: number) => {
     if (isContextMenuKey(e) && item.kind === 'agent') {
@@ -186,7 +197,7 @@ export function AgentsSidebar({
       case 'Enter':
       case ' ':
         e.preventDefault();
-        onNavigate(itemPage(item, tokenName));
+        activate(item);
         break;
     }
   };
@@ -213,7 +224,7 @@ export function AgentsSidebar({
       onKeyDown: (e: React.KeyboardEvent) => onItemKeyDown(e, item, index),
       onClick: () => {
         setFocusKey(item.key);
-        onNavigate(itemPage(item, tokenName));
+        activate(item);
       },
     };
 
@@ -275,6 +286,21 @@ export function AgentsSidebar({
       );
     }
 
+    if (item.kind === 'retry') {
+      return (
+        <div
+          key={item.key}
+          {...common}
+          aria-level={2}
+          aria-label="Could not load ended sessions. Retry"
+          data-testid="sidebar-ended-retry"
+          style={{ ...rowStyle(false), minHeight: 28, display: 'flex', alignItems: 'center', padding: '0 10px 0 30px', fontSize: T.fsSm, color: T.redText }}
+        >
+          Could not load sessions · Retry
+        </div>
+      );
+    }
+
     if (item.kind === 'more') {
       return (
         <div
@@ -300,7 +326,7 @@ export function AgentsSidebar({
         key={item.key}
         {...common}
         aria-level={2}
-        aria-label={`${client}, ${liveRow ? 'live' : 'ended'}, ${sub}`}
+        aria-label={sessionRowLabel(client, liveRow ? 'live' : 'ended', sub, markers)}
         title={sessionTooltip(s)}
         data-testid={liveRow ? 'agents-sidebar-live-session' : 'agents-sidebar-ended-session'}
         style={{

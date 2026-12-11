@@ -363,6 +363,194 @@ describe('the Agent page over many sessions', () => {
     expect(screen.getByTestId('agent-page-session-counts').textContent).toBe('7 calls · 2 refused · 1 failed');
   });
 
+  /** A stored live session: no end yet, with the counts the log holds. */
+  const open = (r: AgentSessionRow, over: Partial<AgentSessionRow> = {}): AgentSessionRow => ({ ...r, endedAt: null, endReason: null, ...over });
+  const endOf = (r: AgentSessionRow, over: Partial<AgentSessionRow> = {}): AgentSessionRow => ({
+    ...r,
+    endedAt: new Date(Date.parse(r.startedAt) + 90_000).toISOString(),
+    endReason: 'client-closed',
+    ...over,
+  });
+  const idsText = () => screen.queryAllByTestId('agent-page-session').map((el) => within(el).getByTestId('agent-page-session-id').textContent);
+
+  it('leaves out of a folder-filtered list a session of another folder that ended outside the head', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const shop = seedSessions(30);
+    const other = open({ ...seedSessions(1)[0]!, id: 'other00', folder: '~/Work/billing', startedAt: new Date(Date.UTC(2026, 10, 27, 8, 0)).toISOString() });
+    const m = mountMany([...shop, other], withCounts(31, 0, [liveSession({ id: 'other00', tokenId: 't1' })]));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    fireEvent.change(screen.getByLabelText('Folder'), { target: { value: 'SHOP' } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    await waitFor(() => expect(m.fake.queries.at(-1)).toMatchObject({ folder: 'SHOP' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    m.fake.rows = m.fake.rows.map((r) => (r.id === 'other00' ? endOf(r, { callCount: 2 }) : r));
+    m.rerender(withCounts(31, 0, []));
+    await waitFor(() => expect(m.fake.getSession).toHaveBeenCalledWith({ id: 'other00' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(idsText()).not.toContain('other00');
+    expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20);
+  });
+
+  it('does not show early a session that ended below the pages read: it comes with Show more', async () => {
+    const rows = seedSessions(60).map((r) => (r.id === 's0035' ? open(r, { callCount: 0 }) : r));
+    const m = mountMany(rows, withCounts(60, 0, [liveSession({ id: 's0035', tokenId: 't1' })]));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    m.fake.rows = m.fake.rows.map((r) => (r.id === 's0035' ? endOf(r, { callCount: 5 }) : r));
+    m.rerender(withCounts(60, 0, []));
+    await waitFor(() => expect(m.fake.getSession).toHaveBeenCalledWith({ id: 's0035' }));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(idsText()).not.toContain('s0035');
+    expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20);
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(idsText()).toContain('s0035'));
+  });
+
+  it('reads every session that left the live set when it changes twice before the head read answers', async () => {
+    const rows = seedSessions(40).map((r) => (r.id === 's0025' || r.id === 's0026' ? open(r, { callCount: 0 }) : r));
+    const state = (live: string[]) => withCounts(40, 0, live.map((id) => liveSession({ id, tokenId: 't1' })));
+    const m = mountMany(rows, state(['s0025', 's0026']));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(40));
+    // The first change's head read is held; the second change supersedes it.
+    m.fake.listSessions.mockImplementationOnce(() => new Promise<AgentSessionRow[]>(() => {}));
+    m.fake.rows = m.fake.rows.map((r) => (r.id === 's0025' ? endOf(r, { callCount: 4 }) : r));
+    m.rerender(state(['s0026']));
+    await waitFor(() => expect(m.fake.listSessions).toHaveBeenCalledTimes(3));
+    m.fake.rows = m.fake.rows.map((r) => (r.id === 's0026' ? endOf(r, { callCount: 6 }) : r));
+    m.rerender(state([]));
+    const rowOf = (id: string) => screen.getAllByTestId('agent-page-session').find((el) => el.textContent!.includes(id))!;
+    await waitFor(() => expect(rowOf('s0026').textContent).toContain('the client closed it'));
+    await waitFor(() => expect(rowOf('s0025').textContent).toContain('the client closed it'));
+    expect(rowOf('s0025').textContent).toContain('4 calls');
+    // Both are read: a later change reads only what left since.
+    const reads = m.fake.getSession.mock.calls.length;
+    const heads = m.fake.listSessions.mock.calls.length;
+    m.rerender(state(['s0010']));
+    await waitFor(() => expect(m.fake.listSessions.mock.calls.length).toBeGreaterThan(heads));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(m.fake.getSession.mock.calls).toHaveLength(reads);
+  });
+
+  it('reads again, at the next change, a session whose read by id failed', async () => {
+    const rows = seedSessions(40).map((r) => (r.id === 's0025' ? open(r, { callCount: 0 }) : r));
+    const state = (live: string[]) => withCounts(40, 0, live.map((id) => liveSession({ id, tokenId: 't1' })));
+    const m = mountMany(rows, state(['s0025']));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(40));
+    m.fake.rows = m.fake.rows.map((r) => (r.id === 's0025' ? endOf(r, { callCount: 4 }) : r));
+    m.fake.getSession.mockRejectedValueOnce(new Error('boom'));
+    m.rerender(state([]));
+    await waitFor(() => expect(m.fake.getSession).toHaveBeenCalledTimes(1));
+    const rowOf = () => screen.getAllByTestId('agent-page-session').find((el) => el.textContent!.includes('s0025'))!;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(rowOf().textContent).not.toContain('the client closed it');
+    // Another session starts: the next head read picks the failed one up again.
+    m.rerender(state(['s0001']));
+    await waitFor(() => expect(rowOf().textContent).toContain('the client closed it'));
+    expect(m.fake.getSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps for the next read a session that ended while a head read for another query landed', async () => {
+    const rows = seedSessions(60).map((r) => (r.id === 's0030' ? open(r) : r));
+    const state = (live: string[]) => withCounts(60, 0, live.map((id) => liveSession({ id, tokenId: 't1' })));
+    const m = mountMany(rows, state(['s0030']));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    let release: (rows: AgentSessionRow[]) => void = () => {};
+    m.fake.listSessions.mockImplementationOnce(() => new Promise<AgentSessionRow[]>((resolve) => (release = resolve)));
+    m.rerender(state([]));
+    await waitFor(() => expect(m.fake.listSessions).toHaveBeenCalledTimes(2));
+    fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'calls' } });
+    await waitFor(() => expect(m.fake.queries.at(-1)).toMatchObject({ sort: 'calls' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(40));
+    expect(idsText()).toContain('s0030');
+    m.fake.rows = m.fake.rows.map((r) => (r.id === 's0030' ? endOf(r) : r));
+    // The old query's head answers now: it is not applied, and what it was to read is not forgotten.
+    await act(async () => release([]));
+    m.rerender(state(['s0001']));
+    const rowOf = () => screen.getAllByTestId('agent-page-session').find((el) => el.textContent!.includes('s0030'))!;
+    await waitFor(() => expect(rowOf().textContent).toContain('the client closed it'));
+  });
+
+  it('puts a live session that climbs under Calls in its new place, and under Last call', async () => {
+    const rows = seedSessions(3, (i) => ({ callCount: [5, 3, 1][i]!, lastCallAt: new Date(Date.UTC(2026, 10, 27, 10, 0) - i * 60_000).toISOString() })).map((r) =>
+      r.id === 's0001' ? open(r) : r,
+    );
+    const live = (calls: number, lastCallAt: string) => withCounts(3, 0, [liveSession({ id: 's0001', tokenId: 't1', callCount: calls, lastCallAt })]);
+    const m = mountMany(rows, live(3, rows[1]!.lastCallAt!));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(3));
+    fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'calls' } });
+    await waitFor(() => expect(m.fake.queries.at(-1)).toMatchObject({ sort: 'calls' }));
+    await waitFor(() => expect(idsText()).toEqual(['s0000', 's0001', 's0002']));
+    m.rerender(live(9, rows[1]!.lastCallAt!));
+    await waitFor(() => expect(idsText()).toEqual(['s0001', 's0000', 's0002']));
+    // Under Last call, a call just now puts it first.
+    fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'lastCall' } });
+    await waitFor(() => expect(m.fake.queries.at(-1)).toMatchObject({ sort: 'lastCall' }));
+    await waitFor(() => expect(idsText()).toEqual(['s0000', 's0001', 's0002']));
+    m.rerender(live(10, new Date(Date.UTC(2026, 10, 27, 11, 0)).toISOString()));
+    await waitFor(() => expect(idsText()).toEqual(['s0001', 's0000', 's0002']));
+  });
+
+  it('reads the head again when a live session gains a problem under Only with problems, and not otherwise', async () => {
+    const rows = seedSessions(30).map((r) => (r.id === 's0005' ? open(r) : r));
+    const gained = (failed: number) => withCounts(30, 0, [liveSession({ id: 's0005', tokenId: 't1', failedCount: failed })]);
+    const m = mountMany(rows, gained(0));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    // Without the filter a live problem changes nothing to read.
+    const reads = m.fake.queries.length;
+    m.rerender(gained(1));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(m.fake.queries).toHaveLength(reads);
+    m.rerender(gained(0));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Only with problems' }));
+    await waitFor(() => expect(m.fake.queries.at(-1)).toMatchObject({ hasProblems: true }));
+    await waitFor(() => expect(screen.queryAllByTestId('agent-page-session')).toHaveLength(0));
+    m.fake.rows = m.fake.rows.map((r) => (r.id === 's0005' ? { ...r, failedCount: 1 } : r));
+    m.rerender(gained(1));
+    await waitFor(() => expect(idsText()).toEqual(['s0005']));
+  });
+
+  it('says an older page could not be read and offers Retry for that page', async () => {
+    const m = mountMany(seedSessions(60), withCounts(60, 0));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    m.fake.listSessions.mockRejectedValueOnce(new Error('boom'));
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(await screen.findByText('Could not load older sessions.')).toBeTruthy();
+    expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(40));
+    expect(screen.queryByText('Could not load older sessions.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Show more' })).toBeTruthy();
+  });
+
+  it('enables Show more again after a query change while an older page was still being read', async () => {
+    const m = mountMany(seedSessions(60), withCounts(60, 0));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    m.fake.listSessions.mockImplementationOnce(() => new Promise<AgentSessionRow[]>(() => {}));
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect((screen.getByRole('button', { name: 'Show more' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'calls' } });
+    await waitFor(() => expect(m.fake.queries.at(-1)).toMatchObject({ sort: 'calls' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    expect((screen.getByRole('button', { name: 'Show more' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('shows each row with its folder, client, start, calls in tints, and short id, all as text', async () => {
     const hostile = '~/<img src=x onerror=alert(1)>/shop-api';
     const { container } = render(<div />);

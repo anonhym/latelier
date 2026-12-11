@@ -5,7 +5,9 @@ import {
   callCountParts,
   compareSessions,
   dropVanished,
+  hasProblem,
   mergeSessions,
+  overlayLive,
   passesFilter,
   sessionCursor,
   sessionKey,
@@ -66,7 +68,36 @@ describe('compareSessions', () => {
   });
 });
 
+describe('compareSessions in code-unit order', () => {
+  // main orders in SQLite, which compares text byte by byte: a capital before a lower-case letter, a hyphen before a digit.
+  it('breaks a tie on the id by code unit, not by locale', () => {
+    const ids = (rows: AgentSessionRow[]) => rows.sort(compareSessions('started')).map((r) => r.id);
+    expect(ids([row('a1'), row('B1')])).toEqual(['a1', 'B1']);
+    expect(ids([row('c1'), row('c-9')])).toEqual(['c1', 'c-9']);
+    expect(ids([row('é'), row('z')])).toEqual(['é', 'z']);
+  });
+
+  it('compares the time keys by code unit too, and an equal key and id as equal', () => {
+    const a = row('x', { startedAt: '2026-11-27T09:00:00.000Z' });
+    const b = row('y', { startedAt: '2026-11-27T09:00:00.001Z' });
+    expect(compareSessions('started')(a, b)).toBeGreaterThan(0);
+    expect(compareSessions('started')(b, a)).toBeLessThan(0);
+    expect(compareSessions('started')(a, { ...a })).toBe(0);
+  });
+});
+
 describe('passesFilter', () => {
+  it('matches the folder as a lower-case substring of the displayed folder, and leaves out a session with no folder', () => {
+    const f = (folder: string | undefined, r: Partial<AgentSessionRow>) => passesFilter(row('a', r), { ...OFF, ...(folder === undefined ? {} : { folder }) });
+    expect(f('SHOP', { folder: '~/Projects/shop-api' })).toBe(true);
+    expect(f('shop', { folder: '~/Projects/SHOP-api' })).toBe(true);
+    expect(f('billing', { folder: '~/Projects/shop-api' })).toBe(false);
+    expect(f('shop', { folder: null })).toBe(false);
+    // No folder filter, or an empty one, matches every row.
+    expect(f(undefined, { folder: null })).toBe(true);
+    expect(f('', { folder: null })).toBe(true);
+  });
+
   it('drops an ended session with no call while empties are hidden, never a live one', () => {
     expect(passesFilter(row('a', { callCount: 0 }), { hideEmpty: true, hasProblems: false })).toBe(false);
     expect(passesFilter(row('a', { callCount: 0, endedAt: null }), { hideEmpty: true, hasProblems: false })).toBe(true);
@@ -153,5 +184,47 @@ describe('sessionsHeader', () => {
     expect(sessionsHeader(61, 59, false)).toBe('61 sessions');
     expect(sessionsHeader(61, 0, true)).toBe('61 sessions');
     expect(sessionsHeader(1, 0, true)).toBe('1 session');
+  });
+});
+
+describe('overlayLive', () => {
+  const live = (over: Partial<{ callCount: number; refusedCount: number; failedCount: number; lastCallAt: string | null }>) => ({
+    callCount: 0,
+    refusedCount: 0,
+    failedCount: 0,
+    lastCallAt: null,
+    ...over,
+  });
+
+  it('shows a live session with the live counts and puts the rows in the sort order again', () => {
+    const rows = [row('a', { callCount: 5 }), row('b', { callCount: 3, endedAt: null, endReason: null }), row('c', { callCount: 1 })];
+    const out = overlayLive(rows, new Map([['b', live({ callCount: 9, refusedCount: 2, failedCount: 1, lastCallAt: '2026-11-27T11:00:00.000Z' })]]), 'calls');
+    expect(out.map((r) => r.id)).toEqual(['b', 'a', 'c']);
+    expect(out[0]).toMatchObject({ callCount: 9, refusedCount: 2, failedCount: 1, lastCallAt: '2026-11-27T11:00:00.000Z' });
+    // The stored rows are not changed.
+    expect(rows.map((r) => r.id)).toEqual(['a', 'b', 'c']);
+    expect(rows[1]!.callCount).toBe(3);
+  });
+
+  it('re-sorts by last call', () => {
+    const rows = [row('a', { lastCallAt: '2026-11-27T10:00:00.000Z' }), row('b', { endedAt: null, endReason: null, lastCallAt: '2026-11-27T09:00:00.000Z' })];
+    expect(overlayLive(rows, new Map([['b', live({ lastCallAt: '2026-11-27T10:30:00.000Z' })]]), 'lastCall').map((r) => r.id)).toEqual(['b', 'a']);
+  });
+
+  it('leaves an ended row as it is, even when the live list still names it', () => {
+    const rows = [row('a', { callCount: 5 })];
+    expect(overlayLive(rows, new Map([['a', live({ callCount: 99 })]]), 'calls')[0]!.callCount).toBe(5);
+  });
+
+  it('answers an empty list with an empty list', () => {
+    expect(overlayLive([], new Map(), 'started')).toEqual([]);
+  });
+});
+
+describe('hasProblem', () => {
+  it('is true for a refusal or a failure', () => {
+    expect(hasProblem({ refusedCount: 0, failedCount: 0 })).toBe(false);
+    expect(hasProblem({ refusedCount: 1, failedCount: 0 })).toBe(true);
+    expect(hasProblem({ refusedCount: 0, failedCount: 1 })).toBe(true);
   });
 });

@@ -24,9 +24,22 @@ interface ListState {
   exhausted: boolean;
   loading: boolean;
   failed: boolean;
+  /** An older page is being read. Part of the keyed state so a query change cannot leave Show more disabled. */
+  moreLoading: boolean;
+  /** The last older page could not be read: Show more is offered again as a retry. */
+  moreFailed: boolean;
 }
 
-const fresh = (key: string): ListState => ({ key, rows: [], cursor: null, exhausted: false, loading: true, failed: false });
+const fresh = (key: string): ListState => ({
+  key,
+  rows: [],
+  cursor: null,
+  exhausted: false,
+  loading: true,
+  failed: false,
+  moreLoading: false,
+  moreFailed: false,
+});
 
 const request = (tokenId: string, q: SessionsQuery) => ({
   tokenId,
@@ -43,14 +56,15 @@ const request = (tokenId: string, q: SessionsQuery) => ({
  * Show more reads the page after the last one read; only an empty page ends
  * the list. A session starting or ending (`liveKey` changing) reads the first
  * page again and merges it by id into what is loaded: the loaded pages, and
- * so the scroll position, stay. A failed first read says so and `reload`
- * tries again.
+ * so the scroll position, stay; a `refreshKey` that changes does the same
+ * with no live session leaving (a live session that now passes a filter). A
+ * failed first read says so and `reload` tries again; a failed older page
+ * says so and `showMore` tries it again.
  */
-export function useAgentSessions(tokenId: string, liveKey: string, query: SessionsQuery) {
+export function useAgentSessions(tokenId: string, liveKey: string, query: SessionsQuery, refreshKey = '') {
   const key = JSON.stringify([tokenId, query.sort, query.hideEmpty, query.hasProblems, query.folder]);
   const [state, setState] = React.useState<ListState>(() => fresh(key));
   const [nonce, setNonce] = React.useState(0);
-  const [moreLoading, setMoreLoading] = React.useState(false);
   const latest = useLatest({ query, liveKey, key });
 
   React.useEffect(() => {
@@ -59,7 +73,7 @@ export function useAgentSessions(tokenId: string, liveKey: string, query: Sessio
       (page) => {
         if (!live) return;
         const last = page[page.length - 1];
-        setState({ key, rows: page, cursor: last ? sessionCursor(last, query.sort) : null, exhausted: page.length === 0, loading: false, failed: false });
+        setState({ ...fresh(key), rows: page, cursor: last ? sessionCursor(last, query.sort) : null, exhausted: page.length === 0, loading: false });
       },
       (err: unknown) => {
         logFailure("listing an Agent's sessions", err);
@@ -75,13 +89,17 @@ export function useAgentSessions(tokenId: string, liveKey: string, query: Sessio
 
   // A live set that changed reads the head and merges it; the first value is the page's own read.
   const seenLive = React.useRef(liveKey);
+  const seenRefresh = React.useRef(refreshKey);
+  // Ids that left the live set and have not been read since: a read that was superseded or failed leaves them for the next one.
+  const left = React.useRef(new Set<string>());
   React.useEffect(() => {
-    if (seenLive.current === liveKey) return;
+    if (seenLive.current === liveKey && seenRefresh.current === refreshKey) return;
     const idsOf = (k: string) => (k === '' ? [] : k.split(','));
     const liveIds = new Set(idsOf(liveKey));
-    // Sessions that were live and are not now: one the head read does not reach is read by id.
-    const left = idsOf(seenLive.current).filter((id) => !liveIds.has(id));
+    for (const id of idsOf(seenLive.current)) if (!liveIds.has(id)) left.current.add(id);
     seenLive.current = liveKey;
+    seenRefresh.current = refreshKey;
+    const mine = [...left.current];
     let live = true;
     const q = latest.current.query;
     // An answer is for the query it was asked for, not the one on screen when it lands.
@@ -95,8 +113,9 @@ export function useAgentSessions(tokenId: string, liveKey: string, query: Sessio
         return;
       }
       const reached = new Set(head.map((r) => r.id));
-      const outside = left.filter((id) => !reached.has(id));
-      // `null`: gone from the log, so no row. A failed read keeps the row as it was.
+      // One the head read does not reach is read by id, so a loaded row that ended outside the head gets its end.
+      const outside = mine.filter((id) => !reached.has(id));
+      // `null`: gone from the log, so no row. A failed read keeps the row as it was, and the id for the next read.
       const fetched = new Map<string, AgentSessionRow | null>();
       await Promise.all(
         outside.map(async (id) => {
@@ -108,13 +127,17 @@ export function useAgentSessions(tokenId: string, liveKey: string, query: Sessio
         }),
       );
       if (!live) return;
+      if (latest.current.key === askedKey) for (const id of mine) if (reached.has(id) || fetched.has(id)) left.current.delete(id);
       setState((s) => {
         if (s.key !== askedKey) return s;
         const kept = dropVanished(s.rows, head, q.sort, SESSIONS_PAGE, (id) => liveIds.has(id)).filter((r) => fetched.get(r.id) !== null);
+        // A row read by id only updates one already loaded: otherwise it belongs to a page not read yet, or to another folder.
+        const loaded = new Set(s.rows.map((r) => r.id));
+        const byId = [...fetched.values()].filter((r): r is AgentSessionRow => r !== null && loaded.has(r.id));
         const last = head[head.length - 1];
         return {
           ...s,
-          rows: mergeSessions(kept, [...head, ...[...fetched.values()].filter((r): r is AgentSessionRow => r !== null)], q.sort, q),
+          rows: mergeSessions(kept, [...head, ...byId], q.sort, q),
           // Pages were read before: only a list that had none takes the head's cursor.
           cursor: s.cursor ?? (last ? sessionCursor(last, q.sort) : null),
           loading: false,
@@ -125,33 +148,44 @@ export function useAgentSessions(tokenId: string, liveKey: string, query: Sessio
     return () => {
       live = false;
     };
-  }, [liveKey, tokenId, latest]);
+  }, [liveKey, refreshKey, tokenId, latest]);
 
   const current = state.key === key ? state : fresh(key);
   const showMore = () => {
     const cursor = current.cursor;
-    if (!cursor || moreLoading || current.exhausted) return;
-    setMoreLoading(true);
-    api.agentAccess
-      .listSessions({ ...request(tokenId, query), before: cursor })
-      .then(
-        (page) =>
-          setState((s) => {
-            if (s.key !== key) return s;
-            if (page.length === 0) return { ...s, exhausted: true };
-            return {
-              ...s,
-              rows: mergeSessions(s.rows, page, query.sort, query),
-              cursor: sessionCursor(page[page.length - 1]!, query.sort),
-            };
-          }),
-        (err: unknown) => logFailure("listing an Agent's older sessions", err),
-      )
-      .finally(() => setMoreLoading(false));
+    if (!cursor || current.moreLoading || current.exhausted) return;
+    setState((s) => (s.key === key ? { ...s, moreLoading: true, moreFailed: false } : s));
+    api.agentAccess.listSessions({ ...request(tokenId, query), before: cursor }).then(
+      (page) =>
+        setState((s) => {
+          if (s.key !== key) return s;
+          if (page.length === 0) return { ...s, moreLoading: false, exhausted: true };
+          return {
+            ...s,
+            moreLoading: false,
+            rows: mergeSessions(s.rows, page, query.sort, query),
+            cursor: sessionCursor(page[page.length - 1]!, query.sort),
+          };
+        }),
+      (err: unknown) => {
+        logFailure("listing an Agent's older sessions", err);
+        setState((s) => (s.key === key ? { ...s, moreLoading: false, moreFailed: true } : s));
+      },
+    );
   };
   const reload = () => {
     setState(fresh(key));
     setNonce((n) => n + 1);
   };
-  return { rows: current.rows, loading: current.loading, failed: current.failed, exhausted: current.exhausted, hasCursor: current.cursor !== null, showMore, moreLoading, reload };
+  return {
+    rows: current.rows,
+    loading: current.loading,
+    failed: current.failed,
+    exhausted: current.exhausted,
+    hasCursor: current.cursor !== null,
+    showMore,
+    moreLoading: current.moreLoading,
+    moreFailed: current.moreFailed,
+    reload,
+  };
 }
