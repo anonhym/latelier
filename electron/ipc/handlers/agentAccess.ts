@@ -36,6 +36,7 @@ const ListCallsInput = z.strictObject({
   tool: LoggedName.optional(),
   outcome: z.enum(['all', 'ok', 'refused', 'failed']),
   fields: z.enum(['full', 'summary']).optional(),
+  since: Timestamp.optional(),
   before: z.strictObject({ ts: Timestamp, id: z.string().uuid() }).optional(),
   limit: PAGE_LIMIT,
 });
@@ -98,6 +99,7 @@ export function registerAgentAccessChannels(router: Router, svc: AgentAccessServ
   router.register(IPC_CHANNELS.agentAccessRemoveBridge, zodValidator(NoInput), () => svc.removeBridge());
   // Reading the log (X27 §16.5): the renderer never reads SQLite or decrypts anything itself.
   router.register(IPC_CHANNELS.agentAccessListCalls, zodValidator(ListCallsInput), (query) => svc.listCalls(query));
+  router.register(IPC_CHANNELS.agentAccessListCallFacets, zodValidator(NoInput), () => svc.listCallFacets());
   router.register(IPC_CHANNELS.agentAccessListSessions, zodValidator(ListSessionsInput), (query) => svc.listSessions(query));
   router.register(IPC_CHANNELS.agentAccessGetSession, zodValidator(GetSessionInput), ({ id }) => svc.getSession(id));
   router.register(IPC_CHANNELS.agentAccessSessionReached, zodValidator(SessionReachedInput), ({ sessionId }) => svc.sessionReached(sessionId));

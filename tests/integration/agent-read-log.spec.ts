@@ -510,6 +510,82 @@ describe('AgentReadLogRepo.listCalls', () => {
     for (let i = 0; i < 5; i++) repo.insert(entry());
     expect(repo.listCalls({ outcome: 'all', limit: 2 })).toHaveLength(2);
   });
+
+  it('keeps only rows at or after since, the row on the boundary included, and pages inside that window', () => {
+    const old = repo.insert(entry({ ts: '2026-11-27T09:59:59.999Z' }));
+    const edge = repo.insert(entry({ ts: '2026-11-27T10:00:00.000Z' }));
+    const newer = repo.insert(entry({ ts: '2026-11-27T10:00:01.000Z' }));
+    const since = '2026-11-27T10:00:00.000Z';
+    expect(all({ since }).map((r) => r.id)).toEqual([newer, edge]);
+    expect(all({ since }).map((r) => r.id)).not.toContain(old);
+    const first = repo.listCalls({ outcome: 'all', limit: 1, since });
+    const second = repo.listCalls({ outcome: 'all', limit: 5, since, before: { ts: first[0]!.ts, id: first[0]!.id } });
+    expect(second.map((r) => r.id)).toEqual([edge]);
+    expect(all({ since: '2026-11-27T10:00:02.000Z' })).toEqual([]);
+  });
+});
+
+describe('AgentReadLogRepo.callFacets', () => {
+  let tmp: TempDb;
+  let repo: AgentReadLogRepo;
+
+  beforeEach(() => {
+    tmp = createTempDb();
+    repo = new AgentReadLogRepo(tmp.db, createTempCipher());
+  });
+  afterEach(() => tmp.cleanup());
+
+  it('is empty for an empty log', () => {
+    expect(repo.callFacets()).toEqual({ connections: [], tools: [] });
+  });
+
+  it('lists each Connection once with the name on its newest row, so a renamed or deleted one reads as it last did', () => {
+    repo.insert(entry({ ts: '2026-11-27T10:00:00.000Z', connectionId: 'c1', connectionName: 'Shop (old name)' }));
+    repo.insert(entry({ ts: '2026-11-27T10:00:02.000Z', connectionId: 'c1', connectionName: 'Shop' }));
+    repo.insert(entry({ ts: '2026-11-27T10:00:01.000Z', connectionId: 'c1', connectionName: 'Shop (older than the newest)' }));
+    repo.insert(entry({ ts: '2026-11-27T10:00:03.000Z', connectionId: 'c2', connectionName: null }));
+    // A row with no Connection names none.
+    repo.insert(entry({ ts: '2026-11-27T10:00:04.000Z', connectionId: null, connectionName: 'Orphan' }));
+    expect(repo.callFacets().connections).toEqual([
+      { id: 'c2', name: null },
+      { id: 'c1', name: 'Shop' },
+    ]);
+  });
+
+  it('breaks a tie between rows sharing a time on id, newest id first', () => {
+    const ts = '2026-11-27T10:00:00.000Z';
+    repo.insert(entry({ ts, connectionId: 'c1', connectionName: 'a' }));
+    repo.insert(entry({ ts, connectionId: 'c1', connectionName: 'b' }));
+    const newest = tmp.db.prepare('SELECT connection_name AS n FROM agent_read_log ORDER BY ts DESC, id DESC LIMIT 1').get() as { n: string };
+    expect(repo.callFacets().connections).toEqual([{ id: 'c1', name: newest.n }]);
+  });
+
+  it('lists each tool once, sorted, and counts refused and failed calls too', () => {
+    repo.insert(entry({ tool: 'find' }));
+    repo.insert(entry({ tool: 'find' }));
+    repo.insert(entry({ tool: 'aggregate', outcome: 'NOT_OPEN' }));
+    repo.insert(entry({ tool: 'count', outcome: 'TIMEOUT' }));
+    expect(repo.callFacets().tools).toEqual(['aggregate', 'count', 'find']);
+  });
+
+  it('answers at most 500 Connections, the most recently active ones, and at most 64 tools', () => {
+    const insert = tmp.db.prepare(
+      "INSERT INTO agent_read_log (id, ts, tool, doc_count, bytes, duration_ms, outcome, truncated, connection_id, connection_name) VALUES (?, ?, ?, 0, 0, 1, 'ok', 0, ?, ?)",
+    );
+    tmp.db.transaction(() => {
+      for (let i = 0; i < 520; i++) {
+        const ts = new Date(Date.UTC(2026, 10, 27, 10, 0, 0, i)).toISOString();
+        insert.run(randomUUID(), ts, `tool-${String(i % 70).padStart(2, '0')}`, `conn-${String(i).padStart(3, '0')}`, `Name ${i}`);
+      }
+    })();
+    const { connections, tools } = repo.callFacets();
+    expect(connections).toHaveLength(500);
+    expect(connections[0]!.id).toBe('conn-519');
+    expect(connections.map((c) => c.id)).not.toContain('conn-019');
+    expect(connections.map((c) => c.id)).toContain('conn-020');
+    expect(tools).toHaveLength(64);
+    expect(tools[0]).toBe('tool-00');
+  });
 });
 
 describe('AgentSessionRepo', () => {

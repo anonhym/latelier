@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Database, Statement } from 'better-sqlite3';
-import type { AgentCallRow, AgentCallsQuery, AgentSessionReach } from '@shared/types';
+import type { AgentCallFacets, AgentCallRow, AgentCallsQuery, AgentSessionReach } from '@shared/types';
 import { SystemError } from '../../errors.ts';
 import type { Logger } from '../../log.ts';
 import { AGENT_ERROR_CODES, type AgentOutcome } from '../../agent/errorMap.ts';
@@ -28,6 +28,10 @@ export function capRequestJson(json: string): string {
     head = head.slice(0, Math.floor(head.length * 0.9));
   }
 }
+
+/** The most Connections and tools `callFacets` answers with (X27 §17.7). */
+export const FACET_CONNECTIONS_MAX = 500;
+export const FACET_TOOLS_MAX = 64;
 
 /** `error_message` is capped here (X27 §17.3): the text of one error result, which is short, so the cap only bounds a bug. */
 export const ERROR_MESSAGE_MAX_BYTES = 4_096;
@@ -123,6 +127,8 @@ export class AgentReadLogRepo {
   private insertStmt: Statement;
   private bumpSessionStmt: Statement;
   private reachStmt: Statement;
+  private facetConnectionsStmt: Statement;
+  private facetToolsStmt: Statement;
   private writeRow: (params: Record<string, unknown>, bump: SessionBump | null) => void;
   private listStmts = new Map<string, Statement>();
   private deleteOlderThanStmt: Statement<[number]>;
@@ -176,6 +182,20 @@ export class AgentReadLogRepo {
       WHERE l.session_id = @sessionId AND l.connection_id IS NOT NULL
       GROUP BY l.connection_id
       ORDER BY last_at DESC, l.connection_id DESC`);
+    // Each Connection once, with the name on its newest row, so one deleted since still reads by its last name.
+    // The newest ones stand when the log holds more than the cap.
+    this.facetConnectionsStmt = db.prepare(`
+      SELECT
+        l.connection_id AS id,
+        (SELECT n.connection_name FROM agent_read_log n
+          WHERE n.connection_id = l.connection_id
+          ORDER BY n.ts DESC, n.id DESC LIMIT 1) AS name
+      FROM agent_read_log l
+      WHERE l.connection_id IS NOT NULL
+      GROUP BY l.connection_id
+      ORDER BY MAX(l.ts) DESC, l.connection_id DESC
+      LIMIT ${FACET_CONNECTIONS_MAX}`);
+    this.facetToolsStmt = db.prepare(`SELECT DISTINCT tool FROM agent_read_log ORDER BY tool LIMIT ${FACET_TOOLS_MAX}`);
     // julianday rather than a text comparison: `ts` is ISO-8601 with a `T`
     // separator, `datetime('now', ...)` is not (see AuditRepo).
     this.deleteOlderThanStmt = db.prepare(
@@ -320,6 +340,13 @@ export class AgentReadLogRepo {
       lastAt: r.last_at,
       lastProblem: r.last_problem,
     }));
+  }
+
+  /** Every Connection and tool the log holds (X27 §17.7): the options of All activity's filters. */
+  callFacets(): AgentCallFacets {
+    const connections = this.facetConnectionsStmt.all() as Array<{ id: string; name: string | null }>;
+    const tools = this.facetToolsStmt.all() as Array<{ tool: string }>;
+    return { connections: connections.map((c) => ({ id: c.id, name: c.name })), tools: tools.map((t) => t.tool) };
   }
 
   private prepared(where: string, summary: boolean): Statement {

@@ -39,6 +39,10 @@ export function callsFilter(query: AgentCallsQuery): SqlFilter {
   if (query.outcome === 'ok') clauses.push("outcome = 'ok'");
   else if (query.outcome === 'refused') clauses.push(REFUSED_OUTCOME_SQL);
   else if (query.outcome === 'failed') clauses.push(FAILED_OUTCOME_SQL);
+  if (query.since !== undefined) {
+    clauses.push('ts >= @since');
+    params.since = query.since;
+  }
   if (query.before) {
     clauses.push('(ts < @beforeTs OR (ts = @beforeTs AND id < @beforeId))');
     params.beforeTs = query.before.ts;

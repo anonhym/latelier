@@ -239,6 +239,8 @@ describe('agentAccess:* channels', () => {
       ['a cursor ts over 64 characters', { outcome: 'all', limit: 10, before: { ts: 'x'.repeat(65), id: uuid() } }],
       ['a cursor with an extra key', { outcome: 'all', limit: 10, before: { ts: 'x', id: uuid(), more: 1 } }],
       ['an extra key', { outcome: 'all', limit: 10, request: true }],
+      ['a since that is not text', { outcome: 'all', limit: 10, since: 1_700_000_000_000 }],
+      ['a since over 64 characters', { outcome: 'all', limit: 10, since: 'x'.repeat(65) }],
       ['no payload', undefined],
     ])('list-calls refuses %s', async (_name, payload) => {
       const env = await invoke(IPC_CHANNELS.agentAccessListCalls, payload);
@@ -308,6 +310,40 @@ describe('agentAccess:* channels', () => {
       });
       expect(full[0]!.request).toBe('{}');
       expect(summary).toEqual([expect.objectContaining({ request: null, errorMessage: null, requestTruncated: false })]);
+    });
+
+    it('list-calls takes a since and answers only rows at or after it', async () => {
+      const socketPath = await turnOn();
+      const token = await addTokenAndCopy();
+      const agent = await connectAgent(socketPath, token);
+      sessions.push(() => agent.close());
+      await agent.client.callTool({ name: 'list_connections', arguments: {} });
+      const future = new Date(Date.now() + 60_000).toISOString();
+      const past = new Date(Date.now() - 60_000).toISOString();
+      expect(await ok(IPC_CHANNELS.agentAccessListCalls, { outcome: 'all', limit: 5, since: future })).toEqual([]);
+      expect(await ok<unknown[]>(IPC_CHANNELS.agentAccessListCalls, { outcome: 'all', limit: 5, since: past })).toHaveLength(1);
+    });
+
+    it.each([
+      ['an extra key', { all: true }],
+      ['a string', 'facets'],
+      ['a number', 1],
+    ])('list-call-facets refuses %s', async (_name, payload) => {
+      const env = await invoke(IPC_CHANNELS.agentAccessListCallFacets, payload);
+      expect(env.ok).toBe(false);
+      if (!env.ok) expect(env.error.code).toBe('VALIDATION');
+    });
+
+    it('list-call-facets takes no payload, an empty one or null, and answers the Connections and tools of the log', async () => {
+      for (const payload of [undefined, null, {}]) {
+        expect(await ok(IPC_CHANNELS.agentAccessListCallFacets, payload)).toEqual({ connections: [], tools: [] });
+      }
+      const socketPath = await turnOn();
+      const token = await addTokenAndCopy();
+      const agent = await connectAgent(socketPath, token);
+      sessions.push(() => agent.close());
+      await agent.client.callTool({ name: 'list_connections', arguments: {} });
+      expect(await ok(IPC_CHANNELS.agentAccessListCallFacets, {})).toEqual({ connections: [], tools: ['list_connections'] });
     });
 
     it.each([

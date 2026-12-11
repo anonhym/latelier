@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { MongoClient } from 'mongodb';
 import type {
   AgentAccessState,
+  AgentCallFacets,
   AgentCallRow,
   AgentCopyResult,
   AgentCallSummary,
@@ -309,6 +310,11 @@ export class AgentAccessService {
   /** Agent Read Log rows, newest first. The request is opened for this answer only. */
   listCalls(query: AgentCallsQuery): AgentCallRow[] {
     return this.deps.readLogRepo.listCalls(query);
+  }
+
+  /** Every Connection and tool the log holds, each Connection with the name on its newest row (X27 §17.7). */
+  listCallFacets(): AgentCallFacets {
+    return this.deps.readLogRepo.callFacets();
   }
 
   /**

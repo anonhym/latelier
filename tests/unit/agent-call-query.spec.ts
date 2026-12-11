@@ -56,6 +56,24 @@ describe('callsFilter', () => {
     expect(callsFilter({ outcome: 'failed', limit: 1, tool: 'find' }).where).toBe(`WHERE tool = @tool AND ${FAILED_OUTCOME_SQL}`);
   });
 
+  it('bounds the time from below, inclusive, as a bound value', () => {
+    expect(callsFilter({ outcome: 'all', limit: 1, since: '2026-01-01T00:00:00.000Z' })).toEqual({
+      where: 'WHERE ts >= @since',
+      params: { since: '2026-01-01T00:00:00.000Z' },
+    });
+  });
+
+  it('puts since after the named filters and the outcome, before the page cursor', () => {
+    expect(callsFilter({ outcome: 'ok', limit: 1, tool: 'find', since: 'S', before: { ts: 'B', id: 'i' } })).toEqual({
+      where: "WHERE tool = @tool AND outcome = 'ok' AND ts >= @since AND (ts < @beforeTs OR (ts = @beforeTs AND id < @beforeId))",
+      params: { tool: 'find', since: 'S', beforeTs: 'B', beforeId: 'i' },
+    });
+  });
+
+  it('keeps an empty-string since: it names a bound, not an absence', () => {
+    expect(callsFilter({ outcome: 'all', limit: 1, since: '' }).where).toBe('WHERE ts >= @since');
+  });
+
   it('pages strictly after the last row on (ts, id)', () => {
     expect(callsFilter({ outcome: 'all', limit: 1, tool: 'count', before: { ts: '2026-01-01T00:00:00.000Z', id: 'z' } })).toEqual({
       where: 'WHERE tool = @tool AND (ts < @beforeTs OR (ts = @beforeTs AND id < @beforeId))',
