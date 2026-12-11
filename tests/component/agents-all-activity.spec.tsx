@@ -6,6 +6,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '../helpers/rend
 import { connectionFixture, installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { agentState, token } from '../helpers/agentsWorkspace';
 import { callRow } from '../helpers/agentProposalFixture';
+import type { ComponentProps } from 'react';
+import { AgentsTab } from '../../src/features/agents/AgentsTab';
 import { AllActivityPage } from '../../src/features/agents/AllActivityPage';
 import type { AgentsPage } from '../../src/features/agents/agentsPage';
 import type { AgentCallFacets, AgentCallRow, AgentCallsQuery, AgentCallSummary, ConnectionSummary } from '@shared/types';
@@ -258,6 +260,39 @@ describe('All activity: the grid', () => {
     expect(rows[0]!.closest('[aria-hidden]')).toBeNull();
     expect(gridRows().map((r) => r.getAttribute('aria-rowindex'))).toEqual(['2', '3', '4']);
     for (const cell of within(grid).getAllByRole('gridcell')) expect(cell.closest('[role="row"]')).not.toBeNull();
+    // The rows sit in one group of the grid, not in a list.
+    expect(screen.getByTestId('activity-scroll').getAttribute('role')).toBe('rowgroup');
+    expect(screen.getByTestId('activity-scroll').closest('[role="grid"]')).toBe(grid);
+  });
+
+  it('fills the page it is given rather than sizing itself to its rows', async () => {
+    mount({ rows: calls(3) });
+    await waitFor(() => expect(gridRows()).toHaveLength(3));
+    const list = screen.getByTestId('activity-scroll');
+    expect(list.style.height).toBe('');
+    expect(list.style.flex).not.toBe('');
+    expect(screen.getByTestId('agents-page-activity').style.flex).not.toBe('');
+  });
+
+  it('keeps a row\'s element for its call when a newer one arrives above it', async () => {
+    const m = mount({ rows: calls(3) });
+    await waitFor(() => expect(gridRows()).toHaveLength(3));
+    const element = rowOf('k0001');
+    m.push(callRow({ id: 'newest', ts: new Date().toISOString() }));
+    expect(gridRows().map((r) => r.dataset.callId)).toEqual(['newest', 'k0000', 'k0001', 'k0002']);
+    expect(rowOf('k0001')).toBe(element);
+  });
+
+  it('starts the active row at the top again for another filter', async () => {
+    const m = mount({ rows: calls(5), page: { kind: 'activity', tool: 'find' } });
+    await waitFor(() => expect(gridRows()).toHaveLength(5));
+    const grid = screen.getByRole('grid');
+    fireEvent.keyDown(grid, { key: 'End' });
+    expect(grid.getAttribute('aria-activedescendant')).toBe('activity-row-4');
+    m.rerender({ kind: 'activity', tool: 'count' });
+    await waitFor(() => expect(m.queries.at(-1)).toMatchObject({ tool: 'count' }));
+    await waitFor(() => expect(gridRows()).toHaveLength(5));
+    expect(screen.getByRole('grid').getAttribute('aria-activedescendant')).toBe('activity-row-0');
   });
 
   it('counts a header row and no data rows for an empty log, and says so', async () => {
@@ -308,6 +343,7 @@ describe('All activity: the grid', () => {
     await waitFor(() => expect(gridRows()).toHaveLength(2));
     const button = within(rowOf('k0000')).getByRole('button');
     fireEvent.keyDown(button, { key: 'Enter' });
+    expect(rowOf('k0000').getAttribute('aria-expanded')).toBe('false');
     fireEvent.keyDown(button, { key: ' ' });
     expect(rowOf('k0000').getAttribute('aria-expanded')).toBe('false');
   });
@@ -407,6 +443,26 @@ describe('All activity: older rows', () => {
     const reads = m.queries.length;
     await act(async () => {});
     expect(m.queries).toHaveLength(reads);
+  });
+});
+
+describe('All activity: the Agents tab around it', () => {
+  it('lets the table fill the panel and scroll itself, where every other page scrolls the panel', () => {
+    installAtelierMock({ agentAccess: {} });
+    const props = {
+      state: agentState(),
+      connections: [],
+      onNavigate: () => {},
+      openConnection: () => {},
+      connectDrafts: new Map(),
+      onConnectAction: () => {},
+      activity: new Map(),
+      onOpenQuery: () => {},
+    };
+    const view = render(<AgentsTab page={{ kind: 'activity' }} {...(props as unknown as Omit<ComponentProps<typeof AgentsTab>, 'page'>)} />);
+    expect(screen.getByTestId('agents-tab-panel').style.overflow).toBe('hidden');
+    view.rerender(<AgentsTab page={{ kind: 'setup' }} {...(props as unknown as Omit<ComponentProps<typeof AgentsTab>, 'page'>)} />);
+    expect(screen.getByTestId('agents-tab-panel').style.overflow).toBe('auto');
   });
 });
 

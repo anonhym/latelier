@@ -300,6 +300,23 @@ describe('the session page', () => {
     expect(screen.getAllByTestId('activity-row').find((r) => r.dataset.callId === 'b00')?.getAttribute('aria-expanded')).toBe('true');
   });
 
+  it('sizes the Activity list to its rows on a page that scrolls, and to its cap while a row is open', async () => {
+    mount({ calls: [callRow({ id: 'k1', ts: ago(2) }), callRow({ id: 'k2', ts: ago(1) })] });
+    await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(2));
+    expect(screen.getByTestId('activity-scroll').style.height).toBe('68px');
+    expect(screen.getByTestId('activity-scroll').style.flex).toBe('');
+    fireEvent.click(screen.getAllByTestId('activity-row')[0]!);
+    expect(screen.getByTestId('activity-scroll').style.height).toBe('520px');
+  });
+
+  it('has no Agent column and no View session, for every call is of this session', async () => {
+    mount({ calls: [callRow({ id: 'k1' })] });
+    await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(1));
+    expect(within(screen.getByRole('grid')).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Time', 'Tool', 'Target', 'Result']);
+    fireEvent.click(screen.getByTestId('activity-row'));
+    expect(within(screen.getByTestId('activity-detail')).queryByRole('button', { name: 'View session' })).toBeNull();
+  });
+
   it('shows the result in words, and tints a refused row and a failed row apart', async () => {
     mount({
       calls: [
