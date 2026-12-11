@@ -186,6 +186,34 @@ describe('the session page', () => {
     expect(m.queries.every((q) => q.limit <= 50)).toBe(true);
   });
 
+  it('opens All activity for this session and that Connection from a Reached pill, by mouse or keyboard', async () => {
+    const m = mount({
+      reach: [
+        { connectionId: 'c-local', connectionName: 'Local dev', calls: 4, refused: 0, failed: 0, lastAt: ago(1), lastProblem: null },
+        { connectionId: 'c-shop', connectionName: 'Shop (prod)', calls: 1, refused: 1, failed: 0, lastAt: ago(1), lastProblem: 'NOT_OPEN' },
+      ],
+    });
+    const local = await screen.findByRole('button', { name: 'Local dev' });
+    // A native button: reachable by Tab, opened by Enter or Space.
+    expect(local.tagName).toBe('BUTTON');
+    expect(local.getAttribute('tabindex')).toBeNull();
+    fireEvent.click(local);
+    expect(m.onNavigate).toHaveBeenLastCalledWith({ kind: 'activity', sessionId: 's1', connectionId: 'c-local' });
+    fireEvent.click(screen.getByRole('button', { name: 'Shop (prod) · refused, not open' }));
+    expect(m.onNavigate).toHaveBeenLastCalledWith({ kind: 'activity', sessionId: 's1', connectionId: 'c-shop' });
+    expect(m.onNavigate.mock.calls.filter(([p]) => p.kind === 'activity')).toHaveLength(2);
+  });
+
+  it('hands the tab the Agent of a session opened by its id alone, so the Agent crumb links', async () => {
+    const stored = storedRow();
+    const m = mount({
+      state: agentState({ tokens: [token('t1', 'laptop-claude')] }),
+      stored: [stored],
+      pageOver: { tokenId: undefined, agentName: 'laptop-claude', where: 'shop-api', startedAt: stored.startedAt },
+    });
+    await waitFor(() => expect(m.onNavigate).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1', tokenId: 't1' })));
+  });
+
   it('reads the Reached Connections again once, 500 ms after calls of this session, and not for another session', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const m = mount();

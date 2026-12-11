@@ -4,7 +4,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '../helpers/render';
 import { collectionTabFixture, uninstallAtelierMock } from '../helpers/atelierMock';
-import { agentState, mountAgentsWorkspace, token } from '../helpers/agentsWorkspace';
+import { agentState, liveSession, mountAgentsWorkspace, token } from '../helpers/agentsWorkspace';
 import { requestAgentsPage, takeAgentsPageRequest } from '../../src/features/agents/agentsNav';
 import type { IpcApi } from '@shared/ipc';
 import type { WorkspaceTab } from '@shared/types';
@@ -75,6 +75,37 @@ describe('the Agents tab', () => {
       .filter((t) => t.getAttribute('aria-selected') === 'true');
     expect(selected).toEqual([tab]);
     expect(screen.getByTestId('agents-breadcrumb').textContent).toBe('Agents›Home');
+  });
+
+  it('makes every crumb but the last a link to its page, the last the current page (X30 §19.8)', async () => {
+    await mountWithAgentsTab();
+    fireEvent.click(screen.getByRole('button', { name: 'Setup & capabilities' }));
+    await screen.findByTestId('agents-setup-capabilities');
+    const crumbs = screen.getByTestId('agents-breadcrumb');
+    expect(within(crumbs).getAllByRole('button').map((b) => b.textContent)).toEqual(['Agents']);
+    expect(crumbs.querySelector('[aria-current="page"]')?.textContent).toBe('Setup & capabilities');
+    expect(within(crumbs).queryByRole('button', { name: 'Setup & capabilities' })).toBeNull();
+    fireEvent.click(within(crumbs).getByRole('button', { name: 'Agents' }));
+    await screen.findByTestId('agents-home');
+    expect(screen.getByTestId('agents-breadcrumb').textContent).toBe('Agents›Home');
+    // On Home, only the Agents crumb is a link; Home is the page in front.
+    expect(within(screen.getByTestId('agents-breadcrumb')).getAllByRole('button').map((b) => b.textContent)).toEqual(['Agents']);
+  });
+
+  it("opens the Agent's page from a session's Agent crumb", async () => {
+    mountAgentsWorkspace({
+      tabs: TABS,
+      state: agentState({ tokens: [token('t1', 'laptop-claude')], sessions: [liveSession({ id: 's1', tokenId: 't1', tokenName: 'laptop-claude' })] }),
+    });
+    await within(await strip()).findByRole('tab', { name: /users/ });
+    fireEvent.click(await agentsSegment());
+    fireEvent.click(await screen.findByTestId('agents-sidebar-live-session'));
+    await screen.findByTestId('agents-page-session');
+    const crumbs = screen.getByTestId('agents-breadcrumb');
+    expect(within(crumbs).getAllByRole('button').map((b) => b.textContent)).toEqual(['Agents', 'laptop-claude']);
+    fireEvent.click(within(crumbs).getByRole('button', { name: 'laptop-claude' }));
+    await screen.findByTestId('agents-page-agent');
+    expect(screen.getByTestId('agents-breadcrumb').textContent).toBe('Agents›laptop-claude');
   });
 
   it('⌘1–⌘9 count it last, and choosing a stored tab keeps the mode', async () => {

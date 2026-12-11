@@ -13,7 +13,17 @@ function parse(iso: string | null | undefined): number | null {
   return Number.isFinite(t) ? t : null;
 }
 
-/** "just now", "5m ago", "3h ago", "2d ago", "3w ago", then the date; `fallback` for a missing or bad time. */
+/**
+ * The local calendar date, as the machine's locale writes it ("Oct 23, 2026"):
+ * never the stored UTC date, which can be the day before or after. Empty for a
+ * missing or bad time.
+ */
+export function localDate(iso: string | null | undefined): string {
+  const t = parse(iso);
+  return t === null ? '' : new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+/** "just now", "5m ago", "3h ago", "2d ago", "3w ago", then the local date; `fallback` for a missing or bad time. */
 export function ago(iso: string | null | undefined, now: number, fallback = ''): string {
   const t = parse(iso);
   if (t === null) return fallback;
@@ -27,7 +37,7 @@ export function ago(iso: string | null | undefined, now: number, fallback = ''):
   if (days < 7) return `${days}d ago`;
   const weeks = Math.floor(days / 7);
   if (weeks < 5) return `${weeks}w ago`;
-  return new Date(t).toISOString().slice(0, 10);
+  return localDate(iso);
 }
 
 /** How long since `iso`, short: "just now", "34 min", "2 h", "3 d". */

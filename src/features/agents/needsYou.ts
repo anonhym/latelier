@@ -48,12 +48,34 @@ export interface ProposalItem {
 
 export type NeedsYouItem = ConnectionRequestItem | ProposalItem;
 
+/**
+ * Every open request for one Connection, as the list draws them (X30 §19.7):
+ * one item, however many sessions asked. Kept out of `NeedsYouItem`: the
+ * toasts and a session page work on single requests.
+ */
+export interface ConnectionRequestGroup {
+  kind: 'connection-group';
+  /** `connection:{id}`: never a request's key (a session id, a NUL) or a Proposal's. */
+  key: string;
+  connectionId: string;
+  /** Read from the newest request. Text only. */
+  connectionName: string;
+  /** Newest first. At least one. */
+  requests: ConnectionRequestItem[];
+  /** The newest request's time: where the group sits in the list. */
+  newestAt: string;
+}
+
+/** What `NeedsYouList` draws: one entry per Connection with requests, and each open Proposal. */
+export type NeedsYouListItem = ConnectionRequestGroup | ProposalItem;
+
 type Requests = Pick<AgentAccessState, 'connectionRequests'> | null;
 type Sessions = ReadonlyArray<Pick<AgentSessionInfo, 'id' | 'folder'>>;
 
-/** The badge's count: open Connection requests and `pending` Proposals. */
+/** The badge's count, as the list shows it: one per Connection with requests, plus each `pending` Proposal. */
 export function needsYouCount(state: Requests, proposals: readonly AgentProposal[]): number {
-  return (state?.connectionRequests.length ?? 0) + proposals.filter((p) => p.status === 'pending').length;
+  const connections = new Set((state?.connectionRequests ?? []).map((r) => r.connectionId));
+  return connections.size + proposals.filter((p) => p.status === 'pending').length;
 }
 
 /** The badge's accessible text. */
@@ -125,12 +147,52 @@ function withStatus(proposals: readonly AgentProposal[], status: OpenProposal['s
 }
 
 function newestFirst<T extends { at: string; key: string }>(items: T[]): T[] {
-  return items.sort((a, b) => b.at.localeCompare(a.at) || a.key.localeCompare(b.key));
+  return items.sort((a, b) => compareKeys(b.at, a.at) || compareKeys(a.key, b.key));
 }
 
 /** Every open request and `pending` Proposal, newest first. */
 export function needsYouItems(state: Requests, now: number, proposals: readonly AgentProposal[], sessions: Sessions): NeedsYouItem[] {
   return newestFirst<NeedsYouItem>([...requestItems(state, now), ...withStatus(proposals, 'pending', now, sessions)]);
+}
+
+/** Code-unit order, as the rest of the renderer orders keys and ids. */
+function compareKeys(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * The list's entries (X30 §19.7): the requests of one Connection become one
+ * group, newest first inside it, and groups and Proposals sit newest first
+ * together. Run after `forSession` where a page lists one session: grouping
+ * first would pull other sessions' requests in.
+ */
+export function groupNeedsYou(items: readonly NeedsYouItem[]): NeedsYouListItem[] {
+  const groups = new Map<string, ConnectionRequestGroup>();
+  const out: NeedsYouListItem[] = [];
+  for (const item of newestFirst([...items])) {
+    if (item.kind === 'proposal') {
+      out.push(item);
+      continue;
+    }
+    const group = groups.get(item.connectionId);
+    if (group) {
+      group.requests.push(item);
+      continue;
+    }
+    // The first request met is the newest, so it names the group.
+    const created: ConnectionRequestGroup = {
+      kind: 'connection-group',
+      key: `connection:${item.connectionId}`,
+      connectionId: item.connectionId,
+      connectionName: item.connectionName,
+      requests: [item],
+      newestAt: item.at,
+    };
+    groups.set(item.connectionId, created);
+    out.push(created);
+  }
+  // A group's newest request came first, so `out` is already newest first.
+  return out;
 }
 
 /** The `later` Proposals, under Later, newest first. */

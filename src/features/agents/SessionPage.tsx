@@ -58,7 +58,7 @@ const NO_CALL_TEXT: Record<AgentCallOutcomeFilter, string> = {
   failed: 'No failed call in this session.',
 };
 
-function Pill({ children, tone, testId }: { children: React.ReactNode; tone: Tone; testId?: string }) {
+function Pill({ children, tone, testId, onClick }: { children: React.ReactNode; tone: Tone; testId?: string; onClick?: () => void }) {
   const colors =
     tone === 'ok'
       ? { background: T.greenSoft, borderColor: T.greenBorder, color: T.greenText }
@@ -67,12 +67,17 @@ function Pill({ children, tone, testId }: { children: React.ReactNode; tone: Ton
         : tone === 'error'
           ? { background: T.redSoft, borderColor: T.redBorder, color: T.redText }
           : { background: 'transparent', borderColor: T.borderMed, color: T.textMuted };
+  const style: React.CSSProperties = { fontSize: T.fsSm, borderRadius: 10, padding: '1px 8px', border: '1px solid', whiteSpace: 'nowrap', ...colors };
+  // A pill that goes somewhere is a button: native, so the keyboard reaches it.
+  if (onClick) {
+    return (
+      <button type="button" data-testid={testId} data-tone={tone} onClick={onClick} style={{ ...style, font: 'inherit', fontSize: T.fsSm, cursor: 'pointer' }}>
+        {children}
+      </button>
+    );
+  }
   return (
-    <span
-      data-testid={testId}
-      data-tone={tone}
-      style={{ fontSize: T.fsSm, borderRadius: 10, padding: '1px 8px', border: '1px solid', whiteSpace: 'nowrap', ...colors }}
-    >
+    <span data-testid={testId} data-tone={tone} style={style}>
       {children}
     </span>
   );
@@ -111,9 +116,20 @@ export function SessionPage({ page, state, openConnection, onOpenQuery, onNaviga
   // A page opened by an id alone (Previous, Next, a toast) learns its Agent, folder and start from the
   // session once read, so the tab's label tells it from the others. Only a difference is sent: no loop.
   const learned = known
-    ? { agentName: known.tokenName ?? page.agentName, where: sessionWhere(known) ?? page.where, startedAt: known.startedAt }
+    ? {
+        agentName: known.tokenName ?? page.agentName,
+        where: sessionWhere(known) ?? page.where,
+        startedAt: known.startedAt,
+        // The breadcrumb's Agent crumb links to this token.
+        tokenId: known.tokenId ?? page.tokenId ?? null,
+      }
     : null;
-  const shown = learned !== null && (learned.agentName !== page.agentName || learned.where !== page.where || learned.startedAt !== page.startedAt);
+  const shown =
+    learned !== null &&
+    (learned.agentName !== page.agentName ||
+      learned.where !== page.where ||
+      learned.startedAt !== page.startedAt ||
+      learned.tokenId !== (page.tokenId ?? null));
   React.useEffect(() => {
     if (shown && learned) onNavigate({ ...page, ...learned });
     // `learned` is derived from `known` and `page`, which the flag already covers.
@@ -216,7 +232,12 @@ export function SessionPage({ page, state, openConnection, onOpenQuery, onNaviga
                 ) : (
                   <span style={{ display: 'flex', flexWrap: 'wrap', gap: themeVars.gapXs }}>
                     {reached.map((r) => (
-                      <Pill key={r.connectionId} tone={r.tone} testId="session-reached">
+                      <Pill
+                        key={r.connectionId}
+                        tone={r.tone}
+                        testId="session-reached"
+                        onClick={() => onNavigate({ kind: 'activity', sessionId: known.id, connectionId: r.connectionId })}
+                      >
                         {r.label}
                       </Pill>
                     ))}

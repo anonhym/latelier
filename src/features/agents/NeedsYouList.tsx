@@ -3,7 +3,7 @@ import { Button, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconLink, IconPlugConnectedX } from '@tabler/icons-react';
 import { themeVars } from '../../theme/themeVars';
 import { NeedsYouBadge } from './AgentsModeSwitch';
-import type { ConnectionRequestItem, NeedsYouItem, ProposalItem } from './needsYou';
+import { groupNeedsYou, type ConnectionRequestGroup, type ConnectionRequestItem, type NeedsYouItem, type NeedsYouListItem, type ProposalItem } from './needsYou';
 import { ProposalCard } from './ProposalCard';
 import { useProposalActions } from './useProposalActions';
 
@@ -46,8 +46,8 @@ export function ProposalSentence({ item }: { item: ProposalItem }) {
   );
 }
 
-function IconTile({ kind }: { kind: NeedsYouItem['kind'] }) {
-  const request = kind === 'connection-request';
+function IconTile({ kind }: { kind: NeedsYouItem['kind'] | NeedsYouListItem['kind'] }) {
+  const request = kind !== 'proposal';
   return (
     <span
       aria-hidden
@@ -67,7 +67,20 @@ function IconTile({ kind }: { kind: NeedsYouItem['kind'] }) {
   );
 }
 
-function Row({ item, first, sentence, actions }: { item: NeedsYouItem; first: boolean; sentence: React.ReactNode; actions: React.ReactNode }) {
+function Row({
+  kind,
+  meta,
+  first,
+  sentence,
+  actions,
+}: {
+  kind: NeedsYouItem['kind'] | NeedsYouListItem['kind'];
+  /** The line under the sentence; none for a group, whose requests carry their own. */
+  meta: string | null;
+  first: boolean;
+  sentence: React.ReactNode;
+  actions: React.ReactNode;
+}) {
   return (
     <div
       style={{
@@ -79,10 +92,10 @@ function Row({ item, first, sentence, actions }: { item: NeedsYouItem; first: bo
         borderTop: first ? undefined : `1px solid ${T.border}`,
       }}
     >
-      <IconTile kind={item.kind} />
+      <IconTile kind={kind} />
       <div style={{ minWidth: 0 }}>
         <div style={{ fontSize: T.fsMd, overflowWrap: 'anywhere' }}>{sentence}</div>
-        <div style={{ fontSize: T.fsSm, color: T.textGhost, marginTop: 2, overflowWrap: 'anywhere' }}>{item.meta}</div>
+        {meta !== null && <div style={{ fontSize: T.fsSm, color: T.textGhost, marginTop: 2, overflowWrap: 'anywhere' }}>{meta}</div>}
       </div>
       <div style={{ display: 'flex', gap: themeVars.gapXs, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>{actions}</div>
     </div>
@@ -93,7 +106,8 @@ function RequestRow({ item, handlers, first }: { item: ConnectionRequestItem; ha
   return (
     <li data-testid="needs-you-request">
       <Row
-        item={item}
+        kind={item.kind}
+        meta={item.meta}
         first={first}
         sentence={<RequestSentence item={item} />}
         actions={
@@ -107,6 +121,62 @@ function RequestRow({ item, handlers, first }: { item: ConnectionRequestItem; ha
           </>
         }
       />
+    </li>
+  );
+}
+
+/**
+ * Sessions that asked for one Connection (X30 §19.7): one sentence, the
+ * sessions under it each with their own Not now, and Open and Not now for
+ * all once. Every name in it came from elsewhere: text only.
+ */
+function RequestGroupRow({ group, handlers, first }: { group: ConnectionRequestGroup; handlers: NeedsYouHandlers; first: boolean }) {
+  return (
+    <li data-testid="needs-you-request-group" data-connection-id={group.connectionId}>
+      <Row
+        kind={group.kind}
+        meta={null}
+        first={first}
+        sentence={
+          <>
+            {group.requests.length} sessions asked for <b>{group.connectionName}</b>
+          </>
+        }
+        actions={
+          <>
+            <Button size="compact-sm" onClick={() => handlers.onOpenConnection(group.connectionId)}>
+              Open {group.connectionName}
+            </Button>
+            <Button
+              size="compact-sm"
+              variant="subtle"
+              color="gray"
+              onClick={() => {
+                for (const request of group.requests) handlers.onNotNow(request);
+              }}
+            >
+              Not now for all
+            </Button>
+          </>
+        }
+      />
+      <ul style={{ listStyle: 'none', margin: 0, padding: '0 16px 10px 56px', display: 'flex', flexDirection: 'column', gap: themeVars.gapXs }}>
+        {group.requests.map((request) => (
+          <li
+            key={request.key}
+            data-testid="needs-you-group-session"
+            style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapSm, fontSize: T.fsSm, color: T.textGhost }}
+          >
+            <span style={{ minWidth: 0, flex: 1, overflowWrap: 'anywhere' }}>
+              <b style={{ color: T.text, fontWeight: 600 }}>{request.agent}</b>
+              {request.meta === '' ? '' : ` · ${request.meta}`}
+            </span>
+            <Button size="compact-xs" variant="subtle" color="gray" aria-label={`Not now: ${request.agent}`} onClick={() => handlers.onNotNow(request)}>
+              Not now
+            </Button>
+          </li>
+        ))}
+      </ul>
     </li>
   );
 }
@@ -127,7 +197,8 @@ function ProposalRow({
   return (
     <li data-testid={item.status === 'later' ? 'needs-you-later-proposal' : 'needs-you-proposal'} data-proposal-id={item.proposal.id}>
       <Row
-        item={item}
+        kind={item.kind}
+        meta={item.meta}
         first={first}
         sentence={<ProposalSentence item={item} />}
         actions={
@@ -156,18 +227,26 @@ function ProposalRow({
   );
 }
 
-function ItemRow({ item, handlers, first, reviewing }: { item: NeedsYouItem; handlers: NeedsYouHandlers; first: boolean; reviewing: string | null }) {
-  return item.kind === 'connection-request' ? (
-    <RequestRow item={item} handlers={handlers} first={first} />
-  ) : (
+function ItemRow({ item, handlers, first, reviewing }: { item: NeedsYouListItem; handlers: NeedsYouHandlers; first: boolean; reviewing: string | null }) {
+  if (item.kind === 'connection-group') {
+    // One session asked: the row reads as a single request, as before grouping.
+    const [only] = item.requests;
+    return item.requests.length === 1 && only ? (
+      <RequestRow item={only} handlers={handlers} first={first} />
+    ) : (
+      <RequestGroupRow group={item} handlers={handlers} first={first} />
+    );
+  }
+  return (
     <ProposalRow item={item} handlers={handlers} first={first} open={reviewing === item.proposal.id} />
   );
 }
 
 /**
  * Needs you (X30 §8): one list model for Home, a session page and the toasts.
- * Connection requests and pending Proposals newest first; Later Proposals
- * under a collapsed Later, counted apart from the badge.
+ * Connection requests, one entry per Connection (X30 §19.7), and pending
+ * Proposals newest first; Later Proposals under a collapsed Later, counted
+ * apart from the badge. `items` are single requests: the list groups them.
  */
 export function NeedsYouList({
   items,
@@ -184,6 +263,7 @@ export function NeedsYouList({
   heading?: string;
 }) {
   const headingId = React.useId();
+  const entries = groupNeedsYou(items);
   const [laterOpen, setLaterOpen] = React.useState(false);
   // A Proposal opened for review from elsewhere opens its group.
   const reviewingLater = reviewing !== null && later.some((l) => l.proposal.id === reviewing);
@@ -196,14 +276,14 @@ export function NeedsYouList({
     >
       <div style={{ display: 'flex', alignItems: 'center', padding: '12px 16px 4px' }}>
         <h2 id={headingId} style={{ margin: 0, fontSize: T.fsMd, fontWeight: 600, display: 'flex', alignItems: 'center', gap: themeVars.gapSm }}>
-          {heading} <NeedsYouBadge count={items.length} />
+          {heading} <NeedsYouBadge count={entries.length} />
         </h2>
       </div>
-      {items.length === 0 ? (
+      {entries.length === 0 ? (
         <p style={{ margin: 0, padding: '8px 16px 14px', fontSize: T.fsSm, color: T.textMuted }}>{NEEDS_YOU_EMPTY}</p>
       ) : (
         <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-          {items.map((item, i) => (
+          {entries.map((item, i) => (
             <ItemRow key={item.key} item={item} handlers={handlers} first={i === 0} reviewing={reviewing} />
           ))}
         </ul>
