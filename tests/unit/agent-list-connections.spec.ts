@@ -147,7 +147,10 @@ describe('list_connections when the world changes during the call', () => {
       ['a driver server selection failure', select, 'UNREACHABLE'],
       ['a server error', () => new MongoServerError({ message: 'm', code: 13, codeName: 'Unauthorized' }), 'DB_ERROR'],
       ['a plain Error', () => new Error('boom'), 'INTERNAL'],
-      ['any other refusal', () => new AgentToolError('NOT_SHARED'), 'DB_ERROR'],
+      ['a Connection that stopped being shared', () => new AgentToolError('NOT_SHARED'), 'UNREACHABLE'],
+      ['a Connection that is not open', () => new AgentToolError('NOT_OPEN'), 'UNREACHABLE'],
+      ['a Connection that closed mid-call', () => new AgentToolError('CANCELLED', 'The Connection was closed or stopped being shared while this call ran.'), 'UNREACHABLE'],
+      ['any other refusal', () => new AgentToolError('INVALID_INPUT'), 'DB_ERROR'],
       ['a refusal of a namespace', () => new AgentToolError('NAMESPACE_DENIED'), 'DB_ERROR'],
     ])('says why for %s', async (_what, failWith, code) => {
       const { row: r } = await row(failWith);
