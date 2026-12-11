@@ -1,8 +1,8 @@
-import type { MongoClient } from 'mongodb';
+import { MongoError, type MongoClient } from 'mongodb';
 import type { ConnectionRuntime } from '@shared/types';
 import type { Logger } from '../log.ts';
 import { Semaphore } from './concurrency.ts';
-import { AgentToolError, CONNECTION_STOPPED_MESSAGE } from './errorMap.ts';
+import { AgentToolError, APP_STOPPED_MESSAGE, CONNECTION_STOPPED_MESSAGE } from './errorMap.ts';
 import { evaluateGates, type GateVerdict } from './gate.ts';
 import { matchHash } from './token.ts';
 
@@ -99,7 +99,7 @@ interface InFlight {
   tokenId: string;
   ctrl: AbortController;
   /** Who aborted it, when the gate did: a revocation the status checks alone cannot show once it is over. */
-  stoppedBy?: 'connection' | 'token';
+  stoppedBy?: 'connection' | 'token' | 'app';
 }
 
 /**
@@ -222,7 +222,10 @@ export class AgentGate {
 
   /** Aborts everything and closes every agent client: Agent Access went off, or the app is quitting. */
   revokeAll(): void {
-    for (const entry of this.inFlight) entry.ctrl.abort();
+    for (const entry of this.inFlight) {
+      entry.stoppedBy ??= 'app';
+      entry.ctrl.abort();
+    }
     for (const connectionId of [...this.clients.keys()]) this.closeClient(connectionId);
   }
 
@@ -262,6 +265,7 @@ export class AgentGate {
     if (this.checkConnection(connectionId) !== 'ok' || entry?.stoppedBy === 'connection') {
       return new AgentToolError('CANCELLED', CONNECTION_STOPPED_MESSAGE, undefined, options);
     }
+    if (entry?.stoppedBy === 'app') return new AgentToolError('CANCELLED', APP_STOPPED_MESSAGE, undefined, options);
     return new AgentToolError('CANCELLED', undefined, undefined, options);
   }
 
@@ -277,12 +281,13 @@ export class AgentGate {
    * What `acquire` throws for a failure while it waited. A stop is reported by
    * why it stopped, whatever shape the failure had (the pool's own abort is not
    * abort-shaped); an app error such as BUSY passes through; anything else came
-   * from opening the agent client, which could not be reached or logged in to.
+   * from opening the agent client: a driver error means it could not be reached
+   * or logged in to; anything else is a defect in the app, and says so.
    */
   private explain(err: unknown, connectionId: string, session: AgentSessionIdentity, signal: AbortSignal, entry: InFlight): unknown {
     if (this.stopped(connectionId, session, signal)) return this.stopReason(connectionId, session, err, entry);
     if (err instanceof AgentToolError) return err;
-    return new AgentToolError('UNREACHABLE', undefined, undefined, { cause: err });
+    return new AgentToolError(err instanceof MongoError ? 'UNREACHABLE' : 'INTERNAL', undefined, undefined, { cause: err });
   }
 
   private limitFor(connectionId: string): Semaphore {
