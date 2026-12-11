@@ -110,6 +110,9 @@ interface SessionStats {
   lastCallAt: string | null;
 }
 
+/** Sessions read per query while a folder search looks for matches: the folder is sealed, so each is opened in main. */
+const FOLDER_SCAN_BATCH = 200;
+
 /** Read counts are pushed at most this often: a burst of tool calls is one update. */
 const READ_COUNT_EMIT_MS = 250;
 
@@ -324,8 +327,10 @@ export class AgentAccessService {
     // or the table runs out: a short or empty page would tell the caller there is nothing older.
     const out: AgentSessionRow[] = [];
     let before = query.before;
+    // A folder search may scan far past the page it fills, so it reads in large batches; without one a batch is the page.
+    const batch = needle === undefined ? query.limit : FOLDER_SCAN_BATCH;
     for (;;) {
-      const page = this.deps.sessionRepo.list({ ...query, ...(before ? { before } : {}) });
+      const page = this.deps.sessionRepo.list({ ...query, limit: batch, ...(before ? { before } : {}) });
       for (const row of page) {
         if (row.endedAt === null && !live.has(row.id)) continue;
         const folder = this.displayFolder(row.folder);
@@ -333,7 +338,7 @@ export class AgentAccessService {
         out.push({ ...row, folder });
       }
       const last = page[page.length - 1];
-      if (out.length >= query.limit || !last || page.length < query.limit) break;
+      if (out.length >= query.limit || !last || page.length < batch) break;
       // From the last row scanned, not the last kept: the rows between were left out for good.
       before = { key: sessionSortKey(last, query.sort), id: last.id };
     }

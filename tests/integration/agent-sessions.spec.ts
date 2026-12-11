@@ -613,6 +613,17 @@ describe('Sessions at scale through the service (X27 §17.6, §17.7)', () => {
       expect(rows.some((r) => r.id === 'no-folder')).toBe(false);
     });
 
+    it('scans a folder search in batches of 200, not of the page: a search that matches nothing reads 500 sessions in three queries', () => {
+      seedFive00();
+      const list = vi.spyOn(h!.sessionRepo, 'list');
+      expect(h!.svc.listSessions({ includeEnded: true, folder: 'matches-nothing', limit: 20 })).toEqual([]);
+      expect(list.mock.calls.map(([q]) => q.limit)).toEqual([200, 200, 200]);
+      list.mockClear();
+      // Without a folder the batch is the page, as before.
+      h!.svc.listSessions({ includeEnded: true, limit: 20 });
+      expect(list.mock.calls.map(([q]) => q.limit)).toEqual([20]);
+    });
+
     it('refuses a cursor key of the wrong type for the sort', () => {
       h = createAgentHarness();
       expect(() => h!.svc.listSessions({ includeEnded: true, limit: 5, sort: 'calls', before: { key: 'x', id: 'i' } })).toThrow(ValidationError);
