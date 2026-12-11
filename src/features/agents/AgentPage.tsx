@@ -8,11 +8,10 @@ import { AgentTokenDialogs } from './AgentTokenDialogs';
 import { sessionWhere, type AgentsPage } from './agentsPage';
 import { ago, clock, dayAndClock, dayWord, ranFor } from './agentsTime';
 import { ClearSessionsDialog } from './ClearSessionsDialog';
-import { callCountParts, hasProblem, overlayLive, sessionsHeader } from './sessionList';
+import { callCountParts, overlayLive, sessionsHeader } from './sessionList';
 import { useAgentSessions } from './useAgentSessions';
 import { useAgentTokenActions } from './useAgentTokenActions';
 import { useNow } from './useNow';
-import { compareCodeUnits } from '../../utils/codeUnitOrder';
 
 const T = themeVars;
 /** How long typing in the folder field waits before it filters. */
@@ -62,15 +61,7 @@ export function AgentPage({
     const timer = setTimeout(() => setFolder(folderInput.trim()), FOLDER_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [folderInput]);
-  // Under Only with problems a live session that just gained one belongs in the list: say so, so the head is read again.
-  const problemKey = hasProblems
-    ? liveSessions
-        .filter(hasProblem)
-        .map((l) => l.id)
-        .sort(compareCodeUnits)
-        .join(',')
-    : '';
-  const sessions = useAgentSessions(page.tokenId, liveIds.join(','), { sort, hideEmpty, hasProblems, folder }, problemKey);
+  const sessions = useAgentSessions(page.tokenId, liveSessions, { sort, hideEmpty, hasProblems, folder });
   const actions = useAgentTokenActions();
 
   if (!token) {

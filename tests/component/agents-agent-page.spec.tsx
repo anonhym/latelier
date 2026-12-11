@@ -505,6 +505,60 @@ describe('the Agent page over many sessions', () => {
     await waitFor(() => expect(idsText()).toEqual(['s0001', 's0000', 's0002']));
   });
 
+  it('reads the head once, after the calls settle, when a live session that is not loaded climbs into the top', async () => {
+    const rows = seedSessions(60).map((r) => (r.id === 's0010' || r.id === 's0030' ? open(r) : r));
+    const live = (calls30: number, calls10 = 3) =>
+      withCounts(60, 0, [liveSession({ id: 's0030', tokenId: 't1', callCount: calls30 }), liveSession({ id: 's0010', tokenId: 't1', callCount: calls10 })]);
+    const m = mountMany(rows, live(3));
+    fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'calls' } });
+    await waitFor(() => expect(m.fake.queries.at(-1)).toMatchObject({ sort: 'calls' }));
+    // Equal counts: the ids decide, so the first page is s0059 to s0040 and neither live session is on it.
+    await waitFor(() => expect(idsText()[0]).toBe('s0059'));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    expect(idsText()).not.toContain('s0030');
+    // A session that stays below the last row loaded needs no read.
+    const reads = m.fake.queries.length;
+    m.rerender(live(3, 3));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 600));
+    });
+    expect(m.fake.queries).toHaveLength(reads);
+    // One that passes it is read once however many calls it makes meanwhile.
+    for (const calls of [4, 5, 6]) {
+      m.fake.rows = m.fake.rows.map((r) => (r.id === 's0030' ? { ...r, callCount: calls } : r));
+      m.rerender(live(calls));
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 100));
+      });
+    }
+    // Nothing is read while the calls keep coming within the window.
+    expect(m.fake.queries).toHaveLength(reads);
+    await waitFor(() => expect(idsText()[0]).toBe('s0030'));
+    expect(m.fake.queries).toHaveLength(reads + 1);
+    expect(m.fake.queries.at(-1)!.before).toBeUndefined();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 600));
+    });
+    expect(m.fake.queries).toHaveLength(reads + 1);
+  });
+
+  it('reads no head for a live session while the first page of a new query is still out', async () => {
+    const rows = seedSessions(60).map((r) => (r.id === 's0030' ? open(r) : r));
+    const m = mountMany(rows, withCounts(60, 0, [liveSession({ id: 's0030', tokenId: 't1', callCount: 3, startedAt: rows[30]!.startedAt })]));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    const reads = m.fake.queries.length;
+    let answer: (r: AgentSessionRow[]) => void = () => {};
+    m.fake.listSessions.mockImplementationOnce(() => new Promise<AgentSessionRow[]>((resolve) => (answer = resolve)));
+    fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'calls' } });
+    await waitFor(() => expect(m.fake.listSessions).toHaveBeenCalledTimes(reads + 1));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    expect(m.fake.listSessions).toHaveBeenCalledTimes(reads + 1);
+    await act(async () => answer(seedSessions(20)));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+  });
+
   it('reads the head again when a live session gains a problem under Only with problems, and not otherwise', async () => {
     const rows = seedSessions(30).map((r) => (r.id === 's0005' ? open(r) : r));
     const gained = (failed: number) => withCounts(30, 0, [liveSession({ id: 's0005', tokenId: 't1', failedCount: failed })]);

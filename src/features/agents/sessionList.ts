@@ -21,8 +21,11 @@ export function sessionCursor(row: Pick<AgentSessionRow, 'id' | 'startedAt' | 'l
 const cmp = (a: string | number, b: string | number): number =>
   typeof a === 'number' && typeof b === 'number' ? a - b : compareCodeUnits(String(a), String(b));
 
+/** What a session is ordered by. */
+type SortedSession = Pick<AgentSessionRow, 'id' | 'startedAt' | 'lastCallAt' | 'callCount'>;
+
 /** Descending by the sort's key, `id` descending breaking ties, as main orders. */
-export function compareSessions(sort: AgentSessionSort): (a: AgentSessionRow, b: AgentSessionRow) => number {
+export function compareSessions<T extends SortedSession>(sort: AgentSessionSort): (a: T, b: T) => number {
   return (a, b) => cmp(sessionKey(b, sort), sessionKey(a, sort)) || cmp(b.id, a.id);
 }
 
@@ -126,3 +129,31 @@ export function overlayLive(
 
 /** Whether a live session's counts now show a refusal or a failure. */
 export const hasProblem = (s: Pick<AgentSessionInfo, 'refusedCount' | 'failedCount'>): boolean => s.refusedCount + s.failedCount > 0;
+
+/** A live session as a stored row would show it, for the filters and the order. */
+function liveAsRow(l: AgentSessionInfo): AgentSessionRow {
+  return { ...l, tokenId: l.tokenId, endedAt: null, endReason: null };
+}
+
+/**
+ * The live sessions that are not in the loaded rows but now belong among
+ * them: they pass the filters and sort above the last loaded row (or there
+ * is none). Their rows are on a page not read, so the head is read again to
+ * bring them in; one that sorts below the last row comes with Show more.
+ */
+export function climbingLiveIds(
+  loaded: readonly AgentSessionRow[],
+  live: readonly AgentSessionInfo[],
+  sort: AgentSessionSort,
+  filter: SessionListFilter,
+): string[] {
+  const known = new Set(loaded.map((r) => r.id));
+  const last = loaded[loaded.length - 1];
+  const compare = compareSessions(sort);
+  return live
+    .filter((l) => !known.has(l.id))
+    .map(liveAsRow)
+    .filter((r) => passesFilter(r, filter) && (last === undefined || compare(r, last) < 0))
+    .map((r) => r.id)
+    .sort(compareCodeUnits);
+}
