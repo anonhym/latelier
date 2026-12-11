@@ -3,9 +3,13 @@ import {
   ENDED_SHOWN,
   agentRows,
   endedSessionLine,
+  endedSessionTitle,
   endedSlice,
   isExpanded,
   liveSessionLine,
+  sessionMarkers,
+  sessionTooltip,
+  showAllLabel,
 } from '../../src/features/agents/sidebarModel';
 import type { AgentSessionInfo, AgentSessionRow, AgentTokenInfo } from '@shared/types';
 
@@ -76,35 +80,79 @@ describe('agentRows', () => {
 });
 
 describe('liveSessionLine', () => {
-  it("shows the folder's last segment and the time since it connected", () => {
-    expect(liveSessionLine(live({ folder: '~/Projects/shop-api', startedAt: minutesAgo(34) }), NOW)).toBe('shop-api · 34 min');
+  it("shows the folder's last segment, the time since it connected and its calls", () => {
+    expect(liveSessionLine(live({ folder: '~/Projects/shop-api', startedAt: minutesAgo(34), callCount: 12 }), NOW)).toBe('shop-api · 34 min · 12 calls');
+    expect(liveSessionLine(live({ folder: '~/Projects/shop-api', startedAt: minutesAgo(34), callCount: 1 }), NOW)).toBe('shop-api · 34 min · 1 call');
   });
 
   it("falls back to the client's version, then to the time alone", () => {
-    expect(liveSessionLine(live({ folder: null, clientVersion: '2.0.1', startedAt: minutesAgo(5) }), NOW)).toBe('2.0.1 · 5 min');
-    expect(liveSessionLine(live({ folder: null, clientVersion: null, startedAt: minutesAgo(5) }), NOW)).toBe('5 min');
+    expect(liveSessionLine(live({ folder: null, clientVersion: '2.0.1', startedAt: minutesAgo(5) }), NOW)).toBe('2.0.1 · 5 min · 0 calls');
+    expect(liveSessionLine(live({ folder: null, clientVersion: null, startedAt: minutesAgo(5) }), NOW)).toBe('5 min · 0 calls');
   });
 });
 
 describe('endedSessionLine', () => {
   it('reads the day and the span', () => {
     const at = (h: number, m: number, d = 27) => new Date(2026, 10, d, h, m).toISOString();
-    expect(endedSessionLine({ startedAt: at(9, 12), endedAt: at(9, 40) }, NOW)).toBe('ended · today 09:12–09:40');
-    expect(endedSessionLine({ startedAt: at(18, 0, 26), endedAt: at(18, 5, 26) }, NOW)).toBe('ended · yesterday 18:00–18:05');
-    expect(endedSessionLine({ startedAt: at(9, 12), endedAt: null }, NOW)).toBe('ended · today 09:12');
+    expect(endedSessionLine({ startedAt: at(9, 12), endedAt: at(9, 40), callCount: 12 }, NOW)).toBe('ended · today 09:12–09:40 · 12 calls');
+    expect(endedSessionLine({ startedAt: at(18, 0, 26), endedAt: at(18, 5, 26), callCount: 1 }, NOW)).toBe('ended · yesterday 18:00–18:05 · 1 call');
+    expect(endedSessionLine({ startedAt: at(9, 12), endedAt: null, callCount: 0 }, NOW)).toBe('ended · today 09:12 · 0 calls');
+  });
+});
+
+describe('endedSessionTitle', () => {
+  it("is the folder's last segment, else the client, else Unknown client", () => {
+    expect(endedSessionTitle({ folder: '~/Projects/shop-api', clientName: 'cursor' })).toBe('shop-api');
+    expect(endedSessionTitle({ folder: null, clientName: 'cursor' })).toBe('cursor');
+    expect(endedSessionTitle({ folder: null, clientName: null })).toBe('Unknown client');
+  });
+});
+
+describe('sessionMarkers', () => {
+  it('marks refused and failed calls apart, none when there are none', () => {
+    expect(sessionMarkers({ refusedCount: 0, failedCount: 0 })).toEqual([]);
+    expect(sessionMarkers({ refusedCount: 2, failedCount: 0 })).toEqual([{ kind: 'refused', label: 'has refused calls' }]);
+    expect(sessionMarkers({ refusedCount: 0, failedCount: 1 })).toEqual([{ kind: 'failed', label: 'has failed calls' }]);
+    expect(sessionMarkers({ refusedCount: 1, failedCount: 1 }).map((m) => m.kind)).toEqual(['refused', 'failed']);
+  });
+});
+
+describe('sessionTooltip', () => {
+  it('gives the client, the full folder and the short id, a line each', () => {
+    expect(sessionTooltip({ id: '0123456789abcdef', clientName: 'claude-code', clientVersion: '2.0.1', folder: '~/Projects/shop-api' })).toBe(
+      'claude-code 2.0.1\n~/Projects/shop-api\n01234567',
+    );
+  });
+
+  it('leaves out a folder that was not reported and names an unknown client', () => {
+    expect(sessionTooltip({ id: '0123456789abcdef', clientName: null, clientVersion: null, folder: null })).toBe('Unknown client\n01234567');
+    expect(sessionTooltip({ id: '0123456789abcdef', clientName: 'cursor', clientVersion: null, folder: '' })).toBe('cursor\n01234567');
+  });
+});
+
+describe('showAllLabel', () => {
+  it("carries the Agent's session count", () => {
+    expect(showAllLabel(61)).toBe('Show all (61)');
   });
 });
 
 describe('endedSlice', () => {
   it('keeps ended rows only, at most five, and says when there are more', () => {
-    const ended = Array.from({ length: ENDED_SHOWN }, (_, i) => row({ id: `e${i}` }));
+    const ended = Array.from({ length: ENDED_SHOWN }, (_, i) => row({ id: `e${i}`, callCount: 3 }));
     const withLive = [row({ id: 'live', endedAt: null }), ...ended];
     expect(endedSlice(withLive)).toEqual({ shown: ended, more: false });
-    const six = [...ended, row({ id: 'e5' })];
+    const six = [...ended, row({ id: 'e5', callCount: 1 })];
     const slice = endedSlice(six);
     expect(slice.shown.map((r) => r.id)).toEqual(['e0', 'e1', 'e2', 'e3', 'e4']);
     expect(slice.more).toBe(true);
     expect(endedSlice([])).toEqual({ shown: [], more: false });
+  });
+
+  it('never lists an ended session with no call, nor counts it toward Show all', () => {
+    const empties = Array.from({ length: 7 }, (_, i) => row({ id: `x${i}`, callCount: 0 }));
+    expect(endedSlice(empties)).toEqual({ shown: [], more: false });
+    const mixed = [row({ id: 'a', callCount: 2 }), ...empties, row({ id: 'b', callCount: 1 })];
+    expect(endedSlice(mixed).shown.map((r) => r.id)).toEqual(['a', 'b']);
   });
 });
 

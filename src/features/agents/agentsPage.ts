@@ -1,4 +1,5 @@
 import type { AgentTokenInfo } from '@shared/types';
+import { dayAndClock } from './agentsTime';
 
 /** What the one Agents tab shows (X30 §4–§7). */
 export type AgentsPage =
@@ -25,6 +26,8 @@ export type AgentsPage =
        */
       agentName?: string | null;
       where?: string | null;
+      /** When the session started, where the link knew it: the tab label's "today 09:12". */
+      startedAt?: string;
       /** The session's Agent, where the link knew it: how an ended session is found again. */
       tokenId?: string | null;
       /** A Proposal to open for review on the page (X30 §8's Review). */
@@ -39,11 +42,14 @@ export interface AgentsPageSession {
   tokenName: string;
   clientName: string | null;
   folder: string | null;
+  startedAt: string;
 }
 
 export interface AgentsPageNames {
   tokens: ReadonlyArray<Pick<AgentTokenInfo, 'id' | 'name'>>;
   sessions: ReadonlyArray<AgentsPageSession>;
+  /** The clock the start time is read against ("today" or a date). */
+  now: number;
 }
 
 /** The last segment of a reported folder, `shop-api` for `~/Projects/shop-api`. Text only. */
@@ -67,7 +73,8 @@ const FIXED_TITLES = {
 
 /**
  * The page's crumbs after "Agents": one for most pages, two for a session
- * (`{Agent}`, `{folder or client}`). A name not known yet reads as the kind.
+ * (`{Agent}`, `{folder or client} · {start}`), the start telling sessions in one
+ * folder apart. A name not known yet reads as the kind.
  */
 export function agentsPageCrumbs(page: AgentsPage, names: AgentsPageNames): string[] {
   switch (page.kind) {
@@ -82,7 +89,8 @@ export function agentsPageCrumbs(page: AgentsPage, names: AgentsPageNames): stri
       const live = names.sessions.find((s) => s.id === page.sessionId);
       const agent = live?.tokenName ?? page.agentName ?? 'Agent';
       const where = (live ? sessionWhere(live) : page.where) ?? 'Session';
-      return [agent, where];
+      const start = dayAndClock(live?.startedAt ?? page.startedAt, names.now);
+      return [agent, start === '' ? where : `${where} · ${start}`];
     }
   }
 }

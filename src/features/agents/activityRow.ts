@@ -5,6 +5,7 @@ import type {
   AgentFailedCode,
   AgentRefusedCode,
   AgentSessionEndReason,
+  AgentSessionReach,
   Stage,
 } from '@shared/types';
 import { ejsonParse, ejsonStringifyReadable, isPlainDocument } from '../../utils/ejson';
@@ -242,40 +243,25 @@ export interface ReachedConnection {
   tone: 'ok' | 'warn' | 'error';
 }
 
-interface NewestOutcome {
-  ts: string;
-  outcome: string;
-}
-
 /**
- * The Connections a session reached (X30 §5.2), by name: one an `ok` call
- * reached is a plain pill; one never reached reads "refused, not open" or
- * "failed, timed out" from its newest refusal or failure, whichever is later
- * (a refusal at the same instant wins); one only asked about
- * reads "asked to open". Sorted by name.
+ * The Connections a session reached (X30 §5.2), by name, from `session-reached`
+ * (X27 §17.7): one with a call that was neither refused nor failed is a plain
+ * pill, whatever else went wrong on it; one without reads "refused, not open"
+ * or "failed, timed out" from its newest refusal or failure; one only asked
+ * about (no counted call, no problem) reads "asked to open". Sorted by label.
  */
-export function reachedConnections(
-  calls: ReadonlyArray<Pick<AgentCallSummary, 'connectionId' | 'connectionName' | 'outcome' | 'ts'>>,
-): ReachedConnection[] {
-  const by = new Map<string, { name: string; ok: boolean; refusal: NewestOutcome | null; failure: NewestOutcome | null }>();
-  for (const c of calls) {
-    if (!c.connectionId) continue;
-    const seen = by.get(c.connectionId) ?? { name: c.connectionName ?? 'Connection', ok: false, refusal: null, failure: null };
-    const kind = outcomeKind(c.outcome);
-    if (kind === 'ok') seen.ok = true;
-    else if (kind === 'refused' && (seen.refusal === null || c.ts > seen.refusal.ts)) seen.refusal = { ts: c.ts, outcome: c.outcome };
-    else if (kind === 'failed' && (seen.failure === null || c.ts > seen.failure.ts)) seen.failure = { ts: c.ts, outcome: c.outcome };
-    by.set(c.connectionId, seen);
-  }
-  return [...by.entries()]
-    .map(([connectionId, s]): ReachedConnection => {
-      if (s.ok) return { connectionId, label: s.name, tone: 'ok' };
-      // The newest problem names the pill; at the same instant a refusal wins.
-      if (s.failure && (s.refusal === null || s.failure.ts > s.refusal.ts)) {
-        return { connectionId, label: `${s.name} · failed, ${outcomeWords(s.failure.outcome)}`, tone: 'error' };
-      }
-      if (s.refusal) return { connectionId, label: `${s.name} · refused, ${outcomeWords(s.refusal.outcome)}`, tone: 'warn' };
-      return { connectionId, label: `${s.name} · asked to open`, tone: 'warn' };
+export function reachedConnections(reach: ReadonlyArray<AgentSessionReach>): ReachedConnection[] {
+  return reach
+    .map((r): ReachedConnection => {
+      const name = r.connectionName ?? 'Connection';
+      if (r.calls > r.refused + r.failed) return { connectionId: r.connectionId, label: name, tone: 'ok' };
+      if (r.lastProblem === null) return { connectionId: r.connectionId, label: `${name} · asked to open`, tone: 'warn' };
+      const kind = outcomeKind(r.lastProblem);
+      return {
+        connectionId: r.connectionId,
+        label: `${name} · ${kind === 'failed' ? 'failed' : 'refused'}, ${outcomeWords(r.lastProblem)}`,
+        tone: kind === 'failed' ? 'error' : 'warn',
+      };
     })
     .sort((a, b) => a.label.localeCompare(b.label));
 }

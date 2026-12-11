@@ -83,6 +83,7 @@ export function AgentsTab({
             state={state}
             openConnection={openConnection}
             onOpenQuery={onOpenQuery}
+            onNavigate={onNavigate}
           />
         );
         break;

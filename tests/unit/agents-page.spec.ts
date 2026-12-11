@@ -9,16 +9,20 @@ import {
   type AgentsPageNames,
 } from '../../src/features/agents/agentsPage';
 
+const NOW = new Date(2026, 10, 27, 12, 0).getTime();
+const AT_0912 = new Date(2026, 10, 27, 9, 12).toISOString();
+
 const names: AgentsPageNames = {
   tokens: [
     { id: 't1', name: 'laptop-claude' },
     { id: 't2', name: 'cursor-work' },
   ],
   sessions: [
-    { id: 's1', tokenName: 'laptop-claude', clientName: 'claude-code', folder: '~/Projects/shop-api' },
-    { id: 's2', tokenName: 'cursor-work', clientName: 'cursor', folder: null },
-    { id: 's3', tokenName: 'cursor-work', clientName: null, folder: null },
+    { id: 's1', tokenName: 'laptop-claude', clientName: 'claude-code', folder: '~/Projects/shop-api', startedAt: AT_0912 },
+    { id: 's2', tokenName: 'cursor-work', clientName: 'cursor', folder: null, startedAt: AT_0912 },
+    { id: 's3', tokenName: 'cursor-work', clientName: null, folder: null, startedAt: AT_0912 },
   ],
+  now: NOW,
 };
 
 describe('folderLastSegment', () => {
@@ -60,17 +64,17 @@ describe('agentsTabLabel and agentsBreadcrumb', () => {
   });
 
   it('names a live session by its Agent and its folder, else its client', () => {
-    expect(agentsTabLabel({ kind: 'session', sessionId: 's1' }, names)).toBe('Agents · laptop-claude · shop-api');
-    expect(agentsBreadcrumb({ kind: 'session', sessionId: 's2' }, names)).toEqual(['Agents', 'cursor-work', 'cursor']);
+    expect(agentsTabLabel({ kind: 'session', sessionId: 's1' }, names)).toBe('Agents · laptop-claude · shop-api · today 09:12');
+    expect(agentsBreadcrumb({ kind: 'session', sessionId: 's2' }, names)).toEqual(['Agents', 'cursor-work', 'cursor · today 09:12']);
   });
 
   it('prefers the live record over what the link carried', () => {
     expect(
       agentsPageCrumbs({ kind: 'session', sessionId: 's1', agentName: 'old', where: 'elsewhere' }, names),
-    ).toEqual(['laptop-claude', 'shop-api']);
-    expect(agentsPageCrumbs({ kind: 'session', sessionId: 's3', where: 'elsewhere' }, names)).toEqual([
+    ).toEqual(['laptop-claude', 'shop-api · today 09:12']);
+    expect(agentsPageCrumbs({ kind: 'session', sessionId: 's3', where: 'elsewhere', startedAt: '2020-01-01T00:00:00.000Z' }, names)).toEqual([
       'cursor-work',
-      'Session',
+      'Session · today 09:12',
     ]);
   });
 
@@ -80,5 +84,16 @@ describe('agentsTabLabel and agentsBreadcrumb', () => {
       'reports',
     ]);
     expect(agentsPageCrumbs({ kind: 'session', sessionId: 'ended' }, names)).toEqual(['Agent', 'Session']);
+  });
+
+  it("tells two sessions in one folder apart by their start: the link's for an ended one, a date past today", () => {
+    const at = (h: number, m: number, d: number) => new Date(2026, 10, d, h, m).toISOString();
+    const crumbs = (startedAt: string) => agentsPageCrumbs({ kind: 'session', sessionId: 'gone', agentName: 'desktop', where: 'shop-api', startedAt }, names);
+    expect(crumbs(at(9, 12, 27))).toEqual(['desktop', 'shop-api · today 09:12']);
+    expect(crumbs(at(18, 5, 26))).toEqual(['desktop', 'shop-api · yesterday 18:05']);
+    expect(crumbs(at(8, 30, 20))).toEqual(['desktop', 'shop-api · Nov 20 08:30']);
+    expect(agentsTabLabel({ kind: 'session', sessionId: 'gone', agentName: 'desktop', where: 'shop-api', startedAt: at(9, 12, 27) }, names)).toBe(
+      'Agents · desktop · shop-api · today 09:12',
+    );
   });
 });

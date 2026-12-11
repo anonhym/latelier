@@ -3,6 +3,7 @@
 // and the Agent row's menu.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '../helpers/render';
+import { seedSessions, sessionsFake } from '../helpers/agentSessionsFake';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { agentState, liveSession, token } from '../helpers/agentsWorkspace';
 import { AgentsSidebar } from '../../src/features/agents/AgentsSidebar';
@@ -28,7 +29,7 @@ const ended = (i: number, tokenId = 't1'): AgentSessionRow => ({
   startedAt: minutesAgo(600 + i * 10),
   endedAt: minutesAgo(590 + i * 10),
   endReason: 'client-closed',
-  callCount: 0,
+  callCount: 3,
   refusedCount: 0,
   failedCount: 0,
   lastCallAt: null,
@@ -95,8 +96,8 @@ describe('the Agents sidebar', () => {
     expect(agentRow('desktop').getAttribute('aria-expanded')).toBe('false');
     const live = screen.getAllByTestId('agents-sidebar-live-session');
     // Newest first: the one with no folder shows its client's version.
-    expect(live[0]!.textContent).toContain('2.0.1 · 5 min');
-    expect(live[1]!.textContent).toContain('shop-api · 34 min');
+    expect(live[0]!.textContent).toContain('2.0.1 · 5 min · 0 calls');
+    expect(live[1]!.textContent).toContain('shop-api · 34 min · 0 calls');
     expect(within(live[1]!).getByTestId('needs-you-badge').textContent).toBe('1');
     expect(within(live[0]!).queryByTestId('needs-you-badge')).toBeNull();
   });
@@ -135,14 +136,14 @@ describe('the Agents sidebar', () => {
     expect(listSessions).toHaveBeenCalledWith(expect.objectContaining({ tokenId: 't1', includeEnded: true }));
     // The stored list's copy of a live session is drawn once, as live.
     expect(screen.getAllByTestId('agents-sidebar-live-session')).toHaveLength(2);
-    fireEvent.click(screen.getByText('Show all'));
+    fireEvent.click(screen.getByTestId('sidebar-show-all'));
     expect(onNavigate).toHaveBeenCalledWith({ kind: 'agent', tokenId: 't1' });
   });
 
   it('has no Show all with five or fewer ended sessions', async () => {
     mount(STATE, [0, 1, 2, 3, 4].map((i) => ended(i)));
     await waitFor(() => expect(screen.getAllByTestId('agents-sidebar-ended-session')).toHaveLength(5));
-    expect(screen.queryByText('Show all')).toBeNull();
+    expect(screen.queryByTestId('sidebar-show-all')).toBeNull();
   });
 
   it('shows only Home and Connect an Agent with no Agent yet', () => {
@@ -212,9 +213,12 @@ describe('the Agents sidebar', () => {
     expect(container.querySelector('img')).toBeNull();
     expect(container.querySelector('script')).toBeNull();
     expect(container.querySelector('b')).toBeNull();
-    const name = screen.getByTitle(hostile);
+    const name = screen.getByText(hostile);
     expect(name.textContent).toBe(hostile);
     expect(name.style.textOverflow).toBe('ellipsis');
+    // The row's tooltip holds the client, the whole folder and the short id, as text.
+    const row = screen.getByTestId('agents-sidebar-live-session');
+    expect(row.title).toBe(`${hostile} 2.0.1\n/tmp/<script>x</script>\ns1`);
     expect(screen.getByText('<b>agent</b>')).toBeTruthy();
   });
 
@@ -224,6 +228,167 @@ describe('the Agents sidebar', () => {
     const selected = screen.getAllByRole('treeitem').filter((i) => i.getAttribute('aria-selected') === 'true');
     expect(selected).toHaveLength(1);
     expect(selected[0]!.textContent).toContain('shop-api');
+  });
+});
+
+describe('the Agents sidebar over many sessions', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('adds the call count to a live row and an ended row, names an ended row by its folder, and carries the tooltip', async () => {
+    const endedRow: AgentSessionRow = { ...ended(1), id: 'e-shop', clientName: 'cursor', clientVersion: '0.9', folder: '~/Projects/shop-api', callCount: 12 };
+    const state = agentState({
+      tokens: [token('t1', 'laptop-claude', { sessionCount: 3 })],
+      sessions: [liveSession({ id: 'l1', tokenId: 't1', folder: '~/Projects/billing', callCount: 12, startedAt: minutesAgo(34) })],
+    });
+    installAtelierMock({ agentAccess: { listSessions: sessionsFake([endedRow]).listSessions } });
+    render(<AgentsSidebar state={state} page={null} onNavigate={() => {}} />);
+    expect(screen.getByTestId('agents-sidebar-live-session').textContent).toContain('billing · 34 min · 12 calls');
+    const row = (await screen.findAllByTestId('agents-sidebar-ended-session'))[0]!;
+    expect(row.textContent).toContain('shop-api');
+    expect(row.textContent).toMatch(/ended · (today|yesterday|\w{3} \d+) \d\d:\d\d–\d\d:\d\d · 12 calls/);
+    expect(row.title).toBe('cursor 0.9\n~/Projects/shop-api\ne-shop');
+  });
+
+  it('marks a session with refused or failed calls in its tint, labelled for a screen reader', async () => {
+    const rows: AgentSessionRow[] = [
+      { ...ended(1), id: 'e-ref', refusedCount: 2 },
+      { ...ended(2), id: 'e-fail', failedCount: 1 },
+      { ...ended(3), id: 'e-both', refusedCount: 1, failedCount: 1 },
+      { ...ended(4), id: 'e-none' },
+    ];
+    installAtelierMock({ agentAccess: { listSessions: sessionsFake(rows).listSessions } });
+    const state = agentState({
+      tokens: [token('t1', 'laptop-claude')],
+      sessions: [liveSession({ id: 'l1', tokenId: 't1', failedCount: 2 })],
+    });
+    render(<AgentsSidebar state={state} page={null} onNavigate={() => {}} />);
+    const items = await screen.findAllByTestId('agents-sidebar-ended-session');
+    expect(items).toHaveLength(4);
+    const labels = (el: HTMLElement) => within(el).queryAllByRole('img').map((i) => i.getAttribute('aria-label'));
+    const byId = (id: string) => items.find((el) => el.title.endsWith(id))!;
+    expect(labels(byId('e-ref'))).toEqual(['has refused calls']);
+    expect(labels(byId('e-fail'))).toEqual(['has failed calls']);
+    expect(labels(byId('e-both'))).toEqual(['has refused calls', 'has failed calls']);
+    expect(labels(byId('e-none'))).toEqual([]);
+    expect(labels(screen.getByTestId('agents-sidebar-live-session'))).toEqual(['has failed calls']);
+  });
+
+  it('reads ended sessions with hideEmpty, lists none that has no call, and shows Show all with the Agent\'s session count', async () => {
+    // 200 sessions, 8 with calls: the rest ended empty. The sidebar lists five and reads on for Show all.
+    const rows = seedSessions(200, (i) => ({ id: `x${String(i).padStart(3, '0')}`, callCount: i % 25 === 0 ? 4 : 0 }));
+    const fake = sessionsFake(rows);
+    installAtelierMock({ agentAccess: { listSessions: fake.listSessions } });
+    const onNavigate = vi.fn();
+    render(
+      <AgentsSidebar
+        state={agentState({ tokens: [token('t1', 'laptop-claude', { sessionCount: 200, emptySessionCount: 192 })], sessions: [liveSession({ id: 'l1', tokenId: 't1' })] })}
+        page={null}
+        onNavigate={onNavigate}
+      />,
+    );
+    await waitFor(() => expect(screen.getAllByTestId('agents-sidebar-ended-session')).toHaveLength(5));
+    expect(fake.queries.every((q) => q.hideEmpty === true && q.tokenId === 't1')).toBe(true);
+    expect(screen.getByTestId('sidebar-show-all').textContent).toBe('Show all (200)');
+    fireEvent.click(screen.getByTestId('sidebar-show-all'));
+    expect(onNavigate).toHaveBeenCalledWith({ kind: 'agent', tokenId: 't1' });
+  });
+
+  it('does not list an ended session with no call even when a read returns one', async () => {
+    const rows = [{ ...ended(1), id: 'empty', callCount: 0 }, { ...ended(2), id: 'full', callCount: 2 }];
+    installAtelierMock({ agentAccess: { listSessions: vi.fn(async () => rows) } });
+    render(<AgentsSidebar state={agentState({ tokens: [token('t1', 'laptop-claude')], sessions: [liveSession({ id: 'l1', tokenId: 't1' })] })} page={null} onNavigate={() => {}} />);
+    await waitFor(() => expect(screen.getAllByTestId('agents-sidebar-ended-session')).toHaveLength(1));
+    expect(screen.getByTestId('agents-sidebar-ended-session').title).toContain('full');
+  });
+
+  it('lists a session that comes on two pages once, with its newer counts', async () => {
+    const pages: AgentSessionRow[][] = [
+      [0, 1, 2, 3, 4].map((i) => ({ ...ended(i), callCount: 3 })),
+      [{ ...ended(4), callCount: 9 }, ended(5), ended(6)],
+    ];
+    let n = 0;
+    installAtelierMock({ agentAccess: { listSessions: vi.fn(async () => pages[n++] ?? []) } });
+    render(<AgentsSidebar state={agentState({ tokens: [token('t1', 'laptop-claude', { sessionCount: 7 })], sessions: [liveSession({ id: 'l1', tokenId: 't1' })] })} page={null} onNavigate={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId('sidebar-show-all')).toBeTruthy());
+    const rows = screen.getAllByTestId('agents-sidebar-ended-session');
+    expect(rows).toHaveLength(5);
+    expect(rows.filter((r) => r.title.endsWith('e4'))).toHaveLength(1);
+    expect(rows.find((r) => r.title.endsWith('e4'))!.textContent).toContain('9 calls');
+  });
+
+  describe('a session event', () => {
+    const two = (live: Array<[string, string]>) =>
+      agentState({
+        tokens: [token('t1', 'alpha'), token('t2', 'beta')],
+        sessions: live.map(([id, tokenId]) => liveSession({ id, tokenId })),
+      });
+    const reads = (fake: ReturnType<typeof sessionsFake>, tokenId: string) => fake.queries.filter((q) => q.tokenId === tokenId).length;
+
+    function mountTwo() {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const fake = sessionsFake([]);
+      installAtelierMock({ agentAccess: { listSessions: fake.listSessions } });
+      const view = render(<AgentsSidebar state={two([['a1', 't1'], ['b1', 't2']])} page={null} onNavigate={() => {}} />);
+      return { fake, rerender: (live: Array<[string, string]>) => view.rerender(<AgentsSidebar state={two(live)} page={null} onNavigate={() => {}} />) };
+    }
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+
+    it('re-reads only its Agent', async () => {
+      const m = mountTwo();
+      await waitFor(() => expect(reads(m.fake, 't1')).toBeGreaterThan(0));
+      await waitFor(() => expect(reads(m.fake, 't2')).toBeGreaterThan(0));
+      const [a, b] = [reads(m.fake, 't1'), reads(m.fake, 't2')];
+      m.rerender([['a1', 't1'], ['a2', 't1'], ['b1', 't2']]);
+      await advance(600);
+      expect(reads(m.fake, 't1')).toBe(a + 1);
+      expect(reads(m.fake, 't2')).toBe(b);
+    });
+
+    it('reads at most once per 500 ms however many sessions open or close', async () => {
+      const m = mountTwo();
+      await waitFor(() => expect(reads(m.fake, 't1')).toBeGreaterThan(0));
+      const a = reads(m.fake, 't1');
+      m.rerender([['a1', 't1'], ['a2', 't1'], ['b1', 't2']]);
+      await advance(100);
+      m.rerender([['a1', 't1'], ['a2', 't1'], ['a3', 't1'], ['b1', 't2']]);
+      await advance(100);
+      m.rerender([['a3', 't1'], ['b1', 't2']]);
+      await advance(200);
+      expect(reads(m.fake, 't1')).toBe(a);
+      await advance(200);
+      expect(reads(m.fake, 't1')).toBe(a + 1);
+      // A new change after the window opens a new one.
+      m.rerender([['a4', 't1'], ['b1', 't2']]);
+      await advance(600);
+      expect(reads(m.fake, 't1')).toBe(a + 2);
+    });
+
+    it("re-reads an Agent whose stored sessions were cleared, though its live set did not change", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const fake = sessionsFake([]);
+      installAtelierMock({ agentAccess: { listSessions: fake.listSessions } });
+      const withCount = (count: number) => agentState({ tokens: [token('t1', 'alpha', { sessionCount: count }), token('t2', 'beta')], sessions: [liveSession({ id: 'a1', tokenId: 't1' })] });
+      const view = render(<AgentsSidebar state={withCount(30)} page={null} onNavigate={() => {}} />);
+      await waitFor(() => expect(reads(fake, 't1')).toBeGreaterThan(0));
+      const a = reads(fake, 't1');
+      view.rerender(<AgentsSidebar state={withCount(3)} page={null} onNavigate={() => {}} />);
+      await advance(600);
+      expect(reads(fake, 't1')).toBe(a + 1);
+    });
+
+    it('reads an Agent that is just expanded at once, not after the window', async () => {
+      const m = mountTwo();
+      await waitFor(() => expect(reads(m.fake, 't1')).toBeGreaterThan(0));
+      fireEvent.click(screen.getByRole('button', { name: 'Collapse alpha' }));
+      const before = reads(m.fake, 't1');
+      fireEvent.click(screen.getByRole('button', { name: 'Expand alpha' }));
+      // Well inside the 500 ms window.
+      await advance(50);
+      expect(reads(m.fake, 't1')).toBe(before + 1);
+    });
   });
 });
 

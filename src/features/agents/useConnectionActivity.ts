@@ -17,7 +17,7 @@ export async function readRecentCalls(connectionId: string, now: number): Promis
   const cutoff = now - USED_NOW_WINDOW_MS;
   let before: { ts: string; id: string } | undefined;
   for (;;) {
-    const page = await api.agentAccess.listCalls({ connectionId, outcome: 'all', limit: PAGE, ...(before ? { before } : {}) });
+    const page = await api.agentAccess.listCalls({ connectionId, outcome: 'all', fields: 'summary', limit: PAGE, ...(before ? { before } : {}) });
     if (page.length === 0) return out;
     const last = page[page.length - 1]!;
     // A page that does not move past the last one would loop forever.
