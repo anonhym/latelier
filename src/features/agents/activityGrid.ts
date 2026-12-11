@@ -19,12 +19,14 @@ export function nearEnd(stopIndex: number, rowCount: number): boolean {
 }
 
 /**
- * The height of a list that has no page to fill: as tall as its collapsed rows,
- * up to `MAX_LIST_HEIGHT`. A row held open can be any height, so with one the
- * list takes the whole of it.
+ * The height of a list that has no page to fill: as tall as its rows are as
+ * measured (`heightOf` answers the estimate for one not measured yet), up to
+ * `MAX_LIST_HEIGHT`. Rows past the cap are not counted: the sum stops there.
  */
-export function selfSizedHeight(rowCount: number, hasOpenRow: boolean): number {
-  return hasOpenRow ? MAX_LIST_HEIGHT : Math.min(MAX_LIST_HEIGHT, rowCount * ROW_HEIGHT);
+export function selfSizedHeight(rowCount: number, heightOf: (index: number) => number): number {
+  let total = 0;
+  for (let i = 0; i < rowCount && total < MAX_LIST_HEIGHT; i++) total += heightOf(i);
+  return Math.min(total, MAX_LIST_HEIGHT);
 }
 
 /**

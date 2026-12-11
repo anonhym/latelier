@@ -36,17 +36,33 @@ describe('shouldLoadOlder', () => {
 });
 
 describe('selfSizedHeight', () => {
+  const collapsed = () => ROW_HEIGHT;
+
   it('is as tall as the collapsed rows, up to the cap', () => {
     expect(ROW_HEIGHT).toBe(34);
-    expect(selfSizedHeight(0, false)).toBe(0);
-    expect(selfSizedHeight(3, false)).toBe(3 * ROW_HEIGHT);
-    expect(selfSizedHeight(1000, false)).toBe(MAX_LIST_HEIGHT);
-    expect(selfSizedHeight(MAX_LIST_HEIGHT / ROW_HEIGHT, false)).toBeLessThanOrEqual(MAX_LIST_HEIGHT);
+    expect(selfSizedHeight(0, collapsed)).toBe(0);
+    expect(selfSizedHeight(3, collapsed)).toBe(3 * ROW_HEIGHT);
+    expect(selfSizedHeight(1000, collapsed)).toBe(MAX_LIST_HEIGHT);
   });
 
-  it('takes the whole of the cap while a row is held open, whatever the rows', () => {
-    expect(selfSizedHeight(1, true)).toBe(MAX_LIST_HEIGHT);
-    expect(selfSizedHeight(0, true)).toBe(MAX_LIST_HEIGHT);
+  it('is as tall as the rows measured: an open row of 180 px adds that, not the cap', () => {
+    const heights = [34, 180, 34];
+    expect(selfSizedHeight(3, (i) => heights[i]!)).toBe(248);
+    expect(selfSizedHeight(2, (i) => heights[i]!)).toBe(214);
+  });
+
+  it('stops at the cap for a row taller than it, and reads no more rows than it needs', () => {
+    expect(selfSizedHeight(2, (i) => (i === 0 ? 900 : 34))).toBe(MAX_LIST_HEIGHT);
+    const asked: number[] = [];
+    selfSizedHeight(10_000, (i) => {
+      asked.push(i);
+      return ROW_HEIGHT;
+    });
+    expect(asked.length).toBe(Math.ceil(MAX_LIST_HEIGHT / ROW_HEIGHT));
+  });
+
+  it('is exactly the cap when the rows add up to it', () => {
+    expect(selfSizedHeight(4, () => MAX_LIST_HEIGHT / 4)).toBe(MAX_LIST_HEIGHT);
   });
 });
 

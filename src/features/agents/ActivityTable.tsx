@@ -325,7 +325,7 @@ export function ActivityTable({
             rowKey={rowKey}
             overscanCount={4}
             onRowsRendered={onRowsRendered}
-            style={fill ? { flex: 1, minHeight: 0 } : { height: selfSizedHeight(rows.length, openId !== null) }}
+            style={fill ? { flex: 1, minHeight: 0 } : { height: selfSizedHeight(rows.length, (i) => rowHeight.getRowHeight(i) ?? ROW_HEIGHT) }}
           />
         )}
       </div>
