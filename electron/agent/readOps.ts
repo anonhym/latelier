@@ -145,7 +145,7 @@ export async function runCount(input: CountInput, ctx: ToolContext): Promise<Too
 
 export async function runAggregate(input: AggregateInput, ctx: ToolContext): Promise<ToolOutcome> {
   guardPipeline(input);
-  const stages = input.pipeline.map((stage) => revive(stage, 'pipeline'));
+  const stages = input.pipeline.map((stage, index) => revive(stage, `pipeline[${index}]`));
   return withLease(input, ctx, (lease) => {
     // The cap is the server's job, not ours to apply after the fact: the extra $limit stops the cursor at one past the limit.
     const cursor = lease.client
@@ -333,7 +333,7 @@ export async function runExplainFind(input: FindInput, ctx: ToolContext): Promis
 
 export async function runExplainAggregate(input: ExplainAggregateInput, ctx: ToolContext): Promise<ToolOutcome> {
   guardPipeline(input);
-  const stages = input.pipeline.map((stage) => revive(stage, 'pipeline'));
+  const stages = input.pipeline.map((stage, index) => revive(stage, `pipeline[${index}]`));
   return withLease(input, ctx, async (lease) => {
     const cursor = lease.client
       .db(input.database)
