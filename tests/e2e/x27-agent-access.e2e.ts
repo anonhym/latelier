@@ -26,8 +26,10 @@ test.afterAll(stopAllMemoryServers);
  */
 test.skip(!bridgeBinaryPresent() && !isCi(), 'the Agent Bridge is not built (no Rust toolchain: scripts/build-bridge.mjs only warned)');
 
-const NOT_RUNNING = "L'Atelier is not running or Agent Access is off\n";
-const TOKEN_REFUSED = "L'Atelier refused this Agent token\n";
+/** The exit-3 line: the fixed start, then the cause in parentheses (X27 section 17.8). */
+const NOT_RUNNING_LINE = /^L'Atelier is not running or Agent Access is off \(.+\)\n$/;
+const TOKEN_REFUSED =
+  "L'Atelier refused this Agent token. Copy the setup again from L'Atelier \u2192 Agents (Copy setup again\u2026) and paste it into your Agent client.\n";
 const DB = 'x27_e2e';
 const CONNECTION_NAME = 'X27 Target';
 
@@ -366,7 +368,10 @@ test('an Agent reads a shared Connection through the bridge, and every gate hold
     expect(off.enabled).toBe(false);
     const closed = await runToExit(server.command, bridgeEnv, userDataDir);
     expect(closed.code).toBe(3);
-    expect(closed.stderr).toBe(NOT_RUNNING);
+    expect(closed.stderr).toMatch(NOT_RUNNING_LINE);
+    expect(closed.stderr).toBe(
+      `L'Atelier is not running or Agent Access is off (nothing answers at LATELIER_AGENT_SOCKET=${bridgeEnv.LATELIER_AGENT_SOCKET}; unset it to use L'Atelier's default)\n`,
+    );
     expect(closed.stdout).toBe('');
     expect(fs.existsSync(path.join(userDataDir, 'agent', 'endpoint'))).toBe(false);
   });
