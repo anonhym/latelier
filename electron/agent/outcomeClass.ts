@@ -4,34 +4,36 @@ import type { AgentErrorCode } from './errorMap.ts';
 /**
  * Refused or failed (X27 §17.5): the one place main says which side of the
  * line an outcome is on. The SQL filters, the session counts, the live counts
- * and the `list-calls` filter all read these two Records, so a code is
- * classified once.
+ * and the `list-calls` filter all read this one Record, so a code is
+ * classified once, and a code in the wrong list fails the type check.
  */
-const REFUSED: Record<AgentRefusedCode, true> = {
-  NOT_SHARED: true,
-  NOT_OPEN: true,
-  ACCESS_OFF: true,
-  NAMESPACE_DENIED: true,
-  STAGE_NOT_ALLOWED: true,
-  JS_NOT_ALLOWED: true,
-  INVALID_INPUT: true,
-  PROPOSAL_DECLINED: true,
-  ALREADY_CONFIGURED: true,
-  PROPOSAL_LIMIT: true,
+const KIND: Record<AgentRefusedCode, 'refused'> & Record<AgentFailedCode, 'failed'> = {
+  NOT_SHARED: 'refused',
+  NOT_OPEN: 'refused',
+  ACCESS_OFF: 'refused',
+  NAMESPACE_DENIED: 'refused',
+  STAGE_NOT_ALLOWED: 'refused',
+  JS_NOT_ALLOWED: 'refused',
+  INVALID_INPUT: 'refused',
+  PROPOSAL_DECLINED: 'refused',
+  ALREADY_CONFIGURED: 'refused',
+  PROPOSAL_LIMIT: 'refused',
+  TIMEOUT: 'failed',
+  DB_ERROR: 'failed',
+  UNREACHABLE: 'failed',
+  INTERNAL: 'failed',
+  BUSY: 'failed',
+  CANCELLED: 'failed',
 };
 
-const FAILED: Record<AgentFailedCode, true> = {
-  TIMEOUT: true,
-  DB_ERROR: true,
-  UNREACHABLE: true,
-  INTERNAL: true,
-  BUSY: true,
-  CANCELLED: true,
-};
+const codesOf = (kind: 'refused' | 'failed'): string[] =>
+  (Object.keys(KIND) as Array<keyof typeof KIND>)
+    .filter((code) => KIND[code] === kind)
+    .sort((a, b) => a.localeCompare(b));
 
-/** Every code, sorted, for the SQL below and for tests that compare it with the Records. */
-export const REFUSED_CODES: readonly string[] = Object.keys(REFUSED).sort((a, b) => a.localeCompare(b));
-export const FAILED_CODES: readonly string[] = Object.keys(FAILED).sort((a, b) => a.localeCompare(b));
+/** Every code of each kind, sorted, for the SQL below and for tests that compare it with the renderer's. */
+export const REFUSED_CODES: readonly string[] = codesOf('refused');
+export const FAILED_CODES: readonly string[] = codesOf('failed');
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type MustBeTrue<T extends true> = T;
@@ -44,7 +46,7 @@ export type OutcomeKind = 'ok' | 'asked' | 'refused' | 'failed';
 export function outcomeKind(outcome: string): OutcomeKind {
   if (outcome === 'ok') return 'ok';
   if (outcome === 'INPUT_REQUIRED') return 'asked';
-  return Object.hasOwn(REFUSED, outcome) ? 'refused' : 'failed';
+  return Object.hasOwn(KIND, outcome) ? KIND[outcome as keyof typeof KIND] : 'failed';
 }
 
 const REFUSED_LIST = REFUSED_CODES.map((code) => `'${code}'`).join(', ');
