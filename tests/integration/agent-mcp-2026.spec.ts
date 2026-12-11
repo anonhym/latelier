@@ -204,6 +204,22 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       a.socket.write(oversized());
       await a.closed;
       expect((await other.client.listTools()).tools).toHaveLength(14);
+      expect(h.log.warn).toHaveBeenCalledWith('agent', 'Agent session closed: a message exceeded 1 MiB', { session: expect.any(String) });
+      expect(h.log.warn).not.toHaveBeenCalledWith('agent', 'session transport error', expect.anything());
+    });
+
+    it('says so in the log for a first message too, and never logs the SDK\u2019s own text', async () => {
+      const { socketPath, token } = await start();
+      const s = await openSocket(socketPath);
+      sockets.push(s);
+      const ended = readUntilClosed(s, 5_000);
+      s.write(handshakeLine(token));
+      s.write(oversized());
+      await ended;
+      await vi.waitFor(() =>
+        expect(h.log.warn).toHaveBeenCalledWith('agent', 'Agent session closed: a message exceeded 1 MiB', { session: expect.any(String) }),
+      );
+      expect(JSON.stringify((h.log.warn as unknown as { mock: { calls: unknown[] } }).mock.calls)).not.toContain('ReadBuffer');
     });
   });
 
