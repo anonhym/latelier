@@ -55,6 +55,19 @@ describe('Agent read tools: errors that come from the server', () => {
     expect(textOf(r)).not.toMatch(/Sort exceeded|memory limit of|bytes/);
   });
 
+  it('keeps a valid empty answer when the check for a missing collection fails', async () => {
+    // The probe is a listCollections; the find itself must be untouched.
+    await failpoint({ failCommands: ['listCollections'], errorCode: 50 });
+    const r = await f.call('find', f.on('no_such_collection'));
+    expect(r.isError).toBeUndefined();
+    expect(textOf(r)).toContain('Returned 0 documents.');
+    expect(textOf(r)).not.toContain('No collection named this exists');
+    expect(f.rows().at(-1)).toMatchObject({ tool: 'find', outcome: 'ok' });
+    // The failpoint fired once: the next empty answer has its note again.
+    const again = await f.call('find', f.on('no_such_collection'));
+    expect(textOf(again)).toContain('No collection named this exists');
+  });
+
   it('says a timeout is a timeout, and what narrows it', async () => {
     await failpoint({ failCommands: ['find'], errorCode: 50 });
     const r = await f.call('find', f.on('orders'));

@@ -92,12 +92,25 @@ export const EMPTY_DATABASE_NOTE = 'This database has no collections, or does no
  * read ran on, so it is under the same gates and limits: the note to add to an
  * empty answer, or null when the collection exists (a view counts).
  */
-export async function missingCollectionNote(lease: AgentLease, database: string, collection: string): Promise<string | null> {
-  const found = await lease.client
-    .db(database)
-    .listCollections({ name: collection }, { ...readOptions, nameOnly: true, authorizedCollections: true, signal: lease.signal })
-    .toArray();
-  lease.assertStill();
+export async function missingCollectionNote(
+  lease: AgentLease,
+  ctx: ToolContext,
+  database: string,
+  collection: string,
+): Promise<string | null> {
+  let found: Document[];
+  try {
+    found = await lease.client
+      .db(database)
+      .listCollections({ name: collection }, { ...readOptions, nameOnly: true, authorizedCollections: true, signal: lease.signal })
+      .toArray();
+    lease.assertStill();
+  } catch (err) {
+    // A stop ends the call; the probe merely failing must not turn a valid empty answer into an error.
+    if (lease.signal.aborted || err instanceof AgentToolError) throw err;
+    ctx.log.debug?.('agent', 'the missing-collection probe failed', { errName: err instanceof Error ? err.name : typeof err });
+    return null;
+  }
   return found.length === 0 ? MISSING_COLLECTION_NOTE : null;
 }
 
@@ -116,7 +129,7 @@ async function collect(
   try {
     const result = await takeWithinBudget(checked(cursor, lease.assertStill), { limit });
     lease.assertStill();
-    const missing = result.count === 0 ? await missingCollectionNote(lease, target.database, target.collection) : null;
+    const missing = result.count === 0 ? await missingCollectionNote(lease, ctx, target.database, target.collection) : null;
     return {
       text: wrap(result.json, { truncationNote: joinNotes(describeResult(result, limit, target.next), missing) }),
       count: result.count,
@@ -168,7 +181,7 @@ export async function runCount(input: CountInput, ctx: ToolContext): Promise<Too
       ? await collection.estimatedDocumentCount(options)
       : await collection.countDocuments(filter, { ...options, allowDiskUse: false });
     lease.assertStill();
-    const missing = total === 0 ? await missingCollectionNote(lease, input.database, input.collection) : null;
+    const missing = total === 0 ? await missingCollectionNote(lease, ctx, input.database, input.collection) : null;
     return { text: wrap(JSON.stringify({ count: total, estimate }), { truncationNote: missing ?? undefined }), count: total, estimate };
   });
 }
@@ -312,7 +325,7 @@ export function runCollectionSchema(input: CollectionSchemaInput, ctx: ToolConte
     if (result.pathsTruncated) cuts.push('more field paths exist than are shown');
     if (cutByBytes) cuts.push('the sample hit its size limit');
     if (body.appliedLimits.includes('bytes')) cuts.push('the answer hit the 1 MiB size limit');
-    const missing = result.sampled === 0 ? await missingCollectionNote(lease, input.database, input.collection) : null;
+    const missing = result.sampled === 0 ? await missingCollectionNote(lease, ctx, input.database, input.collection) : null;
     const note =
       `Inferred from a random sample of ${result.sampled} ${noun} (up to ${input.sampleSize} requested): ` +
       `${result.fields.length} field paths. Types and frequencies only, no values.` +
