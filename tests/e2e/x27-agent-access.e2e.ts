@@ -199,6 +199,20 @@ test('an Agent reads a shared Connection through the bridge, and every gate hold
       expect(textOf(found)).toContain('x27-marker-beta');
       expect(Object.keys(found)).not.toContain('structuredContent');
 
+      // X27 §17.9: collection_stats answers through the bridge with the documented figures, inside the envelope, and no host or namespace outside it.
+      const stats = await client.callTool({ name: 'collection_stats', arguments: { connectionId, database: DB, collection: 'items' } });
+      expect(stats.isError).toBeUndefined();
+      const statsText = textOf(stats);
+      expect(statsText).toMatch(/<untrusted-data-[0-9a-f]{32}>/);
+      const figures = JSON.parse(statsText.split('\n')[2]!) as Record<string, unknown>;
+      expect(Object.keys(figures).sort((a, b) => a.localeCompare(b))).toEqual(
+        ['avgObjSize', 'count', 'indexSizes', 'nindexes', 'size', 'storageSize', 'totalIndexSize'],
+      );
+      expect(figures).toMatchObject({ count: 2, nindexes: 1 });
+      expect(Object.keys(figures.indexSizes as object)).toEqual(['_id_']);
+      expect(statsText).not.toContain(String(mongo.port));
+      expect(Object.keys(stats)).not.toContain('structuredContent');
+
       // X27 §16.6: the Connection closes, so a 2025-era client is refused, and the app shows a request.
       const mongoApi = (op: 'connect' | 'disconnect') =>
         win.evaluate(

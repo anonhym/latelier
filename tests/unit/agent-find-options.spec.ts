@@ -3,14 +3,18 @@ import { randomUUID } from 'node:crypto';
 import {
   LIMITS,
   aggregateInputSchema,
+  assertDistinctField,
   collectionSchemaInputSchema,
+  collectionStatsInputSchema,
   countInputSchema,
+  distinctInputSchema,
   explainAggregateInputSchema,
   explainFindInputSchema,
   findInputSchema,
   listCollectionsInputSchema,
   listDatabasesInputSchema,
   listIndexesInputSchema,
+  serverInfoInputSchema,
   guardFilterShape,
   guardPipeline,
 } from '../../electron/agent/findOptions';
@@ -259,5 +263,97 @@ describe('metadata tool input schemas', () => {
     expect(parseCode(explainAggregateInputSchema, { ...base, verbosity: 'executionStats' })).toBe('INVALID_INPUT');
     expect(parseCode(explainAggregateInputSchema, target())).toBe('INVALID_INPUT');
     expect(parseCode(explainAggregateInputSchema, { ...target(), pipeline: [1] })).toBe('INVALID_INPUT');
+  });
+});
+
+describe('distinct input schema', () => {
+  const ok = () => ({ ...target(), field: 'status' });
+
+  it('takes a field, an optional filter and a limit that defaults to 100', () => {
+    const bare = distinctInputSchema.parse(ok());
+    expect(bare).toMatchObject({ field: 'status', limit: 100 });
+    expect(bare.filter).toBeUndefined();
+    expect(distinctInputSchema.parse({ ...ok(), filter: { a: 1 }, limit: 5 })).toMatchObject({ filter: { a: 1 }, limit: 5 });
+  });
+
+  it('bounds limit to 1..1000, integers only', () => {
+    for (const good of [1, 1_000]) expect(distinctInputSchema.parse({ ...ok(), limit: good }).limit).toBe(good);
+    for (const bad of [0, 1_001, -1, 1.5, '5', null]) expect(parseCode(distinctInputSchema, { ...ok(), limit: bad })).toBe('INVALID_INPUT');
+  });
+
+  it('needs a field of 1..256 characters', () => {
+    expect(parseCode(distinctInputSchema, target())).toBe('INVALID_INPUT');
+    expect(parseCode(distinctInputSchema, { ...target(), field: '' })).toBe('INVALID_INPUT');
+    expect(parseCode(distinctInputSchema, { ...target(), field: 'f'.repeat(257) })).toBe('INVALID_INPUT');
+    expect(parseCode(distinctInputSchema, { ...target(), field: 7 })).toBe('INVALID_INPUT');
+    expect(distinctInputSchema.parse({ ...target(), field: 'f'.repeat(256) }).field).toHaveLength(256);
+  });
+
+  it('says what is wrong with a field, field by field', () => {
+    const input = { ...target(), field: 'f'.repeat(300), limit: 5_000 };
+    const result = distinctInputSchema.safeParse(input);
+    expect(toAgentError(result.error, { input, allowedKeys: Object.keys(distinctInputSchema.shape) }).message).toBe(
+      'The input is invalid. field: must be at most 256 characters; limit: must be at most 1000',
+    );
+  });
+
+  it.each(['hint', 'collation', 'readConcern', 'maxTimeMS', 'comment', 'skip', 'sort', 'projection'])('rejects %s, not ignores it', (option) => {
+    const input = { ...ok(), [option]: 1 };
+    const result = distinctInputSchema.safeParse(input);
+    expect(result.success).toBe(false);
+    expect(toAgentError(result.error, { input, allowedKeys: Object.keys(distinctInputSchema.shape) }).message).toBe(
+      `The input is invalid. unknown field ${option}; allowed: connectionId, database, collection, field, filter, limit`,
+    );
+  });
+
+  it('keeps a filter exactly as sent, and takes only an object', () => {
+    for (const bad of ['{}', [], 1, null, true]) expect(parseCode(distinctInputSchema, { ...ok(), filter: bad })).toBe('INVALID_INPUT');
+    const withProto = JSON.parse('{"__proto__":{"$where":"1"},"a":1}') as Record<string, unknown>;
+    expect(distinctInputSchema.parse({ ...ok(), filter: withProto }).filter).toBe(withProto);
+  });
+});
+
+describe('assertDistinctField', () => {
+  const messageOf = (field: string): string => {
+    try {
+      assertDistinctField(field);
+    } catch (err) {
+      expect(toAgentError(err).code).toBe('INVALID_INPUT');
+      return toAgentError(err).message;
+    }
+    return 'did not throw';
+  };
+
+  it.each(['status', 'address.city', 'a.b.c', 'a$b', 'x.y$', '_id', 'tags.0', 'é.ñ', 'a..b'])('accepts %s', (field) => {
+    expect(messageOf(field)).toBe('did not throw');
+  });
+
+  it.each(['$a', 'a.$b', 'a.b.$c', '$', 'a.$'])('refuses a segment that starts with $ in %s, without echoing it', (field) => {
+    expect(messageOf(field)).toBe('field: no path segment may start with $');
+  });
+
+  it.each(['a\u0000b', '\u0000', 'a.\u0000'])('refuses a null character in %j', (field) => {
+    expect(messageOf(field)).toBe('field: must not contain a null character');
+  });
+});
+
+describe('server_info and collection_stats input schemas', () => {
+  it('server_info takes a Connection id and nothing else', () => {
+    expect(serverInfoInputSchema.parse({ connectionId: randomUUID() })).toBeTruthy();
+    expect(parseCode(serverInfoInputSchema, {})).toBe('INVALID_INPUT');
+    expect(parseCode(serverInfoInputSchema, { connectionId: 'prod' })).toBe('INVALID_INPUT');
+    expect(parseCode(serverInfoInputSchema, { connectionId: randomUUID(), database: 'app' })).toBe('INVALID_INPUT');
+  });
+
+  it('collection_stats takes the target and nothing else', () => {
+    const input = target();
+    expect(collectionStatsInputSchema.parse(input)).toEqual(input);
+    for (const missing of ['connectionId', 'database', 'collection']) {
+      const partial: Record<string, unknown> = target();
+      delete partial[missing];
+      expect(parseCode(collectionStatsInputSchema, partial)).toBe('INVALID_INPUT');
+    }
+    expect(parseCode(collectionStatsInputSchema, { ...target(), filter: {} })).toBe('INVALID_INPUT');
+    expect(parseCode(collectionStatsInputSchema, { ...target(), collection: 'c'.repeat(257) })).toBe('INVALID_INPUT');
   });
 });

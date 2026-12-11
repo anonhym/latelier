@@ -542,6 +542,9 @@ describe('Agent server', () => {
         'list_references',
         'suggest_references',
         'propose_reference_rule',
+        'distinct',
+        'server_info',
+        'collection_stats',
         'get_proposal',
       ]);
       for (const tool of tools) {
@@ -556,6 +559,12 @@ describe('Agent server', () => {
         'collection', 'connectionId', 'database', 'filter', 'limit', 'projection', 'skip', 'sort',
       ]);
       expect((find.inputSchema.properties as Record<string, unknown>).filter).toMatchObject({ type: 'object' });
+      // X27 §17.9: the three tools added later, each with the fields the spec lists and a description on every one.
+      const fieldsOf = (name: string) => tools.find((t) => t.name === name)!.inputSchema.properties as Record<string, { description?: string }>;
+      expect(Object.keys(fieldsOf('distinct'))).toEqual(['connectionId', 'database', 'collection', 'field', 'filter', 'limit']);
+      expect(Object.keys(fieldsOf('server_info'))).toEqual(['connectionId']);
+      expect(Object.keys(fieldsOf('collection_stats'))).toEqual(['connectionId', 'database', 'collection']);
+      expect(tools.find((t) => t.name === 'distinct')!.inputSchema.properties).toMatchObject({ limit: { default: 100, maximum: 1000, minimum: 1 } });
     });
 
     it('carries instructions that call results untrusted data', async () => {
@@ -581,6 +590,9 @@ describe('Agent server', () => {
         'truncated',
         'appliedLimits',
         'skip is at most 10000',
+        'distinct returns 100 values by default, at most 1000',
+        'server_info gives the server version',
+        'collection_stats the sizes and index sizes',
         '30 stages',
         '64 KiB',
         '16 KiB',

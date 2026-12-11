@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Decimal128, Long, ObjectId } from 'bson';
-import { MAX_RESPONSE_BYTES, describeResult, takeWithinBudget } from '../../electron/agent/resultBudget';
+import { MAX_RESPONSE_BYTES, describeResult, describeValues, takeWithinBudget } from '../../electron/agent/resultBudget';
 
 const doc = (n: number, pad = 0) => ({ _id: n, v: 'x'.repeat(pad) });
 const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
@@ -282,5 +282,33 @@ describe('describeResult: the next page', () => {
     expect(describeResult({ count: 1, appliedLimits: ['limit', 'bytes'] }, 1, { skip: 4 })).toBe(
       'Returned 1 document; stopped at the limit of 1 documents, so more exist and stopped at the 1 MiB size limit. Call again with skip: 5 for the next page.',
     );
+  });
+});
+
+describe('describeValues', () => {
+  it('counts distinct values, singular for one', () => {
+    expect(describeValues({ count: 0, appliedLimits: [] }, 100)).toBe('Returned 0 distinct values.');
+    expect(describeValues({ count: 1, appliedLimits: [] }, 100)).toBe('Returned 1 distinct value.');
+    expect(describeValues({ count: 7, appliedLimits: [] }, 100)).toBe('Returned 7 distinct values.');
+  });
+
+  it('says it stopped at the limit and that more exist', () => {
+    expect(describeValues({ count: 100, appliedLimits: ['limit'] }, 100)).toBe(
+      'Returned 100 distinct values; stopped at the limit of 100, so more exist.',
+    );
+  });
+
+  it('says it stopped at the size limit', () => {
+    expect(describeValues({ count: 3, appliedLimits: ['bytes'] }, 100)).toBe('Returned 3 distinct values; stopped at the 1 MiB size limit.');
+  });
+
+  it('names both reasons when both applied', () => {
+    expect(describeValues({ count: 1, appliedLimits: ['limit', 'bytes'] }, 1)).toBe(
+      'Returned 1 distinct value; stopped at the limit of 1, so more exist and stopped at the 1 MiB size limit.',
+    );
+  });
+
+  it('adds no next-page advice: a distinct list has no pages', () => {
+    expect(describeValues({ count: 5, appliedLimits: ['limit'] }, 5)).not.toMatch(/skip|next page/i);
   });
 });

@@ -15,6 +15,9 @@ export const LIMITS = {
   limitMax: 200,
   sampleDefault: 50,
   sampleMax: 200,
+  fieldMax: 256,
+  distinctDefault: 100,
+  distinctMax: 1_000,
 } as const;
 
 /**
@@ -103,6 +106,37 @@ export const collectionSchemaInputSchema = z.strictObject({
     .meta({ description: `How many documents to sample; at most ${LIMITS.sampleMax}, ${LIMITS.sampleDefault} when omitted.` }),
 });
 
+const distinctLimit = z
+  .number()
+  .int()
+  .min(1)
+  .max(LIMITS.distinctMax)
+  .default(LIMITS.distinctDefault)
+  .meta({
+    description: `The most distinct values to return; at most ${LIMITS.distinctMax}, ${LIMITS.distinctDefault} when omitted. A cut is stated, with how many were returned.`,
+  });
+
+/** X27 §17.9: the server's `distinct` over one field, capped here. The field's own rules are `assertDistinctField`'s: zod reports a refusal of them as a bare code. */
+export const distinctInputSchema = z.strictObject({
+  ...targetShape,
+  field: z
+    .string()
+    .min(1)
+    .max(LIMITS.fieldMax)
+    .meta({ description: 'The field path to read the distinct values of, such as "status" or "address.city"; at most 256 characters, and no path segment may start with $.' }),
+  filter: jsonObject('A MongoDB query filter as an Extended JSON object, at most 16 KiB. Omit it to read the field across every document.').optional(),
+  limit: distinctLimit,
+});
+
+/** `server_info` takes the Connection and nothing else. */
+export const serverInfoInputSchema = z.strictObject({ connectionId: connectionIdField() });
+
+/** `collection_stats` takes the three fields every collection read does. */
+export const collectionStatsInputSchema = z.strictObject(targetShape);
+
+export type DistinctInput = z.infer<typeof distinctInputSchema>;
+export type ServerInfoInput = z.infer<typeof serverInfoInputSchema>;
+export type CollectionStatsInput = z.infer<typeof collectionStatsInputSchema>;
 export type FindInput = z.infer<typeof findInputSchema>;
 export type CountInput = z.infer<typeof countInputSchema>;
 export type AggregateInput = z.infer<typeof aggregateInputSchema>;
@@ -140,6 +174,19 @@ export function guardFilterShape(input: {
   ]);
   assertNoServerJs([input.filter, input.projection, input.sort]);
   assertTargetAllowed(input.database, input.collection);
+}
+
+/**
+ * A `distinct` field is a path: no NUL (the server refuses it with a code that
+ * says nothing of why), and no segment starting with `$`, which the server
+ * answers with an empty list that reads as "no values". The text names the
+ * rule, never the field the Agent sent.
+ */
+export function assertDistinctField(field: string): void {
+  if (field.includes('\u0000')) throw new AgentToolError('INVALID_INPUT', 'field: must not contain a null character');
+  if (field.split('.').some((segment) => segment.startsWith('$'))) {
+    throw new AgentToolError('INVALID_INPUT', 'field: no path segment may start with $');
+  }
 }
 
 /** The refusals for a pipeline: size, stages, server-side JavaScript, namespaces. */

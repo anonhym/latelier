@@ -207,6 +207,8 @@
     "electron/agent/outcomeClass.ts",
     "electron/agent/connectionRequests.ts",
     "electron/agent/proposalInput.ts",
-    "electron/agent/proposalLifecycle.ts"
+    "electron/agent/proposalLifecycle.ts",
+    "electron/agent/serverInfo.ts",
+    "electron/agent/collectionStats.ts"
   ]
 }
