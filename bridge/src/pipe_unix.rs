@@ -11,13 +11,20 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use crate::relay::{copy_flushing, is_closed, HandshakeVerdict, ReplyTap, RunError};
+use crate::relay::{copy_flushing, is_closed, HandshakeVerdict, ReplyTap, RunError, SessionEnd};
 
 /// After stdin ends, how long the app gets to answer what is in flight before the bridge leaves.
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
 
-pub fn run(endpoint: &str, handshake: &[u8]) -> Result<(), RunError> {
-    let stream = UnixStream::connect(endpoint).map_err(|_| RunError::Unreachable)?;
+/// What `connect` hands to `run`.
+pub type Stream = UnixStream;
+
+/// Opens the endpoint and writes nothing, so `--doctor` can use it without the token leaving the process.
+pub fn connect(endpoint: &str) -> Result<Stream, RunError> {
+    UnixStream::connect(endpoint).map_err(|_| RunError::Unreachable)
+}
+
+pub fn run(stream: Stream, handshake: &[u8]) -> Result<SessionEnd, RunError> {
     let verdict = HandshakeVerdict::default();
     let result = relay(stream, handshake, io::stdin(), ReplyTap::new(io::stdout(), verdict.clone()));
     // A refusal wins over whatever the close after it looked like: the app sent its line and hung up.
@@ -35,7 +42,7 @@ enum Finished {
 }
 
 /// Sends the handshake, then copies both ways until either side closes.
-pub fn relay<R, W>(stream: UnixStream, handshake: &[u8], mut input: R, mut output: W) -> Result<(), RunError>
+pub fn relay<R, W>(stream: UnixStream, handshake: &[u8], mut input: R, mut output: W) -> Result<SessionEnd, RunError>
 where
     R: Read + Send + 'static,
     W: Write + Send + 'static,
@@ -57,19 +64,23 @@ where
         let _ = tx.send(Finished::Socket(copied));
     });
 
-    let settle = |result: io::Result<()>| match result {
+    let settle = |result: io::Result<()>, end: SessionEnd| match result {
         Err(e) if !is_closed(&e) => Err(RunError::Io(e)),
-        _ => Ok(()),
+        _ => Ok(end),
     };
     match rx.recv() {
-        Ok(Finished::Socket(result)) => settle(result),
-        Ok(Finished::Input(Err(e))) => settle(Err(e)),
+        // The app hung up while the client was still there.
+        Ok(Finished::Socket(result)) => settle(result, SessionEnd::AppClosed),
+        // Stdin is never a socket, so a closed-peer error out of the input copy is a failed write to the
+        // socket: the app hung up while the client was still sending.
+        Ok(Finished::Input(Err(e))) if is_closed(&e) => Ok(SessionEnd::AppClosed),
+        Ok(Finished::Input(Err(e))) => settle(Err(e), SessionEnd::ClientClosed),
         // The client closed stdin: give the app a moment to finish replying, then go.
         Ok(Finished::Input(Ok(()))) => match rx.recv_timeout(DRAIN_GRACE) {
-            Ok(Finished::Socket(result)) => settle(result),
-            _ => Ok(()),
+            Ok(Finished::Socket(result)) => settle(result, SessionEnd::ClientClosed),
+            _ => Ok(SessionEnd::ClientClosed),
         },
-        Err(_) => Ok(()),
+        Err(_) => Ok(SessionEnd::ClientClosed),
     }
 }
 
@@ -112,7 +123,8 @@ mod tests {
             (first, second)
         });
         let out = Shared::default();
-        relay(client, b"HELLO\n", Cursor::new(b"ping\n".to_vec()), out.clone()).unwrap();
+        let end = relay(client, b"HELLO\n", Cursor::new(b"ping\n".to_vec()), out.clone()).unwrap();
+        assert_eq!(end, SessionEnd::ClientClosed);
         let (first, second) = server_thread.join().unwrap();
         assert_eq!(first, "HELLO\n");
         assert_eq!(second, "ping\n");
@@ -140,10 +152,40 @@ mod tests {
             // Dropping both halves closes the socket.
         });
         let out = Shared::default();
-        relay(client, b"HELLO\n", Blocked(blocked), out.clone()).unwrap();
+        let end = relay(client, b"HELLO\n", Blocked(blocked), out.clone()).unwrap();
         server_thread.join().unwrap();
         assert_eq!(out.0.lock().unwrap().as_slice(), b"bye\n");
+        // The socket ended first while the input was still open: the app closed the session.
+        assert_eq!(end, SessionEnd::AppClosed);
         drop(keep_open);
+    }
+
+    #[test]
+    fn a_write_the_closed_socket_refuses_is_the_apps_close_too() {
+        // The socket reader may not have seen the end yet when the input copy's write fails; a
+        // closed-peer error out of the input side can only be the socket.
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            }
+        }
+        let (client, _server) = socket_pair();
+        let end = relay(client, b"HELLO\n", Broken, Shared::default()).unwrap();
+        assert_eq!(end, SessionEnd::AppClosed);
+    }
+
+    #[test]
+    fn a_real_error_on_the_input_is_an_error() {
+        struct Failing;
+        impl Read for Failing {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::from(io::ErrorKind::PermissionDenied))
+            }
+        }
+        let (client, _server) = socket_pair();
+        let err = relay(client, b"HELLO\n", Failing, Shared::default()).unwrap_err();
+        assert!(matches!(err, RunError::Io(e) if e.kind() == io::ErrorKind::PermissionDenied));
     }
 
     #[test]
@@ -206,7 +248,7 @@ mod tests {
                 .unwrap();
         });
         // `run` reads the real stdin, which a test harness gives /dev/null: it ends at once, and the app's line is still waited for.
-        let result = run(path.to_str().unwrap(), b"HELLO\n");
+        let result = run(connect(path.to_str().unwrap()).unwrap(), b"HELLO\n");
         server.join().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(matches!(result, Err(RunError::Refused(crate::relay::Refusal::Token))), "{result:?}");
@@ -214,7 +256,7 @@ mod tests {
 
     #[test]
     fn a_missing_socket_is_unreachable() {
-        let err = run("/nonexistent-dir-for-the-bridge-test/agent.sock", b"x\n").unwrap_err();
+        let err = connect("/nonexistent-dir-for-the-bridge-test/agent.sock").unwrap_err();
         assert!(matches!(err, RunError::Unreachable));
     }
 
@@ -224,7 +266,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("s.sock");
         drop(UnixListener::bind(&path).unwrap());
-        let err = run(path.to_str().unwrap(), b"x\n").unwrap_err();
+        let err = connect(path.to_str().unwrap()).unwrap_err();
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(matches!(err, RunError::Unreachable));
     }

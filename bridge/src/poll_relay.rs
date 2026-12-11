@@ -20,7 +20,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::relay::is_closed;
+use crate::relay::{is_closed, SessionEnd};
 
 /// A pipe that can say how many bytes are readable without blocking.
 pub trait PollPipe: Read + Write {
@@ -36,16 +36,27 @@ pub struct Timing {
 
 pub const TIMING: Timing = Timing { idle: Duration::from_millis(1), drain_grace: Duration::from_millis(200) };
 
-fn settle(result: io::Result<()>) -> io::Result<()> {
+/// How a failed pipe or stdout call ends the run: a closed peer is a clean end, anything else is an error.
+fn settle(result: io::Result<()>, end: SessionEnd) -> io::Result<SessionEnd> {
     match result {
         Err(e) if !is_closed(&e) => Err(e),
-        _ => Ok(()),
+        _ => Ok(end),
+    }
+}
+
+/// Who closed, when the pipe itself failed with a closed-peer error: the app, unless stdin had
+/// already ended and the run was only waiting for the last replies.
+fn pipe_closed(input_ended: bool) -> SessionEnd {
+    if input_ended {
+        SessionEnd::ClientClosed
+    } else {
+        SessionEnd::AppClosed
     }
 }
 
 /// Moves bytes between `pipe` and `out`/`input` until the pipe closes, or
-/// stdin ends and the pipe has been quiet for `drain_grace`.
-pub fn run<P, W>(pipe: &mut P, input: &Receiver<Vec<u8>>, out: &mut W, timing: &Timing) -> io::Result<()>
+/// stdin ends and the pipe has been quiet for `drain_grace`. The result says which side ended it.
+pub fn run<P, W>(pipe: &mut P, input: &Receiver<Vec<u8>>, out: &mut W, timing: &Timing) -> io::Result<SessionEnd>
 where
     P: PollPipe,
     W: Write,
@@ -63,17 +74,18 @@ where
                 let want = available.min(buf.len());
                 match pipe.read(&mut buf[..want]) {
                     // The app closed its end.
-                    Ok(0) => return Ok(()),
+                    Ok(0) => return Ok(pipe_closed(input_ended)),
                     Ok(got) => {
+                        // A stdout that went away is the client leaving.
                         if let Err(e) = out.write_all(&buf[..got]).and_then(|()| out.flush()) {
-                            return settle(Err(e));
+                            return settle(Err(e), SessionEnd::ClientClosed);
                         }
                         moved = true;
                     }
-                    Err(e) => return settle(Err(e)),
+                    Err(e) => return settle(Err(e), pipe_closed(input_ended)),
                 }
             }
-            Err(e) => return settle(Err(e)),
+            Err(e) => return settle(Err(e), pipe_closed(input_ended)),
         }
 
         // Stdin to pipe: one chunk per pass, so a long input cannot starve the read side.
@@ -81,7 +93,7 @@ where
             match input.try_recv() {
                 Ok(chunk) => {
                     if let Err(e) = pipe.write_all(&chunk).and_then(|()| pipe.flush()) {
-                        return settle(Err(e));
+                        return settle(Err(e), SessionEnd::AppClosed);
                     }
                     moved = true;
                 }
@@ -95,7 +107,7 @@ where
             quiet_since = None;
         } else {
             if input_ended && quiet_since.get_or_insert_with(Instant::now).elapsed() >= timing.drain_grace {
-                return Ok(());
+                return Ok(SessionEnd::ClientClosed);
             }
             thread::sleep(timing.idle);
         }
@@ -121,6 +133,8 @@ mod tests {
         close_after_drain: bool,
         peeks: usize,
         flushes: usize,
+        /// Set to make every write fail as a closed pipe does.
+        broken_writes: bool,
     }
 
     impl Read for FakePipe {
@@ -139,6 +153,9 @@ mod tests {
 
     impl Write for FakePipe {
         fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            if self.broken_writes {
+                return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+            }
             self.written.extend_from_slice(data);
             Ok(data.len())
         }
@@ -181,9 +198,11 @@ mod tests {
         let mut pipe = FakePipe { readable: b"reply".iter().copied().collect(), close_after_drain: true, ..Default::default() };
         let mut out = Out::default();
         drop(tx);
-        run(&mut pipe, &rx, &mut out, &FAST).unwrap();
+        let end = run(&mut pipe, &rx, &mut out, &FAST).unwrap();
         assert_eq!(out.bytes, b"reply");
         assert!(out.flushes >= 1);
+        // The input had already ended when the pipe closed behind the reply.
+        assert_eq!(end, SessionEnd::ClientClosed);
     }
 
     #[test]
@@ -241,9 +260,20 @@ mod tests {
         let (_tx, rx) = mpsc::channel::<Vec<u8>>();
         let mut pipe = FakePipe { readable: b"last".iter().copied().collect(), close_after_drain: true, ..Default::default() };
         let mut out = Out::default();
-        // The sender stays alive: only the pipe closing can end this run.
-        run(&mut pipe, &rx, &mut out, &FAST).unwrap();
+        // The sender stays alive: only the pipe closing can end this run, and the input is still open.
+        let end = run(&mut pipe, &rx, &mut out, &FAST).unwrap();
         assert_eq!(out.bytes, b"last");
+        assert_eq!(end, SessionEnd::AppClosed);
+    }
+
+    #[test]
+    fn a_write_to_a_pipe_the_app_closed_is_the_apps_close() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(b"request".to_vec()).unwrap();
+        let mut pipe = FakePipe { broken_writes: true, ..Default::default() };
+        let end = run(&mut pipe, &rx, &mut Out::default(), &FAST).unwrap();
+        assert_eq!(end, SessionEnd::AppClosed);
+        drop(tx);
     }
 
     #[test]
@@ -252,8 +282,9 @@ mod tests {
         drop(tx);
         let mut pipe = FakePipe::default();
         let started = Instant::now();
-        run(&mut pipe, &rx, &mut Out::default(), &FAST).unwrap();
+        let end = run(&mut pipe, &rx, &mut Out::default(), &FAST).unwrap();
         assert!(started.elapsed() >= FAST.drain_grace);
+        assert_eq!(end, SessionEnd::ClientClosed);
     }
 
     #[test]
@@ -280,7 +311,8 @@ mod tests {
         }
         let (_tx, rx) = mpsc::channel::<Vec<u8>>();
         let mut pipe = FakePipe { readable: b"x".iter().copied().collect(), ..Default::default() };
-        run(&mut pipe, &rx, &mut Gone, &FAST).unwrap();
+        // The client's stdout went away: that is the client leaving, not the app.
+        assert_eq!(run(&mut pipe, &rx, &mut Gone, &FAST).unwrap(), SessionEnd::ClientClosed);
     }
 
     #[test]

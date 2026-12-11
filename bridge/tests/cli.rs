@@ -7,13 +7,25 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 const BIN: &str = env!("CARGO_BIN_EXE_latelier-agent-bridge");
-const NOT_RUNNING: &str = "L'Atelier is not running or Agent Access is off\n";
+const NOT_RUNNING: &str = "L'Atelier is not running or Agent Access is off";
 #[cfg(unix)]
-const TOKEN_REFUSED: &str = "L'Atelier refused this Agent token\n";
+const TOKEN_REFUSED: &str = "L'Atelier refused this Agent token. Copy the setup again from L'Atelier \u{2192} Agents (Copy setup again\u{2026}) and paste it into your Agent client.\n";
 #[cfg(unix)]
-const PROTOCOL_REFUSED: &str = "L'Atelier does not support this bridge's protocol version\n";
+const PROTOCOL_REFUSED: &str = "L'Atelier does not support this bridge's protocol version (this bridge speaks protocol 2). Update L'Atelier, or restart your Agent client so it starts the bridge L'Atelier installed.\n";
 #[cfg(unix)]
 const RECORD_FAILED: &str = "L'Atelier could not start this session; see its log\n";
+#[cfg(unix)]
+const SESSION_ENDED: &str = "L'Atelier ended this session (it quit, Agent Access was turned off, the token was revoked, or the user ended the session).\n";
+const UNKNOWN_ARGUMENT: &str = "Unknown argument. Use --version or --doctor, or no argument to run.\n";
+#[cfg(windows)]
+const MISSING_HOME: &str = "APPDATA";
+#[cfg(not(windows))]
+const MISSING_HOME: &str = "HOME";
+
+/// The exit-3 line for a cause: the fixed start, then the cause in parentheses, then a newline.
+fn not_running(cause: &str) -> String {
+    format!("{NOT_RUNNING} ({cause})\n")
+}
 const SECRET: &str = "s3cret-Token_0123456789";
 
 #[cfg(unix)]
@@ -74,8 +86,23 @@ fn an_unreachable_endpoint_exits_3_with_exactly_the_documented_line() {
     cmd.env("LATELIER_AGENT_TOKEN", SECRET).env("LATELIER_AGENT_SOCKET", MISSING_ENDPOINT);
     let out = run(cmd);
     assert_eq!(out.status.code(), Some(3));
-    assert_eq!(stderr(&out), NOT_RUNNING);
+    assert_eq!(
+        stderr(&out),
+        not_running(&format!("nothing answers at LATELIER_AGENT_SOCKET={MISSING_ENDPOINT}; unset it to use L'Atelier's default"))
+    );
     assert!(out.stdout.is_empty());
+    assert!(!stderr(&out).contains(SECRET));
+}
+
+/// Electron's default endpoint file for a bridge whose environment is only `home`.
+fn endpoint_file_under(home: &std::path::Path) -> PathBuf {
+    let user_data = if cfg!(target_os = "macos") {
+        home.join("Library").join("Application Support").join("L'Atelier")
+    } else {
+        // Windows reads APPDATA and Linux XDG_CONFIG_HOME, which the no-override tests below both set to `home`.
+        home.join("L'Atelier")
+    };
+    user_data.join("agent").join("endpoint")
 }
 
 #[test]
@@ -89,7 +116,25 @@ fn no_override_and_no_endpoint_file_exits_3() {
         .env("XDG_CONFIG_HOME", home.path());
     let out = run(cmd);
     assert_eq!(out.status.code(), Some(3));
-    assert_eq!(stderr(&out), NOT_RUNNING);
+    let file = endpoint_file_under(home.path());
+    assert_eq!(stderr(&out), not_running(&format!("no endpoint file at {}", file.display())));
+}
+
+#[test]
+fn an_empty_endpoint_file_exits_3_and_names_it() {
+    let home = TempDir::new("empty");
+    let file = endpoint_file_under(home.path());
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "\n").unwrap();
+    let mut cmd = bridge();
+    cmd.env("LATELIER_AGENT_TOKEN", SECRET)
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("APPDATA", home.path())
+        .env("XDG_CONFIG_HOME", home.path());
+    let out = run(cmd);
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(stderr(&out), not_running(&format!("the endpoint file at {} is empty", file.display())));
 }
 
 #[test]
@@ -98,7 +143,80 @@ fn no_override_and_no_home_at_all_exits_3() {
     cmd.env("LATELIER_AGENT_TOKEN", SECRET);
     let out = run(cmd);
     assert_eq!(out.status.code(), Some(3));
-    assert_eq!(stderr(&out), NOT_RUNNING);
+    assert_eq!(stderr(&out), not_running(&format!("cannot find L'Atelier's data folder: {MISSING_HOME} is not set")));
+}
+
+#[test]
+fn version_prints_the_crate_version_and_the_protocol_and_needs_no_token() {
+    let mut cmd = bridge();
+    cmd.arg("--version");
+    let out = run(cmd);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), format!("latelier-agent-bridge {} (handshake protocol 2)\n", env!("CARGO_PKG_VERSION")));
+    assert_eq!(stderr(&out), "");
+}
+
+#[test]
+fn an_unknown_argument_exits_2_with_the_hint_and_does_not_start() {
+    for args in [&["--help"][..], &["-v"], &["--doctor", "--version"], &["serve"]] {
+        let mut cmd = bridge();
+        // A reachable-looking setup, so a start that ignored the argument would not exit 2 by accident.
+        cmd.args(args).env("LATELIER_AGENT_TOKEN", SECRET).env("LATELIER_AGENT_SOCKET", MISSING_ENDPOINT);
+        let out = run(cmd);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert_eq!(stderr(&out), UNKNOWN_ARGUMENT, "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn doctor_reports_each_check_and_exits_3_when_nothing_answers() {
+    let mut cmd = bridge();
+    cmd.arg("--doctor").env("LATELIER_AGENT_TOKEN", SECRET).env("LATELIER_AGENT_SOCKET", MISSING_ENDPOINT);
+    let out = run(cmd);
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("token: set, well formed\nendpoint: LATELIER_AGENT_SOCKET={MISSING_ENDPOINT}\nconnect: nothing answers\n")
+    );
+    assert_eq!(stderr(&out), "");
+}
+
+#[test]
+fn doctor_tells_the_token_states_apart_and_exits_2_without_echoing_it() {
+    for (value, line) in [(None, "token: not set"), (Some("has space"), "token: malformed")] {
+        let mut cmd = bridge();
+        cmd.arg("--doctor").env("LATELIER_AGENT_SOCKET", MISSING_ENDPOINT);
+        if let Some(value) = value {
+            cmd.env("LATELIER_AGENT_TOKEN", value);
+        }
+        let out = run(cmd);
+        assert_eq!(out.status.code(), Some(2), "{value:?}");
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert_eq!(stdout.lines().next(), Some(line), "{value:?}");
+        if let Some(value) = value {
+            assert!(!stdout.contains(value) && !stderr(&out).contains(value), "{value:?} was echoed");
+        }
+    }
+}
+
+#[test]
+fn doctor_names_the_endpoint_cause_when_there_is_no_endpoint_file() {
+    let home = TempDir::new("docnofile");
+    let mut cmd = bridge();
+    cmd.arg("--doctor")
+        .env("LATELIER_AGENT_TOKEN", SECRET)
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("APPDATA", home.path())
+        .env("XDG_CONFIG_HOME", home.path());
+    let out = run(cmd);
+    assert_eq!(out.status.code(), Some(3));
+    let file = endpoint_file_under(home.path());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("token: set, well formed\nendpoint: no endpoint file at {}\nconnect: not tried\n", file.display())
+    );
 }
 
 /// A directory removed when dropped. Names stay short: a Unix socket path has a small limit.
@@ -219,7 +337,7 @@ mod over_a_socket {
         cmd.env("LATELIER_AGENT_TOKEN", SECRET).env("HOME", home.path());
         let out = run(cmd);
         assert_eq!(out.status.code(), Some(3));
-        assert_eq!(stderr(&out), NOT_RUNNING);
+        assert_eq!(stderr(&out), not_running(&format!("nothing answers at {}", sock_path.display())));
     }
 
     /// An app stand-in that answers the handshake with `line` and hangs up.
@@ -332,6 +450,78 @@ mod over_a_socket {
         assert_eq!(status.code(), Some(0));
         let mut err = String::new();
         child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+        // The client's input was still open, so the app ended this session, and the bridge says so.
+        assert_eq!(err, SESSION_ENDED);
         assert!(!err.contains(SECRET));
+    }
+
+    #[test]
+    fn a_client_closing_stdin_first_prints_no_close_line() {
+        let dir = TempDir::new("clientfirst");
+        let sock = dir.path().join("a.sock");
+        let server = echo_server(UnixListener::bind(&sock).unwrap());
+        let mut cmd = bridge();
+        cmd.env("LATELIER_AGENT_TOKEN", SECRET).env("LATELIER_AGENT_SOCKET", &sock);
+        let mut child = spawn_with(&mut cmd);
+        drop(child.stdin.take());
+        let out = child.wait_with_output().unwrap();
+        server.join().unwrap();
+        assert_eq!(out.status.code(), Some(0));
+        assert_eq!(stderr(&out), "");
+    }
+
+    /// Counts what a listener receives: the handshake would be the first thing, and `--doctor` sends nothing.
+    fn silent_listener(listener: UnixListener) -> thread::JoinHandle<Vec<u8>> {
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut received = Vec::new();
+            // Returns only when the bridge hangs up.
+            stream.read_to_end(&mut received).unwrap();
+            received
+        })
+    }
+
+    #[test]
+    fn doctor_connects_and_hangs_up_without_sending_a_byte() {
+        let dir = TempDir::new("doctor");
+        let sock = dir.path().join("a.sock");
+        let server = silent_listener(UnixListener::bind(&sock).unwrap());
+        let mut cmd = bridge();
+        cmd.arg("--doctor").env("LATELIER_AGENT_TOKEN", SECRET).env("LATELIER_AGENT_SOCKET", &sock);
+        let out = run(cmd);
+        let received = server.join().unwrap();
+        assert_eq!(out.status.code(), Some(0));
+        assert_eq!(received, b"", "the bridge wrote to the socket");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            format!("token: set, well formed\nendpoint: LATELIER_AGENT_SOCKET={}\nconnect: ok\n", sock.display())
+        );
+        assert_eq!(stderr(&out), "");
+        assert!(!String::from_utf8_lossy(&out.stdout).contains(SECRET));
+    }
+
+    #[test]
+    fn doctor_follows_the_endpoint_file_and_says_where_it_came_from() {
+        let home = TempDir::new("dochome");
+        let user_data = if cfg!(target_os = "macos") {
+            home.path().join("Library").join("Application Support").join("L'Atelier")
+        } else {
+            home.path().join(".config").join("L'Atelier")
+        };
+        std::fs::create_dir_all(user_data.join("agent")).unwrap();
+        let sock = TempDir::new("docsock");
+        let sock_path = sock.path().join("a.sock");
+        let server = silent_listener(UnixListener::bind(&sock_path).unwrap());
+        let file = user_data.join("agent").join("endpoint");
+        std::fs::write(&file, format!("{}\n", sock_path.display())).unwrap();
+        let mut cmd = bridge();
+        cmd.arg("--doctor").env("LATELIER_AGENT_TOKEN", SECRET).env("HOME", home.path());
+        let out = run(cmd);
+        assert_eq!(server.join().unwrap(), b"");
+        assert_eq!(out.status.code(), Some(0));
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            format!("token: set, well formed\nendpoint: {} (from {})\nconnect: ok\n", sock_path.display(), file.display())
+        );
     }
 }
