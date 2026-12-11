@@ -127,3 +127,17 @@ export function describeResult(result: Pick<BudgetResult, 'count' | 'appliedLimi
   const head = `Returned ${result.count} ${noun}; ${reasons.join(' and ')}.`;
   return next !== undefined && result.appliedLimits.includes('limit') ? `${head} ${nextPageHint(next, result.count)}` : head;
 }
+
+/**
+ * The sentence after the envelope for a list of distinct values: how many came
+ * back, and why it stopped when it did. Callers hand over every value the
+ * server sent, so a result cut at its limit means more exist.
+ */
+export function describeValues(result: Pick<BudgetResult, 'count' | 'appliedLimits'>, limit: number): string {
+  const noun = result.count === 1 ? 'distinct value' : 'distinct values';
+  const reasons: string[] = [];
+  if (result.appliedLimits.includes('limit')) reasons.push(`stopped at the limit of ${limit}, so more exist`);
+  if (result.appliedLimits.includes('bytes')) reasons.push(`stopped at the ${MAX_RESPONSE_BYTES / 1024 / 1024} MiB size limit`);
+  const head = `Returned ${result.count} ${noun}`;
+  return reasons.length === 0 ? `${head}.` : `${head}; ${reasons.join(' and ')}.`;
+}
