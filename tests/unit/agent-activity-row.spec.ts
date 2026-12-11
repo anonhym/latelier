@@ -16,6 +16,7 @@ import {
   rowKind,
   shortId,
   targetText,
+  toldDetail,
 } from '../../src/features/agents/activityRow';
 import { themeVars } from '../../src/theme/themeVars';
 import { hydrateFindPayload } from '../../src/pages/Workspace/legacyBuilder';
@@ -100,6 +101,33 @@ describe('result text', () => {
     expect(outcomeTint('failed')).toEqual({ background: themeVars.redSoft, color: themeVars.redText });
     expect(outcomeTint('ok')).toBeNull();
     expect(outcomeTint('asked')).toBeNull();
+  });
+
+  it('tells what the Agent was told for a refused or failed row, with the server code when there is one', () => {
+    const db = callRow({ outcome: 'DB_ERROR', serverCode: 2, codeName: 'BadValue', errorMessage: 'DB_ERROR: x' });
+    expect(toldDetail(db, false)).toEqual({ text: 'DB_ERROR: x', serverCode: 'server code 2 BadValue' });
+    expect(toldDetail({ ...db, codeName: null }, false)).toEqual({ text: 'DB_ERROR: x', serverCode: 'server code 2' });
+    expect(toldDetail({ ...db, serverCode: null, codeName: null }, false)).toEqual({ text: 'DB_ERROR: x', serverCode: null });
+    // Code zero is a code: only null means there is none.
+    expect(toldDetail({ ...db, serverCode: 0 }, false)?.serverCode).toBe('server code 0 BadValue');
+    expect(toldDetail(callRow({ outcome: 'NOT_OPEN', errorMessage: 'NOT_OPEN: y' }), false)).toEqual({ text: 'NOT_OPEN: y', serverCode: null });
+    // An empty text is a text, not a missing one.
+    expect(toldDetail(callRow({ outcome: 'INTERNAL', errorMessage: '' }), false)?.text).toBe('');
+  });
+
+  it('says no detail was recorded for an error row without a text, and that it is being read for a pushed one', () => {
+    expect(toldDetail(callRow({ outcome: 'TIMEOUT', errorMessage: null }), false)).toEqual({ text: 'No detail recorded', serverCode: null });
+    expect(toldDetail(callRow({ outcome: 'TIMEOUT', errorMessage: null, serverCode: 50, codeName: 'MaxTimeMSExpired' }), true)).toEqual({
+      text: 'Reading…',
+      serverCode: 'server code 50 MaxTimeMSExpired',
+    });
+    // A text already read wins over the pending mark.
+    expect(toldDetail(callRow({ outcome: 'TIMEOUT', errorMessage: 'TIMEOUT: z' }), true)?.text).toBe('TIMEOUT: z');
+  });
+
+  it('has nothing to tell for an ok row or a paused call, even with a text on it', () => {
+    expect(toldDetail(callRow(), false)).toBeNull();
+    expect(toldDetail(callRow({ outcome: 'INPUT_REQUIRED', errorMessage: 'x' }), false)).toBeNull();
   });
 
   it('names the target as database.collection, else what it has', () => {

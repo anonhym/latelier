@@ -290,6 +290,74 @@ describe('the session page', () => {
     expect(request.querySelector('img, a')).toBeNull();
   });
 
+  describe('the detail of an error row', () => {
+    const open = (id: string) => {
+      const row = screen.getAllByTestId('activity-row').find((r) => r.dataset.callId === id)!;
+      fireEvent.click(within(row).getAllByRole('button')[0]!);
+      return within(row).getByTestId('activity-detail');
+    };
+
+    it('shows what the Agent was told, with the server code and its name, and the outcome as refused or failed', async () => {
+      const told = 'DB_ERROR: The database rejected the operation. (server code 2 BadValue) Hint: check operator names.';
+      mount({
+        calls: [
+          callRow({ id: 'db', ts: ago(3), outcome: 'DB_ERROR', serverCode: 2, codeName: 'BadValue', errorMessage: told }),
+          callRow({ id: 'no', ts: ago(2), outcome: 'NOT_OPEN', errorMessage: 'NOT_OPEN: not open.' }),
+        ],
+      });
+      await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(2));
+      const failed = open('db');
+      expect(within(failed).getByTestId('activity-detail-outcome').textContent).toBe('failed · database error (DB_ERROR)');
+      expect(within(failed).getByText('What the Agent was told')).toBeTruthy();
+      expect(within(failed).getByTestId('activity-told').textContent).toBe(told);
+      expect(within(failed).getByTestId('activity-server-code').textContent).toBe('server code 2 BadValue');
+      const refused = open('no');
+      expect(within(refused).getByTestId('activity-detail-outcome').textContent).toBe('refused · not open (NOT_OPEN)');
+      expect(within(refused).getByTestId('activity-told').textContent).toBe('NOT_OPEN: not open.');
+      expect(within(refused).queryByTestId('activity-server-code')).toBeNull();
+    });
+
+    it('says no detail was recorded for an error row written before the log kept it', async () => {
+      mount({ calls: [callRow({ id: 'old', outcome: 'TIMEOUT', errorMessage: null })] });
+      await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(1));
+      const detail = open('old');
+      expect(within(detail).getByTestId('activity-told').textContent).toBe('No detail recorded');
+      expect(within(detail).queryByTestId('activity-server-code')).toBeNull();
+    });
+
+    it('has no such block on an ok row or a paused call', async () => {
+      mount({ calls: [callRow({ id: 'ok', ts: ago(2) }), callRow({ id: 'ask', ts: ago(1), outcome: 'INPUT_REQUIRED' })] });
+      await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(2));
+      for (const id of ['ok', 'ask']) {
+        const detail = open(id);
+        expect(within(detail).queryByTestId('activity-told')).toBeNull();
+        expect(within(detail).queryByText('What the Agent was told')).toBeNull();
+      }
+    });
+
+    it('renders hostile text from the Agent and the server as text, never as markup', async () => {
+      mount({
+        calls: [
+          callRow({
+            id: 'bad',
+            outcome: 'DB_ERROR',
+            serverCode: 2,
+            codeName: '<b>Bold</b>',
+            errorMessage: 'INVALID_INPUT: unknown field <img src=x onerror=alert(1)><a href="https://evil">go</a>',
+          }),
+        ],
+      });
+      await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(1));
+      const detail = open('bad');
+      const told = within(detail).getByTestId('activity-told');
+      expect(told.textContent).toContain('<img src=x');
+      expect(told.querySelector('img, a')).toBeNull();
+      const code = within(detail).getByTestId('activity-server-code');
+      expect(code.textContent).toBe('server code 2 <b>Bold</b>');
+      expect(code.querySelector('b')).toBeNull();
+    });
+  });
+
   it('ends this session, and revokes the Agent only after the app confirm', async () => {
     const m = mount();
     fireEvent.click(await screen.findByRole('button', { name: 'End this session' }));

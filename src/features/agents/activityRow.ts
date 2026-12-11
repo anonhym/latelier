@@ -79,6 +79,27 @@ export function resultText(
   return `${row.docCount} ${row.docCount === 1 ? 'doc' : 'docs'} · ${row.durationMs} ms`;
 }
 
+/** What the detail panel shows of an error row's text (X30 §19.2). */
+export interface ToldDetail {
+  /** The error text the Agent received, "Reading…" while a pushed row's text is not read yet, or "No detail recorded". */
+  text: string;
+  /** "server code 2 BadValue", or "server code 2" with no name; null when the row has none. */
+  serverCode: string | null;
+}
+
+/**
+ * "What the Agent was told": null for an `ok` row and a paused call's asking
+ * round, which carry no error. `row.errorMessage` and `codeName` came from the
+ * Agent's side and the database: the caller renders them as text.
+ */
+export function toldDetail(row: Pick<AgentCallRow, 'outcome' | 'errorMessage' | 'serverCode' | 'codeName'>, pending: boolean): ToldDetail | null {
+  const kind = outcomeKind(row.outcome);
+  if (kind !== 'refused' && kind !== 'failed') return null;
+  const serverCode = row.serverCode === null ? null : `server code ${row.serverCode}${row.codeName === null ? '' : ` ${row.codeName}`}`;
+  if (row.errorMessage !== null) return { text: row.errorMessage, serverCode };
+  return { text: pending ? 'Reading…' : 'No detail recorded', serverCode };
+}
+
 /** The request as sent, indented, numbers kept as written; the stored text itself when it is not JSON. */
 export function requestText(row: Pick<AgentCallRow, 'request'>): string | null {
   if (row.request === null) return null;
