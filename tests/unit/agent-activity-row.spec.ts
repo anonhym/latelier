@@ -24,6 +24,7 @@ import { compileFindOptions, emptyBuilder } from '../../src/pages/Workspace/buil
 import { ejsonParse, ejsonStringify } from '../../src/utils/ejson';
 import { FAILED_CODES, REFUSED_CODES } from '../../src/features/agents/outcomeClass';
 import { callRow } from '../helpers/agentProposalFixture';
+import type { AgentSessionReach } from '@shared/types';
 
 const req = (args: Record<string, unknown>) =>
   ejsonStringify({ connectionId: 'c-shop', database: 'shop', collection: 'orders', ...args });
@@ -329,77 +330,52 @@ describe('callMatches', () => {
 });
 
 describe('reachedConnections', () => {
-  it('reads a Connection reached once as reached, whatever else was refused on it', () => {
-    expect(
-      reachedConnections([
-        callRow({ connectionId: 'a', connectionName: 'Local', outcome: 'NOT_OPEN', ts: '2026-11-27T10:00:00.000Z' }),
-        callRow({ connectionId: 'a', connectionName: 'Local', outcome: 'ok', ts: '2026-11-27T09:00:00.000Z' }),
-      ]),
-    ).toEqual([{ connectionId: 'a', label: 'Local', tone: 'ok' }]);
+  const reach = (over: Partial<AgentSessionReach>): AgentSessionReach => ({
+    connectionId: 'c',
+    connectionName: 'Shop (prod)',
+    calls: 1,
+    refused: 0,
+    failed: 0,
+    lastAt: '2026-11-27T10:00:00.000Z',
+    lastProblem: null,
+    ...over,
   });
 
-  it('reads one only refused by its newest refusal, in words, whatever failed on it earlier', () => {
-    expect(
-      reachedConnections([
-        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'ACCESS_OFF', ts: '2026-11-27T09:00:00.000Z' }),
-        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'NOT_OPEN', ts: '2026-11-27T10:00:00.000Z' }),
-        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'TIMEOUT', ts: '2026-11-27T08:00:00.000Z' }),
-      ]),
-    ).toEqual([{ connectionId: 'b', label: 'Shop (prod) · refused, not open', tone: 'warn' }]);
-  });
-
-  it('reads one only failed by its newest failure, as failed and never as refused, in the error tone', () => {
-    expect(
-      reachedConnections([
-        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'BUSY', ts: '2026-11-27T09:00:00.000Z' }),
-        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'TIMEOUT', ts: '2026-11-27T10:00:00.000Z' }),
-        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'INTERNAL', ts: '2026-11-27T08:00:00.000Z' }),
-      ]),
-    ).toEqual([{ connectionId: 'b', label: 'Shop (prod) · failed, timed out', tone: 'error' }]);
-  });
-
-  it('reads the newest problem: a failure after a refusal reads failed, a refusal after a failure reads refused', () => {
-    const calls = (refusalAt: string, failureAt: string) => [
-      callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'NOT_OPEN', ts: refusalAt }),
-      callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'TIMEOUT', ts: failureAt }),
-    ];
-    expect(reachedConnections(calls('2026-11-27T09:00:00.000Z', '2026-11-27T10:00:00.000Z'))).toEqual([
-      { connectionId: 'b', label: 'Shop (prod) · failed, timed out', tone: 'error' },
+  it('reads a Connection with a call that was neither refused nor failed as reached, whatever else went wrong on it', () => {
+    expect(reachedConnections([reach({ connectionId: 'a', connectionName: 'Local', calls: 3, refused: 1, failed: 1, lastProblem: 'NOT_OPEN' })])).toEqual([
+      { connectionId: 'a', label: 'Local', tone: 'ok' },
     ]);
-    expect(reachedConnections(calls('2026-11-27T10:00:00.000Z', '2026-11-27T09:00:00.000Z'))).toEqual([
-      { connectionId: 'b', label: 'Shop (prod) · refused, not open', tone: 'warn' },
-    ]);
-    // At the same instant the refusal wins.
-    expect(reachedConnections(calls('2026-11-27T10:00:00.000Z', '2026-11-27T10:00:00.000Z'))).toEqual([
-      { connectionId: 'b', label: 'Shop (prod) · refused, not open', tone: 'warn' },
+    // The boundary: every counted call a problem is not reached.
+    expect(reachedConnections([reach({ calls: 2, refused: 1, failed: 1, lastProblem: 'TIMEOUT' })])[0]!.tone).toBe('error');
+  });
+
+  it('reads one only refused in words and the warning tone, from its newest problem', () => {
+    expect(reachedConnections([reach({ calls: 2, refused: 2, lastProblem: 'NOT_OPEN' })])).toEqual([
+      { connectionId: 'c', label: 'Shop (prod) · refused, not open', tone: 'warn' },
     ]);
   });
 
-  it('keeps the first of two refusals at the same instant, the newer in a newest-first list', () => {
-    expect(
-      reachedConnections([
-        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'NOT_OPEN', ts: '2026-11-27T10:00:00.000Z' }),
-        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'ACCESS_OFF', ts: '2026-11-27T10:00:00.000Z' }),
-      ]),
-    ).toEqual([{ connectionId: 'b', label: 'Shop (prod) · refused, not open', tone: 'warn' }]);
+  it('reads one only failed as failed and never as refused, in the error tone', () => {
+    expect(reachedConnections([reach({ calls: 2, failed: 2, lastProblem: 'TIMEOUT' })])).toEqual([
+      { connectionId: 'c', label: 'Shop (prod) · failed, timed out', tone: 'error' },
+    ]);
+    expect(reachedConnections([reach({ calls: 1, failed: 1, lastProblem: 'SOMETHING_NEW' })])).toEqual([
+      { connectionId: 'c', label: 'Shop (prod) · failed, SOMETHING_NEW', tone: 'error' },
+    ]);
   });
 
-  it('keeps the first of two failures at the same instant', () => {
-    expect(
-      reachedConnections([
-        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'TIMEOUT', ts: '2026-11-27T10:00:00.000Z' }),
-        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'BUSY', ts: '2026-11-27T10:00:00.000Z' }),
-      ]),
-    ).toEqual([{ connectionId: 'b', label: 'Shop (prod) · failed, timed out', tone: 'error' }]);
+  it('reads one only asked about (no counted call, no problem) as asked to open', () => {
+    expect(reachedConnections([reach({ connectionName: 'Archive', calls: 0, lastProblem: null })])).toEqual([
+      { connectionId: 'c', label: 'Archive · asked to open', tone: 'warn' },
+    ]);
   });
 
-  it('reads one only asked about as asked to open, names a nameless one, skips calls with no Connection, sorts by label', () => {
+  it('names a nameless Connection and sorts by label', () => {
     expect(
       reachedConnections([
-        callRow({ connectionId: 'z', connectionName: 'Zeta', outcome: 'ok' }),
-        callRow({ connectionId: 'c', connectionName: 'Archive', outcome: 'INPUT_REQUIRED' }),
-        callRow({ connectionId: 'n', connectionName: null, outcome: 'ok' }),
-        callRow({ connectionId: null, connectionName: 'none', outcome: 'ok' }),
+        reach({ connectionId: 'z', connectionName: 'Zeta' }),
+        reach({ connectionId: 'c', connectionName: 'Archive', calls: 0 }),
+        reach({ connectionId: 'n', connectionName: null }),
       ]),
     ).toEqual([
       { connectionId: 'c', label: 'Archive · asked to open', tone: 'warn' },
