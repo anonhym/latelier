@@ -42,6 +42,17 @@ enum Finished {
     Socket(io::Result<()>),
 }
 
+/// Who closed, when the socket's end reached the channel before the input's did. The input's end can
+/// trail the app's by a moment even when it came first, since the app answers it, so the flag the
+/// input thread sets before it tells the app decides.
+fn socket_end(input_done: bool) -> SessionEnd {
+    if input_done {
+        SessionEnd::ClientClosed
+    } else {
+        SessionEnd::AppClosed
+    }
+}
+
 /// Sends the handshake, then copies both ways until either side closes.
 pub fn relay<R, W>(stream: UnixStream, handshake: &[u8], mut input: R, mut output: W) -> Result<SessionEnd, RunError>
 where
@@ -79,10 +90,7 @@ where
     match rx.recv() {
         // The socket ended first: the app hung up while the client was still there, unless the client's
         // input had already ended and the app was only answering that.
-        Ok(Finished::Socket(result)) => {
-            let end = if input_done.load(Ordering::SeqCst) { SessionEnd::ClientClosed } else { SessionEnd::AppClosed };
-            settle(result, end)
-        }
+        Ok(Finished::Socket(result)) => settle(result, socket_end(input_done.load(Ordering::SeqCst))),
         // Stdin is never a socket, so a closed-peer error out of the input copy is a failed write to the
         // socket: the app hung up while the client was still sending.
         Ok(Finished::Input(Err(e))) if is_closed(&e) => Ok(SessionEnd::AppClosed),
@@ -174,6 +182,12 @@ mod tests {
         // The socket ended first while the input was still open: the app closed the session.
         assert_eq!(end, SessionEnd::AppClosed);
         drop(keep_open);
+    }
+
+    #[test]
+    fn a_socket_that_ends_after_the_input_did_is_the_clients_close() {
+        assert_eq!(socket_end(true), SessionEnd::ClientClosed);
+        assert_eq!(socket_end(false), SessionEnd::AppClosed);
     }
 
     #[test]
