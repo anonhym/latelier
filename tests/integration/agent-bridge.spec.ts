@@ -341,7 +341,9 @@ describe.skipIf(!present)('Agent Bridge against the Agent server', () => {
     child.stderr?.on('data', (c: Buffer) => (stderr += c.toString('utf8')));
     const code = await within(new Promise<number | null>((resolve) => child.once('close', resolve)), 10_000, '--doctor to exit');
     expect(code).toBe(0);
-    expect(stdout).toBe(`token: set, well formed\nendpoint: LATELIER_AGENT_SOCKET=${socketPath}\nconnect: ok\n`);
+    // On Windows a successful connection is followed by the owner check's result (peer.rs).
+    const ownerCheck = process.platform === 'win32' ? 'owner check: ok\n' : '';
+    expect(stdout).toBe(`token: set, well formed\nendpoint: LATELIER_AGENT_SOCKET=${socketPath}\nconnect: ok\n${ownerCheck}`);
     expect(stdout + stderr).not.toContain(token);
     // Give the server the moment it needs to notice the close before it would have read a line.
     await new Promise((r) => setTimeout(r, 200));
