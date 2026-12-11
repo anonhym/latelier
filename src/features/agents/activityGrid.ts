@@ -36,3 +36,17 @@ export function selfSizedHeight(rowCount: number, hasOpenRow: boolean): number {
 export function shouldLoadOlder(stopIndex: number, rowCount: number, exhausted: boolean, askedAt: number): boolean {
   return !exhausted && askedAt !== rowCount && nearEnd(stopIndex, rowCount);
 }
+
+/** The index of the row with call id `id`, or -1 when `id` is null or no row has it. */
+export function rowIndexOf(rows: ReadonlyArray<{ id: string }>, id: string | null): number {
+  return rows.findIndex((r) => r.id === id);
+}
+
+/**
+ * How many rows now sit above the row that was first: the calls pushed live
+ * since. 0 when nothing was before (`firstId` null) or the row is gone, so a
+ * different list is never read as a shifted one.
+ */
+export function prependedCount(firstId: string | null, rows: ReadonlyArray<{ id: string }>): number {
+  return Math.max(0, rowIndexOf(rows, firstId));
+}

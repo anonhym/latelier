@@ -6,7 +6,7 @@ import { useRovingFocus } from '../../hooks/useRovingFocus';
 import type { AgentCallRow } from '@shared/types';
 import { ActivityDetail } from './ActivityDetail';
 import { outcomeTint, resultText, rowKind, targetText, type ActivityFilter, type QuerySeed } from './activityRow';
-import { ROW_HEIGHT, selfSizedHeight, shouldLoadOlder } from './activityGrid';
+import { prependedCount, ROW_HEIGHT, rowIndexOf, selfSizedHeight, shouldLoadOlder } from './activityGrid';
 import { clock, dayWord, localDateTime } from './agentsTime';
 import { useActivityRows } from './useActivity';
 import { useNow } from './useNow';
@@ -197,6 +197,35 @@ export function ActivityTable({
     resetKey: filterKey,
     scrollToIndex: (i) => listRef.current?.scrollToRow({ index: i, align: 'auto' }),
   });
+
+  // The active row is a call, not a position: a call pushed live is prepended and every index below it
+  // moves down one, so the highlight (and Enter) follow the call they were on.
+  const followed = React.useRef<{ index: number; id: string | null } | null>(null);
+  React.useLayoutEffect(() => {
+    const prev = followed.current;
+    const index = roving.activeIndex;
+    if (prev && prev.index === index) {
+      const at = rowIndexOf(rows, prev.id);
+      if (at >= 0 && at !== index) {
+        roving.setActiveIndex(at);
+        followed.current = { index: at, id: prev.id };
+        return;
+      }
+    }
+    // Nothing was moved or focused yet: the top row is only where the highlight starts, and stays the newest call.
+    const engaged = roving.highlightIndex >= 0 || index > 0;
+    followed.current = { index, id: engaged ? (rows[index]?.id ?? null) : null };
+  });
+
+  // Rows pushed above a list that is scrolled down would slide what is in view: the offset grows by their height.
+  // (A new filter's list starts empty, so its first rows are never read as pushed above the last one's.)
+  const firstRowId = React.useRef<string | null>(null);
+  React.useLayoutEffect(() => {
+    const added = prependedCount(firstRowId.current, rows);
+    firstRowId.current = rows[0]?.id ?? null;
+    holdScrollOffset(listRef.current?.element ?? null, added * ROW_HEIGHT);
+  }, [rows, listRef]);
+
   const toggle = React.useCallback((id: string) => setOpenId((cur) => (cur === id ? null : id)), []);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -309,6 +338,11 @@ export function ActivityTable({
       )}
     </div>
   );
+}
+
+/** Moves a scrolled list down by `by` pixels so what was in view stays; a list at the top keeps showing the newest rows. */
+function holdScrollOffset(scroller: HTMLElement | null, by: number): void {
+  if (scroller && scroller.scrollTop > 0) scroller.scrollTop += by;
 }
 
 /** A row keeps its place, and its measured height, by the call it shows, not by its index. */

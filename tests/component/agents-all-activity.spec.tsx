@@ -39,6 +39,8 @@ function mount(
     facetsFail?: boolean;
     /** Holds a read until the promise it returns settles: for a read that is still out when the filter changes. */
     gate?: (q: AgentCallsQuery) => Promise<void> | undefined;
+    /** The rows a read answers from, when they depend on the filter. */
+    rowsFor?: (q: AgentCallsQuery) => AgentCallRow[];
   } = {},
 ) {
   const rows = opts.rows ?? [];
@@ -49,7 +51,8 @@ function mount(
     queries.push(q);
     await opts.gate?.(q);
     const b = q.before;
-    const older = b ? rows.filter((c) => c.ts < b.ts || (c.ts === b.ts && c.id < b.id)) : rows;
+    const source = opts.rowsFor?.(q) ?? rows;
+    const older = b ? source.filter((c) => c.ts < b.ts || (c.ts === b.ts && c.id < b.id)) : source;
     return older.slice(0, q.limit);
   });
   const listCallFacets = vi.fn(async () => {
@@ -430,6 +433,114 @@ describe('All activity: the grid', () => {
     expect(active()).toBe('k0000');
     // Rows are not tab stops of their own: the grid is.
     for (const r of gridRows()) expect(r.getAttribute('tabindex')).toBeNull();
+  });
+
+  describe('when calls are pushed live', () => {
+    const active = () => document.getElementById(screen.getByRole('grid').getAttribute('aria-activedescendant')!)!.dataset.callId;
+    const waitRows = (n: number) => waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe(String(n + 1)));
+    const live = (id: string) => callRow({ id, ts: new Date().toISOString() });
+
+    it('keeps the active row on its call, so Enter still opens the call that was highlighted', async () => {
+      const m = mount({ rows: calls(6) });
+      await waitRows(6);
+      const grid = screen.getByRole('grid');
+      fireEvent.keyDown(grid, { key: 'ArrowDown' });
+      fireEvent.keyDown(grid, { key: 'ArrowDown' });
+      expect(active()).toBe('k0002');
+      m.push(live('n1'));
+      m.push(live('n2'));
+      await waitRows(8);
+      expect(active()).toBe('k0002');
+      expect(grid.getAttribute('aria-activedescendant')).toBe(rowOf('k0002').id);
+      fireEvent.keyDown(grid, { key: 'Enter' });
+      expect(rowOf('k0002').getAttribute('aria-expanded')).toBe('true');
+      expect(rowOf('n1').getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('keeps the highlight on the call while the grid has focus, the top call included', async () => {
+      const m = mount({ rows: calls(4) });
+      await waitRows(4);
+      const grid = screen.getByRole('grid');
+      fireEvent.focus(grid);
+      expect(rowOf('k0000').style.outline).not.toBe('');
+      m.push(live('n1'));
+      await waitRows(5);
+      expect(active()).toBe('k0000');
+      expect(rowOf('k0000').style.outline).not.toBe('');
+      expect(rowOf('n1').style.outline).toBe('');
+    });
+
+    it('starts the next arrow from the followed row', async () => {
+      const m = mount({ rows: calls(6) });
+      await waitRows(6);
+      const grid = screen.getByRole('grid');
+      fireEvent.keyDown(grid, { key: 'ArrowDown' });
+      m.push(live('n1'));
+      await waitRows(7);
+      fireEvent.keyDown(grid, { key: 'ArrowDown' });
+      expect(active()).toBe('k0002');
+    });
+
+    it('leaves an untouched grid on its newest call, not on the call it first showed', async () => {
+      const m = mount({ rows: calls(4) });
+      await waitRows(4);
+      m.push(live('n1'));
+      await waitRows(5);
+      expect(active()).toBe('n1');
+    });
+
+    it('does not carry the active call over to another filter', async () => {
+      const m = mount({ rows: calls(6), page: { kind: 'activity', tool: 'find' } });
+      await waitRows(6);
+      fireEvent.keyDown(screen.getByRole('grid'), { key: 'ArrowDown' });
+      fireEvent.keyDown(screen.getByRole('grid'), { key: 'ArrowDown' });
+      m.rerender({ kind: 'activity', tool: 'count' });
+      await waitFor(() => expect(m.queries.some((q) => q.tool === 'count')).toBe(true));
+      await waitRows(6);
+      expect(active()).toBe('k0000');
+    });
+
+    it('does not take the active call over a filter change that lists the same call lower', async () => {
+      const all = calls(8);
+      const m = mount({
+        rows: all,
+        page: { kind: 'activity', tool: 'find' },
+        rowsFor: (q) => (q.tool === 'count' ? [all[7]!.id === 'k0007' ? { ...all[7]!, id: 'x1', ts: ago(0.1) } : all[7]!, { ...all[7]!, id: 'x2', ts: ago(0.2) }, all[0]!, all[1]!] : all),
+      });
+      await waitRows(8);
+      fireEvent.focus(screen.getByRole('grid'));
+      expect(active()).toBe('k0000');
+      m.rerender({ kind: 'activity', tool: 'count' });
+      await waitFor(() => expect(m.queries.some((q) => q.tool === 'count')).toBe(true));
+      await waitRows(4);
+      // The list is another list: the call that was active (k0000, now third) is not followed.
+      expect(active()).toBe('x1');
+    });
+
+    it('holds the scroll offset by the height of the rows pushed above a list scrolled down, and not at the top', async () => {
+      const m = mount({ rows: calls(80) });
+      await waitFor(() => expect(gridRows().length).toBeGreaterThan(0));
+      const scroller = screen.getByTestId('activity-scroll');
+      m.push(live('top1'));
+      await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('52'));
+      expect(scroller.scrollTop).toBe(0);
+      scroller.scrollTop = 200;
+      m.push(live('n1'));
+      m.push(live('n2'));
+      await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('54'));
+      expect(scroller.scrollTop).toBe(200 + 2 * 34);
+    });
+
+    it('does not move the scroll offset when older rows are added below', async () => {
+      const m = mount({ rows: calls(120) });
+      await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51'));
+      const scroller = screen.getByTestId('activity-scroll');
+      scroller.scrollTop = 200;
+      fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+      await waitFor(() => expect(m.queries.some((q) => q.before)).toBe(true));
+      await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('101'));
+      expect(scroller.scrollTop).toBe(200);
+    });
   });
 
   it('opens and closes the active row\'s detail with Enter and Space, and says so on the row', async () => {
