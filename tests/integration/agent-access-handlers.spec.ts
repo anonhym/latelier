@@ -252,9 +252,19 @@ describe('agentAccess:* channels', () => {
       ['a limit of 201', { includeEnded: true, limit: 201 }],
       ['a limit of 0', { includeEnded: true, limit: 0 }],
       ['a token id that is not a uuid', { includeEnded: true, limit: 10, tokenId: 't1' }],
-      ['a cursor without startedAt', { includeEnded: true, limit: 10, before: { id: uuid() } }],
-      ['a cursor startedAt over 64 characters', { includeEnded: true, limit: 10, before: { startedAt: 's'.repeat(65), id: uuid() } }],
-      ['an extra key', { includeEnded: true, limit: 10, folder: '/' }],
+      ['a cursor without a key', { includeEnded: true, limit: 10, before: { id: uuid() } }],
+      ['a cursor key over 64 characters', { includeEnded: true, limit: 10, before: { key: 's'.repeat(65), id: uuid() } }],
+      ['the old cursor shape', { includeEnded: true, limit: 10, before: { startedAt: 's', id: uuid() } }],
+      ['a text key with the calls sort', { includeEnded: true, limit: 10, sort: 'calls', before: { key: 'x', id: uuid() } }],
+      ['a number key with the started sort', { includeEnded: true, limit: 10, before: { key: 3, id: uuid() } }],
+      ['a number key with the lastCall sort', { includeEnded: true, limit: 10, sort: 'lastCall', before: { key: 3, id: uuid() } }],
+      ['a negative call-count key', { includeEnded: true, limit: 10, sort: 'calls', before: { key: -1, id: uuid() } }],
+      ['a fractional call-count key', { includeEnded: true, limit: 10, sort: 'calls', before: { key: 1.5, id: uuid() } }],
+      ['an unknown sort', { includeEnded: true, limit: 10, sort: 'newest' }],
+      ['an empty folder', { includeEnded: true, limit: 10, folder: '' }],
+      ['a folder over 256 characters', { includeEnded: true, limit: 10, folder: 'f'.repeat(257) }],
+      ['hideEmpty that is not a boolean', { includeEnded: true, limit: 10, hideEmpty: 'yes' }],
+      ['an extra key', { includeEnded: true, limit: 10, path: '/' }],
     ])('list-sessions refuses %s', async (_name, payload) => {
       const env = await invoke(IPC_CHANNELS.agentAccessListSessions, payload);
       expect(env.ok).toBe(false);
@@ -275,6 +285,104 @@ describe('agentAccess:* channels', () => {
       if (!env.ok) expect(env.error.code).toBe('NOT_FOUND');
     });
 
+    it.each([
+      ['a fields value that is neither full nor summary', { outcome: 'all', limit: 5, fields: 'everything' }],
+      ['a fields value that is not text', { outcome: 'all', limit: 5, fields: true }],
+    ])('list-calls refuses %s', async (_name, payload) => {
+      const env = await invoke(IPC_CHANNELS.agentAccessListCalls, payload);
+      expect(env.ok).toBe(false);
+      if (!env.ok) expect(env.error.code).toBe('VALIDATION');
+    });
+
+    it('list-calls takes fields full and summary, and summary leaves the sealed columns out of the answer', async () => {
+      const socketPath = await turnOn();
+      const token = await addTokenAndCopy();
+      const agent = await connectAgent(socketPath, token);
+      sessions.push(() => agent.close());
+      await agent.client.callTool({ name: 'list_connections', arguments: {} });
+      const full = await ok<Array<{ request: string | null }>>(IPC_CHANNELS.agentAccessListCalls, { outcome: 'all', limit: 5, fields: 'full' });
+      const summary = await ok<Array<{ request: string | null; errorMessage: string | null; requestTruncated: boolean }>>(IPC_CHANNELS.agentAccessListCalls, {
+        outcome: 'all',
+        limit: 5,
+        fields: 'summary',
+      });
+      expect(full[0]!.request).toBe('{}');
+      expect(summary).toEqual([expect.objectContaining({ request: null, errorMessage: null, requestTruncated: false })]);
+    });
+
+    it.each([
+      ['no id', {}],
+      ['an id that is not a uuid', { id: 'abc' }],
+      ['an extra key', { id: uuid(), withCalls: true }],
+      ['no payload', undefined],
+    ])('get-session refuses %s', async (_name, payload) => {
+      const env = await invoke(IPC_CHANNELS.agentAccessGetSession, payload);
+      expect(env.ok).toBe(false);
+      if (!env.ok) expect(env.error.code).toBe('VALIDATION');
+    });
+
+    it('get-session answers null for an id it does not hold, and the session with its neighbours for one it does', async () => {
+      expect(await ok(IPC_CHANNELS.agentAccessGetSession, { id: uuid() })).toBeNull();
+      const socketPath = await turnOn();
+      const token = await addTokenAndCopy();
+      const agent = await connectAgent(socketPath, token);
+      sessions.push(() => agent.close());
+      await agent.client.callTool({ name: 'list_connections', arguments: {} });
+      const [row] = await ok<Array<{ id: string }>>(IPC_CHANNELS.agentAccessListSessions, { includeEnded: false, limit: 1 });
+      expect(await ok(IPC_CHANNELS.agentAccessGetSession, { id: row!.id })).toEqual({
+        session: expect.objectContaining({ id: row!.id, callCount: 1, endedAt: null }),
+        olderId: null,
+        newerId: null,
+      });
+    });
+
+    it.each([
+      ['no session id', {}],
+      ['a session id that is not a uuid', { sessionId: 'abc' }],
+      ['an extra key', { sessionId: uuid(), all: true }],
+    ])('session-reached refuses %s', async (_name, payload) => {
+      const env = await invoke(IPC_CHANNELS.agentAccessSessionReached, payload);
+      expect(env.ok).toBe(false);
+      if (!env.ok) expect(env.error.code).toBe('VALIDATION');
+    });
+
+    it('session-reached answers an empty list for a session that named nothing', async () => {
+      expect(await ok(IPC_CHANNELS.agentAccessSessionReached, { sessionId: uuid() })).toEqual([]);
+    });
+
+    it.each([
+      ['no scope', {}],
+      ['an unknown scope', { scope: 'all' }],
+      ['olderThan without days', { scope: 'olderThan' }],
+      ['days with another scope', { scope: 'ended', days: 5 }],
+      ['days of 0', { scope: 'olderThan', days: 0 }],
+      ['days of 91', { scope: 'olderThan', days: 91 }],
+      ['a fractional days', { scope: 'olderThan', days: 1.5 }],
+      ['a token id that is not a uuid', { scope: 'ended', tokenId: 't1' }],
+      ['a confirmation the renderer made up', { scope: 'ended', confirmed: true }],
+      ['no payload', undefined],
+    ])('clear-sessions refuses %s, and no dialog is shown for it', async (_name, payload) => {
+      const env = await invoke(IPC_CHANNELS.agentAccessClearSessions, payload);
+      expect(env.ok).toBe(false);
+      if (!env.ok) expect(env.error.code).toBe('VALIDATION');
+      expect(h.boxes).toHaveLength(0);
+    });
+
+    it('clear-sessions asks in main and answers cancelled, or what it deleted after the confirm', async () => {
+      h.sessionRepo.insert({ id: uuid(), tokenId: 't', tokenName: 't', clientName: null, clientVersion: null, folder: null, startedAt: '2026-11-01T10:00:00.000Z' });
+      const [row] = h.tmp.db.prepare('SELECT id FROM agent_sessions').all() as Array<{ id: string }>;
+      h.sessionRepo.close(row!.id, '2026-11-01T11:00:00.000Z', 'client-closed');
+      h.answers.push(0);
+      expect(await ok(IPC_CHANNELS.agentAccessClearSessions, { scope: 'empty' })).toEqual({ cancelled: true });
+      expect(h.boxes).toHaveLength(1);
+      h.answers.push(1);
+      expect(await ok(IPC_CHANNELS.agentAccessClearSessions, { scope: 'olderThan', days: 90 })).toEqual({ sessions: 0, calls: 0 });
+      h.answers.push(1);
+      expect(await ok(IPC_CHANNELS.agentAccessClearSessions, { scope: 'empty', tokenId: uuid() })).toEqual({ sessions: 0, calls: 0 });
+      h.answers.push(1);
+      expect(await ok(IPC_CHANNELS.agentAccessClearSessions, { scope: 'empty' })).toEqual({ sessions: 1, calls: 0 });
+    });
+
     it('accepts the limits at their edges and every filter, and answers the rows', async () => {
       const full = {
         sessionId: uuid(),
@@ -292,7 +400,7 @@ describe('agentAccess:* channels', () => {
       for (const outcome of ['all', 'refused', 'failed']) expect(await ok(IPC_CHANNELS.agentAccessListCalls, { outcome, limit: 1 })).toEqual([]);
       expect(await ok(IPC_CHANNELS.agentAccessListSessions, { includeEnded: false, limit: 1 })).toEqual([]);
       expect(
-        await ok(IPC_CHANNELS.agentAccessListSessions, { tokenId: uuid(), includeEnded: true, before: { startedAt: 's'.repeat(64), id: uuid() }, limit: 200 }),
+        await ok(IPC_CHANNELS.agentAccessListSessions, { tokenId: uuid(), includeEnded: true, before: { key: 's'.repeat(64), id: uuid() }, limit: 200 }),
       ).toEqual([]);
     });
 
@@ -674,7 +782,7 @@ describe('agentAccess:* channels', () => {
       await addTokenAndCopy('One');
       const state = await ok<AgentAccessState>(IPC_CHANNELS.agentAccessGetState, {});
       expect(state.tokens).toHaveLength(1);
-      for (const key of Object.keys(state.tokens[0]!)) expect(['id', 'name', 'createdAt', 'lastUsedAt']).toContain(key);
+      for (const key of Object.keys(state.tokens[0]!)) expect(['id', 'name', 'createdAt', 'lastUsedAt', 'sessionCount', 'emptySessionCount']).toContain(key);
     });
   });
 

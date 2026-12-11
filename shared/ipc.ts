@@ -10,7 +10,11 @@ import type {
   AgentCallRow,
   AgentCallSummary,
   AgentCallsQuery,
+  AgentClearSessionsInput,
+  AgentClearSessionsResult,
   AgentCopyResult,
+  AgentSessionDetail,
+  AgentSessionReach,
   AgentSessionRow,
   AgentSessionsQuery,
   AgentTokenInfo,
@@ -380,8 +384,21 @@ export interface IpcApi {
      * from an Agent or the data is untrusted text.
      */
     listCalls: (input: AgentCallsQuery) => Promise<AgentCallRow[]>;
-    /** Stored sessions, newest first, keyset-paged on `(startedAt, id)`; the folder in display form only. */
+    /**
+     * Stored sessions, descending on the query's sort (`started`, `lastCall` or `calls`) with `id` breaking
+     * ties, keyset-paged on `(key, id)`; the folder in display form only (X27 §17.7). A page can come back
+     * short when a folder filter leaves rows out: page on until an empty one.
+     */
     listSessions: (input: AgentSessionsQuery) => Promise<AgentSessionRow[]>;
+    /** One session with its Agent's previous and next ones; null for an unknown id or an open row the app does not hold. */
+    getSession: (input: { id: string }) => Promise<AgentSessionDetail | null>;
+    /** The Connections a session named, newest first, with counts. */
+    sessionReached: (input: { sessionId: string }) => Promise<AgentSessionReach[]>;
+    /**
+     * Deletes ended sessions and their Agent Read Log rows after main's own dialog, which says how many.
+     * A cancelled dialog changes nothing. Never a live session or one backing an open Proposal.
+     */
+    clearSessions: (input: AgentClearSessionsInput) => Promise<AgentClearSessionsResult>;
     /** Ends one live session. Refused with NOT_FOUND when it is not live. */
     endSession: (input: { sessionId: string }) => Promise<{ ok: true }>;
     /** Main pushes each new Agent Read Log row, without its request; returns the unsubscribe. */
@@ -787,6 +804,9 @@ export const IPC_CHANNELS = {
   agentAccessCallEvent:       'agentAccess:call-event',
   agentAccessListCalls:       'agentAccess:list-calls',
   agentAccessListSessions:    'agentAccess:list-sessions',
+  agentAccessGetSession:      'agentAccess:get-session',
+  agentAccessSessionReached:  'agentAccess:session-reached',
+  agentAccessClearSessions:   'agentAccess:clear-sessions',
   agentAccessEndSession:      'agentAccess:end-session',
   agentAccessDismissRequest:  'agentAccess:dismiss-request',
   agentAccessConnectClient:   'agentAccess:connect-client',
@@ -1043,6 +1063,9 @@ interface AdaptedSig {
   'agentAccess:remove-bridge':    { in: EmptyObject; out: ApiOut<'agentAccess', 'removeBridge'> };
   'agentAccess:list-calls':       { in: ApiArg<'agentAccess', 'listCalls'>; out: ApiOut<'agentAccess', 'listCalls'> };
   'agentAccess:list-sessions':    { in: ApiArg<'agentAccess', 'listSessions'>; out: ApiOut<'agentAccess', 'listSessions'> };
+  'agentAccess:get-session':      { in: ApiArg<'agentAccess', 'getSession'>; out: ApiOut<'agentAccess', 'getSession'> };
+  'agentAccess:session-reached':  { in: ApiArg<'agentAccess', 'sessionReached'>; out: ApiOut<'agentAccess', 'sessionReached'> };
+  'agentAccess:clear-sessions':   { in: ApiArg<'agentAccess', 'clearSessions'>; out: ApiOut<'agentAccess', 'clearSessions'> };
   'agentAccess:end-session':      { in: ApiArg<'agentAccess', 'endSession'>; out: ApiOut<'agentAccess', 'endSession'> };
   'agentAccess:dismiss-request':  { in: ApiArg<'agentAccess', 'dismissRequest'>; out: ApiOut<'agentAccess', 'dismissRequest'> };
   'agentAccess:connect-client':   { in: ApiArg<'agentAccess', 'connectClient'>; out: ApiOut<'agentAccess', 'connectClient'> };

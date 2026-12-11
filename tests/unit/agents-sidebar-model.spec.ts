@@ -16,6 +16,8 @@ const token = (id: string, name: string, lastUsedAt?: string): AgentTokenInfo =>
   id,
   name,
   createdAt: minutesAgo(60 * 24 * 30),
+  sessionCount: 0,
+  emptySessionCount: 0,
   ...(lastUsedAt ? { lastUsedAt } : {}),
 });
 

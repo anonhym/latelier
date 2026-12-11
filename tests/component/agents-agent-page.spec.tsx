@@ -43,7 +43,7 @@ function mountAgent(pages: AgentSessionRow[][], state = agentState({ tokens: [TO
     return pages[index] ?? [];
   });
   const copySetup = vi.fn(async ({ id }: { id: string }) => ({ tokenId: id, copiedAt: '2026-11-27T10:00:00.000Z' }));
-  const renameToken = vi.fn(async ({ id, name }: { id: string; name: string }) => ({ id, name, createdAt: TOKEN.createdAt }));
+  const renameToken = vi.fn(async ({ id, name }: { id: string; name: string }) => ({ ...TOKEN, id, name }));
   const revokeToken = vi.fn(async () => ({ ok: true as const }));
   installAtelierMock({ agentAccess: { listSessions, copySetup, renameToken, revokeToken } });
   const onNavigate = vi.fn<(p: AgentsPage) => void>();
@@ -75,7 +75,7 @@ describe('the Agent page', () => {
     await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(2));
     fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
     await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(3));
-    expect(m.queries[1]).toMatchObject({ tokenId: 't1', includeEnded: true, before: { id: 'b', startedAt: at(20) } });
+    expect(m.queries[1]).toMatchObject({ tokenId: 't1', includeEnded: true, before: { id: 'b', key: at(20) } });
     // A short page is not the end: Show more stays until an empty one.
     fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull());

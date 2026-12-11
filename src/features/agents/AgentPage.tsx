@@ -47,7 +47,7 @@ function useAgentSessions(tokenId: string, refreshKey: string) {
     if (!last || moreLoading) return;
     setMoreLoading(true);
     api.agentAccess
-      .listSessions({ tokenId, includeEnded: true, limit: PAGE, before: { startedAt: last.startedAt, id: last.id } })
+      .listSessions({ tokenId, includeEnded: true, limit: PAGE, before: { key: last.startedAt, id: last.id } })
       .then(
         (page) =>
           setState((s) => {
