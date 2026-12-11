@@ -234,14 +234,14 @@ describe('Agent Proposals (X28)', () => {
           throw new Error('disk I/O error');
         });
       let insert = failInsert();
-      expect(codeOf(await propose(a))).toBe('DB_ERROR');
+      expect(codeOf(await propose(a))).toBe('INTERNAL');
       expect(count('agent_proposals')).toBe(0);
       expect(count('agent_proposal_backers')).toBe(0);
       expect(h.proposalEvents).toEqual([]);
       insert.mockRestore();
       const id = idOf(await propose(a));
       insert = failInsert();
-      expect(codeOf(await propose(b, { reason: 'seen in the invoices too' }))).toBe('DB_ERROR');
+      expect(codeOf(await propose(b, { reason: 'seen in the invoices too' }))).toBe('INTERNAL');
       expect(count('agent_proposal_backers')).toBe(1);
       expect(h.proposals.list({ limit: 10 })[0]!.backers.map((x) => x.tokenName)).toEqual(['laptop-claude']);
       expect(h.proposalEvents).toEqual([{ id, status: 'pending' }]);

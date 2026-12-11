@@ -141,7 +141,7 @@ describe('Agent Read Log', () => {
     expect(row).toMatchObject({ connection_id: 'c1', connection_name: 'Orders', token_id: info.id, token_name: 'Claude Code, laptop' });
   });
 
-  it('fails closed: a row that cannot be written returns DB_ERROR and no data', async () => {
+  it('fails closed: a row that cannot be written returns INTERNAL and no data', async () => {
     const { h, agent } = await start();
     vi.spyOn(h.readLogRepo, 'insert').mockImplementation(() => {
       throw new Error('disk full: Orders');
@@ -150,7 +150,7 @@ describe('Agent Read Log', () => {
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toBeUndefined();
     const text = textOf(result);
-    expect(text).toMatch(/^DB_ERROR: /);
+    expect(text).toMatch(/^INTERNAL: L'Atelier could not record this call in its Agent Read Log, so it returned no data\. Not caused by your query\.$/);
     expect(text).not.toContain('Orders');
     expect(text).not.toContain('disk full');
     expect(h.svc.sessionReadCount).toBe(0);
