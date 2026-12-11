@@ -277,7 +277,7 @@ Documents are **Relaxed EJSON** (numbers as numbers, dates as `$date` ISO string
 ### 9.2 Limits and truncation
 
 - `limit` defaults to 50, at most 200.
-- Each response carries at most 1 MiB of serialised Relaxed EJSON. The cursor is iterated with a byte budget: when the next document would exceed it, iteration stops and the cursor is closed. A single document larger than the budget is replaced by a stub naming its `_id` and size.
+- Each response carries at most 1 MiB of serialised Relaxed EJSON. The cursor is iterated with a byte budget: when the next document would exceed it, iteration stops and the cursor is closed. A single document larger than the budget is replaced by a stub naming its `_id` and size, and the sentence says that a document over 1 MiB was replaced (reading went on), not that it stopped at the size limit.
 - Truncation is always explicit: `truncated: true`, `appliedLimits: ["limit" | "bytes"]`, and a sentence in the text content saying how many documents were returned and why it stopped.
 
 ### 9.3 Untrusted-data envelope
@@ -767,7 +767,7 @@ They are written in the same insert as the rest of the row. `list-calls` returns
 
 ### 17.4 What results say
 
-- **A collection that does not exist.** When `find`, `aggregate`, `count`, `collection_schema` or `distinct` returns nothing, the tool runs one `listCollections` filtered to the collection's name on the same lease, under §6.4's limits. If the collection is absent, the app-written note after the envelope adds "No collection named this exists in this database; list_collections shows those that do." An empty `list_collections` adds "This database has no collections, or does not exist; list_databases shows those that do." `list_indexes` on a missing collection answers `ok` with no indexes and the same note, instead of `DB_ERROR` with code 26. A note never names the namespace.
+- **A collection that does not exist.** When `find`, `aggregate`, `count`, `collection_schema` or `distinct` returns nothing, the tool runs one `listCollections` filtered to the collection's name on the same lease, under §6.4's limits. If the collection is absent, the app-written note after the envelope adds "No collection named this exists in this database; list_collections shows those that do." An empty `list_collections` adds "This database has no collections, or does not exist; list_databases shows those that do." `list_indexes` and `collection_stats` on a missing collection answer `ok`, the first with no indexes and the second with an empty object, each with the same note, instead of `DB_ERROR` with code 26. A note never names the namespace.
 - **The next page.** A `find` cut at its limit adds "Call again with skip: <skip + returned> for the next page." When that would pass 10,000 it says instead "skip stops at 10000: sort on _id and filter on _id greater than the last _id returned for later pages." An `aggregate` cut at its limit adds "For the next page, add $skip, or a $match on _id greater than the last _id."
 - **Field descriptions.** Every input field of every tool carries a description in its JSON Schema, for example `filter`: "Extended JSON object, e.g. {\"_id\":{\"$oid\":\"…\"}}; pass an object, not a string", and `skip`: "At most 10000; for deeper pages filter on _id greater than the last _id."
 - **`list_connections`.** A Connection whose databases could not be listed has `databases: null` and `databasesError`: `BUSY`, `TIMEOUT`, `UNREACHABLE`, `INTERNAL` or `DB_ERROR`.
@@ -822,7 +822,7 @@ Each is read-only (`readOnlyHint: true`, `openWorldHint: false`), passes the thr
 | Tool | Input | Returns |
 | --- | --- | --- |
 | `distinct` | target + `field`, `filter?`, `limit?` (default 100, at most 1,000) | The distinct values of `field` among the documents `filter` matches, as Relaxed EJSON, at most `limit` and at most 1 MiB, with the same explicit truncation as `find`. |
-| `server_info` | `connectionId` | `version`, `gitVersion` and `storageEngines` from `buildInfo`, plus `topology` (`standalone`, `replicaSet` or `sharded`) read from the agent client's own topology description. No host, port, set member, URI or user. |
+| `server_info` | `connectionId` | `version`, `gitVersion` and `storageEngines` from `buildInfo`, plus `topology` (`standalone`, `replicaSet`, `sharded`, or `unknown` when the client's topology description is none of those) read from the agent client's own topology description. A direct connection to a replica-set member reports `replicaSet`. No host, port, set member, URI or user. |
 | `collection_stats` | target | `count`, `size`, `avgObjSize`, `storageSize`, `nindexes`, `totalIndexSize` and `indexSizes` (index name → bytes). Summed over shards on a sharded collection. Nothing else from the server's reply. |
 
 - `distinct` runs the server's `distinct` command, which flattens arrays as the server documents, and the app caps the answer it got. `field` is 1 to 256 characters, holds no NUL, and no path segment starts with `$`. The filter takes `find`'s guards (§6.4, §7.3, §7.4). A reply over the server's 16 MB limit is the server's error, mapped as §9.4 says.
