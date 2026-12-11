@@ -343,6 +343,19 @@ describe('All activity: facets that move', () => {
     expect(m.listCallFacets).toHaveBeenCalledTimes(1);
   });
 
+  it('does not read again for a known call that lands in the same step as the first read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const m = mount({ facets: FACETS });
+    // The first read resolves and a call naming only known things arrives before
+    // React has run any effect: the check must see the options just read.
+    await act(async () => {
+      await m.listCallFacets.mock.results[0]?.value;
+      m.push(callRow({ id: 'n1', tool: 'find', connectionId: 'c-shop' }));
+    });
+    await advance(2000);
+    expect(m.listCallFacets).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the options it had when a later read fails', async () => {
     const m = await mountWithClock();
     m.listCallFacets.mockRejectedValueOnce(new Error('gone'));
