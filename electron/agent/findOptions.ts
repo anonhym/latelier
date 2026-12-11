@@ -177,14 +177,16 @@ export function guardFilterShape(input: {
 }
 
 /**
- * A `distinct` field is a path: no NUL (the server refuses it with a code that
- * says nothing of why), and no segment starting with `$`, which the server
- * answers with an empty list that reads as "no values". The text names the
- * rule, never the field the Agent sent.
+ * A `distinct` field is a path: no NUL and no empty segment (the server refuses
+ * both with a code that says nothing of why), and no segment starting with `$`,
+ * which the server answers with an empty list that reads as "no values". The
+ * text names the rule, never the field the Agent sent.
  */
 export function assertDistinctField(field: string): void {
   if (field.includes('\u0000')) throw new AgentToolError('INVALID_INPUT', 'field: must not contain a null character');
-  if (field.split('.').some((segment) => segment.startsWith('$'))) {
+  const segments = field.split('.');
+  if (segments.some((segment) => segment === '')) throw new AgentToolError('INVALID_INPUT', 'field: no path segment may be empty');
+  if (segments.some((segment) => segment.startsWith('$'))) {
     throw new AgentToolError('INVALID_INPUT', 'field: no path segment may start with $');
   }
 }
