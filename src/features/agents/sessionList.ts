@@ -1,0 +1,95 @@
+import type { AgentSessionRow, AgentSessionSort } from '@shared/types';
+
+/** The sort's cursor key of a row (X27 §17.7): its start, its last call or start, or its call count. */
+export function sessionKey(row: Pick<AgentSessionRow, 'startedAt' | 'lastCallAt' | 'callCount'>, sort: AgentSessionSort): string | number {
+  if (sort === 'calls') return row.callCount;
+  if (sort === 'lastCall') return row.lastCallAt ?? row.startedAt;
+  return row.startedAt;
+}
+
+/** The cursor that reads the page after `row`. */
+export function sessionCursor(row: Pick<AgentSessionRow, 'id' | 'startedAt' | 'lastCallAt' | 'callCount'>, sort: AgentSessionSort): { key: string | number; id: string } {
+  return { key: sessionKey(row, sort), id: row.id };
+}
+
+const cmp = (a: string | number, b: string | number): number => {
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  return String(a).localeCompare(String(b));
+};
+
+/** Descending by the sort's key, `id` descending breaking ties, as main orders. */
+export function compareSessions(sort: AgentSessionSort): (a: AgentSessionRow, b: AgentSessionRow) => number {
+  return (a, b) => cmp(sessionKey(b, sort), sessionKey(a, sort)) || b.id.localeCompare(a.id);
+}
+
+/** What the page's filters leave in, applied to rows already loaded (a live row that just ended with no call must go). */
+export interface SessionListFilter {
+  hideEmpty: boolean;
+  hasProblems: boolean;
+}
+
+/** Whether a loaded row still passes the filters main applied when it was read. */
+export function passesFilter(row: Pick<AgentSessionRow, 'endedAt' | 'callCount' | 'refusedCount' | 'failedCount'>, filter: SessionListFilter): boolean {
+  if (filter.hideEmpty && row.endedAt !== null && row.callCount === 0) return false;
+  if (filter.hasProblems && row.refusedCount + row.failedCount === 0) return false;
+  return true;
+}
+
+/**
+ * Merges `incoming` into `loaded` by id, the incoming copy replacing an earlier
+ * one, in the sort's order. A row can come back on a later page when its key
+ * moved between reads (a live session under `lastCall` or `calls`), and it
+ * must show once, with its newest values.
+ */
+export function mergeSessions(
+  loaded: readonly AgentSessionRow[],
+  incoming: readonly AgentSessionRow[],
+  sort: AgentSessionSort,
+  filter: SessionListFilter,
+): AgentSessionRow[] {
+  const byId = new Map<string, AgentSessionRow>();
+  for (const r of loaded) byId.set(r.id, r);
+  for (const r of incoming) byId.set(r.id, r);
+  return [...byId.values()].filter((r) => passesFilter(r, filter)).sort(compareSessions(sort));
+}
+
+/**
+ * Drops loaded rows that a head read covers and does not list while they are
+ * no longer live: such a row stopped matching the filters. A row older than
+ * the head's last row was not covered, and stays.
+ */
+export function dropVanished(
+  loaded: readonly AgentSessionRow[],
+  head: readonly AgentSessionRow[],
+  sort: AgentSessionSort,
+  limit: number,
+  isLive: (id: string) => boolean,
+): AgentSessionRow[] {
+  // A short head may be a folder filter's short page, not the whole list: nothing is judged by it.
+  if (head.length < limit) return [...loaded];
+  const last = head[head.length - 1]!;
+  const compare = compareSessions(sort);
+  const listed = new Set(head.map((r) => r.id));
+  return loaded.filter((r) => listed.has(r.id) || isLive(r.id) || compare(r, last) > 0);
+}
+
+/** One count of a row with its tone: refused in the warning tint and failed in the error tint when non-zero. */
+export interface CountPart {
+  text: string;
+  tone: 'neutral' | 'warn' | 'error';
+}
+
+/** "{n} calls", "{r} refused", "{f} failed" (X30 §19.3). */
+export function callCountParts(row: Pick<AgentSessionRow, 'callCount' | 'refusedCount' | 'failedCount'>): CountPart[] {
+  return [
+    { text: `${row.callCount} ${row.callCount === 1 ? 'call' : 'calls'}`, tone: 'neutral' },
+    { text: `${row.refusedCount} refused`, tone: row.refusedCount > 0 ? 'warn' : 'neutral' },
+    { text: `${row.failedCount} failed`, tone: row.failedCount > 0 ? 'error' : 'neutral' },
+  ];
+}
+
+/** "{n} sessions" and, while empties are hidden, "{e} empty hidden". */
+export function sessionsHeader(sessionCount: number, emptySessionCount: number, hidingEmpty: boolean): string {
+  const total = `${sessionCount} ${sessionCount === 1 ? 'session' : 'sessions'}`;
+  return hidingEmpty && emptySessionCount > 0 ? `${total} · ${emptySessionCount} empty hidden` : total;
+}

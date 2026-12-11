@@ -6,13 +6,13 @@ import { themeVars } from '../../theme/themeVars';
 import type { AgentAccessState, AgentCallOutcomeFilter, AgentSessionEndReason } from '@shared/types';
 import { endReasonWords, reachedConnections, shortId, type QuerySeed } from './activityRow';
 import { ActivityTable } from './ActivityTable';
-import type { AgentsPage } from './agentsPage';
-import { clock, dayWord, elapsedShort } from './agentsTime';
+import { sessionWhere, type AgentsPage } from './agentsPage';
+import { dayAndClock, elapsedShort } from './agentsTime';
 import { forSession, laterItems, needsYouItems, type ProposalItem } from './needsYou';
 import { NeedsYouList } from './NeedsYouList';
 import { useOpenProposals } from './proposalStore';
 import { useAgentTokenActions } from './useAgentTokenActions';
-import { useSessionCalls, useStoredSession } from './useActivity';
+import { useSessionReached, useStoredSession } from './useActivity';
 import { useNow } from './useNow';
 
 const T = themeVars;
@@ -22,6 +22,8 @@ type SessionPageProps = {
   state: AgentAccessState;
   openConnection: (id: string) => void;
   onOpenQuery: (seed: QuerySeed) => void;
+  /** Moves to another page: Previous session and Next session, and the page's own details once read. */
+  onNavigate: (page: AgentsPage) => void;
 };
 
 /** What the page knows of a session, live or ended. Every text came from the Agent's side. */
@@ -88,25 +90,36 @@ function Identity({ label, value, note }: { label: string; value: React.ReactNod
   );
 }
 
-function when(iso: string, now: number): string {
-  return `${dayWord(iso, now)} ${clock(iso)}`;
-}
+const when = dayAndClock;
 
 /**
  * A session page (X30 §5.2): who the Agent is and where each fact comes
  * from, the Connections it reached, what needs you from it, and its
  * Activity, live. An ended session's page shows the same, read-only.
  */
-export function SessionPage({ page, state, openConnection, onOpenQuery }: SessionPageProps) {
+export function SessionPage({ page, state, openConnection, onOpenQuery, onNavigate }: SessionPageProps) {
   const now = useNow();
   const live = state.sessions.find((s) => s.id === page.sessionId) ?? null;
   // A session that ends while shown is read again from the stored sessions;
   // the row read while it was live stays on screen meanwhile.
-  const stored = useStoredSession(page.sessionId, page.tokenId ?? live?.tokenId, live ? 'live' : 'ended');
+  const stored = useStoredSession(page.sessionId, live ? 'live' : 'ended');
   const known: SessionView | null = live ? { ...live, endedAt: null, endReason: null } : stored.row;
 
-  const calls = useSessionCalls(page.sessionId);
-  const reached = reachedConnections(calls);
+  const reachRead = useSessionReached(page.sessionId);
+  const reached = reachedConnections(reachRead.reach);
+
+  // A page opened by an id alone (Previous, Next, a toast) learns its Agent, folder and start from the
+  // session once read, so the tab's label tells it from the others. Only a difference is sent: no loop.
+  const learned = known
+    ? { agentName: known.tokenName ?? page.agentName, where: sessionWhere(known) ?? page.where, startedAt: known.startedAt }
+    : null;
+  const shown = learned !== null && (learned.agentName !== page.agentName || learned.where !== page.where || learned.startedAt !== page.startedAt);
+  React.useEffect(() => {
+    if (shown && learned) onNavigate({ ...page, ...learned });
+    // `learned` is derived from `known` and `page`, which the flag already covers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, known?.id, known?.startedAt]);
+
   const proposals = useOpenProposals().list;
   const items = forSession(needsYouItems(state, now, proposals, state.sessions), page.sessionId);
   const later = forSession(laterItems(proposals, now, state.sessions), page.sessionId);
@@ -118,12 +131,25 @@ export function SessionPage({ page, state, openConnection, onOpenQuery }: Sessio
   const agentName = known?.tokenName ?? page.agentName ?? 'Agent';
 
   if (!known) {
+    if (stored.failed) {
+      return (
+        <div data-testid="agents-page-session" role="alert" style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapSm, fontSize: T.fsMd, color: T.redText }}>
+          <span>Could not load this session.</span>
+          <Button size="compact-xs" variant="default" onClick={stored.retry}>
+            Retry
+          </Button>
+        </div>
+      );
+    }
     return (
       <div data-testid="agents-page-session" style={{ fontSize: T.fsMd, color: T.textMuted }}>
         {stored.done ? 'This session is not in the Agent Read Log any more.' : 'Loading…'}
       </div>
     );
   }
+  const step = (id: string | null) => {
+    if (id) onNavigate({ kind: 'session', sessionId: id, tokenId: known.tokenId, agentName: known.tokenName });
+  };
 
   const endSession = () =>
     void api.agentAccess.endSession({ sessionId: known.id }).catch((err: unknown) => notify.error(getErrorMessage(err, 'Could not end the session.')));
@@ -181,7 +207,11 @@ export function SessionPage({ page, state, openConnection, onOpenQuery }: Sessio
             <Identity
               label="Reached"
               value={
-                reached.length === 0 ? (
+                reachRead.failed && reached.length === 0 ? (
+                  <span data-testid="session-reached-failed" style={{ color: T.redText }}>
+                    could not be read
+                  </span>
+                ) : reached.length === 0 ? (
                   <span style={{ color: T.textGhost }}>no Connection yet</span>
                 ) : (
                   <span style={{ display: 'flex', flexWrap: 'wrap', gap: themeVars.gapXs }}>
@@ -196,6 +226,14 @@ export function SessionPage({ page, state, openConnection, onOpenQuery }: Sessio
               note={null}
             />
           </dl>
+          <div style={{ display: 'flex', gap: themeVars.gapXs }}>
+            <Button size="compact-xs" variant="default" disabled={!stored.olderId} onClick={() => step(stored.olderId)}>
+              Previous session
+            </Button>
+            <Button size="compact-xs" variant="default" disabled={!stored.newerId} onClick={() => step(stored.newerId)}>
+              Next session
+            </Button>
+          </div>
         </div>
         {!ended && (
           <div style={{ width: 170, display: 'flex', flexDirection: 'column', gap: themeVars.gapSm }}>

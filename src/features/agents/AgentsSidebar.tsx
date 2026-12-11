@@ -9,7 +9,18 @@ import { sessionWhere } from './agentsPage';
 import { NeedsYouBadge } from './AgentsModeSwitch';
 import { needsYouBySession, needsYouCount } from './needsYou';
 import { useOpenProposals } from './proposalStore';
-import { agentRows, endedSessionLine, endedSlice, isExpanded, liveSessionLine, type AgentRow } from './sidebarModel';
+import {
+  agentRows,
+  endedSessionLine,
+  endedSessionTitle,
+  endedSlice,
+  isExpanded,
+  liveSessionLine,
+  sessionMarkers,
+  sessionTooltip,
+  showAllLabel,
+  type AgentRow,
+} from './sidebarModel';
 import { useEndedSessions } from './useEndedSessions';
 import { useNow } from './useNow';
 import { useAgentTokenActions } from './useAgentTokenActions';
@@ -37,6 +48,7 @@ function itemPage(item: Item, tokenName: (id: string) => string): AgentsPage {
         agentName: item.session.tokenName,
         where: sessionWhere(item.session),
         tokenId: item.session.tokenId,
+        startedAt: item.session.startedAt,
       };
     case 'ended':
       return {
@@ -45,6 +57,7 @@ function itemPage(item: Item, tokenName: (id: string) => string): AgentsPage {
         agentName: item.session.tokenName ?? tokenName(item.parent),
         where: sessionWhere(item.session),
         tokenId: item.parent,
+        startedAt: item.session.startedAt,
       };
   }
 }
@@ -56,11 +69,14 @@ function isCurrent(item: Item, page: AgentsPage | null): boolean {
   return false;
 }
 
-/** Text from the Agent's side: one line, cut with an ellipsis, the whole value in the tooltip. */
-function Untrusted({ text, style }: { text: string; style?: React.CSSProperties }) {
+/**
+ * Text from the Agent's side: one line, cut with an ellipsis, the whole value
+ * in the tooltip (`title`, or none where the row carries a tooltip of its own).
+ */
+function Untrusted({ text, style, title }: { text: string; style?: React.CSSProperties; title?: string | null }) {
   return (
     <span
-      title={text}
+      title={title === undefined ? text : (title ?? undefined)}
       style={{ display: 'block', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', ...style }}
     >
       {text}
@@ -94,9 +110,16 @@ export function AgentsSidebar({
   const tokens = React.useMemo(() => state?.tokens ?? [], [state]);
   const rows = React.useMemo(() => agentRows(tokens, state?.sessions ?? [], now), [tokens, state, now]);
   const expandedIds = rows.filter((r) => isExpanded(r, choices)).map((r) => r.id);
-  // A session starting or ending changes what the log holds for its Agent.
-  const liveKey = (state?.sessions ?? []).map((s) => s.id).join(',');
-  const ended = useEndedSessions(expandedIds, liveKey);
+  // A session starting or ending changes what the log holds for its own Agent only.
+  // A clear changes an Agent's stored count and not its live set; the count is part of what is read again.
+  const liveByToken = React.useMemo(
+    () =>
+      new Map(
+        rows.map((r) => [r.id, `${r.live.map((s) => s.id).sort((a, b) => a.localeCompare(b)).join(',')}|${tokens.find((t) => t.id === r.id)?.sessionCount ?? 0}`]),
+      ),
+    [rows, tokens],
+  );
+  const ended = useEndedSessions(expandedIds, liveByToken);
   const proposals = useOpenProposals().list;
   const requests = needsYouBySession(state, proposals);
   const tokenName = (id: string) => tokens.find((t) => t.id === id)?.name ?? 'Agent';
@@ -258,24 +281,27 @@ export function AgentsSidebar({
           key={item.key}
           {...common}
           aria-level={2}
+          data-testid="sidebar-show-all"
           style={{ ...rowStyle(false), minHeight: 28, display: 'flex', alignItems: 'center', padding: '0 10px 0 30px', fontSize: T.fsSm, color: T.accentInk }}
         >
-          Show all
+          {showAllLabel(tokens.find((t) => t.id === item.parent)?.sessionCount ?? 0)}
         </div>
       );
     }
 
     const liveRow = item.kind === 'live';
     const s = item.session;
-    const client = s.clientName ?? 'Unknown client';
+    const client = liveRow ? (s.clientName ?? 'Unknown client') : endedSessionTitle(s);
     const sub = liveRow ? liveSessionLine(item.session, now) : endedSessionLine(item.session, now);
     const open = requests.get(s.id) ?? 0;
+    const markers = sessionMarkers(s);
     return (
       <div
         key={item.key}
         {...common}
         aria-level={2}
         aria-label={`${client}, ${liveRow ? 'live' : 'ended'}, ${sub}`}
+        title={sessionTooltip(s)}
         data-testid={liveRow ? 'agents-sidebar-live-session' : 'agents-sidebar-ended-session'}
         style={{
           ...rowStyle(current),
@@ -298,13 +324,25 @@ export function AgentsSidebar({
           }
         />
         <span style={{ minWidth: 0 }}>
-          <Untrusted text={client} style={{ fontWeight: 500, fontSize: T.fsMd }} />
+          <Untrusted text={client} title={null} style={{ fontWeight: 500, fontSize: T.fsMd }} />
           <Untrusted
             text={sub}
+            title={null}
             style={{ fontSize: T.fsXs, color: T.textGhost, fontFamily: liveRow ? 'var(--atelier-font-mono, monospace)' : undefined }}
           />
         </span>
-        <NeedsYouBadge count={open} tone="warn" />
+        <span style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapXs }}>
+          {markers.map((m) => (
+            <span
+              key={m.kind}
+              role="img"
+              aria-label={m.label}
+              data-testid={`session-marker-${m.kind}`}
+              style={{ width: 7, height: 7, borderRadius: 4, background: m.kind === 'failed' ? T.redText : T.warnText }}
+            />
+          ))}
+          <NeedsYouBadge count={open} tone="warn" />
+        </span>
       </div>
     );
   };
