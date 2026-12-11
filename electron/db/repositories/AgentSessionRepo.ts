@@ -239,12 +239,17 @@ export class AgentSessionRepo {
   /**
    * Deletes these sessions and their log rows in one transaction. Each id is
    * checked again: one that is no longer ended, or that now backs an open
-   * Proposal, is kept and its rows with it. Rows with no session are never touched.
+   * Proposal, is kept and its rows with it. Under the `empty` scope one that
+   * has a call by now is kept too: a call still running when its session
+   * ended writes its row after the end, while the dialog may be up. Rows with
+   * no session are never touched.
    */
-  deleteSessionsAndCalls(ids: readonly string[]): { sessions: number; calls: number } {
+  deleteSessionsAndCalls(ids: readonly string[], scope: ClearSessionsSpec['scope'] = 'ended'): { sessions: number; calls: number } {
     if (ids.length === 0) return { sessions: 0, calls: 0 };
     const json = JSON.stringify(ids);
-    const still = `id IN (SELECT value FROM json_each(@ids)) AND ended_at IS NOT NULL AND id NOT IN (${BACKING_SESSION_IDS})`;
+    const still = `id IN (SELECT value FROM json_each(@ids)) AND ended_at IS NOT NULL AND id NOT IN (${BACKING_SESSION_IDS})${
+      scope === 'empty' ? ' AND call_count = 0' : ''
+    }`;
     return this.db.transaction(() => {
       const calls = this.db.prepare(`DELETE FROM agent_read_log WHERE session_id IN (SELECT id FROM agent_sessions WHERE ${still})`).run({ ids: json }).changes;
       const sessions = this.db.prepare(`DELETE FROM agent_sessions WHERE ${still}`).run({ ids: json }).changes;

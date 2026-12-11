@@ -4,7 +4,7 @@ import { logFailure } from '../../utils/rendererLog';
 import { useLatest } from '../../commands/useLatest';
 import type { AgentSessionInfo, AgentSessionRow, AgentSessionSort } from '@shared/types';
 import { compareCodeUnits } from '../../utils/codeUnitOrder';
-import { climbingLiveIds, dropVanished, mergeSessions, overlayLive, sessionCursor } from './sessionList';
+import { climbingLiveIds, compareSessions, dropVanished, mergeSessions, overlayLive, sessionCursor } from './sessionList';
 
 export const SESSIONS_PAGE = 20;
 /** A live session that climbs into the loaded rows is read for once this long after the last change, not on each call. */
@@ -78,17 +78,35 @@ export function useAgentSessions(tokenId: string, liveSessions: readonly AgentSe
   const current = state.key === key ? state : fresh(key);
   // Live sessions that belong among the loaded rows and are not in them; a live session's counts move with each call.
   const climbing = current.loading ? '' : climbingLiveIds(overlayLive(current.rows, new Map(liveSessions.map((l) => [l.id, l])), query.sort), liveSessions, query.sort, query).join(',');
-  // A session newly climbing asks for a head read, once calls have settled; one that stopped climbing (it got loaded) asks for none.
+  // A session newly climbing asks for a read once calls have settled. The ids wait in `pendingClimb` until the window ends, whatever
+  // happens to the set meanwhile (one of two that stops climbing must not cancel the other), and in `wantedClimb` until a read commits.
   const [climbTick, setClimbTick] = React.useState(0);
   const seenClimbing = React.useRef(new Set<string>(climbing === '' ? [] : climbing.split(',')));
+  const pendingClimb = React.useRef(new Set<string>());
+  const wantedClimb = React.useRef(new Set<string>());
+  const climbTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const climbingNow = useLatest(climbing);
   React.useEffect(() => {
     const ids = climbing === '' ? [] : climbing.split(',');
-    const added = ids.some((id) => !seenClimbing.current.has(id));
+    for (const id of ids) if (!seenClimbing.current.has(id)) pendingClimb.current.add(id);
     seenClimbing.current = new Set(ids);
-    if (!added) return;
-    const timer = setTimeout(() => setClimbTick((n) => n + 1), CLIMB_REFRESH_MS);
-    return () => clearTimeout(timer);
-  }, [climbing]);
+    if (pendingClimb.current.size === 0 || climbTimer.current !== null) return;
+    climbTimer.current = setTimeout(() => {
+      climbTimer.current = null;
+      // Only what still climbs: one that got loaded meanwhile needs nothing.
+      const still = new Set(climbingNow.current === '' ? [] : climbingNow.current.split(','));
+      for (const id of pendingClimb.current) if (still.has(id)) wantedClimb.current.add(id);
+      pendingClimb.current.clear();
+      if (wantedClimb.current.size > 0) setClimbTick((n) => n + 1);
+    }, CLIMB_REFRESH_MS);
+  }, [climbing, climbingNow]);
+  React.useEffect(
+    () => () => {
+      if (climbTimer.current !== null) clearTimeout(climbTimer.current);
+      climbTimer.current = null;
+    },
+    [],
+  );
 
   React.useEffect(() => {
     let live = true;
@@ -124,6 +142,7 @@ export function useAgentSessions(tokenId: string, liveSessions: readonly AgentSe
     for (const id of idsOf(seenLive.current)) if (!liveIds.has(id)) left.current.add(id);
     seenLive.current = liveKey;
     const mine = [...left.current];
+    const climbMine = [...wantedClimb.current];
     let live = true;
     const q = latest.current.query;
     // An answer is for the query it was asked for, not the one on screen when it lands.
@@ -137,8 +156,9 @@ export function useAgentSessions(tokenId: string, liveSessions: readonly AgentSe
         return;
       }
       const reached = new Set(head.map((r) => r.id));
-      // One the head read does not reach is read by id, so a loaded row that ended outside the head gets its end.
-      const outside = mine.filter((id) => !reached.has(id));
+      // One the head read does not reach is read by id: a loaded row that ended outside the head gets its end, and a live
+      // session that climbed above the last loaded row, but not into the head, comes in.
+      const outside = [...new Set([...mine, ...climbMine])].filter((id) => !reached.has(id));
       // `null`: gone from the log, so no row. A failed read keeps the row as it was, and the id for the next read.
       const fetched = new Map<string, AgentSessionRow | null>();
       await Promise.all(
@@ -151,13 +171,23 @@ export function useAgentSessions(tokenId: string, liveSessions: readonly AgentSe
         }),
       );
       if (!live) return;
-      if (latest.current.key === askedKey) for (const id of mine) if (reached.has(id) || fetched.has(id)) left.current.delete(id);
+      if (latest.current.key === askedKey) {
+        for (const id of mine) if (reached.has(id) || fetched.has(id)) left.current.delete(id);
+        for (const id of climbMine) if (reached.has(id) || fetched.has(id)) wantedClimb.current.delete(id);
+      }
       setState((s) => {
         if (s.key !== askedKey) return s;
         const kept = dropVanished(s.rows, head, q.sort, SESSIONS_PAGE, (id) => liveIds.has(id)).filter((r) => fetched.get(r.id) !== null);
-        // A row read by id only updates one already loaded: otherwise it belongs to a page not read yet, or to another folder.
+        // A row read by id updates one already loaded. Otherwise it belongs to a page not read yet, or to another folder, unless
+        // it climbed: then it comes in when it sorts above the last row loaded (the merge applies the filters, the folder too).
         const loaded = new Set(s.rows.map((r) => r.id));
-        const byId = [...fetched.values()].filter((r): r is AgentSessionRow => r !== null && loaded.has(r.id));
+        const lastLoaded = s.rows[s.rows.length - 1];
+        const above = compareSessions(q.sort);
+        const climbSet = new Set(climbMine);
+        const byId = [...fetched.values()].filter(
+          (r): r is AgentSessionRow =>
+            r !== null && (loaded.has(r.id) || (climbSet.has(r.id) && (lastLoaded === undefined || above(r, lastLoaded) < 0))),
+        );
         const last = head[head.length - 1];
         return {
           ...s,

@@ -940,6 +940,23 @@ describe('Sessions at scale through the service (X27 §17.6, §17.7)', () => {
       expect(sessionIds()).toEqual(['open-live']);
     });
 
+    it('keeps, under the empty scope, a session that gained a call while the dialog was up, and its row', async () => {
+      world();
+      let release!: () => void;
+      h!.dialogHold = new Promise<void>((resolve) => (release = resolve));
+      h!.answers.push(1);
+      const clearing = h!.svc.clearSessions({ scope: 'empty' });
+      // A call still running when its session ended writes its row after the end.
+      await vi.waitFor(() => expect(h!.boxes).toHaveLength(1));
+      expect(h!.boxes[0]!.message).toBe('Delete 3 ended sessions? This cannot be undone.');
+      h!.readLogRepo.insert(logRow('empty-1', at(80)));
+      release();
+      // empty-2 and other still go; empty-1 now has a call.
+      expect(await clearing).toEqual({ sessions: 2, calls: 0 });
+      expect(sessionIds()).toEqual(['empty-1', 'had-calls', 'open-live']);
+      expect(h!.readLogRepo.listCalls({ outcome: 'all', sessionId: 'empty-1', limit: 10 })).toHaveLength(1);
+    });
+
     it('is one question while its dialog is up: the same request joins it, a different one is refused with a conflict', async () => {
       world();
       let release!: () => void;

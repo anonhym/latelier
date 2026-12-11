@@ -542,6 +542,95 @@ describe('the Agent page over many sessions', () => {
     expect(m.fake.queries).toHaveLength(reads + 1);
   });
 
+  /** 60 sessions whose call counts fall from 100; the two live ones, s0050 and s0051, are not among the 40 loaded. */
+  function mountClimb() {
+    const rows = seedSessions(60, (i) => ({ callCount: 100 - i })).map((r) => (r.id === 's0050' || r.id === 's0051' ? open(r) : r));
+    const startOf = (id: string) => rows.find((r) => r.id === id)!.startedAt;
+    const live = (counts: Record<string, number>) =>
+      withCounts(60, 0, Object.entries(counts).map(([id, callCount]) => liveSession({ id, tokenId: 't1', callCount, startedAt: startOf(id) })));
+    const m = mountMany(rows, live({ s0050: 50, s0051: 49 }));
+    const setCount = (id: string, callCount: number) => {
+      m.fake.rows = m.fake.rows.map((r) => (r.id === id ? { ...r, callCount } : r));
+    };
+    return { ...m, live, setCount };
+  }
+
+  async function loadForty(sort: string) {
+    fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: sort } });
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(20));
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(40));
+  }
+
+  it('brings in a live session that climbed above the last loaded row but not into the first page', async () => {
+    const m = mountClimb();
+    await loadForty('calls');
+    expect(idsText()).not.toContain('s0050');
+    m.setCount('s0050', 70);
+    m.rerender(m.live({ s0050: 70, s0051: 49 }));
+    // 70 calls sorts after 30 rows with more: the middle of what is loaded, past the head's 20.
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(41));
+    expect(idsText().indexOf('s0050')).toBe(30);
+    expect(m.fake.getSession).toHaveBeenCalledWith({ id: 's0050' });
+    // Loaded now: a later head read does not fetch it again, and Show more still goes on from the last page read.
+    m.fake.rows = m.fake.rows.map((r) => (r.id === 's0051' ? endOf(r, { callCount: 1 }) : r));
+    m.rerender(m.live({ s0050: 70 }));
+    await waitFor(() => expect(m.fake.getSession).toHaveBeenCalledWith({ id: 's0051' }));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(m.fake.getSession.mock.calls.filter(([a]) => a.id === 's0050')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await waitFor(() => expect(screen.getAllByTestId('agent-page-session')).toHaveLength(60));
+    expect(new Set(idsText()).size).toBe(60);
+  });
+
+  it('reads a climbing session again at the next head read when fetching it failed', async () => {
+    const m = mountClimb();
+    await loadForty('calls');
+    m.setCount('s0050', 70);
+    m.fake.getSession.mockRejectedValueOnce(new Error('boom'));
+    m.rerender(m.live({ s0050: 70, s0051: 49 }));
+    await waitFor(() => expect(m.fake.getSession).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(idsText()).not.toContain('s0050');
+    // Another session ends: the next head read fetches it again.
+    m.fake.rows = m.fake.rows.map((r) => (r.id === 's0051' ? endOf(r, { callCount: 1 }) : r));
+    m.rerender(m.live({ s0050: 70 }));
+    await waitFor(() => expect(idsText().indexOf('s0050')).toBe(30));
+  });
+
+  it('does not put a climbing session below the last loaded row when its stored counts still sort there', async () => {
+    const m = mountClimb();
+    await loadForty('calls');
+    // The live list says 70 calls; the stored row has not caught up and still says 50: it belongs to a later page.
+    m.rerender(m.live({ s0050: 70, s0051: 49 }));
+    await waitFor(() => expect(m.fake.getSession).toHaveBeenCalledWith({ id: 's0050' }));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 100));
+    });
+    expect(idsText()).not.toContain('s0050');
+    expect(screen.getAllByTestId('agent-page-session')).toHaveLength(40);
+  });
+
+  it('still reads the sessions that keep climbing when another one leaves the climbing set inside the window', async () => {
+    const m = mountClimb();
+    await loadForty('calls');
+    m.setCount('s0050', 70);
+    m.setCount('s0051', 71);
+    m.rerender(m.live({ s0050: 70, s0051: 71 }));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 100));
+    });
+    // s0050 ends inside the window: a,b becomes b.
+    m.fake.rows = m.fake.rows.map((r) => (r.id === 's0050' ? endOf(r, { callCount: 1 }) : r));
+    m.rerender(m.live({ s0051: 71 }));
+    await waitFor(() => expect(idsText()).toContain('s0051'));
+    expect(idsText().indexOf('s0051')).toBe(29);
+  });
+
   it('reads no head for a live session while the first page of a new query is still out', async () => {
     const rows = seedSessions(60).map((r) => (r.id === 's0030' ? open(r) : r));
     const m = mountMany(rows, withCounts(60, 0, [liveSession({ id: 's0030', tokenId: 't1', callCount: 3, startedAt: rows[30]!.startedAt })]));
