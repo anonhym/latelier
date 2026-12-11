@@ -124,9 +124,12 @@ export class AgentSessionRepo {
       WHERE token_id = @tokenId AND (started_at > @startedAt OR (started_at = @startedAt AND id > @id))
         AND NOT (ended_at IS NOT NULL AND call_count = 0)
       ORDER BY started_at ASC, id ASC LIMIT 1`);
+    // Shown sessions only: ended ones, and open ones the caller says are live.
     this.countsStmt = db.prepare(`
       SELECT token_id, COUNT(*) AS n, SUM(ended_at IS NOT NULL AND call_count = 0) AS empty
-      FROM agent_sessions WHERE token_id IS NOT NULL GROUP BY token_id`);
+      FROM agent_sessions
+      WHERE token_id IS NOT NULL AND (ended_at IS NOT NULL OR id IN (SELECT value FROM json_each(@live)))
+      GROUP BY token_id`);
   }
 
   /** Throws when the row cannot be written: the caller then refuses the session. */
