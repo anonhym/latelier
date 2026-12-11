@@ -31,14 +31,25 @@ export async function readEndedSessions(tokenId: string): Promise<AgentSessionRo
   }
 }
 
+export interface EndedSessions {
+  byToken: ReadonlyMap<string, AgentSessionRow[]>;
+  /** Agents whose last read failed: what is shown for them is as old as the last good read, or empty. */
+  failed: ReadonlySet<string>;
+  /** Reads an Agent again, at once. */
+  retry: (tokenId: string) => void;
+}
+
 /**
  * The ended sessions of each expanded Agent. An Agent is read when it is
  * first expanded, at once; after that only when its own live sessions
  * changed (`liveByToken`: the live ids of each Agent as one string), and
- * every change inside `ENDED_REFRESH_MS` of the first is read together, once.
+ * every change inside `ENDED_REFRESH_MS` of the first is read together, once,
+ * and an Agent collapsed meanwhile is left out. A failed read is reported in
+ * `failed` and `retry` reads it again.
  */
-export function useEndedSessions(tokenIds: readonly string[], liveByToken: ReadonlyMap<string, string>): ReadonlyMap<string, AgentSessionRow[]> {
+export function useEndedSessions(tokenIds: readonly string[], liveByToken: ReadonlyMap<string, string>): EndedSessions {
   const [byToken, setByToken] = React.useState<ReadonlyMap<string, AgentSessionRow[]>>(new Map());
+  const [failed, setFailed] = React.useState<ReadonlySet<string>>(new Set());
   const idsKey = [...tokenIds].sort((a, b) => a.localeCompare(b)).join('\u0000');
   const liveSig = [...liveByToken.entries()].map(([id, live]) => `${id}=${live}`).sort((a, b) => a.localeCompare(b)).join('\u0000');
   const readOf = React.useRef(new Map<string, string>());
@@ -55,16 +66,29 @@ export function useEndedSessions(tokenIds: readonly string[], liveByToken: Reado
         // An older answer for an Agent read again since is dropped.
         if (!mounted.current || requestSeq.current.get(id) !== seq) return;
         setByToken((prev) => new Map(prev).set(id, rows));
+        setFailed((prev) => (prev.has(id) ? new Set([...prev].filter((t) => t !== id)) : prev));
       },
-      (err: unknown) => logFailure('listing ended Agent sessions', err),
+      (err: unknown) => {
+        logFailure('listing ended Agent sessions', err);
+        if (!mounted.current || requestSeq.current.get(id) !== seq) return;
+        setFailed((prev) => new Set(prev).add(id));
+      },
     );
   }, []);
+
+  const retry = React.useCallback((id: string) => read(id), [read]);
 
   React.useEffect(() => {
     const ids = idsKey === '' ? [] : idsKey.split('\u0000');
     const live = new Map(liveSig === '' ? [] : liveSig.split('\u0000').map((e): [string, string] => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)]));
     // An Agent collapsed since is read afresh when it is expanded again.
-    for (const id of [...readOf.current.keys()]) if (!ids.includes(id)) readOf.current.delete(id);
+    for (const id of [...readOf.current.keys()]) {
+      if (ids.includes(id)) continue;
+      readOf.current.delete(id);
+      // Collapsed before its change was read: it is read when expanded again, not now.
+      pending.current.delete(id);
+      setFailed((prev) => (prev.has(id) ? new Set([...prev].filter((t) => t !== id)) : prev));
+    }
     for (const id of ids) {
       const now = live.get(id) ?? '';
       const before = readOf.current.get(id);
@@ -95,5 +119,5 @@ export function useEndedSessions(tokenIds: readonly string[], liveByToken: Reado
     };
   }, []);
 
-  return byToken;
+  return { byToken, failed, retry };
 }

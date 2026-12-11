@@ -8,6 +8,7 @@ import {
   isExpanded,
   liveSessionLine,
   sessionMarkers,
+  sessionRowLabel,
   sessionTooltip,
   showAllLabel,
 } from '../../src/features/agents/sidebarModel';
@@ -114,6 +115,15 @@ describe('sessionMarkers', () => {
     expect(sessionMarkers({ refusedCount: 2, failedCount: 0 })).toEqual([{ kind: 'refused', label: 'has refused calls' }]);
     expect(sessionMarkers({ refusedCount: 0, failedCount: 1 })).toEqual([{ kind: 'failed', label: 'has failed calls' }]);
     expect(sessionMarkers({ refusedCount: 1, failedCount: 1 }).map((m) => m.kind)).toEqual(['refused', 'failed']);
+  });
+});
+
+describe('sessionRowLabel', () => {
+  it('names the client, its state, the line and each marker, in that order, comma separated', () => {
+    expect(sessionRowLabel('claude-code', 'ended', 'shop-api · ended today', [])).toBe('claude-code, ended, shop-api · ended today');
+    expect(sessionRowLabel('cursor', 'live', '34 min', sessionMarkers({ refusedCount: 1, failedCount: 2 }))).toBe(
+      'cursor, live, 34 min, has refused calls, has failed calls',
+    );
   });
 });
 
