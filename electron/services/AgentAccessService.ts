@@ -413,7 +413,7 @@ export class AgentAccessService {
     if (ids.length === 0) return { sessions: 0, calls: 0 };
     const answer = await this.deps.dialogs.showMessageBox(clearSessionsBox(ids.length, this.deps.sessionRepo.countLogRows(ids)));
     if (answer.response !== CLEAR_CONFIRMED) return { cancelled: true };
-    const done = this.deps.sessionRepo.deleteSessionsAndCalls(ids);
+    const done = this.deps.sessionRepo.deleteSessionsAndCalls(ids, input.scope);
     this.tokenCounts = null;
     this.emitState();
     return done;
