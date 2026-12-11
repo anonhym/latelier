@@ -68,3 +68,21 @@ export function dayWord(iso: string | null | undefined, now: number): string {
   const d = new Date(t);
   return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
 }
+
+/** "today 09:12", "yesterday 09:12" or "Nov 25 09:12": the day and the local clock time. */
+export function dayAndClock(iso: string | null | undefined, now: number): string {
+  const day = dayWord(iso, now);
+  return day === '' ? '' : `${day} ${clock(iso)}`;
+}
+
+/** How long a session ran, short: "under 1 min", "34 min", "2 h", "3 d"; empty when either time is missing or bad. */
+export function ranFor(startIso: string | null | undefined, endIso: string | null | undefined): string {
+  const start = parse(startIso);
+  const end = parse(endIso);
+  if (start === null || end === null) return '';
+  const delta = Math.max(0, end - start);
+  if (delta < MINUTE) return 'under 1 min';
+  if (delta < HOUR) return `${Math.floor(delta / MINUTE)} min`;
+  if (delta < DAY) return `${Math.floor(delta / HOUR)} h`;
+  return `${Math.floor(delta / DAY)} d`;
+}
