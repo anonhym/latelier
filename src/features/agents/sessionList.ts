@@ -1,4 +1,4 @@
-import type { AgentSessionRow, AgentSessionSort } from '@shared/types';
+import type { AgentSessionInfo, AgentSessionRow, AgentSessionSort } from '@shared/types';
 
 /** The sort's cursor key of a row (X27 §17.7): its start, its last call or start, or its call count. */
 export function sessionKey(row: Pick<AgentSessionRow, 'startedAt' | 'lastCallAt' | 'callCount'>, sort: AgentSessionSort): string | number {
@@ -12,24 +12,37 @@ export function sessionCursor(row: Pick<AgentSessionRow, 'id' | 'startedAt' | 'l
   return { key: sessionKey(row, sort), id: row.id };
 }
 
+/**
+ * Code-unit order, as SQLite's BINARY collation sorts the keys and ids main
+ * pages by: `localeCompare` would put a hyphen, a capital or an accent
+ * elsewhere and the two lists would disagree on ties.
+ */
 const cmp = (a: string | number, b: string | number): number => {
   if (typeof a === 'number' && typeof b === 'number') return a - b;
-  return String(a).localeCompare(String(b));
+  const x = String(a);
+  const y = String(b);
+  return x < y ? -1 : x > y ? 1 : 0;
 };
 
 /** Descending by the sort's key, `id` descending breaking ties, as main orders. */
 export function compareSessions(sort: AgentSessionSort): (a: AgentSessionRow, b: AgentSessionRow) => number {
-  return (a, b) => cmp(sessionKey(b, sort), sessionKey(a, sort)) || b.id.localeCompare(a.id);
+  return (a, b) => cmp(sessionKey(b, sort), sessionKey(a, sort)) || cmp(b.id, a.id);
 }
 
 /** What the page's filters leave in, applied to rows already loaded (a live row that just ended with no call must go). */
 export interface SessionListFilter {
   hideEmpty: boolean;
   hasProblems: boolean;
+  /** The folder filter as typed (trimmed); matched case-insensitively against the display form, as main does. */
+  folder?: string;
 }
 
 /** Whether a loaded row still passes the filters main applied when it was read. */
-export function passesFilter(row: Pick<AgentSessionRow, 'endedAt' | 'callCount' | 'refusedCount' | 'failedCount'>, filter: SessionListFilter): boolean {
+export function passesFilter(
+  row: Pick<AgentSessionRow, 'endedAt' | 'callCount' | 'refusedCount' | 'failedCount' | 'folder'>,
+  filter: SessionListFilter,
+): boolean {
+  if (filter.folder && !(row.folder ?? '').toLowerCase().includes(filter.folder.toLowerCase())) return false;
   if (filter.hideEmpty && row.endedAt !== null && row.callCount === 0) return false;
   if (filter.hasProblems && row.refusedCount + row.failedCount === 0) return false;
   return true;
@@ -93,3 +106,26 @@ export function sessionsHeader(sessionCount: number, emptySessionCount: number, 
   const total = `${sessionCount} ${sessionCount === 1 ? 'session' : 'sessions'}`;
   return hidingEmpty && emptySessionCount > 0 ? `${total} · ${emptySessionCount} empty hidden` : total;
 }
+
+/** The live counts a stored row of a live session is shown with. */
+export type LiveCounts = Pick<AgentSessionInfo, 'callCount' | 'refusedCount' | 'failedCount' | 'lastCallAt'>;
+
+/**
+ * Shows a live session's stored row with the live list's counts, which move
+ * with each call, and puts the rows in the sort's order again: a live session
+ * climbing past others under Calls or Last call takes its new place.
+ */
+export function overlayLive(
+  rows: readonly AgentSessionRow[],
+  live: ReadonlyMap<string, LiveCounts>,
+  sort: AgentSessionSort,
+): AgentSessionRow[] {
+  const shown = rows.map((r) => {
+    const l = live.get(r.id);
+    return l && r.endedAt === null ? { ...r, callCount: l.callCount, refusedCount: l.refusedCount, failedCount: l.failedCount, lastCallAt: l.lastCallAt } : r;
+  });
+  return shown.sort(compareSessions(sort));
+}
+
+/** Whether a live session's counts now show a refusal or a failure. */
+export const hasProblem = (s: Pick<AgentSessionInfo, 'refusedCount' | 'failedCount'>): boolean => s.refusedCount + s.failedCount > 0;

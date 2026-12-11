@@ -8,7 +8,7 @@ import { AgentTokenDialogs } from './AgentTokenDialogs';
 import { sessionWhere, type AgentsPage } from './agentsPage';
 import { ago, clock, dayAndClock, dayWord, ranFor } from './agentsTime';
 import { ClearSessionsDialog } from './ClearSessionsDialog';
-import { callCountParts, sessionsHeader } from './sessionList';
+import { callCountParts, hasProblem, overlayLive, sessionsHeader } from './sessionList';
 import { useAgentSessions } from './useAgentSessions';
 import { useAgentTokenActions } from './useAgentTokenActions';
 import { useNow } from './useNow';
@@ -61,7 +61,15 @@ export function AgentPage({
     const timer = setTimeout(() => setFolder(folderInput.trim()), FOLDER_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [folderInput]);
-  const sessions = useAgentSessions(page.tokenId, liveIds.join(','), { sort, hideEmpty, hasProblems, folder });
+  // Under Only with problems a live session that just gained one belongs in the list: say so, so the head is read again.
+  const problemKey = hasProblems
+    ? liveSessions
+        .filter(hasProblem)
+        .map((l) => l.id)
+        .sort((a, b) => a.localeCompare(b))
+        .join(',')
+    : '';
+  const sessions = useAgentSessions(page.tokenId, liveIds.join(','), { sort, hideEmpty, hasProblems, folder }, problemKey);
   const actions = useAgentTokenActions();
 
   if (!token) {
@@ -73,13 +81,7 @@ export function AgentPage({
   }
   const live = new Set(liveIds);
   // A live session's counts come from the live list, which moves with each call; the stored row is as old as the last read.
-  const liveById = new Map(liveSessions.map((l) => [l.id, l]));
-  const rows: AgentSessionRow[] = sessions.rows.map((r) => {
-    const l = liveById.get(r.id);
-    return l && r.endedAt === null
-      ? { ...r, callCount: l.callCount, refusedCount: l.refusedCount, failedCount: l.failedCount, lastCallAt: l.lastCallAt }
-      : r;
-  });
+  const rows: AgentSessionRow[] = overlayLive(sessions.rows, new Map(liveSessions.map((l) => [l.id, l])), sort);
 
   return (
     <div data-testid="agents-page-agent" style={{ display: 'flex', flexDirection: 'column', gap: themeVars.gapLg }}>
@@ -232,9 +234,14 @@ export function AgentPage({
           })}
         </ul>
         {rows.length > 0 && !sessions.exhausted && (
-          <div style={{ padding: '8px 16px', borderTop: `1px solid ${T.border}` }}>
+          <div style={{ padding: '8px 16px', borderTop: `1px solid ${T.border}`, display: 'flex', alignItems: 'center', gap: themeVars.gapSm }}>
+            {sessions.moreFailed && (
+              <span role="alert" data-testid="agent-sessions-more-failed" style={{ fontSize: T.fsSm, color: T.redText }}>
+                Could not load older sessions.
+              </span>
+            )}
             <Button size="compact-xs" variant="subtle" color="gray" disabled={sessions.moreLoading} onClick={sessions.showMore}>
-              Show more
+              {sessions.moreFailed ? 'Retry' : 'Show more'}
             </Button>
           </div>
         )}
