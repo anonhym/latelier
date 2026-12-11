@@ -36,7 +36,7 @@ async function openAsQuery(call: AgentCallRow) {
   await screen.findByRole('tab', { name: /users/ });
   act(() => requestAgentsPage({ kind: 'session', sessionId: 's1', tokenId: 't-a' }));
   const row = await screen.findByTestId('activity-row');
-  fireEvent.click(within(row).getAllByRole('button')[0]!);
+  fireEvent.click(row);
   const server = watchServerCalls(ws.api);
   fireEvent.click(within(row).getByRole('button', { name: 'Open as query' }));
   await waitFor(() => expect(openCollection).toHaveBeenCalledWith(expect.objectContaining({ dbName: 'shop', collection: 'orders', reuseExisting: true })));
@@ -99,7 +99,7 @@ describe('Open as query into the launch-restored tab', () => {
     const server = watchServerCalls(ws.api);
     act(() => requestAgentsPage({ kind: 'session', sessionId: 's1', tokenId: 't-a' }));
     const row = await screen.findByTestId('activity-row');
-    fireEvent.click(within(row).getAllByRole('button')[0]!);
+    fireEvent.click(row);
     fireEvent.click(within(row).getByRole('button', { name: 'Open as query' }));
     await waitFor(() => expect(screen.getByRole('tab', { name: /orders/, selected: true })).toBeTruthy());
     await act(async () => new Promise((r) => setTimeout(r, 20)));

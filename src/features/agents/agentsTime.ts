@@ -86,3 +86,36 @@ export function ranFor(startIso: string | null | undefined, endIso: string | nul
   if (delta < DAY) return `${Math.floor(delta / HOUR)} h`;
   return `${Math.floor(delta / DAY)} d`;
 }
+
+/**
+ * The local date and time for a tooltip, as the machine's locale writes them.
+ * Never the stored UTC text. Empty for a missing or bad time.
+ */
+export function localDateTime(iso: string | null | undefined): string {
+  const t = parse(iso);
+  return t === null ? '' : new Date(t).toLocaleString();
+}
+
+/** How far back All activity's Time filter reaches (X30 §19.6). */
+export type SinceWindow = 'hour' | 'day' | 'week' | 'month';
+
+/** The Time filter's choices in order, `value` empty for "Any time". */
+export const SINCE_OPTIONS: ReadonlyArray<{ value: '' | SinceWindow; label: string }> = [
+  { value: '', label: 'Any time' },
+  { value: 'hour', label: 'Last hour' },
+  { value: 'day', label: 'Last 24 hours' },
+  { value: 'week', label: 'Last 7 days' },
+  { value: 'month', label: 'Last 30 days' },
+];
+
+const WINDOW_MS: Readonly<Record<SinceWindow, number>> = { hour: HOUR, day: DAY, week: 7 * DAY, month: 30 * DAY };
+
+/** The ISO time a Time window starts at, read against `now`: what `list-calls` takes as `since`. */
+export function sinceFor(window: SinceWindow, now: number): string {
+  return new Date(now - WINDOW_MS[window]).toISOString();
+}
+
+/** `value` as a Time window, or undefined for "Any time" and for a value that is none. */
+export function asSinceWindow(value: string | undefined): SinceWindow | undefined {
+  return Object.hasOwn(WINDOW_MS, value ?? '') ? (value as SinceWindow) : undefined;
+}

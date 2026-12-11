@@ -3,7 +3,7 @@ import { api } from '../../api/atelier';
 import { logFailure } from '../../utils/rendererLog';
 import type { AgentCallRow, AgentCallSummary, AgentSessionReach, AgentSessionRow } from '@shared/types';
 import { useLatest } from '../../commands/useLatest';
-import { callMatches, compareCallRows, insertCallRow, type ActivityFilter } from './activityRow';
+import { callMatches, callsQuery, compareCallRows, insertCallRow, type ActivityFilter } from './activityRow';
 
 const PAGE = 50;
 /** How long live calls wait before the newest page is read again for their requests. */
@@ -29,6 +29,8 @@ function filterKey(filter: ActivityFilter): string {
   const keys = ['sessionId', 'tokenId', 'connectionId', 'database', 'collection', 'tool'] as const;
   const out: Record<string, string> = { outcome: filter.outcome };
   for (const k of keys) if (filter[k] !== undefined) out[k] = filter[k];
+  // The window, not the time it resolves to: the key must not change with the clock.
+  if (filter.within !== undefined) out.within = filter.within;
   return JSON.stringify(out);
 }
 
@@ -72,7 +74,9 @@ export function useActivityRows(filter: ActivityFilter): ActivityRows {
 
   React.useEffect(() => {
     let live = true;
-    const query = JSON.parse(key) as ActivityFilter;
+    const filter = JSON.parse(key) as ActivityFilter;
+    // Each read resolves the Time window against the clock as it is then.
+    const query = () => callsQuery(filter, Date.now());
     // The oldest pushed row still waiting for its request, or null when none waits.
     const oldestPending = (): { ts: string; id: string } | null => {
       const s = forKey(stateRef.current, key);
@@ -94,7 +98,7 @@ export function useActivityRows(filter: ActivityFilter): ActivityRows {
       let reached: { ts: string; id: string } | null = null;
       try {
         for (;;) {
-          const page = await api.agentAccess.listCalls({ ...query, limit, ...(before ? { before } : {}) });
+          const page = await api.agentAccess.listCalls({ ...query(), limit, ...(before ? { before } : {}) });
           if (!live) return;
           read.push(...page);
           const last = page[page.length - 1];
@@ -127,7 +131,7 @@ export function useActivityRows(filter: ActivityFilter): ActivityRows {
     let unsubscribe: (() => void) | undefined;
     try {
       unsubscribe = api.agentAccess.onCall((call) => {
-        if (!live || !callMatches(call, query)) return;
+        if (!live || !callMatches(call, filter)) return;
         setState((prev) => {
           const s = forKey(prev, key);
           // Newest first: a pushed call is almost always the first row, so it is placed, not sorted in.
@@ -158,7 +162,7 @@ export function useActivityRows(filter: ActivityFilter): ActivityRows {
   const loadOlder = React.useCallback(() => {
     if (loadingOlder.current || exhausted || !last) return;
     loadingOlder.current = true;
-    const query = JSON.parse(key) as ActivityFilter;
+    const query = callsQuery(JSON.parse(key) as ActivityFilter, Date.now());
     api.agentAccess
       .listCalls({ ...query, limit: PAGE, before: { ts: last.ts, id: last.id } })
       .then(

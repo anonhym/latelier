@@ -1,0 +1,419 @@
+// X30 §19.6, §19.8: All activity names the Agent and Connection of every row,
+// filters by Agent, Connection, tool, outcome, session and time, opens a row's
+// session, and is a virtualized grid a keyboard can use.
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '../helpers/render';
+import { connectionFixture, installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
+import { agentState, token } from '../helpers/agentsWorkspace';
+import { callRow } from '../helpers/agentProposalFixture';
+import { AllActivityPage } from '../../src/features/agents/AllActivityPage';
+import type { AgentsPage } from '../../src/features/agents/agentsPage';
+import type { AgentCallFacets, AgentCallRow, AgentCallsQuery, AgentCallSummary, ConnectionSummary } from '@shared/types';
+
+afterEach(() => {
+  uninstallAtelierMock();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+type ActivityPage = Extract<AgentsPage, { kind: 'activity' }>;
+
+const SHOP = connectionFixture({ id: 'c-shop', name: 'Shop' });
+const CRM = connectionFixture({ id: 'c-crm', name: 'Crm' });
+
+const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString();
+
+/** `n` calls, newest first, one second apart. */
+function calls(n: number, over: (i: number) => Partial<AgentCallRow> = () => ({})): AgentCallRow[] {
+  return Array.from({ length: n }, (_, i) => callRow({ id: `k${String(i).padStart(4, '0')}`, ts: ago(i + 1), ...over(i) }));
+}
+
+function mount(
+  opts: {
+    page?: ActivityPage;
+    rows?: AgentCallRow[];
+    facets?: AgentCallFacets;
+    connections?: ConnectionSummary[];
+    facetsFail?: boolean;
+  } = {},
+) {
+  const rows = opts.rows ?? [];
+  const queries: AgentCallsQuery[] = [];
+  const listeners = new Set<(c: AgentCallSummary) => void>();
+  const listCalls = vi.fn(async (q: AgentCallsQuery) => {
+    queries.push(q);
+    const b = q.before;
+    const older = b ? rows.filter((c) => c.ts < b.ts || (c.ts === b.ts && c.id < b.id)) : rows;
+    return older.slice(0, q.limit);
+  });
+  const listCallFacets = vi.fn(async () => {
+    if (opts.facetsFail) throw new Error('facets');
+    return opts.facets ?? { connections: [], tools: [] };
+  });
+  installAtelierMock({
+    agentAccess: {
+      listCalls,
+      listCallFacets,
+      onCall: (cb) => {
+        listeners.add(cb);
+        return () => listeners.delete(cb);
+      },
+    },
+  });
+  const onNavigate = vi.fn<(p: AgentsPage) => void>();
+  const onOpenQuery = vi.fn();
+  const element = (page: ActivityPage) => (
+    <AllActivityPage
+      page={page}
+      state={agentState({ tokens: [token('t2', 'zed'), token('t1', 'alpha')] })}
+      connections={opts.connections ?? [SHOP, CRM]}
+      onNavigate={onNavigate}
+      onOpenQuery={onOpenQuery}
+    />
+  );
+  const view = render(element(opts.page ?? { kind: 'activity' }));
+  return {
+    queries,
+    listCalls,
+    listCallFacets,
+    onNavigate,
+    rerender: (page: ActivityPage) => view.rerender(element(page)),
+    push: (c: AgentCallSummary) => act(() => listeners.forEach((l) => l(c))),
+  };
+}
+
+const gridRows = () => screen.queryAllByTestId('activity-row');
+const rowOf = (id: string) => gridRows().find((r) => r.dataset.callId === id)!;
+
+describe('All activity: the table', () => {
+  it('says who asked and where: the Agent and client, then the Connection before database.collection', async () => {
+    mount({ rows: [callRow({ id: 'a', tokenName: 'laptop-claude', clientName: 'claude-code' })] });
+    await waitFor(() => expect(gridRows()).toHaveLength(1));
+    const grid = screen.getByRole('grid');
+    expect(within(grid).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Time', 'Agent', 'Tool', 'Target', 'Result']);
+    const cells = within(rowOf('a')).getAllByRole('gridcell').map((c) => c.textContent);
+    expect(cells.slice(1)).toEqual(['laptop-claude · claude-code', 'find', 'Shop (prod) › shop.orders', '50 docs · 38 ms']);
+  });
+
+  it('reads a row whose Connection is gone as "(deleted Connection)", and one with no token as an unknown Agent', async () => {
+    mount({ rows: [callRow({ id: 'a', connectionName: null, tokenName: null, clientName: null })] });
+    await waitFor(() => expect(gridRows()).toHaveLength(1));
+    const cells = within(rowOf('a')).getAllByRole('gridcell').map((c) => c.textContent);
+    expect(cells[1]).toBe('Unknown Agent');
+    expect(cells[3]).toBe('(deleted Connection) › shop.orders');
+  });
+
+  it('shows an Agent or Connection name as text, never as markup', async () => {
+    mount({ rows: [callRow({ id: 'a', tokenName: '<img src=x onerror=alert(1)>', connectionName: '<b>Shop</b>' })] });
+    await waitFor(() => expect(gridRows()).toHaveLength(1));
+    expect(rowOf('a').querySelector('img, b')).toBeNull();
+    expect(rowOf('a').textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(rowOf('a').textContent).toContain('<b>Shop</b>');
+  });
+
+  it('gives the time cell the local date and time as its tooltip, never the stored UTC text', async () => {
+    const ts = new Date(2026, 10, 27, 9, 12, 5).toISOString();
+    mount({ rows: [callRow({ id: 'a', ts })] });
+    await waitFor(() => expect(gridRows()).toHaveLength(1));
+    const title = within(rowOf('a')).getAllByRole('gridcell')[0]!.getAttribute('title')!;
+    expect(title).toBe(new Date(ts).toLocaleString());
+    expect(title).not.toBe(ts);
+    expect(title).not.toMatch(/[TZ]/);
+  });
+
+  it('opens the session from the Agent cell, and not the row, for a row that has one', async () => {
+    const m = mount({ rows: [callRow({ id: 'a', sessionId: 's9', tokenId: 't1', tokenName: 'alpha', clientName: 'cursor' })] });
+    await waitFor(() => expect(gridRows()).toHaveLength(1));
+    fireEvent.click(within(rowOf('a')).getByRole('button', { name: 'alpha · cursor' }));
+    expect(m.onNavigate).toHaveBeenCalledTimes(1);
+    expect(m.onNavigate).toHaveBeenCalledWith({ kind: 'session', sessionId: 's9', agentName: 'alpha', where: 'cursor', tokenId: 't1' });
+    expect(rowOf('a').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('offers no session button for a row written outside a session', async () => {
+    mount({ rows: [callRow({ id: 'a', sessionId: null })] });
+    await waitFor(() => expect(gridRows()).toHaveLength(1));
+    expect(within(rowOf('a')).queryByRole('button')).toBeNull();
+    fireEvent.click(rowOf('a'));
+    expect(within(rowOf('a')).queryByRole('button', { name: 'View session' })).toBeNull();
+  });
+
+  it('opens a row\'s detail with View session, which opens the session', async () => {
+    const m = mount({ rows: [callRow({ id: 'a', sessionId: 's9', tokenId: 't2', tokenName: 'zed', clientName: null })] });
+    await waitFor(() => expect(gridRows()).toHaveLength(1));
+    fireEvent.click(rowOf('a'));
+    expect(rowOf('a').getAttribute('aria-expanded')).toBe('true');
+    const detail = within(rowOf('a')).getByTestId('activity-detail');
+    fireEvent.click(within(detail).getByRole('button', { name: 'View session' }));
+    expect(m.onNavigate).toHaveBeenCalledWith({ kind: 'session', sessionId: 's9', agentName: 'zed', where: null, tokenId: 't2' });
+    // A click inside the detail is the detail's: the row stays open.
+    expect(rowOf('a').getAttribute('aria-expanded')).toBe('true');
+  });
+});
+
+describe('All activity: the filters', () => {
+  it('offers the Connections and tools of the log, a Connection deleted since by its last name', async () => {
+    mount({
+      connections: [SHOP],
+      facets: { connections: [{ id: 'c-shop', name: 'Shop (old name)' }, { id: 'c-gone', name: 'Legacy' }, { id: 'c-nameless', name: null }], tools: ['find', 'aggregate'] },
+    });
+    await waitFor(() => expect((screen.getByLabelText('Tool') as HTMLSelectElement).options.length).toBe(3));
+    const labels = (name: string) => [...(screen.getByLabelText(name) as HTMLSelectElement).options].map((o) => o.textContent);
+    expect(labels('Tool')).toEqual(['Every tool', 'aggregate', 'find']);
+    expect(labels('Connection')).toEqual(['Every Connection', '(deleted Connection)', 'Legacy (deleted)', 'Shop']);
+  });
+
+  it('keeps the Connections the app holds when the facets read fails', async () => {
+    const m = mount({ facetsFail: true });
+    await waitFor(() => expect(m.listCallFacets).toHaveBeenCalled());
+    expect([...(screen.getByLabelText('Connection') as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(['Every Connection', 'Crm', 'Shop']);
+    expect([...(screen.getByLabelText('Tool') as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(['Every tool']);
+  });
+
+  it('shows a Connection the page was opened on even when nothing else lists it', async () => {
+    mount({ page: { kind: 'activity', connectionId: 'c-elsewhere' }, connections: [] });
+    const select = screen.getByLabelText('Connection') as HTMLSelectElement;
+    expect(select.value).toBe('c-elsewhere');
+    expect(select.selectedOptions[0]!.textContent).toBe('(deleted Connection)');
+  });
+
+  it('puts the tool, the session and the time into the page, and each is read through the log', async () => {
+    const m = mount({ facets: { connections: [], tools: ['count', 'find'] } });
+    await waitFor(() => expect((screen.getByLabelText('Tool') as HTMLSelectElement).options.length).toBe(3));
+    fireEvent.change(screen.getByLabelText('Tool'), { target: { value: 'count' } });
+    expect(m.onNavigate).toHaveBeenLastCalledWith({ kind: 'activity', tool: 'count' });
+    fireEvent.change(screen.getByLabelText('Time'), { target: { value: 'week' } });
+    expect(m.onNavigate).toHaveBeenLastCalledWith({ kind: 'activity', since: 'week' });
+    fireEvent.change(screen.getByLabelText('Time'), { target: { value: '' } });
+    expect(m.onNavigate).toHaveBeenLastCalledWith({ kind: 'activity', since: undefined });
+    fireEvent.change(screen.getByLabelText('Tool'), { target: { value: '' } });
+    expect(m.onNavigate).toHaveBeenLastCalledWith({ kind: 'activity', tool: undefined });
+  });
+
+  it('offers the Time windows of X30 §19.6', () => {
+    mount();
+    expect([...(screen.getByLabelText('Time') as HTMLSelectElement).options].map((o) => o.textContent)).toEqual([
+      'Any time',
+      'Last hour',
+      'Last 24 hours',
+      'Last 7 days',
+      'Last 30 days',
+    ]);
+  });
+
+  it('reads the Log with the session, the tool and a time resolved when the read is made', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(Date.UTC(2026, 10, 27, 12, 0, 0)));
+    const m = mount({ page: { kind: 'activity', sessionId: 's1', tool: 'find', since: 'day', tokenId: 't1', outcome: 'failed' } });
+    await waitFor(() => expect(m.queries.length).toBeGreaterThan(0));
+    expect(m.queries[0]).toEqual({ outcome: 'failed', tokenId: 't1', sessionId: 's1', tool: 'find', since: '2026-11-26T12:00:00.000Z', limit: 50 });
+  });
+
+  it('does not read again when the page re-renders with the same filter, but reads again for a new window', async () => {
+    const m = mount({ page: { kind: 'activity', since: 'hour' } });
+    await waitFor(() => expect(m.queries).toHaveLength(1));
+    m.rerender({ kind: 'activity', since: 'hour' });
+    await act(async () => {});
+    expect(m.queries).toHaveLength(1);
+    m.rerender({ kind: 'activity', since: 'week' });
+    await waitFor(() => expect(m.queries).toHaveLength(2));
+    expect(Date.parse(m.queries[1]!.since!)).toBeLessThan(Date.parse(m.queries[0]!.since!));
+  });
+
+  it('shows the session as a chip, and removing it lets the other sessions in', async () => {
+    const m = mount({ page: { kind: 'activity', sessionId: '0123456789abcdef', tool: 'find' } });
+    const chip = screen.getByTestId('activity-session');
+    expect(chip.textContent).toContain('Session 01234567');
+    fireEvent.click(within(chip).getByRole('button', { name: 'Show every session, not only 01234567' }));
+    expect(m.onNavigate).toHaveBeenCalledWith({ kind: 'activity', sessionId: undefined, tool: 'find' });
+  });
+
+  it('has no session chip when the page names no session', () => {
+    mount();
+    expect(screen.queryByTestId('activity-session')).toBeNull();
+  });
+
+  it('adds a live call only when it matches the window, the tool and the session', async () => {
+    const m = mount({ page: { kind: 'activity', tool: 'count', sessionId: 's1', since: 'hour' } });
+    await waitFor(() => expect(m.queries).toHaveLength(1));
+    const call = callRow({ id: 'live', ts: new Date().toISOString(), tool: 'count', sessionId: 's1' });
+    m.push({ ...call, tool: 'find' });
+    m.push({ ...call, id: 'other-session', sessionId: 's2' });
+    m.push({ ...call, id: 'too-old', ts: ago(2 * 3600) });
+    expect(gridRows()).toHaveLength(0);
+    m.push(call);
+    expect(gridRows().map((r) => r.dataset.callId)).toEqual(['live']);
+  });
+});
+
+describe('All activity: the grid', () => {
+  it('is a grid with a header row a screen reader reads, and a row count that includes it', async () => {
+    mount({ rows: calls(3) });
+    await waitFor(() => expect(gridRows()).toHaveLength(3));
+    const grid = screen.getByRole('grid');
+    expect(grid.getAttribute('aria-rowcount')).toBe('4');
+    const rows = within(grid).getAllByRole('row');
+    expect(rows).toHaveLength(4);
+    expect(rows[0]!.getAttribute('aria-rowindex')).toBe('1');
+    expect(rows[0]!.closest('[aria-hidden]')).toBeNull();
+    expect(gridRows().map((r) => r.getAttribute('aria-rowindex'))).toEqual(['2', '3', '4']);
+    for (const cell of within(grid).getAllByRole('gridcell')) expect(cell.closest('[role="row"]')).not.toBeNull();
+  });
+
+  it('counts a header row and no data rows for an empty log, and says so', async () => {
+    mount();
+    expect(await screen.findByText('No Agent call matches these filters.')).toBeTruthy();
+    expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('1');
+  });
+
+  it('is one tab stop that names the active row, and arrows move it, Home and End jump', async () => {
+    mount({ rows: calls(5) });
+    await waitFor(() => expect(gridRows()).toHaveLength(5));
+    const grid = screen.getByRole('grid');
+    expect(grid.getAttribute('tabindex')).toBe('0');
+    const active = () => document.getElementById(grid.getAttribute('aria-activedescendant')!)!.dataset.callId;
+    expect(active()).toBe('k0000');
+    fireEvent.keyDown(grid, { key: 'ArrowDown' });
+    expect(active()).toBe('k0001');
+    fireEvent.keyDown(grid, { key: 'ArrowDown' });
+    expect(active()).toBe('k0002');
+    fireEvent.keyDown(grid, { key: 'ArrowUp' });
+    expect(active()).toBe('k0001');
+    fireEvent.keyDown(grid, { key: 'End' });
+    expect(active()).toBe('k0004');
+    fireEvent.keyDown(grid, { key: 'Home' });
+    expect(active()).toBe('k0000');
+    // Rows are not tab stops of their own: the grid is.
+    for (const r of gridRows()) expect(r.getAttribute('tabindex')).toBeNull();
+  });
+
+  it('opens and closes the active row\'s detail with Enter and Space, and says so on the row', async () => {
+    mount({ rows: calls(3) });
+    await waitFor(() => expect(gridRows()).toHaveLength(3));
+    const grid = screen.getByRole('grid');
+    fireEvent.keyDown(grid, { key: 'ArrowDown' });
+    fireEvent.keyDown(grid, { key: 'Enter' });
+    expect(rowOf('k0001').getAttribute('aria-expanded')).toBe('true');
+    expect(within(rowOf('k0001')).getByTestId('activity-detail')).toBeTruthy();
+    expect(rowOf('k0000').getAttribute('aria-expanded')).toBe('false');
+    fireEvent.keyDown(grid, { key: ' ' });
+    expect(rowOf('k0001').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('activity-detail')).toBeNull();
+    fireEvent.keyDown(grid, { key: ' ' });
+    expect(rowOf('k0001').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('leaves Enter and Space to a button inside a row, and opens no detail for it', async () => {
+    mount({ rows: calls(2) });
+    await waitFor(() => expect(gridRows()).toHaveLength(2));
+    const button = within(rowOf('k0000')).getByRole('button');
+    fireEvent.keyDown(button, { key: 'Enter' });
+    fireEvent.keyDown(button, { key: ' ' });
+    expect(rowOf('k0000').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('puts only the active row\'s Agent button in the Tab order', async () => {
+    mount({ rows: calls(3) });
+    await waitFor(() => expect(gridRows()).toHaveLength(3));
+    const tabbable = () => gridRows().filter((r) => within(r).getByRole('button').getAttribute('tabindex') === '0').map((r) => r.dataset.callId);
+    expect(tabbable()).toEqual(['k0000']);
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'ArrowDown' });
+    expect(tabbable()).toEqual(['k0001']);
+  });
+
+  it('makes a clicked row the active one, so the next arrow continues from it', async () => {
+    mount({ rows: calls(4) });
+    await waitFor(() => expect(gridRows()).toHaveLength(4));
+    fireEvent.click(rowOf('k0002'));
+    const grid = screen.getByRole('grid');
+    expect(document.getElementById(grid.getAttribute('aria-activedescendant')!)!.dataset.callId).toBe('k0002');
+    fireEvent.keyDown(grid, { key: 'ArrowDown' });
+    expect(document.getElementById(grid.getAttribute('aria-activedescendant')!)!.dataset.callId).toBe('k0003');
+  });
+
+  it('outlines the active row while the grid has focus, and no row once it has not', async () => {
+    mount({ rows: calls(3) });
+    await waitFor(() => expect(gridRows()).toHaveLength(3));
+    const grid = screen.getByRole('grid');
+    expect(rowOf('k0000').style.outline).toBe('');
+    fireEvent.focus(grid);
+    expect(rowOf('k0000').style.outline).toContain('solid');
+    expect(rowOf('k0001').style.outline).toBe('');
+    fireEvent.blur(grid);
+    expect(rowOf('k0000').style.outline).toBe('');
+  });
+
+  it('renders a window of 2,000 rows, not all of them', async () => {
+    const all = calls(2000);
+    const m = mount({ rows: all.slice(0, 50) });
+    await waitFor(() => expect(gridRows().length).toBeGreaterThan(0));
+    // Everything older is pushed live: 2,000 rows in the list.
+    act(() => {
+      for (const row of all.slice(50)) m.push(row);
+    });
+    const grid = screen.getByRole('grid');
+    expect(grid.getAttribute('aria-rowcount')).toBe('2001');
+    expect(gridRows().length).toBeGreaterThan(0);
+    expect(gridRows().length).toBeLessThan(100);
+  });
+
+  it('reaches the last of 2,000 rows by keyboard, rendering it', async () => {
+    const all = calls(2000);
+    const m = mount({ rows: all.slice(0, 50) });
+    await waitFor(() => expect(gridRows().length).toBeGreaterThan(0));
+    act(() => {
+      for (const row of all.slice(50)) m.push(row);
+    });
+    const grid = screen.getByRole('grid');
+    fireEvent.keyDown(grid, { key: 'End' });
+    await waitFor(() => expect(gridRows().some((r) => r.dataset.callId === 'k1999')).toBe(true));
+    expect(gridRows().length).toBeLessThan(100);
+    expect(grid.getAttribute('aria-activedescendant')).toBe(gridRows().find((r) => r.dataset.callId === 'k1999')!.id);
+  });
+});
+
+describe('All activity: older rows', () => {
+  const log = calls(120);
+
+  it('reads the next page when the end of the loaded rows comes into view', async () => {
+    const m = mount({ rows: log });
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51'));
+    expect(m.queries).toHaveLength(1);
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('101'));
+    expect(m.queries[1]).toMatchObject({ outcome: 'all', limit: 50, before: { id: 'k0049' } });
+  });
+
+  it('reads no older page while the end is far, and asks once for one row count', async () => {
+    const m = mount({ rows: log });
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51'));
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'ArrowDown' });
+    await act(async () => {});
+    expect(m.queries).toHaveLength(1);
+  });
+
+  it('keeps Load older, which reads the next page by hand', async () => {
+    const m = mount({ rows: log });
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51'));
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }));
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('101'));
+    expect(m.queries[1]).toMatchObject({ before: { id: 'k0049' } });
+  });
+
+  it('stops reading older rows once a page comes back empty', async () => {
+    const m = mount({ rows: calls(3) });
+    await waitFor(() => expect(gridRows()).toHaveLength(3));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Load older' })).toBeNull());
+    const reads = m.queries.length;
+    await act(async () => {});
+    expect(m.queries).toHaveLength(reads);
+  });
+});
+
+describe('All activity: the filter row', () => {
+  it('names the Agent, Connection, Tool, Time and Outcome filters', () => {
+    mount();
+    for (const label of ['Agent', 'Connection', 'Tool', 'Time']) expect(screen.getByLabelText(label)).toBeTruthy();
+    expect(within(screen.getByLabelText('Outcome')).getAllByRole('radio')).toHaveLength(4);
+  });
+});
