@@ -249,9 +249,9 @@ interface NewestOutcome {
 
 /**
  * The Connections a session reached (X30 §5.2), by name: one an `ok` call
- * reached is a plain pill; one never reached reads "refused, not open" from
- * its newest refusal, else "failed, timed out" from its newest failure (a
- * refusal outranks a failure, whatever their order); one only asked about
+ * reached is a plain pill; one never reached reads "refused, not open" or
+ * "failed, timed out" from its newest refusal or failure, whichever is later
+ * (a refusal at the same instant wins); one only asked about
  * reads "asked to open". Sorted by name.
  */
 export function reachedConnections(
@@ -270,8 +270,11 @@ export function reachedConnections(
   return [...by.entries()]
     .map(([connectionId, s]): ReachedConnection => {
       if (s.ok) return { connectionId, label: s.name, tone: 'ok' };
+      // The newest problem names the pill; at the same instant a refusal wins.
+      if (s.failure && (s.refusal === null || s.failure.ts > s.refusal.ts)) {
+        return { connectionId, label: `${s.name} · failed, ${outcomeWords(s.failure.outcome)}`, tone: 'error' };
+      }
       if (s.refusal) return { connectionId, label: `${s.name} · refused, ${outcomeWords(s.refusal.outcome)}`, tone: 'warn' };
-      if (s.failure) return { connectionId, label: `${s.name} · failed, ${outcomeWords(s.failure.outcome)}`, tone: 'error' };
       return { connectionId, label: `${s.name} · asked to open`, tone: 'warn' };
     })
     .sort((a, b) => a.label.localeCompare(b.label));

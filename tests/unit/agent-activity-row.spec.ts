@@ -338,12 +338,12 @@ describe('reachedConnections', () => {
     ).toEqual([{ connectionId: 'a', label: 'Local', tone: 'ok' }]);
   });
 
-  it('reads one only refused by its newest refusal, in words, whatever failed on it', () => {
+  it('reads one only refused by its newest refusal, in words, whatever failed on it earlier', () => {
     expect(
       reachedConnections([
         callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'ACCESS_OFF', ts: '2026-11-27T09:00:00.000Z' }),
         callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'NOT_OPEN', ts: '2026-11-27T10:00:00.000Z' }),
-        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'TIMEOUT', ts: '2026-11-27T11:00:00.000Z' }),
+        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'TIMEOUT', ts: '2026-11-27T08:00:00.000Z' }),
       ]),
     ).toEqual([{ connectionId: 'b', label: 'Shop (prod) · refused, not open', tone: 'warn' }]);
   });
@@ -356,6 +356,23 @@ describe('reachedConnections', () => {
         callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'INTERNAL', ts: '2026-11-27T08:00:00.000Z' }),
       ]),
     ).toEqual([{ connectionId: 'b', label: 'Shop (prod) · failed, timed out', tone: 'error' }]);
+  });
+
+  it('reads the newest problem: a failure after a refusal reads failed, a refusal after a failure reads refused', () => {
+    const calls = (refusalAt: string, failureAt: string) => [
+      callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'NOT_OPEN', ts: refusalAt }),
+      callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'TIMEOUT', ts: failureAt }),
+    ];
+    expect(reachedConnections(calls('2026-11-27T09:00:00.000Z', '2026-11-27T10:00:00.000Z'))).toEqual([
+      { connectionId: 'b', label: 'Shop (prod) · failed, timed out', tone: 'error' },
+    ]);
+    expect(reachedConnections(calls('2026-11-27T10:00:00.000Z', '2026-11-27T09:00:00.000Z'))).toEqual([
+      { connectionId: 'b', label: 'Shop (prod) · refused, not open', tone: 'warn' },
+    ]);
+    // At the same instant the refusal wins.
+    expect(reachedConnections(calls('2026-11-27T10:00:00.000Z', '2026-11-27T10:00:00.000Z'))).toEqual([
+      { connectionId: 'b', label: 'Shop (prod) · refused, not open', tone: 'warn' },
+    ]);
   });
 
   it('keeps the first of two refusals at the same instant, the newer in a newest-first list', () => {
