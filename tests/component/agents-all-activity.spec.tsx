@@ -647,38 +647,52 @@ describe('All activity: the grid', () => {
   });
 
   it('keeps the last row in view through the head refresh that follows the live calls', async () => {
-    // Chromium scrolls the element itself: the offset the End key set is then in the DOM, not only in the list's state.
-    const proto = HTMLElement.prototype as { scrollTo?: unknown };
-    Object.defineProperty(proto, 'scrollTo', {
-      configurable: true,
+    // jsdom lays nothing out. This gives the list what Chromium gives it: an element that scrolls (`scrollTo`) and has a height
+    // and a scroll height, which the list's own settling after End clamps the offset to. Without them it settles back to the top.
+    const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
+    const scroller = (el: HTMLElement) => el.dataset.testid === 'activity-scroll';
+    const define = (name: string, value: PropertyDescriptor) => Object.defineProperty(proto, name, { configurable: true, ...value });
+    define('scrollTo', {
       writable: true,
       value(this: HTMLElement, options: ScrollToOptions) {
-        this.scrollTop = options.top ?? 0;
+        if (options.top !== undefined) this.scrollTop = options.top;
         this.dispatchEvent(new Event('scroll'));
       },
     });
+    const shown = 5;
+    define('clientHeight', { get: function (this: HTMLElement) { return scroller(this) ? shown * 34 : 0; } });
+    define('scrollHeight', {
+      get: function (this: HTMLElement) {
+        return scroller(this) ? (Number(screen.getByRole('grid').getAttribute('aria-rowcount')) - 1) * 34 : 0;
+      },
+    });
     try {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
+      // Only the fake clock moves: no real time can fire the 250 ms head refresh or a frame before the test asks for it.
+      vi.useFakeTimers();
+      const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
       const all = calls(2000);
       const m = mount({ rows: all.slice(0, 50) });
-      await waitFor(() => expect(gridRows().length).toBeGreaterThan(0));
+      await tick(0);
+      expect(gridRows().length).toBeGreaterThan(0);
       act(() => {
         for (const row of all.slice(50)) m.push(row);
       });
       const grid = screen.getByRole('grid');
+      const last = () => gridRows().find((r) => r.dataset.callId === 'k1999');
       fireEvent.keyDown(grid, { key: 'End' });
-      await waitFor(() => expect(gridRows().some((r) => r.dataset.callId === 'k1999')).toBe(true));
+      // The list settles on the last row over a few frames, well inside the refresh's 250 ms.
+      await tick(100);
+      expect(last()).toBeDefined();
+      expect(grid.getAttribute('aria-activedescendant')).toBe(last()!.id);
       const readsBefore = m.listCalls.mock.calls.length;
       // The pushed rows wait 250 ms for their requests: the head is read again and the rows are merged.
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(400);
-      });
+      await tick(300);
       expect(m.listCalls.mock.calls.length).toBeGreaterThan(readsBefore);
-      const last = gridRows().find((r) => r.dataset.callId === 'k1999');
-      expect(last).toBeDefined();
-      expect(grid.getAttribute('aria-activedescendant')).toBe(last!.id);
+      expect(last()).toBeDefined();
+      expect(gridRows().length).toBeLessThan(100);
+      expect(grid.getAttribute('aria-activedescendant')).toBe(last()!.id);
     } finally {
-      delete proto.scrollTo;
+      for (const name of ['scrollTo', 'clientHeight', 'scrollHeight']) delete proto[name];
     }
   });
 });
