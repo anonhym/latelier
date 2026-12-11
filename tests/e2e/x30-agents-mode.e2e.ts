@@ -1,8 +1,10 @@
 import { test, expect } from '@playwright/test';
+import type { ElectronApplication } from 'playwright';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { assertBridgeBuiltOnCi, bridgeBinaryPresent } from '../helpers/bridgeBinary';
 import { isCi } from '../helpers/ci';
+import { connectAgent } from '../helpers/agentSocket';
 import { baseConnInput, startMemoryServer, stopAllMemoryServers, withApp } from '../helpers/e2eApp';
 
 test.afterAll(stopAllMemoryServers);
@@ -24,12 +26,46 @@ const AGENT_NAME = 'E2E laptop';
 
 interface Captured {
   boxes: string[];
+  /** Each box's message, in the same order as `boxes`. */
+  messages: string[];
   clipboard: string[];
   current: string;
 }
 
 interface Snippet {
   mcpServers: { latelier: { command: string; args: string[]; env: Record<string, string> } };
+}
+
+/**
+ * Answers main's native dialogs by their title and keeps the clipboard in
+ * main, so a run never touches the developer's own. What each dialog said is
+ * kept in `__x30`.
+ */
+async function stubMainDialogsAndClipboard(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ dialog, clipboard }) => {
+    const g = globalThis as unknown as { __x30: Captured };
+    g.__x30 = { boxes: [], messages: [], clipboard: [], current: '' };
+    dialog.showMessageBox = (async (...args: unknown[]) => {
+      const box = args[args.length - 1] as { title: string; message: string; buttons: string[] };
+      g.__x30.boxes.push(box.title);
+      g.__x30.messages.push(box.message);
+      const pick = (label: string) => box.buttons.indexOf(label);
+      let response = 0;
+      if (box.title === 'Turn on Agent Access?') response = pick('Turn on');
+      else if (box.title === 'Share with Agents?') response = pick('Share');
+      else if (box.title === 'Copy setup') response = pick('Copy setup');
+      else if (box.title === 'Clear ended sessions?') response = pick('Delete');
+      return { response, checkboxChecked: false };
+    }) as typeof dialog.showMessageBox;
+    clipboard.writeText = (async (text: string) => {
+      g.__x30.clipboard.push(text);
+      g.__x30.current = text;
+    }) as typeof clipboard.writeText;
+    clipboard.readText = (async () => g.__x30.current) as typeof clipboard.readText;
+    clipboard.clear = (() => {
+      g.__x30.current = '';
+    }) as typeof clipboard.clear;
+  });
 }
 
 test('Agents mode: turn on, share from Home, connect through the panel, and see the session', async () => {
@@ -42,28 +78,7 @@ test('Agents mode: turn on, share from Home, connect through the panel, and see 
     await win.waitForLoadState('domcontentloaded');
     const captured = () => app.evaluate(() => (globalThis as unknown as { __x30: Captured }).__x30);
 
-    await app.evaluate(({ dialog, clipboard }) => {
-      const g = globalThis as unknown as { __x30: Captured };
-      g.__x30 = { boxes: [], clipboard: [], current: '' };
-      dialog.showMessageBox = (async (...args: unknown[]) => {
-        const box = args[args.length - 1] as { title: string; buttons: string[] };
-        g.__x30.boxes.push(box.title);
-        const pick = (label: string) => box.buttons.indexOf(label);
-        let response = 0;
-        if (box.title === 'Turn on Agent Access?') response = pick('Turn on');
-        else if (box.title === 'Share with Agents?') response = pick('Share');
-        else if (box.title === 'Copy setup') response = pick('Copy setup');
-        return { response, checkboxChecked: false };
-      }) as typeof dialog.showMessageBox;
-      clipboard.writeText = (async (text: string) => {
-        g.__x30.clipboard.push(text);
-        g.__x30.current = text;
-      }) as typeof clipboard.writeText;
-      clipboard.readText = (async () => g.__x30.current) as typeof clipboard.readText;
-      clipboard.clear = (() => {
-        g.__x30.current = '';
-      }) as typeof clipboard.clear;
-    });
+    await stubMainDialogsAndClipboard(app);
 
     // One open Connection, not shared. The reload lets the renderer list it.
     await win.evaluate(
@@ -148,6 +163,112 @@ test('Agents mode: turn on, share from Home, connect through the panel, and see 
       expect(await win.content()).not.toContain(token);
     } finally {
       await client.close();
+    }
+  });
+});
+
+test('Agent page: forty sessions, the empties hidden and counted, a new session keeps the loaded pages, and Clear ended sessions', async () => {
+  test.setTimeout(180_000);
+  assertBridgeBuiltOnCi();
+  const mongo = await startMemoryServer();
+
+  await withApp(async (app) => {
+    const win = await app.firstWindow();
+    await win.waitForLoadState('domcontentloaded');
+    await stubMainDialogsAndClipboard(app);
+
+    // The sidebar's mode switch needs one Connection; the reload lets the renderer list it.
+    await win.evaluate(
+      async ({ input }) => {
+        const api = (window as unknown as { atelier: { conn: { create: (i: unknown) => Promise<{ id: string }> } } }).atelier;
+        await api.conn.create(input);
+      },
+      { input: { ...baseConnInput(mongo.host, mongo.port), name: CONNECTION_NAME } },
+    );
+    await win.reload();
+
+    // Agent Access on, and one Agent: main's dialogs answered by the stub.
+    type Api = {
+      agentAccess: {
+        requestEnable: () => Promise<{ enabled: boolean }>;
+        connectClient: (i: { name: string; client: string }) => Promise<unknown>;
+        getState: () => Promise<{ socketPath: string }>;
+      };
+    };
+    expect(await win.evaluate(() => (window as unknown as { atelier: Api }).atelier.agentAccess.requestEnable())).toEqual({ enabled: true });
+    await win.evaluate((name) => (window as unknown as { atelier: Api }).atelier.agentAccess.connectClient({ name, client: 'claude-code' }), AGENT_NAME);
+    const clipboard = await app.evaluate(() => (globalThis as unknown as { __x30: Captured }).__x30.clipboard);
+    expect(clipboard).toHaveLength(1);
+    const token = (JSON.parse(clipboard[0]!) as Snippet).mcpServers.latelier.env.LATELIER_AGENT_TOKEN!;
+    const socketPath = await win.evaluate(() => (window as unknown as { atelier: Api }).atelier.agentAccess.getState().then((st) => st.socketPath));
+
+    // Forty sessions, recorded by the server as any client's would be: the
+    // handshake and the MCP initialize, over the app's socket. Six make a call;
+    // the other thirty-four connect and leave, which is what an empty session is.
+    const BUSY = new Set([3, 9, 15, 21, 27, 33]);
+    for (let i = 0; i < 40; i++) {
+      const name = BUSY.has(i) ? `busy-${String(i).padStart(2, '0')}` : `empty-${String(i).padStart(2, '0')}`;
+      const agent = await connectAgent(socketPath, token, { name, version: '1.0' });
+      try {
+        if (BUSY.has(i)) await agent.client.callTool({ name: 'list_connections', arguments: {} });
+      } finally {
+        await agent.close();
+        await agent.closed;
+      }
+    }
+
+    await win.getByRole('tablist', { name: 'Sidebar mode' }).getByRole('tab', { name: /Agents/ }).click();
+    await win.getByTestId('agents-sidebar-agent').filter({ hasText: AGENT_NAME }).click();
+    const page = win.getByTestId('agents-page-agent');
+    const rows = page.getByTestId('agent-page-session');
+    const count = page.getByTestId('agent-sessions-count');
+
+    // The empties are hidden by default, and the header says how many.
+    await expect(count).toHaveText('40 sessions · 34 empty hidden');
+    await expect(rows).toHaveCount(6);
+    await expect(page.getByTestId('agent-page-session-where').filter({ hasText: /^empty-/ })).toHaveCount(0);
+    await expect(page.getByTestId('agent-page-session-where').filter({ hasText: /^busy-/ })).toHaveCount(6);
+
+    // Showing them reads the first page of twenty; Show more reads the second.
+    await page.getByRole('checkbox', { name: 'Hide empty sessions' }).uncheck();
+    await expect(count).toHaveText('40 sessions');
+    await expect(rows).toHaveCount(20);
+    await page.getByRole('button', { name: 'Show more' }).click();
+    await expect(rows).toHaveCount(40);
+    // Newest first: the very first session is the last row.
+    await expect(rows.last().getByTestId('agent-page-session-where')).toHaveText('empty-00');
+
+    // A session that starts now joins the top of the list; the two pages stay.
+    const live = await connectAgent(socketPath, token, { name: 'live-now', version: '1.0' });
+    try {
+      await expect(rows).toHaveCount(41);
+      await expect(rows.first().getByTestId('agent-page-session-where')).toHaveText('live-now');
+      await expect(rows.first()).toHaveAttribute('data-live', 'true');
+      await expect(rows.last().getByTestId('agent-page-session-where')).toHaveText('empty-00');
+      await expect(count).toHaveText('41 sessions');
+
+      // Clear the empty ones. Main asks with the count, and the stub says Delete.
+      await page.getByRole('button', { name: 'More session actions' }).click();
+      await win.getByRole('menuitem', { name: 'Clear ended sessions…' }).click();
+      const dialog = win.getByRole('dialog', { name: 'Clear ended sessions' });
+      await expect(dialog.getByRole('radio', { name: 'Empty sessions only' })).toBeChecked();
+      await dialog.getByRole('button', { name: 'Continue…' }).click();
+
+      await expect(rows).toHaveCount(7);
+      await expect(count).toHaveText('7 sessions');
+      await expect(page.getByTestId('agent-page-session-where').filter({ hasText: /^empty-/ })).toHaveCount(0);
+      // The six that called, and the session still live.
+      await expect(page.getByTestId('agent-page-session-where').filter({ hasText: /^busy-/ })).toHaveCount(6);
+      await expect(rows.first().getByTestId('agent-page-session-where')).toHaveText('live-now');
+
+      const asked = await app.evaluate(() => {
+        const g = (globalThis as unknown as { __x30: Captured }).__x30;
+        const at = g.boxes.indexOf('Clear ended sessions?');
+        return { boxes: g.boxes.filter((b) => b === 'Clear ended sessions?').length, message: g.messages[at] };
+      });
+      expect(asked).toEqual({ boxes: 1, message: 'Delete 34 ended sessions? This cannot be undone.' });
+    } finally {
+      await live.close();
     }
   });
 });
