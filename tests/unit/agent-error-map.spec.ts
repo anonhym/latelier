@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  BSON,
   MongoNetworkError,
   MongoNetworkTimeoutError,
   MongoParseError,
@@ -66,6 +67,23 @@ describe('toAgentError', () => {
       serverCode: undefined,
     });
     expect(toAgentError(new AgentToolError('NAMESPACE_DENIED', 'custom app text')).message).toBe('custom app text');
+  });
+
+  it('maps what the BSON encoder refuses in the Agent\u2019s own input to INVALID_INPUT, with fixed text', () => {
+    let refused: unknown;
+    try {
+      BSON.serialize({ 'a\u0000b': 'LEAK-VALUE' });
+    } catch (err) {
+      refused = err;
+    }
+    expect(BSON.BSONError.isBSONError(refused)).toBe(true);
+    const mapped = toAgentError(refused);
+    expect(mapped).toEqual({
+      code: 'INVALID_INPUT',
+      message: 'The input holds a name or value the database cannot store or query, such as a field name that contains a null byte.',
+    });
+    expect(JSON.stringify(mapped)).not.toContain('LEAK');
+    expect(toAgentError(new Error('plain')).code).toBe('INTERNAL');
   });
 
   it('maps MaxTimeMSExpired to TIMEOUT with the text that says what to do', () => {
