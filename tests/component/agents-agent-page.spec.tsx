@@ -28,6 +28,7 @@ const row = (id: string, startedMinAgo: number, over: Partial<AgentSessionRow> =
   endReason: 'client-closed',
   callCount: 4,
   refusedCount: 0,
+  failedCount: 0,
   lastCallAt: null,
   ...over,
 });
@@ -168,5 +169,17 @@ describe('All activity', () => {
       />,
     );
     await waitFor(() => expect(m.queries.at(-1)).toEqual({ outcome: 'refused', tokenId: 't2', limit: 50 }));
+  });
+
+  it('offers the outcomes All, OK, Refused and Failed, and Failed reads the Read Log for failures', async () => {
+    const m = mountActivity({ kind: 'activity' });
+    const filter = screen.getByLabelText('Outcome');
+    expect(within(filter).getAllByRole('radio').map((r) => (r as HTMLInputElement).value)).toEqual(['all', 'ok', 'refused', 'failed']);
+    fireEvent.click(screen.getByRole('radio', { name: 'Failed' }));
+    expect(m.onNavigate).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: 'failed' }));
+    m.view.rerender(
+      <AllActivityPage page={{ kind: 'activity', outcome: 'failed' }} state={agentState()} connections={[]} onNavigate={() => {}} onOpenQuery={() => {}} />,
+    );
+    await waitFor(() => expect(m.queries.at(-1)).toEqual({ outcome: 'failed', limit: 50 }));
   });
 });

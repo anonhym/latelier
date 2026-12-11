@@ -8,17 +8,21 @@ import {
   reachedConnections,
   canOpenAsQuery,
   findSeedPayload,
-  isRefusedRow,
+  outcomeTint,
   outcomeWords,
   querySeed,
   requestText,
   resultText,
+  rowKind,
   shortId,
   targetText,
+  toldDetail,
 } from '../../src/features/agents/activityRow';
+import { themeVars } from '../../src/theme/themeVars';
 import { hydrateFindPayload } from '../../src/pages/Workspace/legacyBuilder';
 import { compileFindOptions, emptyBuilder } from '../../src/pages/Workspace/builder';
 import { ejsonParse, ejsonStringify } from '../../src/utils/ejson';
+import { FAILED_CODES, REFUSED_CODES } from '../../src/features/agents/outcomeClass';
 import { callRow } from '../helpers/agentProposalFixture';
 
 const req = (args: Record<string, unknown>) =>
@@ -37,8 +41,18 @@ describe('result text', () => {
   it('reads a refusal in words', () => {
     expect(resultText(callRow({ outcome: 'NOT_OPEN' }))).toBe('refused · not open');
     expect(resultText(callRow({ outcome: 'JS_NOT_ALLOWED' }))).toBe('refused · server-side JavaScript');
-    // A refused call is refused even when its counters say otherwise.
-    expect(resultText(callRow({ outcome: 'TIMEOUT', truncated: true }))).toBe('refused · timed out');
+  });
+
+  it('reads a runtime failure as failed, never as refused, whatever its counters say', () => {
+    expect(resultText(callRow({ outcome: 'TIMEOUT' }))).toBe('failed · timed out');
+    expect(resultText(callRow({ outcome: 'UNREACHABLE' }))).toBe('failed · server unreachable');
+    expect(resultText(callRow({ outcome: 'INTERNAL' }))).toBe('failed · internal error');
+    expect(resultText(callRow({ outcome: 'DB_ERROR', truncated: true }))).toBe('failed · database error');
+    expect(resultText(callRow({ outcome: 'NOT_SHARED', truncated: true }))).toBe('refused · not shared');
+  });
+
+  it('reads an outcome a later version adds as failed, in its own words', () => {
+    expect(resultText(callRow({ outcome: 'FUTURE_CODE' }))).toBe('failed · FUTURE_CODE');
   });
 
   it('reads a paused call as asking the user to open its Connection', () => {
@@ -46,7 +60,7 @@ describe('result text', () => {
     expect(resultText(callRow({ outcome: 'INPUT_REQUIRED', connectionName: null }))).toBe('asked you to open the Connection');
   });
 
-  it('puts every refusal code in words and leaves an unknown code as it is', () => {
+  it('puts every refusal and failure code in words and leaves an unknown code as it is', () => {
     const words: Record<string, string> = {
       NOT_SHARED: 'not shared',
       NOT_OPEN: 'not open',
@@ -58,6 +72,8 @@ describe('result text', () => {
       BUSY: 'busy',
       TIMEOUT: 'timed out',
       CANCELLED: 'cancelled',
+      UNREACHABLE: 'server unreachable',
+      INTERNAL: 'internal error',
       DB_ERROR: 'database error',
       PROPOSAL_DECLINED: 'pair declined',
       ALREADY_CONFIGURED: 'already configured',
@@ -69,10 +85,49 @@ describe('result text', () => {
     expect(outcomeWords('toString')).toBe('toString');
   });
 
-  it('classes refused rows as X27 §16.5 does', () => {
-    expect(isRefusedRow({ outcome: 'ok' })).toBe(false);
-    expect(isRefusedRow({ outcome: 'INPUT_REQUIRED' })).toBe(false);
-    expect(isRefusedRow({ outcome: 'NOT_OPEN' })).toBe(true);
+  it('puts every code the Agent can receive in words of its own', () => {
+    for (const code of [...REFUSED_CODES, ...FAILED_CODES]) expect(outcomeWords(code)).not.toBe(code);
+  });
+
+  it('classes rows as X27 §17.5 does', () => {
+    expect(rowKind({ outcome: 'ok' })).toBe('ok');
+    expect(rowKind({ outcome: 'INPUT_REQUIRED' })).toBe('asked');
+    expect(rowKind({ outcome: 'NOT_OPEN' })).toBe('refused');
+    expect(rowKind({ outcome: 'TIMEOUT' })).toBe('failed');
+  });
+
+  it('tints a refusal with the warning colours and a failure with the error colours, and nothing else', () => {
+    expect(outcomeTint('refused')).toEqual({ background: themeVars.warnSoft, color: themeVars.warnText });
+    expect(outcomeTint('failed')).toEqual({ background: themeVars.redSoft, color: themeVars.redText });
+    expect(outcomeTint('ok')).toBeNull();
+    expect(outcomeTint('asked')).toBeNull();
+  });
+
+  it('tells what the Agent was told for a refused or failed row, with the server code when there is one', () => {
+    const db = callRow({ outcome: 'DB_ERROR', serverCode: 2, codeName: 'BadValue', errorMessage: 'DB_ERROR: x' });
+    expect(toldDetail(db, false)).toEqual({ text: 'DB_ERROR: x', serverCode: 'server code 2 BadValue' });
+    expect(toldDetail({ ...db, codeName: null }, false)).toEqual({ text: 'DB_ERROR: x', serverCode: 'server code 2' });
+    expect(toldDetail({ ...db, serverCode: null, codeName: null }, false)).toEqual({ text: 'DB_ERROR: x', serverCode: null });
+    // Code zero is a code: only null means there is none.
+    expect(toldDetail({ ...db, serverCode: 0 }, false)?.serverCode).toBe('server code 0 BadValue');
+    expect(toldDetail(callRow({ outcome: 'NOT_OPEN', errorMessage: 'NOT_OPEN: y' }), false)).toEqual({ text: 'NOT_OPEN: y', serverCode: null });
+    // An empty text is a text, not a missing one.
+    expect(toldDetail(callRow({ outcome: 'INTERNAL', errorMessage: '' }), false)?.text).toBe('');
+  });
+
+  it('says no detail was recorded for an error row without a text, and that it is being read for a pushed one', () => {
+    expect(toldDetail(callRow({ outcome: 'TIMEOUT', errorMessage: null }), false)).toEqual({ text: 'No detail recorded', serverCode: null });
+    expect(toldDetail(callRow({ outcome: 'TIMEOUT', errorMessage: null, serverCode: 50, codeName: 'MaxTimeMSExpired' }), true)).toEqual({
+      text: 'Reading…',
+      serverCode: 'server code 50 MaxTimeMSExpired',
+    });
+    // A text already read wins over the pending mark.
+    expect(toldDetail(callRow({ outcome: 'TIMEOUT', errorMessage: 'TIMEOUT: z' }), true)?.text).toBe('TIMEOUT: z');
+  });
+
+  it('has nothing to tell for an ok row or a paused call, even with a text on it', () => {
+    expect(toldDetail(callRow(), false)).toBeNull();
+    expect(toldDetail(callRow({ outcome: 'INPUT_REQUIRED', errorMessage: 'x' }), false)).toBeNull();
   });
 
   it('names the target as database.collection, else what it has', () => {
@@ -250,9 +305,19 @@ describe('callMatches', () => {
     expect(callMatches(call, { outcome: 'all', tool: 'count' })).toBe(false);
   });
 
-  it('filters by outcome as main does: refused is neither ok nor a paused call', () => {
+  it('filters by outcome as main does: refused and failed partition the errors, and a paused call is neither', () => {
     const refused = callRow({ outcome: 'NOT_OPEN' });
+    const failed = callRow({ outcome: 'TIMEOUT' });
+    const future = callRow({ outcome: 'FUTURE_CODE' });
     const paused = callRow({ outcome: 'INPUT_REQUIRED' });
+    expect(callMatches(failed, { outcome: 'failed' })).toBe(true);
+    expect(callMatches(future, { outcome: 'failed' })).toBe(true);
+    expect(callMatches(future, { outcome: 'refused' })).toBe(false);
+    expect(callMatches(failed, { outcome: 'refused' })).toBe(false);
+    expect(callMatches(refused, { outcome: 'failed' })).toBe(false);
+    expect(callMatches(call, { outcome: 'failed' })).toBe(false);
+    expect(callMatches(paused, { outcome: 'failed' })).toBe(false);
+    expect(callMatches(failed, { outcome: 'ok' })).toBe(false);
     expect(callMatches(call, { outcome: 'ok' })).toBe(true);
     expect(callMatches(refused, { outcome: 'ok' })).toBe(false);
     expect(callMatches(paused, { outcome: 'ok' })).toBe(false);
@@ -273,23 +338,59 @@ describe('reachedConnections', () => {
     ).toEqual([{ connectionId: 'a', label: 'Local', tone: 'ok' }]);
   });
 
-  it('reads one only refused by its newest refusal, in words', () => {
+  it('reads one only refused by its newest refusal, in words, whatever failed on it earlier', () => {
     expect(
       reachedConnections([
-        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'BUSY', ts: '2026-11-27T09:00:00.000Z' }),
+        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'ACCESS_OFF', ts: '2026-11-27T09:00:00.000Z' }),
         callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'NOT_OPEN', ts: '2026-11-27T10:00:00.000Z' }),
         callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'TIMEOUT', ts: '2026-11-27T08:00:00.000Z' }),
       ]),
     ).toEqual([{ connectionId: 'b', label: 'Shop (prod) · refused, not open', tone: 'warn' }]);
   });
 
+  it('reads one only failed by its newest failure, as failed and never as refused, in the error tone', () => {
+    expect(
+      reachedConnections([
+        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'BUSY', ts: '2026-11-27T09:00:00.000Z' }),
+        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'TIMEOUT', ts: '2026-11-27T10:00:00.000Z' }),
+        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'INTERNAL', ts: '2026-11-27T08:00:00.000Z' }),
+      ]),
+    ).toEqual([{ connectionId: 'b', label: 'Shop (prod) · failed, timed out', tone: 'error' }]);
+  });
+
+  it('reads the newest problem: a failure after a refusal reads failed, a refusal after a failure reads refused', () => {
+    const calls = (refusalAt: string, failureAt: string) => [
+      callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'NOT_OPEN', ts: refusalAt }),
+      callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'TIMEOUT', ts: failureAt }),
+    ];
+    expect(reachedConnections(calls('2026-11-27T09:00:00.000Z', '2026-11-27T10:00:00.000Z'))).toEqual([
+      { connectionId: 'b', label: 'Shop (prod) · failed, timed out', tone: 'error' },
+    ]);
+    expect(reachedConnections(calls('2026-11-27T10:00:00.000Z', '2026-11-27T09:00:00.000Z'))).toEqual([
+      { connectionId: 'b', label: 'Shop (prod) · refused, not open', tone: 'warn' },
+    ]);
+    // At the same instant the refusal wins.
+    expect(reachedConnections(calls('2026-11-27T10:00:00.000Z', '2026-11-27T10:00:00.000Z'))).toEqual([
+      { connectionId: 'b', label: 'Shop (prod) · refused, not open', tone: 'warn' },
+    ]);
+  });
+
   it('keeps the first of two refusals at the same instant, the newer in a newest-first list', () => {
     expect(
       reachedConnections([
         callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'NOT_OPEN', ts: '2026-11-27T10:00:00.000Z' }),
-        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'BUSY', ts: '2026-11-27T10:00:00.000Z' }),
+        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'ACCESS_OFF', ts: '2026-11-27T10:00:00.000Z' }),
       ]),
     ).toEqual([{ connectionId: 'b', label: 'Shop (prod) · refused, not open', tone: 'warn' }]);
+  });
+
+  it('keeps the first of two failures at the same instant', () => {
+    expect(
+      reachedConnections([
+        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'TIMEOUT', ts: '2026-11-27T10:00:00.000Z' }),
+        callRow({ connectionId: 'b', connectionName: 'Shop (prod)', outcome: 'BUSY', ts: '2026-11-27T10:00:00.000Z' }),
+      ]),
+    ).toEqual([{ connectionId: 'b', label: 'Shop (prod) · failed, timed out', tone: 'error' }]);
   });
 
   it('reads one only asked about as asked to open, names a nameless one, skips calls with no Connection, sorts by label', () => {

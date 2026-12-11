@@ -4,7 +4,7 @@ import { themeVars } from '../../theme/themeVars';
 import { copyToClipboard } from '../../utils/clipboard';
 import { humanBytes } from '../../utils/humanBytes';
 import type { AgentCallRow } from '@shared/types';
-import { isRefusedRow, outcomeWords, querySeed, requestText, type QuerySeed } from './activityRow';
+import { outcomeTint, outcomeWords, querySeed, requestText, rowKind, toldDetail, type QuerySeed } from './activityRow';
 
 const T = themeVars;
 const MONO = 'var(--atelier-font-mono, "JetBrains Mono", monospace)';
@@ -12,7 +12,7 @@ const MONO = 'var(--atelier-font-mono, "JetBrains Mono", monospace)';
 function outcomeLine(row: AgentCallRow): string {
   if (row.outcome === 'ok') return 'ok';
   if (row.outcome === 'INPUT_REQUIRED') return `asked you to open ${row.connectionName ?? 'the Connection'}`;
-  return `refused · ${outcomeWords(row.outcome)} (${row.outcome})`;
+  return `${rowKind(row)} · ${outcomeWords(row.outcome)} (${row.outcome})`;
 }
 
 /**
@@ -22,6 +22,7 @@ function outcomeLine(row: AgentCallRow): string {
  */
 export function ActivityDetail({ row, pending, onOpenQuery }: { row: AgentCallRow; pending: boolean; onOpenQuery: (seed: QuerySeed) => void }) {
   const text = requestText(row);
+  const told = toldDetail(row, pending);
   const seed = querySeed(row);
   const limits = [
     `${row.docCount} ${row.docCount === 1 ? 'document' : 'documents'}`,
@@ -38,7 +39,7 @@ export function ActivityDetail({ row, pending, onOpenQuery }: { row: AgentCallRo
       style={{
         padding: '10px 14px 12px',
         borderTop: `1px solid ${T.border}`,
-        background: isRefusedRow(row) ? T.warnSoft : T.surfaceRaised,
+        background: outcomeTint(rowKind(row))?.background ?? T.surfaceRaised,
         display: 'flex',
         flexDirection: 'column',
         gap: themeVars.gapSm,
@@ -53,6 +54,34 @@ export function ActivityDetail({ row, pending, onOpenQuery }: { row: AgentCallRo
         <dt style={{ color: T.textGhost }}>Limits</dt>
         <dd style={{ margin: 0 }}>{limits.join(' · ')}</dd>
       </dl>
+      {told && (
+        <>
+          <div style={{ fontSize: T.fsXs, color: T.textGhost }}>What the Agent was told</div>
+          <pre
+            data-testid="activity-told"
+            style={{
+              margin: 0,
+              maxHeight: 160,
+              overflow: 'auto',
+              padding: '6px 8px',
+              borderRadius: T.rs,
+              border: `1px solid ${T.border}`,
+              background: T.surface,
+              fontFamily: MONO,
+              fontSize: T.fsXs,
+              whiteSpace: 'pre-wrap',
+              overflowWrap: 'anywhere',
+            }}
+          >
+            {told.text}
+          </pre>
+          {told.serverCode && (
+            <div data-testid="activity-server-code" style={{ fontSize: T.fsXs, color: T.textMuted, overflowWrap: 'anywhere' }}>
+              {told.serverCode}
+            </div>
+          )}
+        </>
+      )}
       <div style={{ fontSize: T.fsXs, color: T.textGhost }}>Request, as the Agent sent it</div>
       <pre
         data-testid="activity-request"

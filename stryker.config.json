@@ -21,6 +21,7 @@
     "src/features/agents/needsYou.ts",
     "src/features/agents/agentToasts.ts",
     "src/features/agents/activityRow.ts",
+    "src/features/agents/outcomeClass.ts",
     "src/features/agents/historyMerge.ts",
     "src/features/agents/proposalView.ts",
     "src/features/agents/sidebarModel.ts",
@@ -199,6 +200,7 @@
     "electron/agent/openConnectionPause.ts",
     "electron/agent/folderDisplay.ts",
     "electron/agent/callQuery.ts",
+    "electron/agent/outcomeClass.ts",
     "electron/agent/connectionRequests.ts",
     "electron/agent/proposalInput.ts",
     "electron/agent/proposalLifecycle.ts"

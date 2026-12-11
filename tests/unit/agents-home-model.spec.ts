@@ -4,7 +4,6 @@ import {
   connectionRows,
   foldActivity,
   homeStatusLine,
-  isRefusedOutcome,
   lastCallText,
   privilegePill,
   setupSteps,
@@ -29,6 +28,7 @@ const session = (over: Partial<AgentSessionInfo>): AgentSessionInfo => ({
   startedAt: minutesAgo(30),
   callCount: 0,
   refusedCount: 0,
+  failedCount: 0,
   lastCallAt: null,
   ...over,
 });
@@ -130,15 +130,6 @@ describe('setupSteps', () => {
   });
 });
 
-describe('isRefusedOutcome', () => {
-  it('counts every outcome but ok and INPUT_REQUIRED as refused', () => {
-    expect(isRefusedOutcome('ok')).toBe(false);
-    expect(isRefusedOutcome('INPUT_REQUIRED')).toBe(false);
-    expect(isRefusedOutcome('NOT_OPEN')).toBe(true);
-    expect(isRefusedOutcome('BUSY')).toBe(true);
-  });
-});
-
 describe('foldActivity', () => {
   it('keeps the newest call per Connection and per session, in any row order', () => {
     const a = foldActivity([
@@ -209,6 +200,10 @@ describe('usedNowText and lastCallText', () => {
     expect(lastCallText(paused, NOW)).toBe('2m ago');
     const refused = foldActivity([{ connectionId: 'c', sessionId: null, ts: minutesAgo(2), outcome: 'NOT_OPEN' }]).get('c');
     expect(lastCallText(refused, NOW)).toBe('refused · 2m ago');
+    const failed = foldActivity([{ connectionId: 'c', sessionId: null, ts: minutesAgo(2), outcome: 'TIMEOUT' }]).get('c');
+    expect(lastCallText(failed, NOW)).toBe('failed · 2m ago');
+    const future = foldActivity([{ connectionId: 'c', sessionId: null, ts: minutesAgo(2), outcome: 'FUTURE_CODE' }]).get('c');
+    expect(lastCallText(future, NOW)).toBe('failed · 2m ago');
   });
 });
 

@@ -6,7 +6,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { runMigrations } from '../../electron/db/migrationRunner';
 import { openDatabase, closeDatabase, isVacuumPending } from '../../electron/db/sqlite';
 import { encryptLegacyRows } from '../../electron/db/columnKeyStore';
-import { createTempCipher, loadMigrationsFromDisk } from '../helpers/db';
+import { createTempCipher, loadMigrationsFromDisk, latestMigrationVersion } from '../helpers/db';
 
 const MARK = {
   recent: 'MARK-recent-4c1d9e',
@@ -183,7 +183,7 @@ describe('migration 016 and encryptLegacyRows', () => {
       insert.run('v1', 'mac-1', now);
       insert.run('v2', 'mac-2', now);
       expect(() => insert.run('v3', 'mac-1', now)).toThrow(/UNIQUE/);
-      expect(db.prepare('SELECT version FROM schema_version').get()).toEqual({ version: 22 });
+      expect(db.prepare('SELECT version FROM schema_version').get()).toEqual({ version: latestMigrationVersion() });
 
       db.prepare("DELETE FROM connections WHERE id = 'c1'").run();
       expect(db.prepare('SELECT COUNT(*) AS n FROM recent_field_values').get()).toEqual({ n: 0 });

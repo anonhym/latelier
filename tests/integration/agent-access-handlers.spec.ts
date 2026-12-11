@@ -223,6 +223,7 @@ describe('agentAccess:* channels', () => {
     it.each([
       ['no outcome', { limit: 10 }],
       ['an unknown outcome', { outcome: 'denied', limit: 10 }],
+      ['an outcome of INPUT_REQUIRED, which is neither refused nor failed', { outcome: 'INPUT_REQUIRED', limit: 10 }],
       ['no limit', { outcome: 'all' }],
       ['a limit of 0', { outcome: 'all', limit: 0 }],
       ['a limit of 201', { outcome: 'all', limit: 201 }],
@@ -288,6 +289,7 @@ describe('agentAccess:* channels', () => {
       };
       expect(await ok(IPC_CHANNELS.agentAccessListCalls, full)).toEqual([]);
       expect(await ok(IPC_CHANNELS.agentAccessListCalls, { outcome: 'ok', limit: 1 })).toEqual([]);
+      for (const outcome of ['all', 'refused', 'failed']) expect(await ok(IPC_CHANNELS.agentAccessListCalls, { outcome, limit: 1 })).toEqual([]);
       expect(await ok(IPC_CHANNELS.agentAccessListSessions, { includeEnded: false, limit: 1 })).toEqual([]);
       expect(
         await ok(IPC_CHANNELS.agentAccessListSessions, { tokenId: uuid(), includeEnded: true, before: { startedAt: 's'.repeat(64), id: uuid() }, limit: 200 }),
@@ -880,6 +882,8 @@ describe('agentAccess:* channels', () => {
         bytes: 0,
         durationMs: 1,
         outcome: 'NOT_OPEN',
+        serverCode: null,
+        codeName: null,
         truncated: false,
       };
       // The row a call writes after its session closed: nothing reaches it through the socket.

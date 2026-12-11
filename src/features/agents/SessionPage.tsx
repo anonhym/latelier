@@ -1,9 +1,9 @@
 import React from 'react';
-import { Button } from '@mantine/core';
+import { Button, SegmentedControl } from '@mantine/core';
 import { api, getErrorMessage } from '../../api/atelier';
 import { notify } from '../../theme/notifications';
 import { themeVars } from '../../theme/themeVars';
-import type { AgentAccessState, AgentSessionEndReason } from '@shared/types';
+import type { AgentAccessState, AgentCallOutcomeFilter, AgentSessionEndReason } from '@shared/types';
 import { endReasonWords, reachedConnections, shortId, type QuerySeed } from './activityRow';
 import { ActivityTable } from './ActivityTable';
 import type { AgentsPage } from './agentsPage';
@@ -37,9 +37,24 @@ interface SessionView {
   endReason: AgentSessionEndReason | null;
   callCount: number;
   refusedCount: number;
+  failedCount: number;
 }
 
-type Tone = 'ok' | 'warn' | 'neutral';
+type Tone = 'ok' | 'warn' | 'error' | 'neutral';
+
+const OUTCOME_FILTERS: Array<{ value: AgentCallOutcomeFilter; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'ok', label: 'OK' },
+  { value: 'refused', label: 'Refused' },
+  { value: 'failed', label: 'Failed' },
+];
+
+const NO_CALL_TEXT: Record<AgentCallOutcomeFilter, string> = {
+  all: 'No call in this session yet.',
+  ok: 'No successful call in this session.',
+  refused: 'No refused call in this session.',
+  failed: 'No failed call in this session.',
+};
 
 function Pill({ children, tone, testId }: { children: React.ReactNode; tone: Tone; testId?: string }) {
   const colors =
@@ -47,7 +62,9 @@ function Pill({ children, tone, testId }: { children: React.ReactNode; tone: Ton
       ? { background: T.greenSoft, borderColor: T.greenBorder, color: T.greenText }
       : tone === 'warn'
         ? { background: T.warnSoft, borderColor: T.warnBorder, color: T.warnText }
-        : { background: 'transparent', borderColor: T.borderMed, color: T.textMuted };
+        : tone === 'error'
+          ? { background: T.redSoft, borderColor: T.redBorder, color: T.redText }
+          : { background: 'transparent', borderColor: T.borderMed, color: T.textMuted };
   return (
     <span
       data-testid={testId}
@@ -94,7 +111,7 @@ export function SessionPage({ page, state, openConnection, onOpenQuery }: Sessio
   const items = forSession(needsYouItems(state, now, proposals, state.sessions), page.sessionId);
   const later = forSession(laterItems(proposals, now, state.sessions), page.sessionId);
   const [reviewing, setReviewing] = React.useState<string | null>(page.proposalId ?? null);
-  const [refusedOnly, setRefusedOnly] = React.useState(false);
+  const [outcome, setOutcome] = React.useState<AgentCallOutcomeFilter>('all');
   const actions = useAgentTokenActions();
   const ended = !live;
   const token = known?.tokenId ? state.tokens.find((t) => t.id === known.tokenId) : undefined;
@@ -132,8 +149,15 @@ export function SessionPage({ page, state, openConnection, onOpenQuery }: Sessio
             />
             <h1 style={{ margin: 0, fontSize: T.fsLg, fontWeight: 600, overflowWrap: 'anywhere' }}>{agentName}</h1>
             {ended ? <Pill tone="neutral">Ended</Pill> : <Pill tone="ok">Live · {elapsedShort(known.startedAt, now)}</Pill>}
-            <Pill tone={known.refusedCount > 0 ? 'warn' : 'neutral'} testId="session-counts">
-              {known.callCount} {known.callCount === 1 ? 'call' : 'calls'} · {known.refusedCount} refused
+            <Pill tone="neutral" testId="session-counts">
+              {known.callCount} {known.callCount === 1 ? 'call' : 'calls'} ·{' '}
+              <span data-testid="session-refused" data-tone={known.refusedCount > 0 ? 'warn' : 'neutral'} style={known.refusedCount > 0 ? { color: T.warnText } : undefined}>
+                {known.refusedCount} refused
+              </span>{' '}
+              ·{' '}
+              <span data-testid="session-failed" data-tone={known.failedCount > 0 ? 'error' : 'neutral'} style={known.failedCount > 0 ? { color: T.redText } : undefined}>
+                {known.failedCount} failed
+              </span>
             </Pill>
           </div>
           <dl style={{ display: 'grid', gridTemplateColumns: '118px minmax(0,1fr)', rowGap: themeVars.gapSm, columnGap: themeVars.gapMd, margin: 0 }}>
@@ -213,21 +237,20 @@ export function SessionPage({ page, state, openConnection, onOpenQuery }: Sessio
             <h2 id="session-activity-heading" style={{ margin: 0, fontSize: T.fsMd, fontWeight: 600 }}>
               Activity <span style={{ color: T.textGhost, fontWeight: 400 }}>this session</span>
             </h2>
-            <Button
-              size="compact-xs"
-              variant={refusedOnly ? 'light' : 'subtle'}
-              color="gray"
-              aria-pressed={refusedOnly}
+            <SegmentedControl
+              size="xs"
+              aria-label="Outcome"
+              data-testid="activity-outcome"
               style={{ marginLeft: 'auto' }}
-              onClick={() => setRefusedOnly(!refusedOnly)}
-            >
-              Refused only
-            </Button>
+              value={outcome}
+              data={OUTCOME_FILTERS}
+              onChange={(v) => setOutcome(v as AgentCallOutcomeFilter)}
+            />
           </div>
           <ActivityTable
-            filter={{ sessionId: page.sessionId, outcome: refusedOnly ? 'refused' : 'all' }}
+            filter={{ sessionId: page.sessionId, outcome }}
             onOpenQuery={onOpenQuery}
-            empty={refusedOnly ? 'No refused call in this session.' : 'No call in this session yet.'}
+            empty={NO_CALL_TEXT[outcome]}
           />
         </section>
       </div>

@@ -2,7 +2,7 @@ import React from 'react';
 import { Button, UnstyledButton } from '@mantine/core';
 import { themeVars } from '../../theme/themeVars';
 import { ActivityDetail } from './ActivityDetail';
-import { isRefusedRow, resultText, targetText, type ActivityFilter, type QuerySeed } from './activityRow';
+import { outcomeTint, resultText, rowKind, targetText, type ActivityFilter, type QuerySeed } from './activityRow';
 import { clock, dayWord } from './agentsTime';
 import { useActivityRows } from './useActivity';
 import { useNow } from './useNow';
@@ -71,11 +71,12 @@ export function ActivityTable({
         )}
         <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
           {rows.map((row) => {
-            const refused = isRefusedRow(row);
+            const kind = rowKind(row);
+            const tint = outcomeTint(kind);
             const open = openId === row.id;
             const day = dayWord(row.ts, now);
             return (
-              <li key={row.id} data-testid="activity-row" data-refused={refused || undefined} data-call-id={row.id}>
+              <li key={row.id} data-testid="activity-row" data-refused={kind === 'refused' || undefined} data-failed={kind === 'failed' || undefined} data-call-id={row.id}>
                 <UnstyledButton
                   aria-expanded={open}
                   onClick={() => setOpenId(open ? null : row.id)}
@@ -90,7 +91,7 @@ export function ActivityTable({
                     minHeight: 34,
                     fontSize: T.fsSm,
                     borderTop: `1px solid ${T.border}`,
-                    background: refused ? T.warnSoft : open ? T.surfaceActive : undefined,
+                    background: tint ? tint.background : open ? T.surfaceActive : undefined,
                   }}
                 >
                   <span style={{ color: T.textGhost }} title={row.ts}>
@@ -104,7 +105,7 @@ export function ActivityTable({
                   </span>
                   <span
                     data-testid="activity-result"
-                    style={{ textAlign: 'right', color: refused ? T.warnText : T.textMuted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                    style={{ textAlign: 'right', color: tint ? tint.color : T.textMuted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                     title={resultText(row)}
                   >
                     {resultText(row)}

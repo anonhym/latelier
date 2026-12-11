@@ -106,6 +106,7 @@ describe('firstSessionOf', () => {
     startedAt,
     callCount: 0,
     refusedCount: 0,
+    failedCount: 0,
     lastCallAt: null,
   });
 

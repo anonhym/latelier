@@ -62,6 +62,8 @@ const call = (over: Partial<AgentCallSummary>): AgentCallSummary => ({
   bytes: 10,
   durationMs: 3,
   outcome: 'ok',
+  serverCode: null,
+  codeName: null,
   truncated: false,
   ...over,
 });
@@ -210,12 +212,15 @@ describe('Agents Home', () => {
       const state = agentState({ sessions: [liveSession({ id: 's1', tokenName: 'laptop-claude' })] });
       const { pushCall, listCalls } = mount({
         state,
-        calls: [call({ connectionId: 'c-local', sessionId: 's1', ts: minutesAgo(1) }), call({ id: 'k2', connectionId: 'c-shop', sessionId: 'gone', outcome: 'NOT_OPEN', ts: minutesAgo(2) })],
+        calls: [call({ connectionId: 'c-local', sessionId: 's1', ts: minutesAgo(1) }), call({ id: 'k2', connectionId: 'c-shop', sessionId: 'gone', outcome: 'NOT_OPEN', ts: minutesAgo(2) }),
+          call({ id: 'k4', connectionId: 'c-arch', sessionId: 'gone', outcome: 'TIMEOUT', ts: minutesAgo(4) }),
+        ],
       });
       await waitFor(() => expect(within(row('Local dev')).getByText('1 session · laptop-claude')).toBeTruthy());
       expect(within(row('Local dev')).getByText('1m ago')).toBeTruthy();
       expect(within(row('Shop (prod)')).getByText('refused · 2m ago')).toBeTruthy();
-      expect(within(row('Archive 2023')).getByText('never')).toBeTruthy();
+      expect(within(row('Archive 2023')).getByText('failed · 4m ago')).toBeTruthy();
+      expect(within(row('Reports replica')).getByText('never')).toBeTruthy();
       expect(listCalls).toHaveBeenCalledWith(expect.objectContaining({ connectionId: 'c-rep', outcome: 'all' }));
       pushCall(call({ id: 'k3', connectionId: 'c-rep', sessionId: 's1', ts: new Date().toISOString() }));
       await waitFor(() => expect(within(row('Reports replica')).getByText('just now')).toBeTruthy());

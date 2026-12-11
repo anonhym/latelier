@@ -28,6 +28,19 @@ export function capRequestJson(json: string): string {
   }
 }
 
+/** `error_message` is capped here (X27 §17.3): the text of one error result, which is short, so the cap only bounds a bug. */
+export const ERROR_MESSAGE_MAX_BYTES = 4_096;
+
+/** The error text as stored: unchanged when it fits, else its first bytes cut at a character boundary. */
+export function capErrorMessage(text: string): string {
+  const bytes = Buffer.from(text, 'utf8');
+  if (bytes.length <= ERROR_MESSAGE_MAX_BYTES) return text;
+  let end = ERROR_MESSAGE_MAX_BYTES;
+  // A UTF-8 continuation byte is 10xxxxxx: the cut fell inside a character, so step back to where it starts.
+  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1;
+  return bytes.subarray(0, end).toString('utf8');
+}
+
 export interface AgentReadLogEntry {
   /** The session the call came in on; absent or null for a row written outside one. */
   sessionId?: string | null;
@@ -48,6 +61,12 @@ export interface AgentReadLogEntry {
   durationMs: number;
   outcome: AgentOutcome;
   truncated: boolean;
+  /** The server's numeric code of a `DB_ERROR`; absent or null on every other row. */
+  serverCode?: number | null;
+  /** The validated code name that came with `serverCode`; absent or null otherwise. */
+  codeName?: string | null;
+  /** The exact text of the error result the Agent received; absent or null on `ok` and `INPUT_REQUIRED`. Sealed here. */
+  errorMessage?: string | null;
 }
 
 const OUTCOMES: ReadonlySet<string> = new Set<string>(['ok', 'INPUT_REQUIRED', ...AGENT_ERROR_CODES]);
@@ -71,11 +90,15 @@ interface LogDbRow {
   duration_ms: number;
   outcome: string;
   truncated: number;
+  server_code: number | null;
+  code_name: string | null;
+  error_message: Buffer | null;
 }
 
 /**
- * The Agent Read Log (X27 §11). Only `request_json` is sealed: it holds
- * literals from the user's data. Database and collection names follow the
+ * The Agent Read Log (X27 §11). `request_json` and `error_message` are sealed:
+ * the request holds literals from the user's data and the error text can hold
+ * field names the Agent typed. Database and collection names follow the
  * Audit Log and stay plaintext.
  */
 export class AgentReadLogRepo {
@@ -94,10 +117,12 @@ export class AgentReadLogRepo {
     this.insertStmt = db.prepare(`
       INSERT INTO agent_read_log
         (id, session_id, ts, token_id, token_name, client_name, client_version, connection_id, connection_name,
-         database, collection, tool, request_json, doc_count, bytes, duration_ms, outcome, truncated)
+         database, collection, tool, request_json, doc_count, bytes, duration_ms, outcome, truncated,
+         server_code, code_name, error_message)
       VALUES
         (@id, @session_id, @ts, @token_id, @token_name, @client_name, @client_version, @connection_id, @connection_name,
-         @database, @collection, @tool, @request_json, @doc_count, @bytes, @duration_ms, @outcome, @truncated)
+         @database, @collection, @tool, @request_json, @doc_count, @bytes, @duration_ms, @outcome, @truncated,
+         @server_code, @code_name, @error_message)
     `);
     // julianday rather than a text comparison: `ts` is ISO-8601 with a `T`
     // separator, `datetime('now', ...)` is not (see AuditRepo).
@@ -125,6 +150,10 @@ export class AgentReadLogRepo {
       entry.requestJson === null
         ? null
         : this.cipher.seal('agent_read_log', 'request_json', id, capRequestJson(entry.requestJson));
+    const errorMessage =
+      entry.errorMessage == null
+        ? null
+        : this.cipher.seal('agent_read_log', 'error_message', id, capErrorMessage(entry.errorMessage));
     this.insertStmt.run({
       id,
       session_id: entry.sessionId ?? null,
@@ -144,6 +173,9 @@ export class AgentReadLogRepo {
       duration_ms: entry.durationMs,
       outcome: entry.outcome,
       truncated: entry.truncated ? 1 : 0,
+      server_code: entry.serverCode ?? null,
+      code_name: entry.codeName ?? null,
+      error_message: errorMessage,
     });
     return id;
   }
@@ -158,8 +190,9 @@ export class AgentReadLogRepo {
   }
 
   /**
-   * Newest first on `(ts, id)`, keyset-paged (X27 §16.5). The request is
-   * opened here, for this answer only; one that cannot be opened reads as none.
+   * Newest first on `(ts, id)`, keyset-paged (X27 §16.5). The request and the
+   * error text are opened here, for this answer only; one that cannot be
+   * opened reads as none.
    */
   listCalls(query: AgentCallsQuery): AgentCallRow[] {
     const { where, params } = callsFilter(query);
@@ -169,6 +202,10 @@ export class AgentReadLogRepo {
         row.request_json === null
           ? null
           : openListedCell(this.cipher, this.log, 'agent_read_log', 'request_json', row.id, row.request_json);
+      const errorMessage =
+        row.error_message === null
+          ? null
+          : openListedCell(this.cipher, this.log, 'agent_read_log', 'error_message', row.id, row.error_message);
       return {
         id: row.id,
         sessionId: row.session_id,
@@ -186,7 +223,10 @@ export class AgentReadLogRepo {
         bytes: row.bytes,
         durationMs: row.duration_ms,
         outcome: row.outcome,
+        serverCode: row.server_code,
+        codeName: row.code_name,
         truncated: row.truncated === 1,
+        errorMessage,
         request,
         requestTruncated: request !== null && isTruncatedMarker(request, REQUEST_JSON_MAX_BYTES),
       };

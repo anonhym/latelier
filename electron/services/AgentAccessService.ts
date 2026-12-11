@@ -36,6 +36,7 @@ import { ConnectionRequests } from '../agent/connectionRequests.ts';
 import { AgentGate, type AgentPool } from '../agent/AgentGate.ts';
 import { AgentServer, type AgentSessionEvent } from '../agent/AgentServer.ts';
 import { displayFolder } from '../agent/folderDisplay.ts';
+import { outcomeKind } from '../agent/outcomeClass.ts';
 import { AgentToolRunner } from '../agent/AgentToolRunner.ts';
 import { AGENT_TOOLS, type AgentProposals, type AgentReferenceRules } from '../agent/tools.ts';
 import { generateToken, hashToken } from '../agent/token.ts';
@@ -98,6 +99,7 @@ export interface AgentAccessDeps {
 interface SessionStats {
   callCount: number;
   refusedCount: number;
+  failedCount: number;
   lastCallAt: string | null;
 }
 
@@ -282,6 +284,7 @@ export class AgentAccessService {
         folder: this.displayFolder(s.folder),
         callCount: stats?.callCount ?? 0,
         refusedCount: stats?.refusedCount ?? 0,
+        failedCount: stats?.failedCount ?? 0,
         lastCallAt: stats?.lastCallAt ?? null,
       };
     });
@@ -669,7 +672,9 @@ export class AgentAccessService {
       const stats = row.sessionId === null ? undefined : this.sessionStats.get(row.sessionId);
       if (stats) {
         stats.callCount += 1;
-        if (row.outcome !== 'ok') stats.refusedCount += 1;
+        const kind = outcomeKind(row.outcome);
+        if (kind === 'refused') stats.refusedCount += 1;
+        else if (kind === 'failed') stats.failedCount += 1;
         stats.lastCallAt = row.ts;
       }
     }
@@ -698,7 +703,7 @@ export class AgentAccessService {
   private onSessionEvent(event: AgentSessionEvent): void {
     const id = event.session.identity.sessionId;
     if (event.kind === 'opened') {
-      this.sessionStats.set(id, { callCount: 0, refusedCount: 0, lastCallAt: null });
+      this.sessionStats.set(id, { callCount: 0, refusedCount: 0, failedCount: 0, lastCallAt: null });
     } else {
       this.sessionStats.delete(id);
       this.requests.endSession(id);

@@ -64,6 +64,7 @@ export function liveSession(over: Partial<AgentSessionInfo> = {}): AgentSessionI
     startedAt: new Date(Date.now() - 34 * 60_000).toISOString(),
     callCount: 0,
     refusedCount: 0,
+    failedCount: 0,
     lastCallAt: null,
     ...over,
   };

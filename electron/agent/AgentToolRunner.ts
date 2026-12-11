@@ -177,6 +177,8 @@ export class AgentToolRunner {
     let rowOutcome: AgentOutcome = 'ok';
     if (question !== null) rowOutcome = 'INPUT_REQUIRED';
     else if (failure) rowOutcome = failure.code;
+    // Error detail is stored on the row an Agent got an error for: not on `ok`, and not on the asking round, whose refusal text never reached the Agent.
+    const detail = failure && question === null ? failure : null;
     const summary: Omit<AgentCallSummary, 'id'> = {
       sessionId: session.sessionId,
       ts: new Date(t0).toISOString(),
@@ -191,13 +193,22 @@ export class AgentToolRunner {
       bytes: question === null ? Buffer.byteLength(text) : 0,
       durationMs,
       outcome: rowOutcome,
+      // Only a database error has a server code (X27 §17.3), whatever else an error carries.
+      serverCode: detail?.code === 'DB_ERROR' ? (detail.serverCode ?? null) : null,
+      codeName: detail?.code === 'DB_ERROR' ? (detail.codeName ?? null) : null,
       truncated: failure ? false : outcome!.truncated === true,
     };
     let rowId: string;
     const commit = failure ? undefined : outcome!.commit;
     const write = (): string => {
       commit?.();
-      return this.deps.readLog.insert({ ...summary, outcome: rowOutcome, requestJson: requestJsonOf(rawArgs) });
+      // The message goes on the row alone: `summary` is what the live feed pushes, and it never carries the text.
+      return this.deps.readLog.insert({
+        ...summary,
+        outcome: rowOutcome,
+        requestJson: requestJsonOf(rawArgs),
+        errorMessage: detail ? text : null,
+      });
     };
     try {
       rowId = commit !== undefined && this.deps.readLog.transaction ? this.deps.readLog.transaction(write) : write();

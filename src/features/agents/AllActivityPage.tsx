@@ -13,6 +13,7 @@ const OUTCOMES: Array<{ value: AgentCallOutcomeFilter; label: string }> = [
   { value: 'all', label: 'All' },
   { value: 'ok', label: 'OK' },
   { value: 'refused', label: 'Refused' },
+  { value: 'failed', label: 'Failed' },
 ];
 
 /**

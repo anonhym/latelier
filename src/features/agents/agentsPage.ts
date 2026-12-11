@@ -12,7 +12,7 @@ export type AgentsPage =
       connectionId?: string;
       database?: string;
       collection?: string;
-      outcome?: 'all' | 'ok' | 'refused';
+      outcome?: 'all' | 'ok' | 'refused' | 'failed';
     }
   | { kind: 'agent'; tokenId: string }
   | {

@@ -1824,8 +1824,10 @@ export interface AgentSessionInfo {
   startedAt: string;
   /** Agent Read Log rows this session wrote, refusals included; a paused call's asking round is not one. */
   callCount: number;
-  /** Rows whose outcome is neither `ok` nor `INPUT_REQUIRED`. */
+  /** Rows whose outcome is a refusal (X27 §17.5): a policy decision, not a fault. */
   refusedCount: number;
+  /** Rows whose outcome is a runtime failure (X27 §17.5): `TIMEOUT`, `DB_ERROR` and the rest. */
+  failedCount: number;
   lastCallAt: string | null;
 }
 
@@ -1843,6 +1845,7 @@ export interface AgentSessionRow {
   endReason: AgentSessionEndReason | null;
   callCount: number;
   refusedCount: number;
+  failedCount: number;
   lastCallAt: string | null;
 }
 
@@ -1868,19 +1871,49 @@ export interface AgentCallSummary {
   bytes: number;
   durationMs: number;
   outcome: string;
+  /** The server's numeric code on a `DB_ERROR` row, else null; rows written before X27 §17.3 have none. */
+  serverCode: number | null;
+  /** The server's validated code name on a `DB_ERROR` row, else null. Untrusted text. */
+  codeName: string | null;
   truncated: boolean;
 }
 
 /** A row from `agentAccess:list-calls`: the summary plus the request, decrypted in main for that call only. */
 export interface AgentCallRow extends AgentCallSummary {
+  /**
+   * The exact error text the Agent received, opened in main for this answer
+   * only; null on an `ok` or `INPUT_REQUIRED` row and on one written before
+   * X27 §17.3. It can hold field names the Agent typed: untrusted text.
+   */
+  errorMessage: string | null;
   /** The tool arguments as the Agent sent them, JSON text; null when none were stored. Untrusted. */
   request: string | null;
   /** The request was over the size cap and `request` holds only its start. */
   requestTruncated: boolean;
 }
 
-/** `refused` is every outcome but `ok` and `INPUT_REQUIRED`. */
-export type AgentCallOutcomeFilter = 'all' | 'ok' | 'refused';
+/**
+ * Outcomes that are a policy decision (X27 §17.5). With `AgentFailedCode`
+ * they cover every `AgentErrorCode`; main and the renderer each hold a Record
+ * over both, so a code added to one list and not classified fails the type check.
+ */
+export type AgentRefusedCode =
+  | 'NOT_SHARED'
+  | 'NOT_OPEN'
+  | 'ACCESS_OFF'
+  | 'NAMESPACE_DENIED'
+  | 'STAGE_NOT_ALLOWED'
+  | 'JS_NOT_ALLOWED'
+  | 'INVALID_INPUT'
+  | 'PROPOSAL_DECLINED'
+  | 'ALREADY_CONFIGURED'
+  | 'PROPOSAL_LIMIT';
+
+/** Outcomes that are a runtime fault (X27 §17.5). An outcome a later version adds that is not listed as refused is failed. */
+export type AgentFailedCode = 'TIMEOUT' | 'DB_ERROR' | 'UNREACHABLE' | 'INTERNAL' | 'BUSY' | 'CANCELLED';
+
+/** `refused` and `failed` partition every outcome but `ok` and `INPUT_REQUIRED` (X27 §17.5). */
+export type AgentCallOutcomeFilter = 'all' | 'ok' | 'refused' | 'failed';
 
 export interface AgentCallsQuery {
   sessionId?: string;
