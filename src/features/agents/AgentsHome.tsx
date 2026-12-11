@@ -9,6 +9,7 @@ import { AGENT_ACCESS_COPY, privilegeText } from '../agentAccess/agentAccessCopy
 import { shareWithAgents, stopSharingWithAgents } from '../agentAccess/useShareWithAgents';
 import type { AgentsPage } from './agentsPage';
 import { connectionRows, homeStatusLine, privilegePill, setupSteps, showSetup, type ConnectionActivity, type ConnectionRow, type SetupStep, type StatusTone } from './homeModel';
+import { dismissRequests } from './dismissRequests';
 import { laterItems, needsYouItems, type ProposalItem } from './needsYou';
 import { useOpenProposals } from './proposalStore';
 import { NeedsYouList } from './NeedsYouList';
@@ -254,10 +255,6 @@ export function AgentsHome({
 
   const enable = () =>
     void api.agentAccess.requestEnable().catch((err: unknown) => notify.error(getErrorMessage(err, 'Could not turn on Agent Access.')));
-  const dismiss = (sessionId: string, connectionId: string) =>
-    void api.agentAccess
-      .dismissRequest({ sessionId, connectionId })
-      .catch((err: unknown) => notify.error(getErrorMessage(err, 'Could not dismiss the request.')));
 
   return (
     <div data-testid="agents-home" style={{ display: 'flex', flexDirection: 'column', gap: themeVars.gapLg }}>
@@ -296,7 +293,7 @@ export function AgentsHome({
         reviewing={reviewing}
         handlers={{
           onOpenConnection: openConnection,
-          onNotNow: (item) => dismiss(item.sessionId, item.connectionId),
+          onNotNow: (items) => dismissRequests(items),
           onReview: review,
           // Review goes to the session page; only one whose session was not kept opens here.
           reviewsInPlace: (item) => item.sessionId === null,

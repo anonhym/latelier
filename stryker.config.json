@@ -27,6 +27,7 @@
     "src/features/agents/historyMerge.ts",
     "src/features/agents/proposalView.ts",
     "src/features/agents/sessionList.ts",
+    "src/utils/codeUnitOrder.ts",
     "src/features/agents/sidebarModel.ts",
     "src/features/agents/tabOrder.ts",
     "src/pages/Workspace/helperLine.ts",

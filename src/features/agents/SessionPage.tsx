@@ -12,6 +12,7 @@ import { forSession, laterItems, needsYouItems, type ProposalItem } from './need
 import { NeedsYouList } from './NeedsYouList';
 import { useOpenProposals } from './proposalStore';
 import { useAgentTokenActions } from './useAgentTokenActions';
+import { dismissRequests } from './dismissRequests';
 import { useSessionReached, useStoredSession } from './useActivity';
 import { useNow } from './useNow';
 
@@ -71,7 +72,7 @@ function Pill({ children, tone, testId, onClick }: { children: React.ReactNode; 
   // A pill that goes somewhere is a button: native, so the keyboard reaches it.
   if (onClick) {
     return (
-      <button type="button" data-testid={testId} data-tone={tone} onClick={onClick} style={{ ...style, font: 'inherit', fontSize: T.fsSm, cursor: 'pointer' }}>
+      <button type="button" className="agents-pill-button" data-testid={testId} data-tone={tone} onClick={onClick} style={{ ...style, font: 'inherit', fontSize: T.fsSm, cursor: 'pointer' }}>
         {children}
       </button>
     );
@@ -283,10 +284,7 @@ export function SessionPage({ page, state, openConnection, onOpenQuery, onNaviga
           reviewing={reviewing}
           handlers={{
             onOpenConnection: openConnection,
-            onNotNow: (item) =>
-              void api.agentAccess
-                .dismissRequest({ sessionId: item.sessionId, connectionId: item.connectionId })
-                .catch((err: unknown) => notify.error(getErrorMessage(err, 'Could not dismiss the request.'))),
+            onNotNow: (items) => dismissRequests(items),
             onReview: review,
             reviewsInPlace: () => true,
           }}

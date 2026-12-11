@@ -4,6 +4,7 @@ import { logFailure } from '../../utils/rendererLog';
 import type { AgentSessionRow } from '@shared/types';
 import { ENDED_SHOWN } from './sidebarModel';
 import { sessionCursor } from './sessionList';
+import { compareCodeUnits } from '../../utils/codeUnitOrder';
 
 const PAGE = 20;
 /** Live-set changes within this window are read together, once. */
@@ -50,8 +51,8 @@ export interface EndedSessions {
 export function useEndedSessions(tokenIds: readonly string[], liveByToken: ReadonlyMap<string, string>): EndedSessions {
   const [byToken, setByToken] = React.useState<ReadonlyMap<string, AgentSessionRow[]>>(new Map());
   const [failed, setFailed] = React.useState<ReadonlySet<string>>(new Set());
-  const idsKey = [...tokenIds].sort((a, b) => a.localeCompare(b)).join('\u0000');
-  const liveSig = [...liveByToken.entries()].map(([id, live]) => `${id}=${live}`).sort((a, b) => a.localeCompare(b)).join('\u0000');
+  const idsKey = [...tokenIds].sort(compareCodeUnits).join('\u0000');
+  const liveSig = [...liveByToken.entries()].map(([id, live]) => `${id}=${live}`).sort(compareCodeUnits).join('\u0000');
   const readOf = React.useRef(new Map<string, string>());
   const pending = React.useRef(new Set<string>());
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -87,6 +88,8 @@ export function useEndedSessions(tokenIds: readonly string[], liveByToken: Reado
       readOf.current.delete(id);
       // Collapsed before its change was read: it is read when expanded again, not now.
       pending.current.delete(id);
+      // A read still out for it must not land: its answer would flash a Retry, or old rows, on the next expansion.
+      requestSeq.current.set(id, (requestSeq.current.get(id) ?? 0) + 1);
       setFailed((prev) => (prev.has(id) ? new Set([...prev].filter((t) => t !== id)) : prev));
     }
     for (const id of ids) {

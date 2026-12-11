@@ -1,4 +1,5 @@
 import type { AgentProposal, AgentProposalBacker, AgentProposalCheck } from '@shared/types';
+import { compareCodeUnits } from '../../utils/codeUnitOrder';
 
 /**
  * The parts every surface shows of a Proposal (X28 §5): the pair, who
@@ -120,5 +121,5 @@ export function proposalsForTab(
         p.sourceDb === tab.dbName &&
         p.sourceCollection === tab.collection,
     )
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    .sort((a, b) => compareCodeUnits(a.createdAt, b.createdAt) || compareCodeUnits(a.id, b.id));
 }

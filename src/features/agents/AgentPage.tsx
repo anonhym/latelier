@@ -8,7 +8,7 @@ import { AgentTokenDialogs } from './AgentTokenDialogs';
 import { sessionWhere, type AgentsPage } from './agentsPage';
 import { ago, clock, dayAndClock, dayWord, ranFor } from './agentsTime';
 import { ClearSessionsDialog } from './ClearSessionsDialog';
-import { callCountParts, hasProblem, overlayLive, sessionsHeader } from './sessionList';
+import { callCountParts, overlayLive, sessionsHeader } from './sessionList';
 import { useAgentSessions } from './useAgentSessions';
 import { useAgentTokenActions } from './useAgentTokenActions';
 import { useNow } from './useNow';
@@ -61,15 +61,7 @@ export function AgentPage({
     const timer = setTimeout(() => setFolder(folderInput.trim()), FOLDER_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [folderInput]);
-  // Under Only with problems a live session that just gained one belongs in the list: say so, so the head is read again.
-  const problemKey = hasProblems
-    ? liveSessions
-        .filter(hasProblem)
-        .map((l) => l.id)
-        .sort((a, b) => a.localeCompare(b))
-        .join(',')
-    : '';
-  const sessions = useAgentSessions(page.tokenId, liveIds.join(','), { sort, hideEmpty, hasProblems, folder }, problemKey);
+  const sessions = useAgentSessions(page.tokenId, liveSessions, { sort, hideEmpty, hasProblems, folder });
   const actions = useAgentTokenActions();
 
   if (!token) {
@@ -240,7 +232,14 @@ export function AgentPage({
                 Could not load older sessions.
               </span>
             )}
-            <Button size="compact-xs" variant="subtle" color="gray" disabled={sessions.moreLoading} onClick={sessions.showMore}>
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              color="gray"
+              disabled={sessions.moreLoading}
+              onClick={sessions.showMore}
+              aria-label={sessions.moreFailed ? 'Retry loading older sessions' : undefined}
+            >
               {sessions.moreFailed ? 'Retry' : 'Show more'}
             </Button>
           </div>

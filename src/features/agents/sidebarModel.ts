@@ -2,6 +2,7 @@ import type { AgentSessionInfo, AgentSessionRow, AgentTokenInfo } from '@shared/
 import { folderLastSegment } from './agentsPage';
 import { shortId } from './activityRow';
 import { ago, clock, dayWord, elapsedShort } from './agentsTime';
+import { compareCodeUnits } from '../../utils/codeUnitOrder';
 
 /** The ended sessions an Agent row lists before **Show all** (X30 §3). */
 export const ENDED_SHOWN = 5;
@@ -26,7 +27,7 @@ export function agentRows(
     .map((t) => {
       const live = sessions
         .filter((s) => s.tokenId === t.id)
-        .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+        .sort((a, b) => compareCodeUnits(b.startedAt, a.startedAt));
       const meta =
         live.length > 0
           ? `${live.length} live`

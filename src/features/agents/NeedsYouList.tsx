@@ -2,8 +2,9 @@ import React from 'react';
 import { Button, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconLink, IconPlugConnectedX } from '@tabler/icons-react';
 import { themeVars } from '../../theme/themeVars';
+import { shortId } from './activityRow';
 import { NeedsYouBadge } from './AgentsModeSwitch';
-import { groupNeedsYou, type ConnectionRequestGroup, type ConnectionRequestItem, type NeedsYouItem, type NeedsYouListItem, type ProposalItem } from './needsYou';
+import { groupNeedsYou, requestLabel, type ConnectionRequestGroup, type ConnectionRequestItem, type NeedsYouItem, type NeedsYouListItem, type ProposalItem } from './needsYou';
 import { ProposalCard } from './ProposalCard';
 import { useProposalActions } from './useProposalActions';
 
@@ -15,7 +16,8 @@ export const NEEDS_YOU_EMPTY = 'Nothing needs you. Agents never write; when one 
 export interface NeedsYouHandlers {
   /** The user's ordinary connect action. */
   onOpenConnection: (connectionId: string) => void;
-  onNotNow: (item: ConnectionRequestItem) => void;
+  /** Dismisses these requests together; resolves once every one has settled, and says if any failed. */
+  onNotNow: (items: ConnectionRequestItem[]) => Promise<void>;
   /** Review: open the Proposal with its reasons and check. */
   onReview: (item: ProposalItem) => void;
   /** True when Review opens the Proposal under its row rather than on another page: only then is it a disclosure. */
@@ -115,7 +117,7 @@ function RequestRow({ item, handlers, first }: { item: ConnectionRequestItem; ha
             <Button size="compact-sm" onClick={() => handlers.onOpenConnection(item.connectionId)}>
               Open {item.connectionName}
             </Button>
-            <Button size="compact-sm" variant="subtle" color="gray" onClick={() => handlers.onNotNow(item)}>
+            <Button size="compact-sm" variant="subtle" color="gray" onClick={() => void handlers.onNotNow([item])}>
               Not now
             </Button>
           </>
@@ -131,6 +133,12 @@ function RequestRow({ item, handlers, first }: { item: ConnectionRequestItem; ha
  * all once. Every name in it came from elsewhere: text only.
  */
 function RequestGroupRow({ group, handlers, first }: { group: ConnectionRequestGroup; handlers: NeedsYouHandlers; first: boolean }) {
+  // The dismissals run together: the buttons wait for all of them, so a second click cannot send them again.
+  const [dismissing, setDismissing] = React.useState(false);
+  const dismiss = (requests: ConnectionRequestItem[]) => {
+    setDismissing(true);
+    void handlers.onNotNow(requests).finally(() => setDismissing(false));
+  };
   return (
     <li data-testid="needs-you-request-group" data-connection-id={group.connectionId}>
       <Row
@@ -151,9 +159,8 @@ function RequestGroupRow({ group, handlers, first }: { group: ConnectionRequestG
               size="compact-sm"
               variant="subtle"
               color="gray"
-              onClick={() => {
-                for (const request of group.requests) handlers.onNotNow(request);
-              }}
+              disabled={dismissing}
+              onClick={() => dismiss(group.requests)}
             >
               Not now for all
             </Button>
@@ -170,8 +177,19 @@ function RequestGroupRow({ group, handlers, first }: { group: ConnectionRequestG
             <span style={{ minWidth: 0, flex: 1, overflowWrap: 'anywhere' }}>
               <b style={{ color: T.text, fontWeight: 600 }}>{request.agent}</b>
               {request.meta === '' ? '' : ` · ${request.meta}`}
+              {/* Two sessions of one Agent can look alike; the id tells them apart. */}
+              <span data-testid="needs-you-group-session-id" style={{ fontFamily: MONO, marginLeft: 6 }}>
+                {shortId(request.sessionId)}
+              </span>
             </span>
-            <Button size="compact-xs" variant="subtle" color="gray" aria-label={`Not now: ${request.agent}`} onClick={() => handlers.onNotNow(request)}>
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              color="gray"
+              disabled={dismissing}
+              aria-label={`Not now: ${requestLabel(request)}`}
+              onClick={() => dismiss([request])}
+            >
               Not now
             </Button>
           </li>

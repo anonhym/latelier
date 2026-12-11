@@ -494,7 +494,7 @@ describe('compareCallRows and insertCallRow', () => {
 
   it('places a row where a full sort would, wherever it belongs, and never changes the list it was given', () => {
     const base = [c('e', '5'), c('d', '4'), c('b', '2'), c('a', '1')];
-    for (const row of [c('f', '6'), c('c', '3'), c('0', '0'), c('d', '3'), c('e', '5.5'), c('b', '2.0'), c('a', '1.5')]) {
+    for (const row of [c('f', '6'), c('c', '3'), c('0', '0'), c('g', '3'), c('h', '5.5'), c('i', '2.0'), c('j', '1.5')]) {
       const before = [...base];
       const out = insertCallRow(base, row);
       expect(out).toEqual([...base, row].sort(compareCallRows));
@@ -506,5 +506,8 @@ describe('compareCallRows and insertCallRow', () => {
     expect(insertCallRow([], c('a', '1'))).toEqual([c('a', '1')]);
     const rows = [c('c', '3'), c('b', '2'), c('a', '1')];
     for (const row of rows) expect(insertCallRow(rows, row)).toBe(rows);
+    // By id: the same call with another time is still the same call.
+    expect(insertCallRow(rows, c('b', '2.5'))).toBe(rows);
+    expect(insertCallRow(rows, c('a', '9'))).toBe(rows);
   });
 });
