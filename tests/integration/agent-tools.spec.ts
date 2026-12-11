@@ -130,6 +130,8 @@ describe('Agent read tools', () => {
       expect(docs[1]).toEqual({ _id: 'huge-one', _latelierOmitted: { bytes: expect.any(Number) } });
       expect((docs[1]!._latelierOmitted as { bytes: number }).bytes).toBeGreaterThan(1_200_000);
       expect(metaOf(r)).toMatchObject({ count: 3, truncated: true, appliedLimits: ['bytes'] });
+      expect(textOf(r)).toContain('Returned 3 documents; 1 document over 1 MiB was replaced by a stub (_latelierOmitted).');
+      expect(textOf(r)).not.toContain('stopped at');
     });
 
     it('sends the limits to the server on every command: comment, maxTimeMS, allowDiskUse false, one extra document', async () => {
