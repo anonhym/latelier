@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { displayName, hasUnsafeChars } from '../../electron/agent/safeText';
+import { echoKey, hasUnsafeChars, displayName, MAX_ECHOED_CHARS, UNPRINTABLE } from '../../electron/agent/safeText';
 
 describe('hasUnsafeChars', () => {
   it.each([
@@ -58,5 +58,28 @@ describe('displayName', () => {
 
   it('is empty for a name made only of unsafe characters', () => {
     expect(displayName('\u200B\u202E\n')).toBe('');
+  });
+});
+
+describe('echoKey', () => {
+  it('repeats an ordinary key as it is', () => {
+    expect(echoKey('$lookup')).toBe('$lookup');
+    expect(echoKey('')).toBe('');
+  });
+
+  it('cuts at 64 characters, and keeps exactly 64', () => {
+    expect(MAX_ECHOED_CHARS).toBe(64);
+    expect(echoKey('k'.repeat(64))).toBe('k'.repeat(64));
+    expect(echoKey('k'.repeat(65))).toBe('k'.repeat(64));
+  });
+
+  it.each(['a\nb', 'a\u202eb', 'a\u200bb', 'a\u2028b'])('shows %j as unprintable', (text) => {
+    expect(echoKey(text)).toBe(UNPRINTABLE);
+    expect(UNPRINTABLE).toBe('(unprintable)');
+  });
+
+  it('cuts first, so an unsafe character past the cut costs the key nothing', () => {
+    expect(echoKey(`${'k'.repeat(64)}\n`)).toBe('k'.repeat(64));
+    expect(echoKey(`${'k'.repeat(63)}\n`)).toBe(UNPRINTABLE);
   });
 });

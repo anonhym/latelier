@@ -117,7 +117,7 @@ describe('assertPipelineNamespaces', () => {
   });
 
   it('carries the fixed refusal message, with no name in it', () => {
-    expect(() => assertPipelineNamespaces([lookup('system.secret-name')])).toThrow('Agents cannot read this database or collection.');
+    expect(() => assertPipelineNamespaces([lookup('system.secret-name')])).toThrow('The admin, local and config databases and system.* collections are never readable by Agents.');
   });
 });
 

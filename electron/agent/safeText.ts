@@ -20,3 +20,20 @@ export function hasUnsafeChars(text: string): boolean {
 export function displayName(text: string, maxChars = 80): string {
   return text.replace(UNSAFE_RUN, ' ').trim().slice(0, maxChars);
 }
+
+/** The longest piece of an Agent's own text (a key, an operator) an error message may repeat back. */
+export const MAX_ECHOED_CHARS = 64;
+
+/** What stands in for text that cannot be shown safely. */
+export const UNPRINTABLE = '(unprintable)';
+
+/**
+ * A key or an operator name the Agent sent, made fit to repeat in an error
+ * message to that same Agent: cut to 64 characters, and replaced outright when
+ * what is left holds a control, format or separator character. The cut comes
+ * first, so an unsafe character beyond it never costs the name.
+ */
+export function echoKey(text: string): string {
+  const cut = text.slice(0, MAX_ECHOED_CHARS);
+  return hasUnsafeChars(cut) ? UNPRINTABLE : cut;
+}

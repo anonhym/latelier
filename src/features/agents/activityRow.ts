@@ -24,6 +24,8 @@ const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   BUSY: 'busy',
   TIMEOUT: 'timed out',
   CANCELLED: 'cancelled',
+  UNREACHABLE: 'Connection unreachable',
+  INTERNAL: 'internal error',
   DB_ERROR: 'database error',
   PROPOSAL_DECLINED: 'pair declined',
   ALREADY_CONFIGURED: 'already configured',

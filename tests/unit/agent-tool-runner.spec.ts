@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { MongoServerError } from 'mongodb';
 import { z } from 'zod';
 import type { AgentCallSummary } from '@shared/types';
 import { AgentToolRunner, requestJsonOf } from '../../electron/agent/AgentToolRunner';
@@ -67,7 +68,7 @@ describe('requestJsonOf', () => {
 });
 
 describe('AgentToolRunner with arguments too deep to serialise', () => {
-  it('still writes the row and keeps the refusal code instead of answering DB_ERROR', async () => {
+  it('still writes the row and keeps the refusal code instead of answering INTERNAL', async () => {
     const rows: AgentReadLogEntry[] = [];
     const args = { connectionId: '2b1f6a3e-6f0e-4c1e-9b7a-0d6f7b5e9a11', database: 'admin', collection: 'c', filter: { a: deepArray(DEEP) } };
     const reply = await runner(rows).call(session, 'find', args, new AbortController().signal);
@@ -250,7 +251,7 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
     expect(rows.map((row) => row.outcome)).toEqual(['NOT_OPEN']);
   });
 
-  it('fails closed with DB_ERROR, and asks nothing, when the asking row cannot be written', async () => {
+  it('fails closed with INTERNAL, and asks nothing, when the asking row cannot be written', async () => {
     const { r, written } = pausing({
       insert: () => {
         throw new Error('disk full');
@@ -258,7 +259,7 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
     });
     const reply = await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'none' });
     expect(reply.kind).toBe('result');
-    if (reply.kind === 'result') expect(reply.result.content[0]!.text).toMatch(/^DB_ERROR: /);
+    if (reply.kind === 'result') expect(reply.result.content[0]!.text).toMatch(/^INTERNAL: L'Atelier could not record this call/);
     expect(written).toEqual([]);
   });
 
@@ -422,7 +423,7 @@ describe('AgentToolRunner committing a tool write with its row', () => {
     });
     const reply = await w.call();
     expect(w.events).toEqual(['begin', 'write', 'insert', 'rollback']);
-    expect(reply).toMatchObject({ kind: 'result', result: { isError: true, content: [{ text: expect.stringMatching(/^DB_ERROR: /) }] } });
+    expect(reply).toMatchObject({ kind: 'result', result: { isError: true, content: [{ text: expect.stringMatching(/^INTERNAL: L'Atelier could not record this call/) }] } });
   });
 
   it('opens no transaction for a call that writes nothing', async () => {
@@ -451,5 +452,111 @@ describe('AgentToolRunner committing a tool write with its row', () => {
     expect(w.warned).toEqual([{ errName: 'TypeError' }]);
     expect(reply).toMatchObject({ kind: 'result', result: { content: [{ text: expect.stringMatching(/^done\n/) }] } });
     expect((reply as { result: { isError?: boolean } }).result.isError).toBeUndefined();
+  });
+});
+
+describe('AgentToolRunner error answers', () => {
+  const CONNECTION = '2b1f6a3e-6f0e-4c1e-9b7a-0d6f7b5e9a11';
+
+  function failing(throws: () => never, token: 'ok' | 'ACCESS_OFF' = 'ok') {
+    const rows: AgentReadLogEntry[] = [];
+    const warned: Array<{ msg: string; data: unknown }> = [];
+    const tool = {
+      name: 'boom',
+      description: 'x',
+      inputSchema: z.strictObject({ n: z.number().optional() }),
+      annotations: { readOnlyHint: true, openWorldHint: false as const },
+      run: () => throws(),
+    };
+    const r = new AgentToolRunner({
+      gate: { checkToken: () => token } as unknown as AgentGate,
+      tools: [tool, ...AGENT_TOOLS],
+      readLog: { insert: (row) => (rows.push(row), 'id') },
+      tokens: { touchLastUsed: () => undefined },
+      connections: { findById: () => null },
+      log: { warn: (_t: string, msg: string, data?: unknown) => void warned.push({ msg, data }), error: () => undefined },
+      refs: { effective: () => [] },
+      proposals: NO_PROPOSALS,
+    });
+    const text = async (name: string, args: unknown): Promise<string> => {
+      const reply = await r.call(session, name, args, new AbortController().signal);
+      if (reply.kind !== 'result') throw new Error('expected a result');
+      return reply.result.content[0]!.text;
+    };
+    return { rows, warned, text };
+  }
+
+  it('logs the frames of an INTERNAL error and never the lines that hold its message', async () => {
+    const f = failing(() => {
+      throw new Error('first-line-LEAK-CANARY\nsecond-line-LEAK-CANARY');
+    });
+    const text = await f.text('boom', {});
+    expect(text).toBe(
+      "INTERNAL: L'Atelier hit an internal error; this is not caused by your input. The user can find details in L'Atelier's log.",
+    );
+    expect(f.rows[0]!.outcome).toBe('INTERNAL');
+    expect(f.warned).toHaveLength(1);
+    const logged = f.warned[0]!.data as { tool: string; errName: string; frames: string[] };
+    expect(logged).toMatchObject({ tool: 'boom', errName: 'Error' });
+    expect(logged.frames.length).toBeGreaterThan(0);
+    expect(logged.frames.length).toBeLessThanOrEqual(8);
+    expect(JSON.stringify(f.warned)).not.toContain('LEAK-CANARY');
+  });
+
+  it('logs a driver error by class and server code, with no frames', async () => {
+    const f = failing(() => {
+      throw new MongoServerError({ message: 'has LEAK-CANARY', code: 2, codeName: 'BadValue' });
+    });
+    const text = await f.text('boom', {});
+    expect(text).toMatch(/^DB_ERROR: The database rejected the operation\. \(server code 2 BadValue\) Hint: /);
+    expect(f.warned[0]!.data).toEqual({ tool: 'boom', errName: 'MongoServerError', serverCode: 2 });
+    expect(JSON.stringify(f.warned)).not.toContain('LEAK-CANARY');
+  });
+
+  it('logs an unreachable Connection at warn too', async () => {
+    const f = failing(() => {
+      throw new AgentToolError('UNREACHABLE');
+    });
+    expect(await f.text('boom', {})).toMatch(/^UNREACHABLE: /);
+    expect(f.warned).toHaveLength(1);
+    expect(f.warned[0]!.data).toMatchObject({ tool: 'boom', errName: 'AgentToolError' });
+    expect(f.warned[0]!.data).not.toHaveProperty('frames');
+  });
+
+  it('logs nothing for a refusal', async () => {
+    const f = failing(() => {
+      throw new AgentToolError('NAMESPACE_DENIED');
+    });
+    await f.text('boom', {});
+    expect(f.warned).toEqual([]);
+  });
+
+  it('names the tools when asked for one that does not exist', async () => {
+    const f = failing(() => {
+      throw new Error('unused');
+    });
+    const text = await f.text('nope', {});
+    expect(text).toMatch(/^INVALID_INPUT: Unknown tool\. The tools are: boom, list_connections, list_databases, /);
+    expect(text).toMatch(/get_proposal\.$/);
+  });
+
+  it('answers a schema failure field by field, listing the tool’s own fields for an unknown one', async () => {
+    const f = failing(() => {
+      throw new Error('unused');
+    });
+    const text = await f.text('find', { connectionId: CONNECTION, database: 'd', collection: 'c', limit: 999, hint: 'LEAK-CANARY' });
+    expect(text).toBe(
+      'INVALID_INPUT: The input is invalid. limit: must be at most 200; unknown field hint; allowed: connectionId, database, collection, filter, projection, sort, limit, skip',
+    );
+    expect(await f.text('find', undefined)).toBe(
+      'INVALID_INPUT: The input is invalid. connectionId: required string; database: required string; collection: required string',
+    );
+  });
+
+  it('tells a revoked token the one thing it can know', async () => {
+    const f = failing(() => {
+      throw new Error('unused');
+    }, 'ACCESS_OFF');
+    expect(await f.text('boom', {})).toBe('ACCESS_OFF: This Agent Token is no longer valid, or Agent Access is off.');
   });
 });

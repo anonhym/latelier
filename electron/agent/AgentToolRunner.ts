@@ -2,16 +2,20 @@ import type { AgentCallSummary } from '@shared/types';
 import type { AgentGate, AgentSessionIdentity } from './AgentGate.ts';
 import type { AgentReadLogEntry } from '../db/repositories/AgentReadLogRepo.ts';
 import type { Logger } from '../log.ts';
+import { z } from 'zod';
 import {
   AgentToolError,
   errorText,
   NOT_OPEN_DECLINED_MESSAGE,
+  RECORD_FAILED_MESSAGE,
+  stackFrames,
   toAgentError,
   type AgentError,
   type AgentOutcome,
 } from './errorMap.ts';
 import { metaLine } from './envelope.ts';
 import { openConnectionMessage, type OpenConnectionAnswer } from './openConnectionPause.ts';
+import type { ZodDescribeContext } from './zodDescribe.ts';
 import type { AgentProposals, AgentReferenceRules, AgentTool, ToolOutcome } from './tools.ts';
 
 export interface AgentCallResult {
@@ -68,6 +72,11 @@ function stringField(args: unknown, key: string): string | null {
   return typeof value === 'string' ? value.slice(0, MAX_LOGGED_NAME) : null;
 }
 
+/** The field names a tool takes, for an unknown-field answer: every tool's schema is an object. */
+function inputKeys(schema: z.ZodType): string[] {
+  return schema instanceof z.ZodObject ? Object.keys(schema.shape) : [];
+}
+
 /** Every tool but `list_connections` names a Connection; only those can be refused NOT_OPEN. */
 function takesConnection(input: unknown): boolean {
   return typeof input === 'object' && input !== null && typeof (input as { connectionId?: unknown }).connectionId === 'string';
@@ -77,7 +86,7 @@ function takesConnection(input: unknown): boolean {
  * The arguments as the row stores them. Input nested thousands deep parses
  * (the transport's own parser has no depth limit) but `JSON.stringify` throws
  * on it: that must not cost the call its row, or a refusal would turn into
- * DB_ERROR and leave no trace. The marker is stored like any other request.
+ * INTERNAL and leave no trace. The marker is stored like any other request.
  */
 export function requestJsonOf(rawArgs: unknown): string {
   try {
@@ -92,7 +101,7 @@ export function requestJsonOf(rawArgs: unknown): string {
  * Runs one `tools/call` in the order X27 requires: re-check the token, parse
  * the input, run the tool, then write the Agent Read Log row before any data
  * is returned. Every outcome, refusals included, writes its row; a row that
- * cannot be written turns the call into DB_ERROR with no data.
+ * cannot be written turns the call into INTERNAL with no data.
  */
 export class AgentToolRunner {
   private deps: AgentToolRunnerDeps;
@@ -115,17 +124,19 @@ export class AgentToolRunner {
     let outcome: ToolOutcome | null = null;
     let failure: AgentError | null = null;
     let closeSession = false;
+    let zodContext: ZodDescribeContext | undefined;
 
     try {
       if (this.deps.gate.checkToken(session) !== 'ok') {
         // The token was revoked or regenerated, or Agent Access went off: the
         // session ends once this answer has been sent.
         closeSession = true;
-        throw new AgentToolError('ACCESS_OFF', 'This Agent Token is no longer valid, or Agent Access is off.');
+        throw new AgentToolError('ACCESS_OFF');
       }
       this.deps.tokens.touchLastUsed(session.tokenId, new Date(now()).toISOString());
       const tool = this.byName.get(name);
-      if (!tool) throw new AgentToolError('INVALID_INPUT', 'Unknown tool.');
+      if (!tool) throw new AgentToolError('INVALID_INPUT', `Unknown tool. The tools are: ${[...this.byName.keys()].join(', ')}.`);
+      zodContext = { input: rawArgs ?? {}, allowedKeys: inputKeys(tool.inputSchema) };
       const input = tool.inputSchema.parse(rawArgs ?? {});
       // Declined, cancelled or garbled: the user did not open it, so the gate is not run again.
       if (ask.answer === 'refused' && takesConnection(input)) throw new AgentToolError('NOT_OPEN', NOT_OPEN_DECLINED_MESSAGE);
@@ -133,13 +144,15 @@ export class AgentToolRunner {
       // A synchronous tool is not awaited: from its checks to its row nothing else runs, so a write it plans cannot be raced.
       outcome = ran instanceof Promise ? await ran : ran;
     } catch (err) {
-      failure = toAgentError(err);
-      if (failure.code === 'DB_ERROR') {
+      failure = toAgentError(err, zodContext);
+      if (failure.code === 'DB_ERROR' || failure.code === 'UNREACHABLE' || failure.code === 'INTERNAL') {
         // Only the error's class and numeric code: a driver message can quote document values.
+        // An internal error also logs where it came from, as frames alone: the lines before them hold its message.
         this.deps.log.warn('agent', 'tool failed', {
           tool: name.slice(0, MAX_LOGGED_TOOL),
           errName: err instanceof Error ? err.name : typeof err,
           serverCode: failure.serverCode,
+          ...(failure.code === 'INTERNAL' ? { frames: stackFrames(err) } : {}),
         });
       }
     }
@@ -189,7 +202,7 @@ export class AgentToolRunner {
       this.deps.log.error('agent', 'could not write the Agent Read Log row', {
         errName: err instanceof Error ? err.name : typeof err,
       });
-      const refused = toAgentError(new AgentToolError('DB_ERROR'));
+      const refused = toAgentError(new AgentToolError('INTERNAL', RECORD_FAILED_MESSAGE));
       return { kind: 'result', result: { isError: true, content: [{ type: 'text', text: errorText(refused) }] }, closeSession };
     }
     // `answered`: this is a paused call's retry, carrying the user's answer, not a call of its own.

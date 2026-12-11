@@ -1,5 +1,8 @@
+import { MongoError, MongoNetworkError, MongoServerSelectionError, MongoTopologyClosedError } from 'mongodb';
 import { ZodError } from 'zod';
 import { isMaxTimeMSExpired } from '../mongo/errors.ts';
+import { hintFor, safeCodeName } from './serverHints.ts';
+import { describeZodIssues, type ZodDescribeContext } from './zodDescribe.ts';
 
 /** The stable codes an Agent can see (X27 §9.4). */
 export const AGENT_ERROR_CODES = [
@@ -13,6 +16,8 @@ export const AGENT_ERROR_CODES = [
   'BUSY',
   'TIMEOUT',
   'CANCELLED',
+  'UNREACHABLE',
+  'INTERNAL',
   'DB_ERROR',
   // X28 §4.1: refusals of propose_reference_rule.
   'PROPOSAL_DECLINED',
@@ -30,23 +35,34 @@ export type AgentErrorCode = (typeof AGENT_ERROR_CODES)[number];
 export type AgentOutcome = 'ok' | 'INPUT_REQUIRED' | AgentErrorCode;
 
 const DEFAULT_MESSAGES: Record<AgentErrorCode, string> = {
-  NOT_SHARED: 'This Connection is not shared with Agents.',
+  // The same text for an unknown id and an unshared Connection, so an Agent cannot learn that an id exists.
+  NOT_SHARED: 'No shared Connection has this id. Call list_connections for the ids you can use.',
   // X27 §16.6: the refusal raised a Connection request the user sees in L'Atelier.
   NOT_OPEN: "This Connection is not open. L'Atelier has asked the user to open it; try again after they do.",
-  ACCESS_OFF: 'Agent Access is off.',
-  NAMESPACE_DENIED: 'Agents cannot read this database or collection.',
+  ACCESS_OFF: 'This Agent Token is no longer valid, or Agent Access is off.',
+  NAMESPACE_DENIED: 'The admin, local and config databases and system.* collections are never readable by Agents.',
   STAGE_NOT_ALLOWED: 'This pipeline stage is not allowed.',
   JS_NOT_ALLOWED: 'Server-side JavaScript operators are not allowed. Use $expr instead.',
   INVALID_INPUT: 'The input is invalid.',
-  BUSY: 'Too many Agent operations are running on this Connection. Try again shortly.',
-  TIMEOUT: 'The operation exceeded its time limit.',
-  CANCELLED: 'The operation was cancelled.',
-  DB_ERROR: 'The database returned an error.',
+  BUSY: 'Too many Agent operations on this Connection: 2 run at once and up to 4 more wait. Try again shortly.',
+  TIMEOUT:
+    'Stopped after 10 s (maxTimeMS). Narrow the filter, add a limit, or call explain_find or explain_aggregate to check for a COLLSCAN; list_indexes shows the indexes a query can use.',
+  CANCELLED: 'The client cancelled this call.',
+  UNREACHABLE: "L'Atelier could not reach this Connection's server. Ask the user to check the Connection in L'Atelier.",
+  INTERNAL: "L'Atelier hit an internal error; this is not caused by your input. The user can find details in L'Atelier's log.",
+  DB_ERROR: 'The database rejected the operation.',
   PROPOSAL_DECLINED: 'The user declined this relation. Do not propose it again.',
   // Names no rule: an Agent learns that the field is covered, not by what.
   ALREADY_CONFIGURED: 'A Reference Rule already covers this source field.',
   PROPOSAL_LIMIT: 'This Agent already has 20 open Proposals. Wait until the user decides some of them.',
 };
+
+/** A call stopped because its Connection closed, dropped or stopped being shared while it ran (X27 §17.2). */
+export const CONNECTION_STOPPED_MESSAGE = 'The Connection was closed or stopped being shared while this call ran.';
+
+/** A call whose Agent Read Log row could not be written returns no data (X27 §11.2). */
+export const RECORD_FAILED_MESSAGE =
+  "L'Atelier could not record this call in its Agent Read Log, so it returned no data. Not caused by your query.";
 
 /**
  * NOT_OPEN when the user said no: they dismissed this session's request for
@@ -81,29 +97,8 @@ export interface AgentError {
   message: string;
   /** The server's numeric error code, only ever on DB_ERROR. */
   serverCode?: number;
-}
-
-const MAX_ISSUES = 5;
-const MAX_PATH_PART = 64;
-
-function cutPart(part: string): string {
-  return part.length > MAX_PATH_PART ? part.slice(0, MAX_PATH_PART) : part;
-}
-
-/**
- * Issue paths are keys the Agent itself sent and issue codes are zod's fixed
- * vocabulary; the issue `message` is never read, because some of them quote
- * the received value.
- */
-function describeZodError(err: ZodError): string {
-  const parts = err.issues.slice(0, MAX_ISSUES).map((issue) => {
-    const path = issue.path.map((p) => cutPart(String(p))).join('.') || 'input';
-    if (issue.code === 'unrecognized_keys') {
-      return `${path}: unknown field ${issue.keys.map((k) => cutPart(k)).join(', ')}`;
-    }
-    return `${path}: ${issue.code}`;
-  });
-  return `${DEFAULT_MESSAGES.INVALID_INPUT} ${parts.join('; ')}`;
+  /** The server's code name, only with a `serverCode` and only when it is a plain identifier. */
+  codeName?: string;
 }
 
 function isAbort(err: unknown): boolean {
@@ -111,30 +106,63 @@ function isAbort(err: unknown): boolean {
   return e?.name === 'AbortError' || e?.name === 'MongoAbortedError' || e?.code === 'ABORT_ERR';
 }
 
+/** The driver could not reach, or could not keep talking to, the server. */
+function isUnreachable(err: unknown): boolean {
+  return err instanceof MongoServerSelectionError || err instanceof MongoNetworkError || err instanceof MongoTopologyClosedError;
+}
+
+/** What an error raised with no schema to read describes nothing of its input. */
+const NO_INPUT: ZodDescribeContext = { input: undefined, allowedKeys: [] };
+
 /**
  * Maps anything thrown on the read path to a code and an app-written message.
  * The driver's own message is never read: it can echo field values,
- * namespaces and hosts. A driver error carrying a numeric server code keeps
- * only that number.
+ * namespaces and hosts. A driver error keeps only its numeric code and a code
+ * name that is a plain identifier; the hint is the app's, keyed by the number.
+ * An error that is neither the app's nor the driver's is a defect in L'Atelier.
  */
-export function toAgentError(err: unknown): AgentError {
+export function toAgentError(err: unknown, zod: ZodDescribeContext = NO_INPUT): AgentError {
   if (err instanceof AgentToolError) {
     return { code: err.code, message: err.message, serverCode: err.serverCode };
   }
   if (err instanceof ZodError) {
-    return { code: 'INVALID_INPUT', message: describeZodError(err) };
+    return { code: 'INVALID_INPUT', message: `${DEFAULT_MESSAGES.INVALID_INPUT} ${describeZodIssues(err, zod)}` };
   }
   if (isAbort(err)) return { code: 'CANCELLED', message: DEFAULT_MESSAGES.CANCELLED };
   if (isMaxTimeMSExpired(err)) return { code: 'TIMEOUT', message: DEFAULT_MESSAGES.TIMEOUT };
-  const code = (err as { code?: unknown } | null)?.code;
-  if (typeof code === 'number' && Number.isInteger(code)) {
-    return { code: 'DB_ERROR', message: DEFAULT_MESSAGES.DB_ERROR, serverCode: code };
+  if (isUnreachable(err)) return { code: 'UNREACHABLE', message: DEFAULT_MESSAGES.UNREACHABLE };
+  if (err instanceof MongoError) {
+    const serverCode = (err as { code?: unknown }).code;
+    if (typeof serverCode === 'number' && Number.isInteger(serverCode)) {
+      return {
+        code: 'DB_ERROR',
+        message: DEFAULT_MESSAGES.DB_ERROR,
+        serverCode,
+        codeName: safeCodeName((err as { codeName?: unknown }).codeName),
+      };
+    }
+    return { code: 'DB_ERROR', message: DEFAULT_MESSAGES.DB_ERROR };
   }
-  return { code: 'DB_ERROR', message: DEFAULT_MESSAGES.DB_ERROR };
+  return { code: 'INTERNAL', message: DEFAULT_MESSAGES.INTERNAL };
 }
 
-/** The text of an error result: `<CODE>: <app message>`, plus the server code on DB_ERROR. */
+const FRAME = /^\s+at\s/;
+
+/** The stack frames of an error and nothing else: the lines before them hold its message, which is never logged. */
+export function stackFrames(err: unknown, max = 8): string[] {
+  const stack = err instanceof Error ? err.stack : undefined;
+  if (typeof stack !== 'string') return [];
+  return stack
+    .split('\n')
+    .filter((line) => FRAME.test(line))
+    .slice(0, max)
+    .map((line) => line.trim());
+}
+
+/** The text of an error result: `<CODE>: <app message>`, plus the server code, its name and the app's hint on DB_ERROR. */
 export function errorText(error: AgentError): string {
-  const suffix = error.serverCode === undefined ? '' : ` (server code ${error.serverCode})`;
-  return `${error.code}: ${error.message}${suffix}`;
+  if (error.serverCode === undefined) return `${error.code}: ${error.message}`;
+  const name = error.codeName === undefined ? '' : ` ${error.codeName}`;
+  const hint = hintFor(error.serverCode);
+  return `${error.code}: ${error.message} (server code ${error.serverCode}${name})${hint === null ? '' : ` Hint: ${hint}`}`;
 }
