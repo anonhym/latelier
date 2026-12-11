@@ -67,4 +67,9 @@ describe('what an Agent reads in tools/list', () => {
   it('keeps $collStats in the instructions\u2019 list of what an Agent may not write', () => {
     expect(SERVER_INSTRUCTIONS).toContain('($out, $merge, $collStats, $indexStats, $currentOp, $search and others outside the read allowlist)');
   });
+
+  it('names every topology server_info can answer, unknown included', () => {
+    const description = entries.find((e) => e.name === 'server_info')!.description;
+    for (const kind of ['standalone', 'replicaSet', 'sharded', 'unknown']) expect(description, kind).toContain(kind);
+  });
 });
