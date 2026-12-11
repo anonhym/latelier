@@ -145,7 +145,7 @@ describe('describeZodIssues', () => {
     expect(cut).toBe(`unknown field ${'k'.repeat(64)}`);
     const hostile = describeFor(z.strictObject({}), { 'a\nforged: line': 1, ok: 2 }, []);
     expect(hostile).toBe('unknown field (unprintable), ok');
-    expect(describeFor(z.strictObject({}), { ['a‮']: 1 }, [])).toBe('unknown field (unprintable)');
+    expect(describeFor(z.strictObject({}), { ['a\u202E']: 1 }, [])).toBe('unknown field (unprintable)');
   });
 
   it('applies the same care to the parts of a path', () => {

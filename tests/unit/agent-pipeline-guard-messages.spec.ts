@@ -75,7 +75,7 @@ describe('what a refused stage says (X27 §17.2)', () => {
     expect(messageOf(() => assertPipeline([stage(exact)]))).toBe(`The pipeline stage ${exact} is not allowed. ${ALLOWED_LINE}`);
   });
 
-  it.each(['$a\nforged: line', '$a‮b', '$a​b'])('shows an operator with an unsafe character (%j) as unprintable', (op) => {
+  it.each(['$a\nforged: line', '$a\u202Eb', '$a\u200Bb'])('shows an operator with an unsafe character (%j) as unprintable', (op) => {
     expect(messageOf(() => assertPipeline([stage(op)]))).toBe(`The pipeline stage (unprintable) is not allowed. ${ALLOWED_LINE}`);
   });
 
