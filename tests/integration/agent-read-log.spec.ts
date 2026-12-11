@@ -1018,6 +1018,20 @@ describe('AgentReadLogRepo.sessionReach (X27 §17.7)', () => {
     ]);
   });
 
+  it('takes the newest call time without the asking rounds, as calls and the session’s last call do', () => {
+    const row = (connectionId: string, outcome: AgentReadLogEntry['outcome'], sec: number) =>
+      repo.insert(entry({ sessionId: 's1', connectionId, connectionName: connectionId, outcome, ts: at(sec), requestJson: null }));
+    row('c1', 'ok', 1);
+    row('c1', 'INPUT_REQUIRED', 9);
+    // A Connection only ever asked for has no call; its asking round's time stands in, and it is still listed.
+    row('c2', 'INPUT_REQUIRED', 5);
+    const reach = repo.sessionReach('s1');
+    expect(reach.map((r) => [r.connectionId, r.calls, r.lastAt])).toEqual([
+      ['c2', 0, at(5)],
+      ['c1', 1, at(1)],
+    ]);
+  });
+
   it('is empty for a session that named no Connection and for one that does not exist', () => {
     repo.insert(entry({ sessionId: 's1', connectionId: null }));
     expect(repo.sessionReach('s1')).toEqual([]);
