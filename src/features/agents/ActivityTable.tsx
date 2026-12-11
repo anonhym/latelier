@@ -216,8 +216,8 @@ export function ActivityTable({
     ({ stopIndex }: { startIndex: number; stopIndex: number }) => {
       const asked = askedAt.current.key === filterKey ? askedAt.current.count : -1;
       if (!shouldLoadOlder(stopIndex, rows.length, exhausted, asked)) return;
-      askedAt.current = { key: filterKey, count: rows.length };
-      loadOlder();
+      // Recorded once a read started: an ask that found one already out must be made again.
+      if (loadOlder()) askedAt.current = { key: filterKey, count: rows.length };
     },
     [filterKey, rows.length, exhausted, loadOlder],
   );
@@ -302,7 +302,7 @@ export function ActivityTable({
       </div>
       {rows.length > 0 && !exhausted && (
         <div style={{ padding: '8px 14px', borderTop: `1px solid ${T.border}` }}>
-          <Button size="compact-xs" variant="subtle" color="gray" onClick={loadOlder}>
+          <Button size="compact-xs" variant="subtle" color="gray" onClick={() => void loadOlder()}>
             Load older
           </Button>
         </div>

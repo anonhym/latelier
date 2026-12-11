@@ -37,6 +37,8 @@ function mount(
     facets?: AgentCallFacets;
     connections?: ConnectionSummary[];
     facetsFail?: boolean;
+    /** Holds a read until the promise it returns settles: for a read that is still out when the filter changes. */
+    gate?: (q: AgentCallsQuery) => Promise<void> | undefined;
   } = {},
 ) {
   const rows = opts.rows ?? [];
@@ -45,6 +47,7 @@ function mount(
   const listeners = new Set<(c: AgentCallSummary) => void>();
   const listCalls = vi.fn(async (q: AgentCallsQuery) => {
     queries.push(q);
+    await opts.gate?.(q);
     const b = q.before;
     const older = b ? rows.filter((c) => c.ts < b.ts || (c.ts === b.ts && c.id < b.id)) : rows;
     return older.slice(0, q.limit);
@@ -528,6 +531,63 @@ describe('All activity: the Agents tab around it', () => {
     expect(screen.getByTestId('agents-tab-panel').style.overflow).toBe('hidden');
     view.rerender(<AgentsTab page={{ kind: 'setup' }} {...(props as unknown as Omit<ComponentProps<typeof AgentsTab>, 'page'>)} />);
     expect(screen.getByTestId('agents-tab-panel').style.overflow).toBe('auto');
+  });
+});
+
+describe('All activity: a filter change while older rows are being read', () => {
+  it('still reads the new filter\'s older rows when the old filter\'s read is out', async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const log = calls(120);
+    // Only the older read of the first filter (tool find) is held.
+    let releaseNew: () => void = () => {};
+    const heldNew = new Promise<void>((resolve) => {
+      releaseNew = resolve;
+    });
+    const m = mount({
+      rows: log,
+      page: { kind: 'activity', tool: 'find' },
+      gate: (q) => (q.before ? (q.tool === 'find' ? held : heldNew) : undefined),
+    });
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51'));
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+    await waitFor(() => expect(m.queries.some((q) => q.before && q.tool === 'find')).toBe(true));
+    m.rerender({ kind: 'activity', tool: 'count' });
+    await waitFor(() => expect(m.queries.some((q) => !q.before && q.tool === 'count')).toBe(true));
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51'));
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+    // The old filter's read is still held, and the new one's goes out all the same.
+    await waitFor(() => expect(m.queries.some((q) => q.before && q.tool === 'count')).toBe(true));
+    // The old filter's read ends while the new one's is still out: that must not free the new one's mark.
+    await act(async () => release());
+    m.push(callRow({ id: 'live', ts: new Date().toISOString(), tool: 'count' }));
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'Home' });
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+    await act(async () => {});
+    expect(m.queries.filter((q) => q.before && q.tool === 'count')).toHaveLength(1);
+    await act(async () => releaseNew());
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('102'));
+  });
+
+  it('asks again once a read is possible, when the first ask found one already out', async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const m = mount({ rows: calls(120), gate: (q) => (q.before ? held : undefined) });
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51'));
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+    await waitFor(() => expect(m.queries.filter((q) => q.before)).toHaveLength(1));
+    // Held: the row count and the rendered range change again, and no second read goes out beside the first.
+    m.push(callRow({ id: 'live', ts: new Date().toISOString() }));
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'Home' });
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+    await act(async () => {});
+    expect(m.queries.filter((q) => q.before)).toHaveLength(1);
+    await act(async () => release());
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('102'));
   });
 });
 

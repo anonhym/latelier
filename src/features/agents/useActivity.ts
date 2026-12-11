@@ -21,7 +21,8 @@ export interface ActivityRows {
   /** True once a read of older rows came back empty. */
   exhausted: boolean;
   failed: boolean;
-  loadOlder: () => void;
+  /** Starts a read of the page older than the last row; false when none was started (one is out for this filter, the log has no older rows, or there is no row). */
+  loadOlder: () => boolean;
 }
 
 /** The filter as a stable key; parsed back inside the effects, so they depend on the key alone. */
@@ -156,12 +157,13 @@ export function useActivityRows(filter: ActivityFilter): ActivityRows {
   }, [key, stateRef]);
 
   const current = forKey(state, key);
-  const loadingOlder = React.useRef(false);
+  // The filter whose older read is out, so one still out for the filter before cannot hold up this one.
+  const loadingOlder = React.useRef<string | null>(null);
   const exhausted = current.exhausted;
   const last = current.rows[current.rows.length - 1];
   const loadOlder = React.useCallback(() => {
-    if (loadingOlder.current || exhausted || !last) return;
-    loadingOlder.current = true;
+    if (loadingOlder.current === key || exhausted || !last) return false;
+    loadingOlder.current = key;
     const query = callsQuery(JSON.parse(key) as ActivityFilter, Date.now());
     api.agentAccess
       .listCalls({ ...query, limit: PAGE, before: { ts: last.ts, id: last.id } })
@@ -175,8 +177,10 @@ export function useActivityRows(filter: ActivityFilter): ActivityRows {
         (err: unknown) => logFailure('listing older Agent calls', err),
       )
       .finally(() => {
-        loadingOlder.current = false;
+        // A read for an earlier filter finishing must not clear the mark of this one's.
+        if (loadingOlder.current === key) loadingOlder.current = null;
       });
+    return true;
   }, [key, exhausted, last]);
 
   return { rows: current.rows, pending: current.pending, loading: current.loading, exhausted, failed: current.failed, loadOlder };
