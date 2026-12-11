@@ -200,6 +200,24 @@ describe('Agent sessions (X27 §16.2–§16.4)', () => {
       ]);
     });
 
+    it('counts a refused and a failed call apart, live and stored, and no call as both', async () => {
+      const { socketPath, token } = await start();
+      // Shared and open, but the fake pool cannot open a client: the call fails, it is not refused.
+      h!.addConnection(SHARED_ID, 'prod', { shared: true, status: 'connected' });
+      const a = await agentFor(socketPath, token);
+      await a.client.callTool({ name: 'find', arguments: { connectionId: '9c0e6c5e-1d3b-4f55-8a43-1b6f6d1f7c22', database: 'd', collection: 'c' } });
+      await a.client.callTool({ name: 'find', arguments: { connectionId: SHARED_ID, database: 'd', collection: 'c' } });
+      const [session] = sessionRows();
+      const outcomes = (h!.tmp.db.prepare('SELECT outcome FROM agent_read_log ORDER BY ts, rowid').all() as Array<{ outcome: string }>).map((r) => r.outcome);
+      expect(outcomes).toEqual(['NOT_SHARED', 'UNREACHABLE']);
+      expect(h!.svc.getState().sessions[0]).toMatchObject({ id: session!.id, callCount: 2, refusedCount: 1, failedCount: 1 });
+      expect(h!.svc.listSessions({ includeEnded: false, limit: 10 })).toEqual([
+        expect.objectContaining({ id: session!.id, callCount: 2, refusedCount: 1, failedCount: 1 }),
+      ]);
+      expect(h!.svc.listCalls({ sessionId: session!.id, outcome: 'failed', limit: 10 }).map((r) => r.outcome)).toEqual(['UNREACHABLE']);
+      expect(h!.svc.listCalls({ sessionId: session!.id, outcome: 'refused', limit: 10 }).map((r) => r.outcome)).toEqual(['NOT_SHARED']);
+    });
+
     it('pushes the state at once when a session opens and when it closes', async () => {
       const { socketPath, token } = await start();
       const a = await agentFor(socketPath, token);

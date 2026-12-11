@@ -1,7 +1,8 @@
 import type { Database, Statement } from 'better-sqlite3';
 import type { AgentSessionEndReason, AgentSessionsQuery } from '@shared/types';
 import type { Logger } from '../../log.ts';
-import { REFUSED_OUTCOME_SQL, sessionsFilter } from '../../agent/callQuery.ts';
+import { sessionsFilter } from '../../agent/callQuery.ts';
+import { FAILED_OUTCOME_SQL, REFUSED_OUTCOME_SQL } from '../../agent/outcomeClass.ts';
 import type { ColumnCipher } from '../columnCipher.ts';
 import { openListedCell } from './listedCell.ts';
 
@@ -29,6 +30,7 @@ export interface StoredAgentSession {
   endReason: AgentSessionEndReason | null;
   callCount: number;
   refusedCount: number;
+  failedCount: number;
   lastCallAt: string | null;
 }
 
@@ -44,6 +46,7 @@ interface SessionDbRow {
   end_reason: AgentSessionEndReason | null;
   call_count: number;
   refused_count: number;
+  failed_count: number;
   last_call_at: string | null;
 }
 
@@ -51,6 +54,7 @@ interface SessionDbRow {
 const COUNTS = `
   (SELECT COUNT(*) FROM agent_read_log l WHERE l.session_id = s.id AND l.outcome <> 'INPUT_REQUIRED') AS call_count,
   (SELECT COUNT(*) FROM agent_read_log l WHERE l.session_id = s.id AND l.${REFUSED_OUTCOME_SQL}) AS refused_count,
+  (SELECT COUNT(*) FROM agent_read_log l WHERE l.session_id = s.id AND l.${FAILED_OUTCOME_SQL}) AS failed_count,
   (SELECT MAX(l.ts) FROM agent_read_log l WHERE l.session_id = s.id AND l.outcome <> 'INPUT_REQUIRED') AS last_call_at`;
 
 /**
@@ -160,6 +164,7 @@ export class AgentSessionRepo {
       endReason: row.end_reason,
       callCount: row.call_count,
       refusedCount: row.refused_count,
+      failedCount: row.failed_count,
       lastCallAt: row.last_call_at,
     };
   }

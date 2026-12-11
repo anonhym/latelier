@@ -1,4 +1,5 @@
 import type { AgentCallsQuery, AgentSessionsQuery } from '@shared/types';
+import { FAILED_OUTCOME_SQL, REFUSED_OUTCOME_SQL } from './outcomeClass.ts';
 
 /**
  * The SQL filters behind `agentAccess:list-calls` and `list-sessions`
@@ -11,9 +12,6 @@ export interface SqlFilter {
   where: string;
   params: Record<string, string | number>;
 }
-
-/** Outcomes that are neither a success nor the asking round of a paused call. */
-export const REFUSED_OUTCOME_SQL = "outcome NOT IN ('ok', 'INPUT_REQUIRED')";
 
 const CALL_COLUMNS = [
   ['sessionId', 'session_id'],
@@ -40,6 +38,7 @@ export function callsFilter(query: AgentCallsQuery): SqlFilter {
   }
   if (query.outcome === 'ok') clauses.push("outcome = 'ok'");
   else if (query.outcome === 'refused') clauses.push(REFUSED_OUTCOME_SQL);
+  else if (query.outcome === 'failed') clauses.push(FAILED_OUTCOME_SQL);
   if (query.before) {
     clauses.push('(ts < @beforeTs OR (ts = @beforeTs AND id < @beforeId))');
     params.beforeTs = query.before.ts;

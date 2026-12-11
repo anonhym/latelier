@@ -34,7 +34,7 @@ const ListCallsInput = z.strictObject({
   database: LoggedName.optional(),
   collection: LoggedName.optional(),
   tool: LoggedName.optional(),
-  outcome: z.enum(['all', 'ok', 'refused']),
+  outcome: z.enum(['all', 'ok', 'refused', 'failed']),
   before: z.strictObject({ ts: Timestamp, id: z.string().uuid() }).optional(),
   limit: PAGE_LIMIT,
 });

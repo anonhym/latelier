@@ -28,6 +28,7 @@ const row = (id: string, startedMinAgo: number, over: Partial<AgentSessionRow> =
   endReason: 'client-closed',
   callCount: 4,
   refusedCount: 0,
+  failedCount: 0,
   lastCallAt: null,
   ...over,
 });

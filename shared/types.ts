@@ -1824,8 +1824,10 @@ export interface AgentSessionInfo {
   startedAt: string;
   /** Agent Read Log rows this session wrote, refusals included; a paused call's asking round is not one. */
   callCount: number;
-  /** Rows whose outcome is neither `ok` nor `INPUT_REQUIRED`. */
+  /** Rows whose outcome is a refusal (X27 §17.5): a policy decision, not a fault. */
   refusedCount: number;
+  /** Rows whose outcome is a runtime failure (X27 §17.5): `TIMEOUT`, `DB_ERROR` and the rest. */
+  failedCount: number;
   lastCallAt: string | null;
 }
 
@@ -1843,6 +1845,7 @@ export interface AgentSessionRow {
   endReason: AgentSessionEndReason | null;
   callCount: number;
   refusedCount: number;
+  failedCount: number;
   lastCallAt: string | null;
 }
 
@@ -1879,8 +1882,28 @@ export interface AgentCallRow extends AgentCallSummary {
   requestTruncated: boolean;
 }
 
-/** `refused` is every outcome but `ok` and `INPUT_REQUIRED`. */
-export type AgentCallOutcomeFilter = 'all' | 'ok' | 'refused';
+/**
+ * Outcomes that are a policy decision (X27 §17.5). With `AgentFailedCode`
+ * they cover every `AgentErrorCode`; main and the renderer each hold a Record
+ * over both, so a code added to one list and not classified fails the type check.
+ */
+export type AgentRefusedCode =
+  | 'NOT_SHARED'
+  | 'NOT_OPEN'
+  | 'ACCESS_OFF'
+  | 'NAMESPACE_DENIED'
+  | 'STAGE_NOT_ALLOWED'
+  | 'JS_NOT_ALLOWED'
+  | 'INVALID_INPUT'
+  | 'PROPOSAL_DECLINED'
+  | 'ALREADY_CONFIGURED'
+  | 'PROPOSAL_LIMIT';
+
+/** Outcomes that are a runtime fault (X27 §17.5). An outcome a later version adds that is not listed as refused is failed. */
+export type AgentFailedCode = 'TIMEOUT' | 'DB_ERROR' | 'UNREACHABLE' | 'INTERNAL' | 'BUSY' | 'CANCELLED';
+
+/** `refused` and `failed` partition every outcome but `ok` and `INPUT_REQUIRED` (X27 §17.5). */
+export type AgentCallOutcomeFilter = 'all' | 'ok' | 'refused' | 'failed';
 
 export interface AgentCallsQuery {
   sessionId?: string;

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { callsFilter, isTruncatedMarker, REFUSED_OUTCOME_SQL, sessionsFilter } from '../../electron/agent/callQuery';
+import { callsFilter, isTruncatedMarker, sessionsFilter } from '../../electron/agent/callQuery';
+import { FAILED_OUTCOME_SQL, REFUSED_OUTCOME_SQL } from '../../electron/agent/outcomeClass';
 
 describe('callsFilter', () => {
   it('has no WHERE for every outcome and no filter', () => {
@@ -33,9 +34,19 @@ describe('callsFilter', () => {
     expect(callsFilter({ outcome: 'ok', limit: 1 }).where).toBe("WHERE outcome = 'ok'");
   });
 
-  it('maps refused to every outcome but ok and the asking round', () => {
-    expect(REFUSED_OUTCOME_SQL).toBe("outcome NOT IN ('ok', 'INPUT_REQUIRED')");
+  it('maps refused to the refused codes only', () => {
     expect(callsFilter({ outcome: 'refused', limit: 1 }).where).toBe(`WHERE ${REFUSED_OUTCOME_SQL}`);
+    expect(REFUSED_OUTCOME_SQL).toContain("'NOT_OPEN'");
+    expect(REFUSED_OUTCOME_SQL).not.toContain("'TIMEOUT'");
+  });
+
+  it('maps failed to every outcome that is not ok, the asking round or refused', () => {
+    expect(callsFilter({ outcome: 'failed', limit: 1 }).where).toBe(`WHERE ${FAILED_OUTCOME_SQL}`);
+    expect(FAILED_OUTCOME_SQL).not.toContain("'TIMEOUT'");
+  });
+
+  it('puts the outcome clause next to the other filters', () => {
+    expect(callsFilter({ outcome: 'failed', limit: 1, tool: 'find' }).where).toBe(`WHERE tool = @tool AND ${FAILED_OUTCOME_SQL}`);
   });
 
   it('pages strictly after the last row on (ts, id)', () => {

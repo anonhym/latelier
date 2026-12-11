@@ -30,6 +30,7 @@ const ended = (i: number, tokenId = 't1'): AgentSessionRow => ({
   endReason: 'client-closed',
   callCount: 0,
   refusedCount: 0,
+  failedCount: 0,
   lastCallAt: null,
 });
 

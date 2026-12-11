@@ -29,6 +29,7 @@ const live = (over: Partial<AgentSessionInfo>): AgentSessionInfo => ({
   startedAt: minutesAgo(10),
   callCount: 0,
   refusedCount: 0,
+  failedCount: 0,
   lastCallAt: null,
   ...over,
 });
@@ -45,6 +46,7 @@ const row = (over: Partial<AgentSessionRow>): AgentSessionRow => ({
   endReason: 'client-closed',
   callCount: 0,
   refusedCount: 0,
+  failedCount: 0,
   lastCallAt: null,
   ...over,
 });

@@ -346,14 +346,25 @@ describe('AgentReadLogRepo.listCalls', () => {
     expect(ids({}).sort((x, y) => x.localeCompare(y))).toEqual([a, b].sort((x, y) => x.localeCompare(y)));
   });
 
-  it('filters ok and refused; the asking round of a paused call is neither', () => {
-    const ok = repo.insert(entry({ ts: '2026-11-27T10:00:03.000Z', outcome: 'ok' }));
-    const notOpen = repo.insert(entry({ ts: '2026-11-27T10:00:02.000Z', outcome: 'NOT_OPEN' }));
-    const asking = repo.insert(entry({ ts: '2026-11-27T10:00:01.000Z', outcome: 'INPUT_REQUIRED' }));
-    const off = repo.insert(entry({ ts: '2026-11-27T10:00:00.000Z', outcome: 'ACCESS_OFF' }));
+  it('filters ok, refused and failed; the asking round of a paused call is none of them', () => {
+    const ok = repo.insert(entry({ ts: '2026-11-27T10:00:05.000Z', outcome: 'ok' }));
+    const notOpen = repo.insert(entry({ ts: '2026-11-27T10:00:04.000Z', outcome: 'NOT_OPEN' }));
+    const timeout = repo.insert(entry({ ts: '2026-11-27T10:00:03.000Z', outcome: 'TIMEOUT' }));
+    const asking = repo.insert(entry({ ts: '2026-11-27T10:00:02.000Z', outcome: 'INPUT_REQUIRED' }));
+    const off = repo.insert(entry({ ts: '2026-11-27T10:00:01.000Z', outcome: 'ACCESS_OFF' }));
+    const db = repo.insert(entry({ ts: '2026-11-27T10:00:00.000Z', outcome: 'DB_ERROR' }));
     expect(all({ outcome: 'ok' }).map((r) => r.id)).toEqual([ok]);
     expect(all({ outcome: 'refused' }).map((r) => r.id)).toEqual([notOpen, off]);
-    expect(all({ outcome: 'all' }).map((r) => r.id)).toEqual([ok, notOpen, asking, off]);
+    expect(all({ outcome: 'failed' }).map((r) => r.id)).toEqual([timeout, db]);
+    expect(all({ outcome: 'all' }).map((r) => r.id)).toEqual([ok, notOpen, timeout, asking, off, db]);
+  });
+
+  it('files a row of an outcome this version does not know under failed, never refused', () => {
+    // A later version may write a code this one cannot classify: the CHECK-free column holds it, so the filters must too.
+    const id = repo.insert(entry({ outcome: 'ok' }));
+    tmp.db.prepare("UPDATE agent_read_log SET outcome = 'FUTURE_CODE' WHERE id = ?").run(id);
+    expect(all({ outcome: 'failed' }).map((r) => r.id)).toEqual([id]);
+    expect(all({ outcome: 'refused' })).toEqual([]);
   });
 
   it('pages newest first on (ts, id) with no gap and no repeat, rows sharing a ts included', () => {
@@ -483,26 +494,29 @@ describe('AgentSessionRepo', () => {
     expect(repo.findById(live.id)).not.toBeNull();
   });
 
-  it('counts calls and refusals per session; the asking round counts as neither', () => {
+  it('counts calls, refusals and failures per session; the asking round counts as none of them', () => {
     const s = session();
     repo.insert(s);
     for (const [outcome, ts] of [
       ['ok', '2026-11-27T10:00:01.000Z'],
-      ['INPUT_REQUIRED', '2026-11-27T10:00:05.000Z'],
+      ['INPUT_REQUIRED', '2026-11-27T10:00:07.000Z'],
       ['NOT_OPEN', '2026-11-27T10:00:02.000Z'],
+      ['TIMEOUT', '2026-11-27T10:00:04.000Z'],
+      ['DB_ERROR', '2026-11-27T10:00:05.000Z'],
       ['ok', '2026-11-27T10:00:03.000Z'],
     ] as const) {
       logRepo.insert(entry({ sessionId: s.id, outcome, ts }));
     }
     logRepo.insert(entry({ sessionId: 'another', outcome: 'ok' }));
-    expect(repo.findById(s.id)).toMatchObject({ callCount: 3, refusedCount: 1, lastCallAt: '2026-11-27T10:00:03.000Z' });
-    expect(repo.list({ includeEnded: true, limit: 10 })[0]).toMatchObject({ callCount: 3, refusedCount: 1 });
+    const counts = { callCount: 5, refusedCount: 1, failedCount: 2, lastCallAt: '2026-11-27T10:00:05.000Z' };
+    expect(repo.findById(s.id)).toMatchObject(counts);
+    expect(repo.list({ includeEnded: true, limit: 10 })[0]).toMatchObject({ callCount: 5, refusedCount: 1, failedCount: 2 });
   });
 
   it('a session with no calls has zero counts and no last call', () => {
     const s = session();
     repo.insert(s);
-    expect(repo.findById(s.id)).toMatchObject({ callCount: 0, refusedCount: 0, lastCallAt: null });
+    expect(repo.findById(s.id)).toMatchObject({ callCount: 0, refusedCount: 0, failedCount: 0, lastCallAt: null });
   });
 
   it('lists live sessions only unless ended ones are asked for, and filters by token', () => {
