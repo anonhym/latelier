@@ -129,6 +129,8 @@ export function copySetupBox(agentName: string, clientLabel: string, liveSession
   };
 }
 
+const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
 /** Button 1 of the clear confirm deletes; 0 (Cancel, and Escape) does nothing. */
 export const CLEAR_CONFIRMED = 1;
 
@@ -143,7 +145,7 @@ export function clearSessionsBox(sessions: number, calls: number): AgentMessageB
     defaultId: 0,
     cancelId: 0,
     title: 'Clear ended sessions?',
-    message: `Delete ${sessions} ended sessions and their ${calls} Agent Read Log rows? This cannot be undone.`,
+    message: `Delete ${count(sessions, 'ended session', 'ended sessions')}${calls === 0 ? '' : ` and ${sessions === 1 ? 'its' : 'their'} ${count(calls, 'Agent Read Log row', 'Agent Read Log rows')}`}? This cannot be undone.`,
     detail: '',
   };
 }

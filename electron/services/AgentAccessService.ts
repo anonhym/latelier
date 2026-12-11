@@ -377,8 +377,9 @@ export class AgentAccessService {
   clearSessions(input: AgentClearSessionsInput): Promise<AgentClearSessionsResult> {
     const key = JSON.stringify([input.scope, input.days ?? null, input.tokenId ?? null]);
     if (this.clearing) {
-      // Two clicks while the dialog is up are one question; a different request is not asked over it.
-      return this.clearing.key === key ? this.clearing.answer : Promise.resolve({ cancelled: true });
+      // Two clicks while the dialog is up are one question; a different request is refused, not asked over it.
+      // Not `{ cancelled: true }`: the renderer cannot tell that from the user pressing Cancel.
+      return this.clearing.key === key ? this.clearing.answer : Promise.reject(new ConflictError('A clear is already being confirmed.'));
     }
     const answer = this.askToClear(input).finally(() => {
       this.clearing = null;

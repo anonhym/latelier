@@ -7,7 +7,7 @@ import { createAgentHarness, type AgentHarness, type AgentHarnessOptions } from 
 import { connectAgent, handshakeLine, openSocket, type AgentConnection, type ConnectAgentOptions } from '../helpers/agentSocket';
 import { cellType } from '../helpers/db';
 import { sessionRecordFailedLine } from '../../electron/agent/handshake';
-import { NotFoundError, ValidationError } from '../../electron/errors';
+import { ConflictError, NotFoundError, ValidationError } from '../../electron/errors';
 import { sessionSortKey } from '../../electron/agent/callQuery';
 import type { AgentReadLogEntry } from '../../electron/db/repositories/AgentReadLogRepo';
 
@@ -814,7 +814,7 @@ describe('Sessions at scale through the service (X27 §17.6, §17.7)', () => {
       h!.answers.push(1);
       expect(await h!.svc.clearSessions({ scope: 'empty' })).toEqual({ sessions: 3, calls: 0 });
       expect(sessionIds()).toEqual(['had-calls', 'open-live']);
-      expect(h!.boxes[0]!.message).toContain('Delete 3 ended sessions and their 0 Agent Read Log rows?');
+      expect(h!.boxes[0]!.message).toBe('Delete 3 ended sessions? This cannot be undone.');
     });
 
     it('limits itself to one Agent when given its token', async () => {
@@ -865,27 +865,41 @@ describe('Sessions at scale through the service (X27 §17.6, §17.7)', () => {
       expect(sessionIds()).toEqual(['open-live']);
     });
 
-    it('is one question while its dialog is up: the same request joins it, a different one is not asked over it', async () => {
+    it('is one question while its dialog is up: the same request joins it, a different one is refused with a conflict', async () => {
       world();
       let release!: () => void;
-      const held = new Promise<void>((resolve) => (release = resolve));
-      const show = h!.svc['deps'].dialogs.showMessageBox;
-      let shown = 0;
-      h!.svc['deps'].dialogs.showMessageBox = async (box) => {
-        shown += 1;
-        await held;
-        return show(box);
-      };
+      h!.dialogHold = new Promise<void>((resolve) => (release = resolve));
       h!.answers.push(1);
       const first = h!.svc.clearSessions({ scope: 'ended' });
       const same = h!.svc.clearSessions({ scope: 'ended' });
-      const other = await h!.svc.clearSessions({ scope: 'empty' });
-      expect(other).toEqual({ cancelled: true });
+      // Not { cancelled: true }: the renderer could not tell that from the user pressing Cancel.
+      await expect(h!.svc.clearSessions({ scope: 'empty' })).rejects.toThrow(ConflictError);
+      await expect(h!.svc.clearSessions({ scope: 'ended', tokenId: 't2' })).rejects.toThrow(/already being confirmed/);
       release();
       const [a, b] = await Promise.all([first, same]);
       expect(a).toEqual(b);
       expect(a).toEqual({ sessions: 4, calls: 4 });
-      expect(shown).toBe(1);
+      expect(h!.boxes).toHaveLength(1);
+      // Once answered, a different request is a new question again.
+      h!.dialogHold = null;
+      h!.answers.push(0);
+      expect(await h!.svc.clearSessions({ scope: 'empty' })).toEqual({ sessions: 0, calls: 0 });
+    });
+
+    it('words the dialog by the counts: one session, one row, and no row to delete', async () => {
+      h = createAgentHarness();
+      seed('a', { sec: 1, calls: 1 });
+      seed('b', { sec: 2, calls: 0 });
+      seed('c', { sec: 3, calls: 0 });
+      h.answers.push(0, 0, 0, 0);
+      await h.svc.clearSessions({ scope: 'empty' });
+      await h.svc.clearSessions({ scope: 'empty', tokenId: 'nobody' });
+      expect(h.boxes.map((b) => b.message)).toEqual(['Delete 2 ended sessions? This cannot be undone.']);
+      await h.svc.clearSessions({ scope: 'ended' });
+      expect(h.boxes[1]!.message).toBe('Delete 3 ended sessions and their 1 Agent Read Log row? This cannot be undone.');
+      h.tmp.db.prepare("DELETE FROM agent_sessions WHERE id IN ('b', 'c')").run();
+      await h.svc.clearSessions({ scope: 'ended' });
+      expect(h.boxes[2]!.message).toBe('Delete 1 ended session and its 1 Agent Read Log row? This cannot be undone.');
     });
 
     it('pushes the state once cleared, so counts follow', async () => {
