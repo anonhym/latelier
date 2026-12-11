@@ -1871,11 +1871,21 @@ export interface AgentCallSummary {
   bytes: number;
   durationMs: number;
   outcome: string;
+  /** The server's numeric code on a `DB_ERROR` row, else null; rows written before X27 §17.3 have none. */
+  serverCode: number | null;
+  /** The server's validated code name on a `DB_ERROR` row, else null. Untrusted text. */
+  codeName: string | null;
   truncated: boolean;
 }
 
 /** A row from `agentAccess:list-calls`: the summary plus the request, decrypted in main for that call only. */
 export interface AgentCallRow extends AgentCallSummary {
+  /**
+   * The exact error text the Agent received, opened in main for this answer
+   * only; null on an `ok` or `INPUT_REQUIRED` row and on one written before
+   * X27 §17.3. It can hold field names the Agent typed: untrusted text.
+   */
+  errorMessage: string | null;
   /** The tool arguments as the Agent sent them, JSON text; null when none were stored. Untrusted. */
   request: string | null;
   /** The request was over the size cap and `request` holds only its start. */

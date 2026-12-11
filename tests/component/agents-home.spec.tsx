@@ -62,6 +62,8 @@ const call = (over: Partial<AgentCallSummary>): AgentCallSummary => ({
   bytes: 10,
   durationMs: 3,
   outcome: 'ok',
+  serverCode: null,
+  codeName: null,
   truncated: false,
   ...over,
 });

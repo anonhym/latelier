@@ -882,6 +882,8 @@ describe('agentAccess:* channels', () => {
         bytes: 0,
         durationMs: 1,
         outcome: 'NOT_OPEN',
+        serverCode: null,
+        codeName: null,
         truncated: false,
       };
       // The row a call writes after its session closed: nothing reaches it through the socket.

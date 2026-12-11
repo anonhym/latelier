@@ -1,7 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import type { AgentCallsQuery, AgentSessionsQuery } from '@shared/types';
-import { AgentReadLogRepo, capRequestJson, REQUEST_JSON_MAX_BYTES, type AgentReadLogEntry } from '../../electron/db/repositories/AgentReadLogRepo';
+import {
+  AgentReadLogRepo,
+  capErrorMessage,
+  capRequestJson,
+  ERROR_MESSAGE_MAX_BYTES,
+  REQUEST_JSON_MAX_BYTES,
+  type AgentReadLogEntry,
+} from '../../electron/db/repositories/AgentReadLogRepo';
 import { AgentSessionRepo, type AgentSessionEntry } from '../../electron/db/repositories/AgentSessionRepo';
 import { createTempCipher, createTempDb, cellType, type TempDb } from '../helpers/db';
 import { createAgentHarness, type AgentHarness } from '../helpers/agentHarness';
@@ -20,6 +27,9 @@ interface LogRow {
   collection: string | null;
   tool: string;
   request_json: Buffer | null;
+  server_code: number | null;
+  code_name: string | null;
+  error_message: Buffer | null;
   doc_count: number;
   bytes: number;
   duration_ms: number;
@@ -130,6 +140,33 @@ describe('Agent Read Log', () => {
     expect(row!.request_json!.includes(Buffer.from('123-45-6789'))).toBe(false);
     const cipher = createTempCipher();
     expect(cipher.open('agent_read_log', 'request_json', row!.id, row!.request_json!)).toBe('{"filter":{"ssn":"123-45-6789"}}');
+  });
+
+  it('stores the exact error text the Agent got, sealed, and pushes the code fields without it', async () => {
+    const { h, agent } = await start();
+    const shop = '2b1f6a3e-6f0e-4c1e-9b7a-0d6f7b5e9a11';
+    h.addConnection(shop, 'Shop', { shared: true, status: 'connected' });
+    // Shared and open, but the fake pool cannot open a client: UNREACHABLE.
+    const result = await agent.client.callTool({ name: 'find', arguments: { connectionId: shop, database: 'shop', collection: 'customer_ssn' } });
+    const told = textOf(result);
+    expect(told).toMatch(/^UNREACHABLE: /);
+    const [row] = rows(h.tmp.db);
+    expect(row).toMatchObject({ outcome: 'UNREACHABLE', server_code: null, code_name: null });
+    expect(cellType(h.tmp.db, 'agent_read_log', 'error_message', row!.id)).toBe('blob');
+    const cipher = createTempCipher();
+    expect(cipher.open('agent_read_log', 'error_message', row!.id, row!.error_message!)).toBe(told);
+    expect(h.svc.listCalls({ outcome: 'failed', limit: 10 })).toEqual([expect.objectContaining({ id: row!.id, errorMessage: told })]);
+    // The live feed knows the codes and nothing of the text.
+    expect(h.calls).toHaveLength(1);
+    expect(h.calls[0]).toMatchObject({ outcome: 'UNREACHABLE', serverCode: null, codeName: null });
+    expect(h.calls[0]).not.toHaveProperty('errorMessage');
+  });
+
+  it('stores no error text on an ok row', async () => {
+    const { h, agent } = await start();
+    await agent.client.callTool({ name: 'list_connections', arguments: {} });
+    const [row] = rows(h.tmp.db);
+    expect(row).toMatchObject({ outcome: 'ok', server_code: null, code_name: null, error_message: null });
   });
 
   it('survives the deletion of its Connection and its token', async () => {
@@ -293,7 +330,10 @@ describe('AgentReadLogRepo.listCalls', () => {
         bytes: 120,
         durationMs: 9,
         outcome: 'ok',
+        serverCode: null,
+        codeName: null,
         truncated: true,
+        errorMessage: null,
         request: '{"filter":{"ssn":"123-45-6789"}}',
         requestTruncated: false,
       },
@@ -329,6 +369,84 @@ describe('AgentReadLogRepo.listCalls', () => {
       [good, false],
       [bad, true],
     ]);
+  });
+
+  describe('error detail (X27 §17.3)', () => {
+    const TEXT = 'DB_ERROR: The database rejected the operation. (server code 2 BadValue) Hint: check the field names you typed: customer_ssn';
+
+    it('stores the server code, the code name and the error text, the text sealed at rest', () => {
+      const id = repo.insert(entry({ outcome: 'DB_ERROR', serverCode: 2, codeName: 'BadValue', errorMessage: TEXT }));
+      const raw = tmp.db.prepare('SELECT server_code, code_name, error_message FROM agent_read_log WHERE id = ?').get(id) as {
+        server_code: number;
+        code_name: string;
+        error_message: Buffer;
+      };
+      expect(raw.server_code).toBe(2);
+      expect(raw.code_name).toBe('BadValue');
+      expect(cellType(tmp.db, 'agent_read_log', 'error_message', id)).toBe('blob');
+      expect(raw.error_message.toString('latin1')).not.toContain('customer_ssn');
+      expect(raw.error_message.toString('latin1')).not.toContain('BadValue');
+      expect(all()).toEqual([expect.objectContaining({ id, outcome: 'DB_ERROR', serverCode: 2, codeName: 'BadValue', errorMessage: TEXT })]);
+    });
+
+    it('leaves all three null when none is given, on an ok row, and treats an absent field as null', () => {
+      const id = repo.insert(entry());
+      expect(tmp.db.prepare('SELECT server_code, code_name, error_message FROM agent_read_log WHERE id = ?').get(id)).toEqual({
+        server_code: null,
+        code_name: null,
+        error_message: null,
+      });
+      expect(all()[0]).toMatchObject({ serverCode: null, codeName: null, errorMessage: null });
+    });
+
+    it('stores an error with a text and no server code, and an empty text as a sealed empty one', () => {
+      repo.insert(entry({ ts: '2026-11-27T10:00:01.000Z', outcome: 'NOT_SHARED', serverCode: null, codeName: null, errorMessage: 'NOT_SHARED: x' }));
+      repo.insert(entry({ ts: '2026-11-27T10:00:00.000Z', outcome: 'INTERNAL', errorMessage: '' }));
+      expect(all().map((r) => [r.outcome, r.serverCode, r.codeName, r.errorMessage])).toEqual([
+        ['NOT_SHARED', null, null, 'NOT_SHARED: x'],
+        ['INTERNAL', null, null, ''],
+      ]);
+    });
+
+    it('reads an error text that cannot be opened as none, and keeps the row and the other rows', () => {
+      const good = repo.insert(entry({ ts: '2026-11-27T10:00:01.000Z', outcome: 'TIMEOUT', errorMessage: 'TIMEOUT: a' }));
+      const bad = repo.insert(entry({ ts: '2026-11-27T10:00:00.000Z', outcome: 'TIMEOUT', errorMessage: 'TIMEOUT: b' }));
+      const other = (tmp.db.prepare('SELECT error_message FROM agent_read_log WHERE id = ?').get(good) as { error_message: Buffer }).error_message;
+      tmp.db.prepare('UPDATE agent_read_log SET error_message = ? WHERE id = ?').run(other, bad);
+      expect(all().map((r) => [r.id, r.outcome, r.errorMessage])).toEqual([
+        [good, 'TIMEOUT', 'TIMEOUT: a'],
+        [bad, 'TIMEOUT', null],
+      ]);
+    });
+
+    it('refuses a plaintext cell planted in the sealed column, as an unreadable one', () => {
+      const id = repo.insert(entry({ outcome: 'TIMEOUT', errorMessage: 'TIMEOUT: a' }));
+      tmp.db.prepare("UPDATE agent_read_log SET error_message = 'planted' WHERE id = ?").run(id);
+      expect(all()[0]).toMatchObject({ id, errorMessage: null });
+    });
+
+    it('caps the text at 4 KiB on a character boundary and keeps a short one whole', () => {
+      expect(capErrorMessage('short')).toBe('short');
+      const exact = 'a'.repeat(ERROR_MESSAGE_MAX_BYTES);
+      expect(capErrorMessage(exact)).toBe(exact);
+      expect(capErrorMessage(exact + 'b')).toBe(exact);
+      // Two-byte characters: 2,048 fit exactly, one more is dropped whole.
+      const twoByte = 'é'.repeat(ERROR_MESSAGE_MAX_BYTES / 2 + 1);
+      expect(capErrorMessage(twoByte)).toBe('é'.repeat(ERROR_MESSAGE_MAX_BYTES / 2));
+      // A cut that would fall inside a three-byte or four-byte character steps back to its start.
+      const shifted = 'a' + '€'.repeat(2_000);
+      const cut = capErrorMessage(shifted);
+      expect(Buffer.byteLength(cut)).toBeLessThanOrEqual(ERROR_MESSAGE_MAX_BYTES);
+      expect(cut).toBe('a' + '€'.repeat(1_365));
+      expect(cut).not.toContain('\uFFFD');
+      const emoji = 'ab' + '😀'.repeat(2_000);
+      expect(capErrorMessage(emoji)).toBe('ab' + '😀'.repeat(1_023));
+    });
+
+    it('stores a text over the cap capped', () => {
+      repo.insert(entry({ outcome: 'INTERNAL', errorMessage: 'x'.repeat(10_000) }));
+      expect(all()[0]!.errorMessage).toBe('x'.repeat(ERROR_MESSAGE_MAX_BYTES));
+    });
   });
 
   it('filters by session, token, Connection, database, collection and tool', () => {

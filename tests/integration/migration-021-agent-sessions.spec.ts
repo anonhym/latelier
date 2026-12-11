@@ -22,7 +22,7 @@ describe('migration 021: Agent sessions', () => {
         'idx_agent_read_log_conn',
       ]),
     );
-    expect((tmp.db.prepare('SELECT version FROM schema_version').get() as { version: number }).version).toBe(22);
+    expect((tmp.db.prepare('SELECT version FROM schema_version').get() as { version: number }).version).toBe(23);
   });
 
   it('adds a nullable session_id to the read log', () => {

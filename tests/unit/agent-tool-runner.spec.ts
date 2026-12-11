@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { MongoServerError } from 'mongodb';
+import { MongoNetworkError, MongoServerError } from 'mongodb';
 import { z } from 'zod';
 import type { AgentCallSummary } from '@shared/types';
 import { AgentToolRunner, requestJsonOf } from '../../electron/agent/AgentToolRunner';
@@ -171,6 +171,8 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
         bytes: 0,
         durationMs: rows[0]!.durationMs,
         outcome: 'INPUT_REQUIRED',
+        serverCode: null,
+        codeName: null,
         truncated: false,
       },
       expect.objectContaining({ id: 'row-2', sessionId: 's', outcome: 'NOT_OPEN', bytes: rows[1]!.bytes }),
@@ -558,5 +560,101 @@ describe('AgentToolRunner error answers', () => {
       throw new Error('unused');
     }, 'ACCESS_OFF');
     expect(await f.text('boom', {})).toBe('ACCESS_OFF: This Agent Token is no longer valid, or Agent Access is off.');
+  });
+});
+
+describe('AgentToolRunner error detail on the row (X27 §17.3)', () => {
+  const CONNECTION = '2b1f6a3e-6f0e-4c1e-9b7a-0d6f7b5e9a11';
+
+  function build(throws: (() => never) | null, opts: { onRowWritten?: boolean } = {}) {
+    const rows: AgentReadLogEntry[] = [];
+    const pushed: AgentCallSummary[] = [];
+    const tool = {
+      name: 'probe',
+      description: 'x',
+      inputSchema: z.strictObject({ connectionId: z.string().optional() }),
+      annotations: { readOnlyHint: true, openWorldHint: false as const },
+      run: () => (throws ? throws() : { text: 'fine', count: 1 }),
+    };
+    const r = new AgentToolRunner({
+      gate: { checkToken: () => 'ok' } as unknown as AgentGate,
+      tools: [tool],
+      readLog: { insert: (row) => (rows.push(row), 'id') },
+      tokens: { touchLastUsed: () => undefined },
+      connections: { findById: () => ({ id: CONNECTION, name: 'prod' }) },
+      log: { warn: () => undefined, error: () => undefined },
+      refs: { effective: () => [] },
+      proposals: NO_PROPOSALS,
+      ...(opts.onRowWritten === false ? {} : { onRowWritten: (row: AgentCallSummary) => void pushed.push(row) }),
+    });
+    const call = async (ask?: { canAsk: boolean; answer: 'none' | 'accept' | 'refused' }): Promise<string> => {
+      const reply = await r.call(session, 'probe', { connectionId: CONNECTION }, new AbortController().signal, ask);
+      return reply.kind === 'result' ? reply.result.content[0]!.text : reply.message;
+    };
+    return { rows, pushed, call };
+  }
+
+  it('stores the server code, the code name and the exact text the Agent got, for a database error', async () => {
+    const b = build(() => {
+      throw new MongoServerError({ message: 'has LEAK-CANARY', code: 2, codeName: 'BadValue' });
+    });
+    const text = await b.call();
+    expect(b.rows).toHaveLength(1);
+    expect(b.rows[0]).toMatchObject({ outcome: 'DB_ERROR', serverCode: 2, codeName: 'BadValue', errorMessage: text });
+    expect(text).toMatch(/^DB_ERROR: .*\(server code 2 BadValue\)/);
+    expect(b.rows[0]!.errorMessage).not.toContain('LEAK-CANARY');
+  });
+
+  it('stores the text of an error with no server code, and leaves the code fields null', async () => {
+    const b = build(() => {
+      throw new MongoNetworkError('connect ECONNREFUSED 10.0.0.1:27017');
+    });
+    const text = await b.call();
+    expect(b.rows[0]).toMatchObject({ outcome: 'UNREACHABLE', serverCode: null, codeName: null, errorMessage: text });
+    expect(text).not.toContain('10.0.0.1');
+  });
+
+  it('stores the text of a refusal, whose Agent-typed fields it can hold', async () => {
+    const b = build(() => {
+      throw new AgentToolError('NAMESPACE_DENIED');
+    });
+    const text = await b.call();
+    expect(b.rows[0]).toMatchObject({ outcome: 'NAMESPACE_DENIED', serverCode: null, codeName: null, errorMessage: text });
+  });
+
+  it('stores the text that replaced a refusal after the user declined', async () => {
+    const b = build(() => {
+      throw new AgentToolError('NOT_OPEN');
+    });
+    const text = await b.call({ canAsk: true, answer: 'refused' });
+    expect(text).toContain(NOT_OPEN_DECLINED_MESSAGE);
+    expect(b.rows[0]).toMatchObject({ outcome: 'NOT_OPEN', errorMessage: text });
+  });
+
+  it('stores nothing on an ok row', async () => {
+    const b = build(null);
+    await b.call();
+    expect(b.rows[0]).toMatchObject({ outcome: 'ok', serverCode: null, codeName: null, errorMessage: null });
+  });
+
+  it('stores nothing on the asking round of a paused call, whose refusal text the Agent never got', async () => {
+    const b = build(() => {
+      throw new AgentToolError('NOT_OPEN');
+    });
+    const reply = await b.call({ canAsk: true, answer: 'none' });
+    expect(reply).toContain('prod');
+    expect(b.rows[0]).toMatchObject({ outcome: 'INPUT_REQUIRED', serverCode: null, codeName: null, errorMessage: null });
+    expect(b.pushed[0]).toMatchObject({ outcome: 'INPUT_REQUIRED', serverCode: null, codeName: null });
+  });
+
+  it('pushes the server code and code name to the live feed, and never the text', async () => {
+    const b = build(() => {
+      throw new MongoServerError({ message: 'x', code: 292, codeName: 'QueryExceededMemoryLimitNoDiskUseAllowed' });
+    });
+    await b.call();
+    expect(b.pushed).toHaveLength(1);
+    expect(b.pushed[0]).toMatchObject({ outcome: 'DB_ERROR', serverCode: 292, codeName: 'QueryExceededMemoryLimitNoDiskUseAllowed' });
+    expect(b.pushed[0]).not.toHaveProperty('errorMessage');
+    expect(b.pushed[0]).not.toHaveProperty('requestJson');
   });
 });

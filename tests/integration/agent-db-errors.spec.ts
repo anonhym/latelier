@@ -55,6 +55,19 @@ describe('Agent read tools: errors that come from the server', () => {
     expect(textOf(r)).not.toMatch(/Sort exceeded|memory limit of|bytes/);
   });
 
+  it('stores the server code, its name and the exact text the Agent got, and lists them for the app', async () => {
+    const r = await f.call('find', { ...f.on('orders'), sort: { n: 1 }, limit: 200 });
+    const [row] = f.h.svc.listCalls({ outcome: 'failed', tool: 'find', limit: 1 });
+    expect(row).toMatchObject({
+      outcome: 'DB_ERROR',
+      serverCode: 292,
+      codeName: 'QueryExceededMemoryLimitNoDiskUseAllowed',
+      errorMessage: textOf(r),
+    });
+    expect(f.h.calls.at(-1)).toMatchObject({ outcome: 'DB_ERROR', serverCode: 292, codeName: 'QueryExceededMemoryLimitNoDiskUseAllowed' });
+    expect(f.h.calls.at(-1)).not.toHaveProperty('errorMessage');
+  });
+
   it('says a timeout is a timeout, and what narrows it', async () => {
     await failpoint({ failCommands: ['find'], errorCode: 50 });
     const r = await f.call('find', f.on('orders'));
