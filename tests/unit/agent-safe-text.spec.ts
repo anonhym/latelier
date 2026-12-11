@@ -78,6 +78,18 @@ describe('echoKey', () => {
     expect(UNPRINTABLE).toBe('(unprintable)');
   });
 
+  it('cuts on characters, not UTF-16 units, so a character beyond the basic plane is never split', () => {
+    const emoji = '\u{1F600}';
+    expect(echoKey(`${'k'.repeat(63)}${emoji}`)).toBe(`${'k'.repeat(63)}${emoji}`);
+    expect(echoKey(`${'k'.repeat(63)}${emoji}z`)).toBe(`${'k'.repeat(63)}${emoji}`);
+    expect(echoKey(emoji.repeat(65))).toBe(emoji.repeat(64));
+    expect(echoKey(`${'k'.repeat(64)}${emoji}`)).toBe('k'.repeat(64));
+  });
+
+  it('still hides a lone surrogate', () => {
+    expect(echoKey('a\uD800b')).toBe(UNPRINTABLE);
+  });
+
   it('cuts first, so an unsafe character past the cut costs the key nothing', () => {
     expect(echoKey(`${'k'.repeat(64)}\n`)).toBe('k'.repeat(64));
     expect(echoKey(`${'k'.repeat(63)}\n`)).toBe(UNPRINTABLE);

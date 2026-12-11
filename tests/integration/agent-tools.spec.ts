@@ -399,6 +399,21 @@ describe('Agent read tools', () => {
       );
     });
 
+    it.each([
+      ['find', 'filter', (key: string) => ({ filter: { [key]: 1 } })],
+      ['find', 'sort', (key: string) => ({ sort: { [key]: 1 } })],
+      ['find', 'projection', (key: string) => ({ projection: { [key]: 1 } })],
+      ['count', 'filter', (key: string) => ({ filter: { [key]: 1 } })],
+      ['aggregate', 'a $match', (key: string) => ({ pipeline: [{ $match: { [key]: 1 } }] })],
+    ])('answers INVALID_INPUT, not INTERNAL, for a null byte in a field name in %s %s', async (tool, _where, args) => {
+      const r = await f.call(tool, { ...base(), ...args('a\u0000b') });
+      expect(r.isError).toBe(true);
+      expect(textOf(r)).toBe(
+        'INVALID_INPUT: The input holds a name or value the database cannot store or query, such as a field name that contains a null byte.',
+      );
+      expect(f.rows().at(-1)).toMatchObject({ tool, outcome: 'INVALID_INPUT' });
+    });
+
     it('says which stage of the pipeline is malformed, and which one is not valid Extended JSON', async () => {
       expect(textOf(await f.call('aggregate', { ...base(), pipeline: [{ $match: {} }, { $match: {}, $sort: {} }] }))).toBe(
         'INVALID_INPUT: pipeline[1]: Each pipeline stage must have exactly one operator.',

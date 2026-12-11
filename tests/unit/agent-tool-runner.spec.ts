@@ -6,7 +6,7 @@ import { AgentToolRunner, requestJsonOf } from '../../electron/agent/AgentToolRu
 import type { AgentGate, AgentSessionIdentity } from '../../electron/agent/AgentGate';
 import type { AgentReadLogEntry } from '../../electron/db/repositories/AgentReadLogRepo';
 import { AGENT_TOOLS } from '../../electron/agent/tools';
-import { AgentToolError, defaultAgentMessage, NOT_OPEN_DECLINED_MESSAGE } from '../../electron/agent/errorMap';
+import { AgentToolError, defaultAgentMessage, NOT_OPEN_DECLINED_MESSAGE, stackFrames } from '../../electron/agent/errorMap';
 
 /** No test here files or reads a Proposal: a call that reaches one is a bug in the test. */
 const NO_PROPOSALS = {
@@ -523,6 +523,40 @@ describe('AgentToolRunner error answers', () => {
     expect(f.warned).toHaveLength(1);
     expect(f.warned[0]!.data).toMatchObject({ tool: 'boom', errName: 'AgentToolError' });
     expect(f.warned[0]!.data).not.toHaveProperty('frames');
+  });
+
+  it('logs what an UNREACHABLE answer wraps: the cause\u2019s class and numeric code, never its message', async () => {
+    const f = failing(() => {
+      throw new AgentToolError('UNREACHABLE', undefined, undefined, {
+        cause: new MongoServerError({ message: 'Authentication failed for LEAK-USER@LEAK-HOST', code: 18, codeName: 'AuthenticationFailed' }),
+      });
+    });
+    expect(await f.text('boom', {})).toMatch(/^UNREACHABLE: /);
+    expect(f.warned[0]!.data).toEqual({ tool: 'boom', errName: 'MongoServerError', causeCode: 18 });
+    expect(JSON.stringify(f.warned)).not.toContain('LEAK');
+  });
+
+  it('logs no cause code when the cause has none, or a code that is not a number', async () => {
+    for (const cause of [new Error('x'), Object.assign(new Error('x'), { code: 'ECONNREFUSED' })]) {
+      const f = failing(() => {
+        throw new AgentToolError('UNREACHABLE', undefined, undefined, { cause });
+      });
+      await f.text('boom', {});
+      expect(f.warned[0]!.data).toEqual({ tool: 'boom', errName: 'Error' });
+    }
+  });
+
+  it('logs the frames of the defect an INTERNAL answer wraps, not of the wrapper', async () => {
+    const defect = new TypeError('first-LEAKMSG\nsecond-LEAKMSG');
+    const f = failing(() => {
+      throw new AgentToolError('INTERNAL', undefined, undefined, { cause: defect });
+    });
+    expect(await f.text('boom', {})).toMatch(/^INTERNAL: /);
+    const logged = f.warned[0]!.data as { errName: string; frames: string[] };
+    expect(logged.errName).toBe('TypeError');
+    expect(logged.frames).toEqual(stackFrames(defect));
+    expect(logged.frames.length).toBeGreaterThan(0);
+    expect(JSON.stringify(f.warned)).not.toContain('LEAKMSG');
   });
 
   it('logs nothing for a refusal', async () => {

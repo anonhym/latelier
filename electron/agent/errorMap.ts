@@ -1,4 +1,4 @@
-import { MongoError, MongoNetworkError, MongoServerSelectionError, MongoTopologyClosedError } from 'mongodb';
+import { BSON, MongoError, MongoNetworkError, MongoServerSelectionError, MongoTopologyClosedError } from 'mongodb';
 import { ZodError } from 'zod';
 import { isMaxTimeMSExpired } from '../mongo/errors.ts';
 import { hintFor, safeCodeName } from './serverHints.ts';
@@ -59,6 +59,13 @@ const DEFAULT_MESSAGES: Record<AgentErrorCode, string> = {
 
 /** A call stopped because its Connection closed, dropped or stopped being shared while it ran (X27 §17.2). */
 export const CONNECTION_STOPPED_MESSAGE = 'The Connection was closed or stopped being shared while this call ran.';
+
+/** The app is quitting: its own wording, not the client's. */
+export const APP_STOPPED_MESSAGE = "L'Atelier is closing, so this call was stopped.";
+
+/** The database driver refused to encode what the Agent sent, such as a field name with a null byte. */
+export const UNENCODABLE_INPUT_MESSAGE =
+  'The input holds a name or value the database cannot store or query, such as a field name that contains a null byte.';
 
 /** A call whose Agent Read Log row could not be written returns no data (X27 §11.2). */
 export const RECORD_FAILED_MESSAGE =
@@ -128,6 +135,8 @@ export function toAgentError(err: unknown, zod: ZodDescribeContext = NO_INPUT): 
   if (err instanceof ZodError) {
     return { code: 'INVALID_INPUT', message: `${DEFAULT_MESSAGES.INVALID_INPUT} ${describeZodIssues(err, zod)}` };
   }
+  // The driver's encoder refused the Agent's own input, before anything reached the server.
+  if (BSON.BSONError.isBSONError(err)) return { code: 'INVALID_INPUT', message: UNENCODABLE_INPUT_MESSAGE };
   if (isAbort(err)) return { code: 'CANCELLED', message: DEFAULT_MESSAGES.CANCELLED };
   if (isMaxTimeMSExpired(err)) return { code: 'TIMEOUT', message: DEFAULT_MESSAGES.TIMEOUT };
   if (isUnreachable(err)) return { code: 'UNREACHABLE', message: DEFAULT_MESSAGES.UNREACHABLE };

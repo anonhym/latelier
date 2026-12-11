@@ -31,7 +31,7 @@ export interface AgentToolRunnerDeps {
   readLog: { insert(entry: AgentReadLogEntry): string; transaction?<T>(fn: () => T): T };
   tokens: { touchLastUsed(id: string, at: string): void };
   connections: { findById(id: string): { id: string; name: string } | null };
-  log: Pick<Logger, 'warn' | 'error'>;
+  log: Pick<Logger, 'warn' | 'error'> & Partial<Pick<Logger, 'debug'>>;
   /** The Reference Rules the relation tools read (X27 §16.7). */
   refs: AgentReferenceRules;
   /** The Proposals the X28 tools file and read. */
@@ -148,11 +148,15 @@ export class AgentToolRunner {
       if (failure.code === 'DB_ERROR' || failure.code === 'UNREACHABLE' || failure.code === 'INTERNAL') {
         // Only the error's class and numeric code: a driver message can quote document values.
         // An internal error also logs where it came from, as frames alone: the lines before them hold its message.
+        // The gate wraps what it could not open in an AgentToolError: what to log is the error inside it.
+        const source = err instanceof AgentToolError && err.cause !== undefined ? err.cause : err;
+        const causeCode = (source as { code?: unknown } | null)?.code;
         this.deps.log.warn('agent', 'tool failed', {
           tool: name.slice(0, MAX_LOGGED_TOOL),
-          errName: err instanceof Error ? err.name : typeof err,
+          errName: source instanceof Error ? source.name : typeof source,
           serverCode: failure.serverCode,
-          ...(failure.code === 'INTERNAL' ? { frames: stackFrames(err) } : {}),
+          ...(source !== err && typeof causeCode === 'number' && Number.isInteger(causeCode) ? { causeCode } : {}),
+          ...(failure.code === 'INTERNAL' ? { frames: stackFrames(source) } : {}),
         });
       }
     }

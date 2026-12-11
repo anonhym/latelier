@@ -16,6 +16,9 @@ export interface ZodDescribeContext {
   allowedKeys: readonly string[];
 }
 
+/** Unknown field names listed in one issue; the rest are counted. */
+export const MAX_UNKNOWN_KEYS = 10;
+
 /** Issues listed in one answer. */
 export const MAX_ISSUES = 5;
 
@@ -24,8 +27,13 @@ type Issue = ZodError['issues'][number];
 /** The fields a tool takes as one JSON object each. */
 const OBJECT_FIELDS: ReadonlySet<string> = new Set(['filter', 'projection', 'sort']);
 
+/** `pipeline[3].a`: an array index in brackets, as the guards write it, a name after a dot. */
 function pathText(path: readonly PropertyKey[]): string {
-  return path.map((part) => echoKey(String(part))).join('.');
+  return path.reduce<string>((text, part) => {
+    if (typeof part === 'number') return `${text}[${part}]`;
+    const name = echoKey(String(part));
+    return text === '' ? name : `${text}.${name}`;
+  }, '');
 }
 
 /** What the Agent sent at `path`, or undefined when it sent nothing there. */
@@ -89,7 +97,9 @@ function problemOf(issue: Issue, ctx: ZodDescribeContext): string {
 function describeIssue(issue: Issue, ctx: ZodDescribeContext): string {
   const path = pathText(issue.path);
   if (issue.code === 'unrecognized_keys') {
-    const names = issue.keys.map((key) => echoKey(key)).join(', ');
+    const shown = issue.keys.slice(0, MAX_UNKNOWN_KEYS).map((key) => echoKey(key));
+    const more = issue.keys.length - shown.length;
+    const names = `${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
     const allowed = ctx.allowedKeys.length === 0 ? '' : `; allowed: ${ctx.allowedKeys.join(', ')}`;
     return `${path === '' ? '' : `${path}: `}unknown field ${names}${allowed}`;
   }

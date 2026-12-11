@@ -88,7 +88,7 @@ export interface ToolContext {
   session: AgentSessionIdentity;
   /** Aborts when the client cancels the request or the transport closes. */
   signal: AbortSignal;
-  log: Pick<Logger, 'warn'>;
+  log: Pick<Logger, 'warn'> & Partial<Pick<Logger, 'debug'>>;
   refs: AgentReferenceRules;
   proposals: AgentProposals;
 }
@@ -188,7 +188,7 @@ interface ConnectionRow {
   databasesError?: DatabasesError;
 }
 
-/** The codes `databasesError` can hold; any other failure shows as DB_ERROR. */
+/** The codes `databasesError` can hold; a Connection that stopped or is not open shows as UNREACHABLE, any other failure as DB_ERROR. */
 export type DatabasesError = 'BUSY' | 'TIMEOUT' | 'UNREACHABLE' | 'INTERNAL' | 'DB_ERROR';
 const DATABASES_ERRORS: ReadonlySet<string> = new Set<DatabasesError>(['BUSY', 'TIMEOUT', 'UNREACHABLE', 'INTERNAL', 'DB_ERROR']);
 
@@ -205,6 +205,13 @@ function listConnectionsNote(shown: number, total: number, applied: readonly App
  * mid-call, a server error) shows `null` rather than failing the whole list;
  * a cancelled call or a switched-off Access still ends it.
  */
+const GONE_CODES: ReadonlySet<string> = new Set(['CANCELLED', 'NOT_SHARED', 'NOT_OPEN']);
+
+function databasesErrorOf(code: string): DatabasesError {
+  if (DATABASES_ERRORS.has(code)) return code as DatabasesError;
+  return GONE_CODES.has(code) ? 'UNREACHABLE' : 'DB_ERROR';
+}
+
 async function databasesOrNull(
   connectionId: string,
   ctx: ToolContext,
@@ -218,7 +225,7 @@ async function databasesOrNull(
       errName: err instanceof Error ? err.name : typeof err,
       code,
     });
-    return { names: null, error: DATABASES_ERRORS.has(code) ? (code as DatabasesError) : 'DB_ERROR' };
+    return { names: null, error: databasesErrorOf(code) };
   }
 }
 

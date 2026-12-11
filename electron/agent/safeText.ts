@@ -34,6 +34,13 @@ export const UNPRINTABLE = '(unprintable)';
  * first, so an unsafe character beyond it never costs the name.
  */
 export function echoKey(text: string): string {
-  const cut = text.slice(0, MAX_ECHOED_CHARS);
+  // By code point, so a character beyond the basic plane is never cut in two.
+  let cut = '';
+  let count = 0;
+  for (const char of text) {
+    if (count === MAX_ECHOED_CHARS) break;
+    cut += char;
+    count += 1;
+  }
   return hasUnsafeChars(cut) ? UNPRINTABLE : cut;
 }
