@@ -7,7 +7,8 @@
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
 
@@ -53,8 +54,15 @@ where
 
     let (tx, rx) = mpsc::channel();
     let tx_input = tx.clone();
+    // Set before the app is told the client is done, so that the app ending its side in answer is
+    // never taken for the app closing first, whichever event reaches the channel first.
+    let input_done = Arc::new(AtomicBool::new(false));
+    let input_done_by_input = Arc::clone(&input_done);
     thread::spawn(move || {
         let copied = copy_flushing(&mut input, &mut to_app).map(|_| ());
+        if copied.is_ok() {
+            input_done_by_input.store(true, Ordering::SeqCst);
+        }
         // Tells the app the Agent client is done, so it can end its side.
         let _ = to_app.shutdown(Shutdown::Write);
         let _ = tx_input.send(Finished::Input(copied));
@@ -69,8 +77,12 @@ where
         _ => Ok(end),
     };
     match rx.recv() {
-        // The app hung up while the client was still there.
-        Ok(Finished::Socket(result)) => settle(result, SessionEnd::AppClosed),
+        // The socket ended first: the app hung up while the client was still there, unless the client's
+        // input had already ended and the app was only answering that.
+        Ok(Finished::Socket(result)) => {
+            let end = if input_done.load(Ordering::SeqCst) { SessionEnd::ClientClosed } else { SessionEnd::AppClosed };
+            settle(result, end)
+        }
         // Stdin is never a socket, so a closed-peer error out of the input copy is a failed write to the
         // socket: the app hung up while the client was still sending.
         Ok(Finished::Input(Err(e))) if is_closed(&e) => Ok(SessionEnd::AppClosed),
@@ -118,6 +130,10 @@ mod tests {
             reader.read_line(&mut first).unwrap();
             let mut second = String::new();
             reader.read_line(&mut second).unwrap();
+            // Answers only once the bridge has shut its write side, as the app does: closing earlier
+            // would be the app ending the session before the client had.
+            let mut rest = Vec::new();
+            reader.read_to_end(&mut rest).unwrap();
             let mut writer = server;
             writer.write_all(format!("echo:{second}").as_bytes()).unwrap();
             (first, second)

@@ -267,6 +267,32 @@ mod tests {
     }
 
     #[test]
+    fn a_read_that_returns_nothing_where_bytes_were_promised_is_the_apps_close() {
+        struct Hung;
+        impl Read for Hung {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Ok(0)
+            }
+        }
+        impl Write for Hung {
+            fn write(&mut self, d: &[u8]) -> io::Result<usize> {
+                Ok(d.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        impl PollPipe for Hung {
+            fn bytes_available(&mut self) -> io::Result<usize> {
+                Ok(1)
+            }
+        }
+        let (_tx, rx) = mpsc::channel::<Vec<u8>>();
+        let end = run(&mut Hung, &rx, &mut Out::default(), &FAST).unwrap();
+        assert_eq!(end, SessionEnd::AppClosed);
+    }
+
+    #[test]
     fn a_write_to_a_pipe_the_app_closed_is_the_apps_close() {
         let (tx, rx) = mpsc::channel();
         tx.send(b"request".to_vec()).unwrap();

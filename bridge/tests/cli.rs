@@ -417,10 +417,10 @@ mod over_a_socket {
 
     #[test]
     fn a_close_with_no_refusal_line_is_still_a_clean_exit() {
-        // What a revoked token or a quitting app looks like after a session: the socket just ends.
+        // The app ends its side in answer to the client closing stdin, which is how a session normally ends.
         let dir = TempDir::new("quiet");
         let sock = dir.path().join("a.sock");
-        let server = refusing_server(UnixListener::bind(&sock).unwrap(), "");
+        let server = echo_server(UnixListener::bind(&sock).unwrap());
         let mut cmd = bridge();
         cmd.env("LATELIER_AGENT_TOKEN", SECRET).env("LATELIER_AGENT_SOCKET", &sock);
         let out = run(cmd);

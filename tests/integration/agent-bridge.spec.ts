@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,8 +16,13 @@ import { textOf } from '../helpers/agentSocket';
  * machine without Rust skips, CI fails (the first test).
  */
 
-const NOT_RUNNING = "L'Atelier is not running or Agent Access is off\n";
-const TOKEN_REFUSED = "L'Atelier refused this Agent token\n";
+/** The exit-3 line: the fixed start, then the cause in parentheses (X27 section 17.8). */
+const NOT_RUNNING_LINE = /^L'Atelier is not running or Agent Access is off \(.+\)\n$/;
+const notRunning = (cause: string) => `L'Atelier is not running or Agent Access is off (${cause})\n`;
+const TOKEN_REFUSED =
+  "L'Atelier refused this Agent token. Copy the setup again from L'Atelier \u2192 Agents (Copy setup again\u2026) and paste it into your Agent client.\n";
+const SESSION_ENDED =
+  "L'Atelier ended this session (it quit, Agent Access was turned off, the token was revoked, or the user ended the session).\n";
 const RECORD_FAILED = "L'Atelier could not start this session; see its log\n";
 const present = bridgeBinaryPresent();
 const posix = process.platform !== 'win32';
@@ -185,6 +190,8 @@ describe.skipIf(!present)('Agent Bridge against the Agent server', () => {
     h.svc.revokeToken(tokenId);
     const result = await within(exited, 10_000, 'the bridge to exit after the token was revoked');
     expect(result.code).toBe(0);
+    // The client's input was still open, so the app ended this session, and the bridge says so.
+    expect(result.stderr).toBe(SESSION_ENDED);
   });
 
   it('relays a 2026-07-28 session unchanged and exits 0 when the client closes stdin', async () => {
@@ -222,7 +229,10 @@ describe.skipIf(!present)('Agent Bridge against the Agent server', () => {
     children.push(child);
     const result = await within(exited, 10_000, 'the bridge to exit with Agent Access off');
     expect(result.code).toBe(3);
-    expect(result.stderr).toBe(NOT_RUNNING);
+    expect(result.stderr).toMatch(NOT_RUNNING_LINE);
+    expect(result.stderr).toBe(
+      notRunning(`nothing answers at LATELIER_AGENT_SOCKET=${socketPath}; unset it to use L'Atelier's default`),
+    );
     expect(result.stdout).toBe('');
   });
 
@@ -258,5 +268,101 @@ describe.skipIf(!present)('Agent Bridge against the Agent server', () => {
     await client.connect(transport);
     expect(textOf(await client.callTool({ name: 'list_connections', arguments: {} }))).toContain('connections');
     await client.close();
+  });
+
+  /** A throwaway HOME, and where the default `userData` for it is. */
+  function throwawayHome() {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lb-home-'));
+    temps.push(home);
+    const userData =
+      process.platform === 'darwin'
+        ? path.join(home, 'Library', 'Application Support', "L'Atelier")
+        : path.join(home, '.config', "L'Atelier");
+    return { home, userData, endpointFile: path.join(userData, 'agent', 'endpoint') };
+  }
+
+  it.runIf(posix)('exits 3 and names the endpoint file when there is none', async () => {
+    const { token } = await start();
+    const { home, endpointFile } = throwawayHome();
+    const { child, exited } = runBridge({ LATELIER_AGENT_TOKEN: token, HOME: home });
+    children.push(child);
+    const result = await within(exited, 10_000, 'the bridge to exit without an endpoint file');
+    expect(result.code).toBe(3);
+    expect(result.stderr).toBe(notRunning(`no endpoint file at ${endpointFile}`));
+  });
+
+  it.runIf(posix)('exits 3 and names an endpoint file that is empty', async () => {
+    const { token } = await start();
+    const { home, endpointFile } = throwawayHome();
+    fs.mkdirSync(path.dirname(endpointFile), { recursive: true });
+    fs.writeFileSync(endpointFile, '\n');
+    const { child, exited } = runBridge({ LATELIER_AGENT_TOKEN: token, HOME: home });
+    children.push(child);
+    const result = await within(exited, 10_000, 'the bridge to exit on an empty endpoint file');
+    expect(result.code).toBe(3);
+    expect(result.stderr).toBe(notRunning(`the endpoint file at ${endpointFile} is empty`));
+  });
+
+  it.runIf(posix)('exits 3 and names the socket when the endpoint file points at nothing', async () => {
+    const { token, socketPath } = await start();
+    await h.disable();
+    const { home, endpointFile } = throwawayHome();
+    fs.mkdirSync(path.dirname(endpointFile), { recursive: true });
+    fs.writeFileSync(endpointFile, `${socketPath}\n`);
+    const { child, exited } = runBridge({ LATELIER_AGENT_TOKEN: token, HOME: home });
+    children.push(child);
+    const result = await within(exited, 10_000, 'the bridge to exit on a dead endpoint');
+    expect(result.code).toBe(3);
+    expect(result.stderr).toBe(notRunning(`nothing answers at ${socketPath}`));
+  });
+
+  it('prints its version and handshake protocol with --version, and needs no token', async () => {
+    const child = spawn(bridgeBinaryPath(), ['--version'], { env: { PATH: process.env.PATH ?? '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    children.push(child);
+    let stdout = '';
+    child.stdout?.on('data', (c: Buffer) => (stdout += c.toString('utf8')));
+    const code = await within(new Promise<number | null>((resolve) => child.once('close', resolve)), 10_000, '--version to exit');
+    expect(code).toBe(0);
+    expect(stdout).toMatch(/^latelier-agent-bridge \d+\.\d+\.\d+ \(handshake protocol 2\)\n$/);
+  });
+
+  it('--doctor against the running app sends no token: no session, no token lookup, no use recorded', async () => {
+    const { token, socketPath } = await start();
+    const lookups = vi.spyOn(h.tokenRepo, 'list');
+    lookups.mockClear();
+    const child = spawn(bridgeBinaryPath(), ['--doctor'], {
+      env: { PATH: process.env.PATH ?? '', LATELIER_AGENT_TOKEN: token, LATELIER_AGENT_SOCKET: socketPath },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    children.push(child);
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.on('data', (c: Buffer) => (stdout += c.toString('utf8')));
+    child.stderr?.on('data', (c: Buffer) => (stderr += c.toString('utf8')));
+    const code = await within(new Promise<number | null>((resolve) => child.once('close', resolve)), 10_000, '--doctor to exit');
+    expect(code).toBe(0);
+    expect(stdout).toBe(`token: set, well formed\nendpoint: LATELIER_AGENT_SOCKET=${socketPath}\nconnect: ok\n`);
+    expect(stdout + stderr).not.toContain(token);
+    // Give the server the moment it needs to notice the close before it would have read a line.
+    await new Promise((r) => setTimeout(r, 200));
+    expect(lookups).not.toHaveBeenCalled();
+    expect(h.svc.sessionCount).toBe(0);
+    expect(h.tmp.db.prepare('select count(*) as n from agent_sessions').get()).toEqual({ n: 0 });
+    expect(h.tmp.db.prepare('select last_used_at from agent_tokens').all()).toEqual([{ last_used_at: null }]);
+  });
+
+  it('--doctor with Agent Access off says nothing answers and exits 3', async () => {
+    const { token, socketPath } = await start();
+    await h.disable();
+    const child = spawn(bridgeBinaryPath(), ['--doctor'], {
+      env: { PATH: process.env.PATH ?? '', LATELIER_AGENT_TOKEN: token, LATELIER_AGENT_SOCKET: socketPath },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    children.push(child);
+    let stdout = '';
+    child.stdout?.on('data', (c: Buffer) => (stdout += c.toString('utf8')));
+    const code = await within(new Promise<number | null>((resolve) => child.once('close', resolve)), 10_000, '--doctor to exit');
+    expect(code).toBe(3);
+    expect(stdout).toContain('connect: nothing answers\n');
   });
 });
