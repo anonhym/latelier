@@ -1,8 +1,8 @@
 # X27 — Agent Access: read-only MCP access to shared Connections
 
-> **Status: Implemented.** §1–§16 shipped; where §16 names a part of §4.5, §5.2, §8, §11 or the Scope, §16 is what ships. The UI of §11.3 and §12 is superseded by [X30](./X30-agents-mode.md).
+> **Status: Implemented.** §1–§17 shipped; where §16 names a part of §4.5, §5.2, §8, §11 or the Scope, §16 is what ships. The UI of §11.3 and §12 is superseded by [X30](./X30-agents-mode.md).
 >
-> **Amended 2026-12-10:** §17 is Accepted, not yet shipped.
+> **Amended 2026-12-10:** §17 is Implemented.
 
 ## Purpose
 
@@ -277,7 +277,7 @@ Documents are **Relaxed EJSON** (numbers as numbers, dates as `$date` ISO string
 ### 9.2 Limits and truncation
 
 - `limit` defaults to 50, at most 200.
-- Each response carries at most 1 MiB of serialised Relaxed EJSON. The cursor is iterated with a byte budget: when the next document would exceed it, iteration stops and the cursor is closed. A single document larger than the budget is replaced by a stub naming its `_id` and size.
+- Each response carries at most 1 MiB of serialised Relaxed EJSON. The cursor is iterated with a byte budget: when the next document would exceed it, iteration stops and the cursor is closed. A single document larger than the budget is replaced by a stub naming its `_id` and size, and the sentence says that a document over 1 MiB was replaced (reading went on), not that it stopped at the size limit.
 - Truncation is always explicit: `truncated: true`, `appliedLimits: ["limit" | "bytes"]`, and a sentence in the text content saying how many documents were returned and why it stopped.
 
 ### 9.3 Untrusted-data envelope
@@ -300,8 +300,8 @@ The text of an error result is one line: `<CODE>: <app message>`. On `DB_ERROR` 
 
 Which code applies:
 
-- `UNREACHABLE`: the agent client could not reach or log in to the Connection's server: server selection, network and TLS failures, a closed topology, and any failure while the agent client is being opened (an authentication failure included).
-- `INTERNAL`: anything thrown that is not a MongoDB driver error and not one the app raised on purpose: a defect in L'Atelier, not the Agent's input. Also a call whose Agent Read Log row cannot be written (§11.2).
+- `UNREACHABLE`: the agent client could not reach or log in to the Connection's server: server selection, network and TLS failures, a closed topology, and a MongoDB driver error while the agent client is being opened (an authentication failure included).
+- `INTERNAL`: anything thrown that is not a MongoDB driver error and not one the app raised on purpose: a defect in L'Atelier, not the Agent's input. That includes a failure that is not a driver error while the agent client is being opened. Also a call whose Agent Read Log row cannot be written (§11.2).
 - `DB_ERROR`: any other MongoDB driver error.
 
 Results stay text-only: codes and hints are in the text line, never in `structuredContent`.
@@ -690,7 +690,7 @@ All eight gates in `CLAUDE.md` § Definition of done apply: this is a migration,
 
 ## 17. Amendment — error detail, failed calls, sessions at scale, bridge diagnostics, three more tools
 
-> **Accepted.** Agreed on 2026-12-10 with [X30 §19](./X30-agents-mode.md). It amends §4.2, §6.4, §7.4, §8, §9.4, §11.2, §16.2, §16.4 and §16.5, each of which points here. Everything else in §1–§16 stands. Nothing here lets an Agent write, connect a Connection, or see a host, URI, credential or driver message.
+> **Implemented.** Agreed on 2026-12-10 with [X30 §19](./X30-agents-mode.md). It amends §4.2, §6.4, §7.4, §8, §9.4, §11.2, §16.2, §16.4 and §16.5, each of which points here. Everything else in §1–§16 stands. Nothing here lets an Agent write, connect a Connection, or see a host, URI, credential or driver message.
 
 ### 17.1 Why
 
@@ -767,7 +767,7 @@ They are written in the same insert as the rest of the row. `list-calls` returns
 
 ### 17.4 What results say
 
-- **A collection that does not exist.** When `find`, `aggregate`, `count`, `collection_schema` or `distinct` returns nothing, the tool runs one `listCollections` filtered to the collection's name on the same lease, under §6.4's limits. If the collection is absent, the app-written note after the envelope adds "No collection named this exists in this database; list_collections shows those that do." An empty `list_collections` adds "This database has no collections, or does not exist; list_databases shows those that do." `list_indexes` on a missing collection answers `ok` with no indexes and the same note, instead of `DB_ERROR` with code 26. A note never names the namespace.
+- **A collection that does not exist.** When `find`, `aggregate`, `count`, `collection_schema` or `distinct` returns nothing, the tool runs one `listCollections` filtered to the collection's name on the same lease, under §6.4's limits. If the collection is absent, the app-written note after the envelope adds "No collection named this exists in this database; list_collections shows those that do." An empty `list_collections` adds "This database has no collections, or does not exist; list_databases shows those that do." `list_indexes` and `collection_stats` on a missing collection answer `ok`, the first with no indexes and the second with an empty object, each with the same note, instead of `DB_ERROR` with code 26. A note never names the namespace.
 - **The next page.** A `find` cut at its limit adds "Call again with skip: <skip + returned> for the next page." When that would pass 10,000 it says instead "skip stops at 10000: sort on _id and filter on _id greater than the last _id returned for later pages." An `aggregate` cut at its limit adds "For the next page, add $skip, or a $match on _id greater than the last _id."
 - **Field descriptions.** Every input field of every tool carries a description in its JSON Schema, for example `filter`: "Extended JSON object, e.g. {\"_id\":{\"$oid\":\"…\"}}; pass an object, not a string", and `skip`: "At most 10000; for deeper pages filter on _id greater than the last _id."
 - **`list_connections`.** A Connection whose databases could not be listed has `databases: null` and `databasesError`: `BUSY`, `TIMEOUT`, `UNREACHABLE`, `INTERNAL` or `DB_ERROR`.
@@ -822,7 +822,7 @@ Each is read-only (`readOnlyHint: true`, `openWorldHint: false`), passes the thr
 | Tool | Input | Returns |
 | --- | --- | --- |
 | `distinct` | target + `field`, `filter?`, `limit?` (default 100, at most 1,000) | The distinct values of `field` among the documents `filter` matches, as Relaxed EJSON, at most `limit` and at most 1 MiB, with the same explicit truncation as `find`. |
-| `server_info` | `connectionId` | `version`, `gitVersion` and `storageEngines` from `buildInfo`, plus `topology` (`standalone`, `replicaSet` or `sharded`) read from the agent client's own topology description. No host, port, set member, URI or user. |
+| `server_info` | `connectionId` | `version`, `gitVersion` and `storageEngines` from `buildInfo`, plus `topology` (`standalone`, `replicaSet`, `sharded`, or `unknown` when the client's topology description is none of those) read from the agent client's own topology description. A direct connection to a replica-set member reports `replicaSet`. No host, port, set member, URI or user. |
 | `collection_stats` | target | `count`, `size`, `avgObjSize`, `storageSize`, `nindexes`, `totalIndexSize` and `indexSizes` (index name → bytes). Summed over shards on a sharded collection. Nothing else from the server's reply. |
 
 - `distinct` runs the server's `distinct` command, which flattens arrays as the server documents, and the app caps the answer it got. `field` is 1 to 256 characters, holds no NUL, and no path segment starts with `$`. The filter takes `find`'s guards (§6.4, §7.3, §7.4). A reply over the server's 16 MB limit is the server's error, mapped as §9.4 says.
@@ -853,7 +853,7 @@ Each is read-only (`readOnlyHint: true`, `openWorldHint: false`), passes the thr
 ### 17.12 Acceptance criteria
 
 - A server error reaches the Agent as `DB_ERROR: The database rejected the operation. (server code <n> <codeName>)`, plus `Hint: …` for a code in the table; a code name outside `^[A-Za-z0-9]{1,64}$` is left out. No driver message, value, namespace or host appears in any error text or log line.
-- A selection, network or TLS failure, and any failure opening the agent client, authentication included, is `UNREACHABLE`. A non-driver error is `INTERNAL`, logged with stack frames and without the message. A Read Log write failure is `INTERNAL` with no data.
+- A selection, network or TLS failure, and a driver error opening the agent client, authentication included, is `UNREACHABLE`. A non-driver error, including one while opening the client, is `INTERNAL`, logged with stack frames and without the message. A Read Log write failure is `INTERNAL` with no data.
 - Every message in §17.2's table is the one sent. Schema errors are field-level and never read an issue's `message`. Unknown keys list the allowed fields. An unknown tool lists the tools. Pipeline errors say which stage, by index.
 - An unknown and an unshared Connection id get the same `NOT_SHARED` text.
 - A client cancel, a Connection closing, and a revoked token mid-call give the two `CANCELLED` texts and `ACCESS_OFF` respectively.

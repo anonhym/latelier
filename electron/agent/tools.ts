@@ -300,7 +300,7 @@ const distinct = defineTool({
 const serverInfo = defineTool({
   name: 'server_info',
   description:
-    'Read the server\'s version, its git version, its storage engines and its topology (standalone, replicaSet or sharded). It names no host, port or member. Useful to know which operators and stages this server supports.',
+    'Read the server\'s version, its git version, its storage engines and its topology (standalone, replicaSet, sharded, or unknown when the driver cannot tell). It names no host, port or member. Useful to know which operators and stages this server supports.',
   inputSchema: serverInfoInputSchema,
   run: runServerInfo,
 });

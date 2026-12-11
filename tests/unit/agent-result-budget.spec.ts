@@ -16,7 +16,7 @@ async function* stream<T>(items: T[], onClose?: () => void): AsyncGenerator<T> {
 describe('takeWithinBudget', () => {
   it('returns an empty array for no documents', async () => {
     const r = await takeWithinBudget([], { limit: 10 });
-    expect(r).toEqual({ json: '[]', count: 0, bytes: 2, truncated: false, appliedLimits: [] });
+    expect(r).toEqual({ json: '[]', count: 0, bytes: 2, truncated: false, appliedLimits: [], omitted: 0, stoppedAtSize: false });
   });
 
   it('returns every document, untruncated, when fewer than the limit arrive', async () => {
@@ -310,5 +310,59 @@ describe('describeValues', () => {
 
   it('adds no next-page advice: a distinct list has no pages', () => {
     expect(describeValues({ count: 5, appliedLimits: ['limit'] }, 5)).not.toMatch(/skip|next page/i);
+  });
+});
+
+describe('a value over the whole budget is replaced, not a stop', () => {
+  const big = 'x'.repeat(5_000);
+
+  it('reports how many items were replaced and that reading did not stop', async () => {
+    const r = await takeWithinBudget(['small', big, 'other'], { limit: 10, maxBytes: 1_000 });
+    expect(r).toMatchObject({ count: 3, appliedLimits: ['bytes'], omitted: 1, stoppedAtSize: false });
+  });
+
+  it('reports a stop at the budget as a stop, with nothing replaced', async () => {
+    const r = await takeWithinBudget(['a'.repeat(400), 'b'.repeat(400), 'c'.repeat(400)], { limit: 10, maxBytes: 1_000 });
+    expect(r).toMatchObject({ count: 2, appliedLimits: ['bytes'], omitted: 0, stoppedAtSize: true });
+  });
+
+  it('reports neither for a result that fits', async () => {
+    expect(await takeWithinBudget(['a', 'b'], { limit: 10 })).toMatchObject({ omitted: 0, stoppedAtSize: false, appliedLimits: [] });
+  });
+
+  it('counts every replaced item, and a replaced item beside a stop', async () => {
+    const two = await takeWithinBudget([big, big], { limit: 10, maxBytes: 1_000 });
+    expect(two).toMatchObject({ count: 2, omitted: 2, stoppedAtSize: false });
+    const both = await takeWithinBudget([big, 'a'.repeat(400), 'b'.repeat(400), 'c'.repeat(400)], { limit: 10, maxBytes: 1_000 });
+    expect(both).toMatchObject({ omitted: 1, stoppedAtSize: true });
+  });
+
+  it('says a document was replaced, one or many, instead of stopped at the size limit', () => {
+    expect(describeResult({ count: 3, appliedLimits: ['bytes'], omitted: 1, stoppedAtSize: false }, 50)).toBe(
+      'Returned 3 documents; 1 document over 1 MiB was replaced by a stub (_latelierOmitted).',
+    );
+    expect(describeResult({ count: 3, appliedLimits: ['bytes'], omitted: 2, stoppedAtSize: false }, 50)).toBe(
+      'Returned 3 documents; 2 documents over 1 MiB were replaced by a stub (_latelierOmitted).',
+    );
+  });
+
+  it('says a value was replaced, one or many', () => {
+    expect(describeValues({ count: 3, appliedLimits: ['bytes'], omitted: 1, stoppedAtSize: false }, 100)).toBe(
+      'Returned 3 distinct values; 1 value over 1 MiB was replaced by a stub (_latelierOmitted).',
+    );
+    expect(describeValues({ count: 3, appliedLimits: ['bytes'], omitted: 3, stoppedAtSize: false }, 100)).toBe(
+      'Returned 3 distinct values; 3 values over 1 MiB were replaced by a stub (_latelierOmitted).',
+    );
+  });
+
+  it('names both when an item was replaced and reading then stopped, and the limit too', () => {
+    expect(describeResult({ count: 2, appliedLimits: ['limit', 'bytes'], omitted: 1, stoppedAtSize: true }, 2)).toBe(
+      'Returned 2 documents; stopped at the limit of 2 documents, so more exist and stopped at the 1 MiB size limit and 1 document over 1 MiB was replaced by a stub (_latelierOmitted).',
+    );
+  });
+
+  it('keeps saying "stopped" for a result that carries only appliedLimits', () => {
+    expect(describeResult({ count: 3, appliedLimits: ['bytes'] }, 50)).toBe('Returned 3 documents; stopped at the 1 MiB size limit.');
+    expect(describeValues({ count: 3, appliedLimits: ['bytes'] }, 50)).toBe('Returned 3 distinct values; stopped at the 1 MiB size limit.');
   });
 });

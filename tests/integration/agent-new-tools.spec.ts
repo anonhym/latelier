@@ -46,6 +46,12 @@ describe('Agent tools: distinct, server_info and collection_stats', () => {
     await f.db.collection('items').createIndex({ kind: 1 }, { name: '__proto__' });
     await f.db.collection('wide').insertMany(Array.from({ length: 120 }, (_, i) => ({ _id: i, v: `value-${i}` })) as never);
     await f.db.collection('big').insertMany(Array.from({ length: 30 }, (_, i) => ({ _id: i, v: `${i}`.padEnd(100_000, 'x') })) as never);
+    // One value over the whole 1 MiB budget between two small ones.
+    await f.db.collection('huge').insertMany([
+      { _id: 1, v: 'a-small' },
+      { _id: 2, v: 'h'.repeat(1_200_000) },
+      { _id: 3, v: 'z-small' },
+    ] as never);
     await f.db.createCollection('empty');
     await f.db.createCollection('items_view', { viewOn: 'items', pipeline: [{ $match: { kind: 'a' } }] });
     await f.db.createCollection('series', { timeseries: { timeField: 't' } });
@@ -128,6 +134,18 @@ describe('Agent tools: distinct, server_info and collection_stats', () => {
       expect(Buffer.byteLength(envelopeBody(textOf(r)))).toBeLessThanOrEqual(1_048_576);
     });
 
+    it('says a value over 1 MiB was replaced by a stub, not that reading stopped at the size limit', async () => {
+      const r = await f.call('distinct', { ...f.on('huge'), field: 'v' });
+      expect(r.isError).toBeUndefined();
+      const values = body<Array<string | { _latelierOmitted: { bytes: number } }>>(r);
+      expect(values).toHaveLength(3);
+      expect(sorted(values.map((v) => (typeof v === 'string' ? v : 'stub')))).toEqual(['a-small', 'stub', 'z-small']);
+      expect(metaOf(r)).toMatchObject({ count: 3, truncated: true, appliedLimits: ['bytes'] });
+      const note = outsideEnvelope(textOf(r));
+      expect(note).toContain('Returned 3 distinct values; 1 value over 1 MiB was replaced by a stub (_latelierOmitted).');
+      expect(note).not.toContain('stopped at');
+    });
+
     it('sends the server command with the app-written options, and no more', async () => {
       await f.call('distinct', { ...f.on('items'), field: 'kind', filter: { n: { $gt: 3 } } });
       expect(agentCommands().map((c) => c.name)).toEqual(['distinct']);
@@ -164,6 +182,10 @@ describe('Agent tools: distinct, server_info and collection_stats', () => {
       ['$function inside $expr', { field: 'kind', filter: { $expr: { $function: { body: 'return true', args: [], lang: 'js' } } } }, 'JS_NOT_ALLOWED', /^JS_NOT_ALLOWED: /],
       ['a field that starts with $', { field: '$kind' }, 'INVALID_INPUT', /^INVALID_INPUT: field: no path segment may start with \$$/],
       ['a path segment that starts with $', { field: 'nested.$city' }, 'INVALID_INPUT', /^INVALID_INPUT: field: no path segment may start with \$$/],
+      ['an empty segment between dots', { field: 'a..b' }, 'INVALID_INPUT', /^INVALID_INPUT: field: no path segment may be empty$/],
+      ['a leading dot', { field: '.b' }, 'INVALID_INPUT', /^INVALID_INPUT: field: no path segment may be empty$/],
+      ['a trailing dot', { field: 'a.' }, 'INVALID_INPUT', /^INVALID_INPUT: field: no path segment may be empty$/],
+      ['a lone dot', { field: '.' }, 'INVALID_INPUT', /^INVALID_INPUT: field: no path segment may be empty$/],
       ['a null character in the field', { field: 'a\u0000b' }, 'INVALID_INPUT', /^INVALID_INPUT: field: must not contain a null character$/],
       ['an empty field', { field: '' }, 'INVALID_INPUT', /^INVALID_INPUT: The input is invalid\. field: must be at least 1 character$/],
       ['a field over 256 characters', { field: 'f'.repeat(257) }, 'INVALID_INPUT', /^INVALID_INPUT: The input is invalid\. field: must be at most 256 characters$/],

@@ -8,6 +8,7 @@ import { MongoClient } from 'mongodb';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { displayFolder } from '../../electron/agent/folderDisplay';
+import { envelopeBody } from '../helpers/agentSocket';
 import { assertBridgeBuiltOnCi, bridgeBinaryPresent } from '../helpers/bridgeBinary';
 import { isCi } from '../helpers/ci';
 import { baseConnInput, startMemoryServer, stopAllMemoryServers, withApp } from '../helpers/e2eApp';
@@ -204,7 +205,7 @@ test('an Agent reads a shared Connection through the bridge, and every gate hold
       expect(stats.isError).toBeUndefined();
       const statsText = textOf(stats);
       expect(statsText).toMatch(/<untrusted-data-[0-9a-f]{32}>/);
-      const figures = JSON.parse(statsText.split('\n')[2]!) as Record<string, unknown>;
+      const figures = JSON.parse(envelopeBody(statsText)) as Record<string, unknown>;
       expect(Object.keys(figures).sort((a, b) => a.localeCompare(b))).toEqual(
         ['avgObjSize', 'count', 'indexSizes', 'nindexes', 'size', 'storageSize', 'totalIndexSize'],
       );
@@ -212,6 +213,13 @@ test('an Agent reads a shared Connection through the bridge, and every gate hold
       expect(Object.keys(figures.indexSizes as object)).toEqual(['_id_']);
       expect(statsText).not.toContain(String(mongo.port));
       expect(Object.keys(stats)).not.toContain('structuredContent');
+
+      // X27 §17.4: a find on a collection that does not exist is an empty answer that says so, and never names the collection.
+      const missing = await client.callTool({ name: 'find', arguments: { connectionId, database: DB, collection: 'no_such_collection_x27' } });
+      expect(missing.isError).toBeUndefined();
+      expect(envelopeBody(textOf(missing))).toBe('[]');
+      expect(textOf(missing)).toContain('No collection named this exists in this database; list_collections shows those that do.');
+      expect(textOf(missing)).not.toContain('no_such_collection_x27');
 
       // X27 §16.6: the Connection closes, so a 2025-era client is refused, and the app shows a request.
       const mongoApi = (op: 'connect' | 'disconnect') =>

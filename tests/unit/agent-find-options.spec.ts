@@ -324,12 +324,16 @@ describe('assertDistinctField', () => {
     return 'did not throw';
   };
 
-  it.each(['status', 'address.city', 'a.b.c', 'a$b', 'x.y$', '_id', 'tags.0', 'é.ñ', 'a..b'])('accepts %s', (field) => {
+  it.each(['status', 'address.city', 'a.b.c', 'a$b', 'x.y$', '_id', 'tags.0', 'é.ñ'])('accepts %s', (field) => {
     expect(messageOf(field)).toBe('did not throw');
   });
 
   it.each(['$a', 'a.$b', 'a.b.$c', '$', 'a.$'])('refuses a segment that starts with $ in %s, without echoing it', (field) => {
     expect(messageOf(field)).toBe('field: no path segment may start with $');
+  });
+
+  it.each(['a..b', '.b', 'a.', '.', '..', 'a.b..c', '$.'])('refuses an empty path segment in %j, without echoing it', (field) => {
+    expect(messageOf(field)).toBe('field: no path segment may be empty');
   });
 
   it.each(['a\u0000b', '\u0000', 'a.\u0000'])('refuses a null character in %j', (field) => {

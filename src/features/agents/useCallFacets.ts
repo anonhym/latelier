@@ -2,7 +2,6 @@ import React from 'react';
 import { api } from '../../api/atelier';
 import { logFailure } from '../../utils/rendererLog';
 import type { AgentCallFacets } from '@shared/types';
-import { useLatest } from '../../commands/useLatest';
 import { namesUnseenFacet } from './activityFilters';
 
 const NONE: AgentCallFacets = { connections: [], tools: [] };
@@ -18,13 +17,18 @@ const REFRESH_MS = 500;
  */
 export function useCallFacets(): AgentCallFacets {
   const [facets, setFacets] = React.useState<AgentCallFacets>(NONE);
-  const known = useLatest(facets);
   React.useEffect(() => {
     let live = true;
+    // What the options hold, set in the same step as the state: a ref mirrored
+    // from an effect lags the render, so a call arriving right after a read
+    // would be checked against the empty options and read the facets again.
+    let known = NONE;
     const read = () =>
       api.agentAccess.listCallFacets().then(
         (found) => {
-          if (live) setFacets(found);
+          if (!live) return;
+          known = found;
+          setFacets(found);
         },
         (err: unknown) => logFailure('listing the Agent Read Log facets', err),
       );
@@ -33,7 +37,7 @@ export function useCallFacets(): AgentCallFacets {
     let unsubscribe: (() => void) | undefined;
     try {
       unsubscribe = api.agentAccess.onCall((call) => {
-        if (!live || timer !== null || !namesUnseenFacet(call, known.current)) return;
+        if (!live || timer !== null || !namesUnseenFacet(call, known)) return;
         timer = setTimeout(() => {
           timer = null;
           void read();
@@ -47,6 +51,6 @@ export function useCallFacets(): AgentCallFacets {
       if (timer !== null) clearTimeout(timer);
       unsubscribe?.();
     };
-  }, [known]);
+  }, []);
   return facets;
 }

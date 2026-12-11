@@ -2,7 +2,7 @@
 
 > **Status: Implemented.** The design was reviewed and approved in Claude Design on 2026-11-27 (canvas "Atelier — Agents, first class", page "Agents mode").
 >
-> **Amended 2026-12-10:** §19 is Accepted, not yet shipped.
+> **Amended 2026-12-10:** §19 is Implemented.
 
 ## Purpose
 
@@ -294,7 +294,7 @@ All eight gates in `CLAUDE.md` § Definition of done apply. Run the `spec-compli
 
 ## 19. Amendment — failed calls, sessions at scale, activity and navigation
 
-> **Accepted.** Agreed on 2026-12-10 with [X27 §17](./X27-agent-access.md), which adds the main-process side. It amends §3, §4, §5.1–§5.3 and §8, each of which points here, and is recorded in §15. Everything stays inside the approved layout: nothing moves, and nothing here lets an Agent act without a click.
+> **Implemented.** Agreed on 2026-12-10 with [X27 §17](./X27-agent-access.md), which adds the main-process side. It amends §3, §4, §5.1–§5.3 and §8, each of which points here, and is recorded in §15. Everything stays inside the approved layout: nothing moves, and nothing here lets an Agent act without a click.
 
 ### 19.1 Why
 
