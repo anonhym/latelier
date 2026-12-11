@@ -21,39 +21,59 @@ export const LIMITS = {
  * A JSON object, kept exactly as sent. Not `z.record`, which copies into a new
  * object and drops an own `__proto__` key; the guards must see every key.
  */
-const jsonObject = z
-  .custom<Record<string, unknown>>((value) => isRecord(value))
-  .meta({ type: 'object', additionalProperties: true });
+const jsonObject = (description: string) =>
+  z.custom<Record<string, unknown>>((value) => isRecord(value)).meta({ type: 'object', additionalProperties: true, description });
 
-const name = z.string().min(1).max(256);
+const name = (description: string) => z.string().min(1).max(256).meta({ description });
+
+/** What an Agent reads for the Connection id, in every tool that takes one. */
+export const connectionIdField = () =>
+  z.uuid().meta({ description: 'The id of a shared Connection, as list_connections returns it.' });
+
+const databaseField = () => name('The database name, as list_databases returns it.');
+const collectionField = () => name('The collection name, as list_collections returns it.');
 
 /** The three fields every tool that reads a collection takes. */
 export const targetShape = {
-  connectionId: z.uuid(),
-  database: name,
-  collection: name,
+  connectionId: connectionIdField(),
+  database: databaseField(),
+  collection: collectionField(),
 };
 
-const limit = z.number().int().min(1).max(LIMITS.limitMax).default(LIMITS.limitDefault);
+const limit = z
+  .number()
+  .int()
+  .min(1)
+  .max(LIMITS.limitMax)
+  .default(LIMITS.limitDefault)
+  .meta({ description: `The most documents to return; at most ${LIMITS.limitMax}, ${LIMITS.limitDefault} when omitted.` });
+
+const PIPELINE = `The stages, as Extended JSON objects with one operator each; at most ${LIMITS.pipelineStages} stages and 64 KiB. $out, $merge and server-side JavaScript are not allowed.`;
 
 /** X27 §7.1: `find` takes these and nothing else; `hint`, `let`, `collation`, `readConcern`, `comment`, `allowDiskUse`, `maxTimeMS`, `batchSize` and `tailable` are rejected, not ignored. */
 export const findInputSchema = z.strictObject({
   ...targetShape,
-  filter: jsonObject.optional(),
-  projection: jsonObject.optional(),
-  sort: jsonObject.optional(),
+  filter: jsonObject('A MongoDB query filter as an Extended JSON object, at most 16 KiB. Omit it to match every document.').optional(),
+  projection: jsonObject('The fields to return, as an Extended JSON object, at most 16 KiB.').optional(),
+  sort: jsonObject('The sort order, as an Extended JSON object such as {"_id": 1}, at most 16 KiB.').optional(),
   limit,
-  skip: z.number().int().min(0).max(LIMITS.skip).default(0),
+  skip: z
+    .number()
+    .int()
+    .min(0)
+    .max(LIMITS.skip)
+    .default(0)
+    .meta({ description: `How many documents to skip; at most ${LIMITS.skip}. For later pages, sort on _id and filter on _id greater than the last one returned.` }),
 });
 
 export const countInputSchema = z.strictObject({
   ...targetShape,
-  filter: jsonObject.optional(),
+  filter: jsonObject('A MongoDB query filter as an Extended JSON object, at most 16 KiB. Omit it to count every document.').optional(),
 });
 
 export const aggregateInputSchema = z.strictObject({
   ...targetShape,
-  pipeline: z.array(jsonObject).max(LIMITS.pipelineStages),
+  pipeline: z.array(jsonObject('One stage: an object with a single $-operator.')).max(LIMITS.pipelineStages).meta({ description: PIPELINE }),
   limit,
 });
 
@@ -63,18 +83,24 @@ export const explainFindInputSchema = findInputSchema;
 /** `explain_aggregate` runs the Agent's pipeline as written: no `$limit` is appended to a plan. */
 export const explainAggregateInputSchema = z.strictObject({
   ...targetShape,
-  pipeline: z.array(jsonObject).max(LIMITS.pipelineStages),
+  pipeline: z.array(jsonObject('One stage: an object with a single $-operator.')).max(LIMITS.pipelineStages).meta({ description: PIPELINE }),
 });
 
-export const listDatabasesInputSchema = z.strictObject({ connectionId: z.uuid() });
+export const listDatabasesInputSchema = z.strictObject({ connectionId: connectionIdField() });
 
-export const listCollectionsInputSchema = z.strictObject({ connectionId: z.uuid(), database: name });
+export const listCollectionsInputSchema = z.strictObject({ connectionId: connectionIdField(), database: databaseField() });
 
 export const listIndexesInputSchema = z.strictObject(targetShape);
 
 export const collectionSchemaInputSchema = z.strictObject({
   ...targetShape,
-  sampleSize: z.number().int().min(1).max(LIMITS.sampleMax).default(LIMITS.sampleDefault),
+  sampleSize: z
+    .number()
+    .int()
+    .min(1)
+    .max(LIMITS.sampleMax)
+    .default(LIMITS.sampleDefault)
+    .meta({ description: `How many documents to sample; at most ${LIMITS.sampleMax}, ${LIMITS.sampleDefault} when omitted.` }),
 });
 
 export type FindInput = z.infer<typeof findInputSchema>;
