@@ -214,6 +214,13 @@ test('an Agent reads a shared Connection through the bridge, and every gate hold
       expect(statsText).not.toContain(String(mongo.port));
       expect(Object.keys(stats)).not.toContain('structuredContent');
 
+      // X27 §17.4: a find on a collection that does not exist is an empty answer that says so, and never names the collection.
+      const missing = await client.callTool({ name: 'find', arguments: { connectionId, database: DB, collection: 'no_such_collection_x27' } });
+      expect(missing.isError).toBeUndefined();
+      expect(envelopeBody(textOf(missing))).toBe('[]');
+      expect(textOf(missing)).toContain('No collection named this exists in this database; list_collections shows those that do.');
+      expect(textOf(missing)).not.toContain('no_such_collection_x27');
+
       // X27 §16.6: the Connection closes, so a 2025-era client is refused, and the app shows a request.
       const mongoApi = (op: 'connect' | 'disconnect') =>
         win.evaluate(
