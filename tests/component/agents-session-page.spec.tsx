@@ -328,13 +328,46 @@ describe('the session page', () => {
     expect(screen.getAllByTestId('activity-row').find((r) => r.dataset.callId === 'b00')?.getAttribute('aria-expanded')).toBe('true');
   });
 
-  it('sizes the Activity list to its rows on a page that scrolls, and to its cap while a row is open', async () => {
-    mount({ calls: [callRow({ id: 'k1', ts: ago(2) }), callRow({ id: 'k2', ts: ago(1) })] });
-    await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(2));
-    expect(screen.getByTestId('activity-scroll').style.height).toBe('68px');
-    expect(screen.getByTestId('activity-scroll').style.flex).toBe('');
-    fireEvent.click(screen.getAllByTestId('activity-row')[0]!);
-    expect(screen.getByTestId('activity-scroll').style.height).toBe('520px');
+  it('sizes the Activity list to its rows as measured on a page that scrolls, to the cap at most', async () => {
+    // jsdom lays nothing out: report each row's height the way a browser's ResizeObserver does.
+    const observed = new Set<Element>();
+    let openHeight = 180;
+    const heightOf = (el: Element) => (el.getAttribute('aria-expanded') === 'true' ? openHeight : 34);
+    let report: ResizeObserverCallback = () => {};
+    class Measuring {
+      constructor(cb: ResizeObserverCallback) {
+        report = cb;
+      }
+      observe(el: Element) {
+        observed.add(el);
+        report([{ target: el, borderBoxSize: [{ blockSize: heightOf(el), inlineSize: 800 }] } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      unobserve(el: Element) {
+        observed.delete(el);
+      }
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', Measuring);
+    try {
+      mount({ calls: [callRow({ id: 'k1', ts: ago(2) }), callRow({ id: 'k2', ts: ago(1) })] });
+      await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(2));
+      expect(screen.getByTestId('activity-scroll').style.height).toBe('68px');
+      expect(screen.getByTestId('activity-scroll').style.flex).toBe('');
+      fireEvent.click(screen.getAllByTestId('activity-row')[0]!);
+      // The open row's height, as measured, and no more: not the cap.
+      await act(async () => {
+        for (const el of observed) report([{ target: el, borderBoxSize: [{ blockSize: heightOf(el), inlineSize: 800 }] } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+      });
+      expect(screen.getByTestId('activity-scroll').style.height).toBe('214px');
+      // A detail taller than the cap is held to it.
+      openHeight = 900;
+      await act(async () => {
+        for (const el of observed) report([{ target: el, borderBoxSize: [{ blockSize: heightOf(el), inlineSize: 800 }] } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+      });
+      expect(screen.getByTestId('activity-scroll').style.height).toBe('520px');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('has no Agent column and no View session, for every call is of this session', async () => {

@@ -2,7 +2,7 @@
 // filters by Agent, Connection, tool, outcome, session and time, opens a row's
 // session, and is a virtualized grid a keyboard can use.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '../helpers/render';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '../helpers/render';
 import { connectionFixture, installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { agentState, token } from '../helpers/agentsWorkspace';
 import { callRow } from '../helpers/agentProposalFixture';
@@ -37,20 +37,27 @@ function mount(
     facets?: AgentCallFacets;
     connections?: ConnectionSummary[];
     facetsFail?: boolean;
+    /** Holds a read until the promise it returns settles: for a read that is still out when the filter changes. */
+    gate?: (q: AgentCallsQuery) => Promise<void> | undefined;
+    /** The rows a read answers from, when they depend on the filter. */
+    rowsFor?: (q: AgentCallsQuery) => AgentCallRow[];
   } = {},
 ) {
   const rows = opts.rows ?? [];
+  let facets = opts.facets ?? { connections: [], tools: [] };
   const queries: AgentCallsQuery[] = [];
   const listeners = new Set<(c: AgentCallSummary) => void>();
   const listCalls = vi.fn(async (q: AgentCallsQuery) => {
     queries.push(q);
+    await opts.gate?.(q);
     const b = q.before;
-    const older = b ? rows.filter((c) => c.ts < b.ts || (c.ts === b.ts && c.id < b.id)) : rows;
+    const source = opts.rowsFor?.(q) ?? rows;
+    const older = b ? source.filter((c) => c.ts < b.ts || (c.ts === b.ts && c.id < b.id)) : source;
     return older.slice(0, q.limit);
   });
   const listCallFacets = vi.fn(async () => {
     if (opts.facetsFail) throw new Error('facets');
-    return opts.facets ?? { connections: [], tools: [] };
+    return facets;
   });
   installAtelierMock({
     agentAccess: {
@@ -81,6 +88,10 @@ function mount(
     onNavigate,
     rerender: (page: ActivityPage) => view.rerender(element(page)),
     push: (c: AgentCallSummary) => act(() => listeners.forEach((l) => l(c))),
+    /** What the next `list-call-facets` read answers. */
+    setFacets: (next: AgentCallFacets) => {
+      facets = next;
+    },
   };
 }
 
@@ -97,12 +108,12 @@ describe('All activity: the table', () => {
     expect(cells.slice(1)).toEqual(['laptop-claude · claude-code', 'find', 'Shop (prod) › shop.orders', '50 docs · 38 ms']);
   });
 
-  it('reads a row whose Connection is gone as "(deleted Connection)", and one with no token as an unknown Agent', async () => {
-    mount({ rows: [callRow({ id: 'a', connectionName: null, tokenName: null, clientName: null })] });
+  it('reads a row whose Connection is gone as "(deleted Connection <short id>)", and one with no token as an unknown Agent', async () => {
+    mount({ rows: [callRow({ id: 'a', connectionId: 'c-gone-12345', connectionName: null, tokenName: null, clientName: null })] });
     await waitFor(() => expect(gridRows()).toHaveLength(1));
     const cells = within(rowOf('a')).getAllByRole('gridcell').map((c) => c.textContent);
     expect(cells[1]).toBe('Unknown Agent');
-    expect(cells[3]).toBe('(deleted Connection) › shop.orders');
+    expect(cells[3]).toBe('(deleted Connection c-gone-1) › shop.orders');
   });
 
   it('shows an Agent or Connection name as text, never as markup', async () => {
@@ -162,7 +173,7 @@ describe('All activity: the filters', () => {
     await waitFor(() => expect((screen.getByLabelText('Tool') as HTMLSelectElement).options.length).toBe(3));
     const labels = (name: string) => [...(screen.getByLabelText(name) as HTMLSelectElement).options].map((o) => o.textContent);
     expect(labels('Tool')).toEqual(['Every tool', 'aggregate', 'find']);
-    expect(labels('Connection')).toEqual(['Every Connection', '(deleted Connection)', 'Legacy (deleted)', 'Shop']);
+    expect(labels('Connection')).toEqual(['Every Connection', '(deleted Connection c-namele)', 'Legacy (deleted)', 'Shop']);
   });
 
   it('keeps the Connections the app holds when the facets read fails', async () => {
@@ -176,7 +187,7 @@ describe('All activity: the filters', () => {
     mount({ page: { kind: 'activity', connectionId: 'c-elsewhere' }, connections: [] });
     const select = screen.getByLabelText('Connection') as HTMLSelectElement;
     expect(select.value).toBe('c-elsewhere');
-    expect(select.selectedOptions[0]!.textContent).toBe('(deleted Connection)');
+    expect(select.selectedOptions[0]!.textContent).toBe('(deleted Connection c-elsewh)');
   });
 
   it('puts the tool, the session and the time into the page, and each is read through the log', async () => {
@@ -245,6 +256,108 @@ describe('All activity: the filters', () => {
     expect(gridRows()).toHaveLength(0);
     m.push(call);
     expect(gridRows().map((r) => r.dataset.callId)).toEqual(['live']);
+  });
+});
+
+describe('All activity: the Time window moves with the clock', () => {
+  const advance = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const ids = () => gridRows().map((r) => r.dataset.callId);
+
+  it('drops a row once it is older than the window, on the clock tick, without another read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const m = mount({
+      page: { kind: 'activity', since: 'hour' },
+      rows: [callRow({ id: 'fresh', ts: ago(5 * 60) }), callRow({ id: 'old', ts: ago(55 * 60) })],
+    });
+    await waitFor(() => expect(ids()).toEqual(['fresh', 'old']));
+    await advance(2 * 60_000);
+    expect(ids()).toEqual(['fresh', 'old']);
+    await advance(5 * 60_000);
+    expect(ids()).toEqual(['fresh']);
+    expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('2');
+    // No newest-page read again: only the ask for older rows past the end.
+    expect(m.queries.filter((q) => !q.before)).toHaveLength(1);
+  });
+
+  it('keeps every row of a list with no window, however old', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mount({ rows: [callRow({ id: 'a', ts: ago(5 * 60) }), callRow({ id: 'ancient', ts: '2020-01-01T00:00:00.000Z' })] });
+    await waitFor(() => expect(ids()).toEqual(['a', 'ancient']));
+    await advance(2 * 3_600_000);
+    expect(ids()).toEqual(['a', 'ancient']);
+  });
+
+  it('reads older rows from the oldest one still inside the window', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // One a minute: row i is i + 1 minutes old, so a page of 50 ends 50 minutes back.
+    const m = mount({ page: { kind: 'activity', since: 'hour' }, rows: calls(90, (i) => ({ ts: ago((i + 1) * 60) })) });
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51'));
+    // 12 minutes on, the rows 49 and 50 minutes old are over the hour.
+    await advance(12 * 60_000);
+    expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('49');
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }));
+    await waitFor(() => expect(m.queries.some((q) => q.before)).toBe(true));
+    expect(m.queries.find((q) => q.before)!.before!.id).toBe('k0047');
+  });
+});
+
+describe('All activity: facets that move', () => {
+  const FACETS = { connections: [{ id: 'c-shop', name: 'Shop' }], tools: ['find'] };
+  const toolLabels = () => [...(screen.getByLabelText('Tool') as HTMLSelectElement).options].map((o) => o.textContent);
+
+  async function mountWithClock() {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const m = mount({ facets: FACETS });
+    await waitFor(() => expect(toolLabels()).toEqual(['Every tool', 'find']));
+    expect(m.listCallFacets).toHaveBeenCalledTimes(1);
+    return m;
+  }
+  const advance = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+  it('reads the facets again, once, when calls come in naming a tool the options lack', async () => {
+    const m = await mountWithClock();
+    m.setFacets({ ...FACETS, tools: ['count', 'find'] });
+    m.push(callRow({ id: 'n1', tool: 'count' }));
+    m.push(callRow({ id: 'n2', tool: 'count' }));
+    m.push(callRow({ id: 'n3', tool: 'distinct' }));
+    expect(m.listCallFacets).toHaveBeenCalledTimes(1);
+    await advance(600);
+    expect(m.listCallFacets).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(toolLabels()).toEqual(['Every tool', 'count', 'find']));
+  });
+
+  it('reads them again for a Connection the options lack, and offers it', async () => {
+    const m = await mountWithClock();
+    m.setFacets({ connections: [...FACETS.connections, { id: 'c-new', name: 'Brand new' }], tools: ['find'] });
+    m.push(callRow({ id: 'n1', connectionId: 'c-new', connectionName: 'Brand new' }));
+    await advance(600);
+    expect(m.listCallFacets).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect([...(screen.getByLabelText('Connection') as HTMLSelectElement).options].map((o) => o.textContent)).toContain('Brand new (deleted)'));
+  });
+
+  it('does not read again for a call that names a tool and a Connection it already lists, or no Connection', async () => {
+    const m = await mountWithClock();
+    m.push(callRow({ id: 'n1', tool: 'find', connectionId: 'c-shop' }));
+    m.push(callRow({ id: 'n2', tool: 'find', connectionId: null, connectionName: null }));
+    await advance(2000);
+    expect(m.listCallFacets).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the options it had when a later read fails', async () => {
+    const m = await mountWithClock();
+    m.listCallFacets.mockRejectedValueOnce(new Error('gone'));
+    m.push(callRow({ id: 'n1', tool: 'count' }));
+    await advance(600);
+    expect(m.listCallFacets).toHaveBeenCalledTimes(2);
+    expect(toolLabels()).toEqual(['Every tool', 'find']);
+  });
+
+  it('reads no more once the page is gone', async () => {
+    const m = await mountWithClock();
+    m.push(callRow({ id: 'n1', tool: 'count' }));
+    cleanup();
+    await advance(2000);
+    expect(m.listCallFacets).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -320,6 +433,114 @@ describe('All activity: the grid', () => {
     expect(active()).toBe('k0000');
     // Rows are not tab stops of their own: the grid is.
     for (const r of gridRows()) expect(r.getAttribute('tabindex')).toBeNull();
+  });
+
+  describe('when calls are pushed live', () => {
+    const active = () => document.getElementById(screen.getByRole('grid').getAttribute('aria-activedescendant')!)!.dataset.callId;
+    const waitRows = (n: number) => waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe(String(n + 1)));
+    const live = (id: string) => callRow({ id, ts: new Date().toISOString() });
+
+    it('keeps the active row on its call, so Enter still opens the call that was highlighted', async () => {
+      const m = mount({ rows: calls(6) });
+      await waitRows(6);
+      const grid = screen.getByRole('grid');
+      fireEvent.keyDown(grid, { key: 'ArrowDown' });
+      fireEvent.keyDown(grid, { key: 'ArrowDown' });
+      expect(active()).toBe('k0002');
+      m.push(live('n1'));
+      m.push(live('n2'));
+      await waitRows(8);
+      expect(active()).toBe('k0002');
+      expect(grid.getAttribute('aria-activedescendant')).toBe(rowOf('k0002').id);
+      fireEvent.keyDown(grid, { key: 'Enter' });
+      expect(rowOf('k0002').getAttribute('aria-expanded')).toBe('true');
+      expect(rowOf('n1').getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('keeps the highlight on the call while the grid has focus, the top call included', async () => {
+      const m = mount({ rows: calls(4) });
+      await waitRows(4);
+      const grid = screen.getByRole('grid');
+      fireEvent.focus(grid);
+      expect(rowOf('k0000').style.outline).not.toBe('');
+      m.push(live('n1'));
+      await waitRows(5);
+      expect(active()).toBe('k0000');
+      expect(rowOf('k0000').style.outline).not.toBe('');
+      expect(rowOf('n1').style.outline).toBe('');
+    });
+
+    it('starts the next arrow from the followed row', async () => {
+      const m = mount({ rows: calls(6) });
+      await waitRows(6);
+      const grid = screen.getByRole('grid');
+      fireEvent.keyDown(grid, { key: 'ArrowDown' });
+      m.push(live('n1'));
+      await waitRows(7);
+      fireEvent.keyDown(grid, { key: 'ArrowDown' });
+      expect(active()).toBe('k0002');
+    });
+
+    it('leaves an untouched grid on its newest call, not on the call it first showed', async () => {
+      const m = mount({ rows: calls(4) });
+      await waitRows(4);
+      m.push(live('n1'));
+      await waitRows(5);
+      expect(active()).toBe('n1');
+    });
+
+    it('does not carry the active call over to another filter', async () => {
+      const m = mount({ rows: calls(6), page: { kind: 'activity', tool: 'find' } });
+      await waitRows(6);
+      fireEvent.keyDown(screen.getByRole('grid'), { key: 'ArrowDown' });
+      fireEvent.keyDown(screen.getByRole('grid'), { key: 'ArrowDown' });
+      m.rerender({ kind: 'activity', tool: 'count' });
+      await waitFor(() => expect(m.queries.some((q) => q.tool === 'count')).toBe(true));
+      await waitRows(6);
+      expect(active()).toBe('k0000');
+    });
+
+    it('does not take the active call over a filter change that lists the same call lower', async () => {
+      const all = calls(8);
+      const m = mount({
+        rows: all,
+        page: { kind: 'activity', tool: 'find' },
+        rowsFor: (q) => (q.tool === 'count' ? [all[7]!.id === 'k0007' ? { ...all[7]!, id: 'x1', ts: ago(0.1) } : all[7]!, { ...all[7]!, id: 'x2', ts: ago(0.2) }, all[0]!, all[1]!] : all),
+      });
+      await waitRows(8);
+      fireEvent.focus(screen.getByRole('grid'));
+      expect(active()).toBe('k0000');
+      m.rerender({ kind: 'activity', tool: 'count' });
+      await waitFor(() => expect(m.queries.some((q) => q.tool === 'count')).toBe(true));
+      await waitRows(4);
+      // The list is another list: the call that was active (k0000, now third) is not followed.
+      expect(active()).toBe('x1');
+    });
+
+    it('holds the scroll offset by the height of the rows pushed above a list scrolled down, and not at the top', async () => {
+      const m = mount({ rows: calls(80) });
+      await waitFor(() => expect(gridRows().length).toBeGreaterThan(0));
+      const scroller = screen.getByTestId('activity-scroll');
+      m.push(live('top1'));
+      await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('52'));
+      expect(scroller.scrollTop).toBe(0);
+      scroller.scrollTop = 200;
+      m.push(live('n1'));
+      m.push(live('n2'));
+      await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('54'));
+      expect(scroller.scrollTop).toBe(200 + 2 * 34);
+    });
+
+    it('does not move the scroll offset when older rows are added below', async () => {
+      const m = mount({ rows: calls(120) });
+      await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51'));
+      const scroller = screen.getByTestId('activity-scroll');
+      scroller.scrollTop = 200;
+      fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+      await waitFor(() => expect(m.queries.some((q) => q.before)).toBe(true));
+      await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('101'));
+      expect(scroller.scrollTop).toBe(200);
+    });
   });
 
   it('opens and closes the active row\'s detail with Enter and Space, and says so on the row', async () => {
@@ -466,10 +687,71 @@ describe('All activity: the Agents tab around it', () => {
   });
 });
 
+describe('All activity: a filter change while older rows are being read', () => {
+  it('still reads the new filter\'s older rows when the old filter\'s read is out', async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const log = calls(120);
+    // Only the older read of the first filter (tool find) is held.
+    let releaseNew: () => void = () => {};
+    const heldNew = new Promise<void>((resolve) => {
+      releaseNew = resolve;
+    });
+    const m = mount({
+      rows: log,
+      page: { kind: 'activity', tool: 'find' },
+      gate: (q) => (q.before ? (q.tool === 'find' ? held : heldNew) : undefined),
+    });
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51'));
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+    await waitFor(() => expect(m.queries.some((q) => q.before && q.tool === 'find')).toBe(true));
+    m.rerender({ kind: 'activity', tool: 'count' });
+    await waitFor(() => expect(m.queries.some((q) => !q.before && q.tool === 'count')).toBe(true));
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51'));
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+    // The old filter's read is still held, and the new one's goes out all the same.
+    await waitFor(() => expect(m.queries.some((q) => q.before && q.tool === 'count')).toBe(true));
+    // The old filter's read ends while the new one's is still out: that must not free the new one's mark.
+    await act(async () => release());
+    m.push(callRow({ id: 'live', ts: new Date().toISOString(), tool: 'count' }));
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'Home' });
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+    await act(async () => {});
+    expect(m.queries.filter((q) => q.before && q.tool === 'count')).toHaveLength(1);
+    await act(async () => releaseNew());
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('102'));
+  });
+
+  it('asks again once a read is possible, when the first ask found one already out', async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const m = mount({ rows: calls(120), gate: (q) => (q.before ? held : undefined) });
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51'));
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+    await waitFor(() => expect(m.queries.filter((q) => q.before)).toHaveLength(1));
+    // Held: the row count and the rendered range change again, and no second read goes out beside the first.
+    m.push(callRow({ id: 'live', ts: new Date().toISOString() }));
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'Home' });
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+    await act(async () => {});
+    expect(m.queries.filter((q) => q.before)).toHaveLength(1);
+    await act(async () => release());
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('102'));
+  });
+});
+
 describe('All activity: the filter row', () => {
-  it('names the Agent, Connection, Tool, Time and Outcome filters', () => {
+  it('names the Agent, Connection, Tool, Outcome and Time filters, in that order (X30 §19.6)', () => {
     mount();
     for (const label of ['Agent', 'Connection', 'Tool', 'Time']) expect(screen.getByLabelText(label)).toBeTruthy();
     expect(within(screen.getByLabelText('Outcome')).getAllByRole('radio')).toHaveLength(4);
+    const order = [screen.getByLabelText('Agent'), screen.getByLabelText('Connection'), screen.getByLabelText('Tool'), screen.getByLabelText('Outcome'), screen.getByLabelText('Time')];
+    for (let i = 1; i < order.length; i++) {
+      expect(order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
   });
 });

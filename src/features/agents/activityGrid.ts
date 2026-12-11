@@ -19,12 +19,14 @@ export function nearEnd(stopIndex: number, rowCount: number): boolean {
 }
 
 /**
- * The height of a list that has no page to fill: as tall as its collapsed rows,
- * up to `MAX_LIST_HEIGHT`. A row held open can be any height, so with one the
- * list takes the whole of it.
+ * The height of a list that has no page to fill: as tall as its rows are as
+ * measured (`heightOf` answers the estimate for one not measured yet), up to
+ * `MAX_LIST_HEIGHT`. Rows past the cap are not counted: the sum stops there.
  */
-export function selfSizedHeight(rowCount: number, hasOpenRow: boolean): number {
-  return hasOpenRow ? MAX_LIST_HEIGHT : Math.min(MAX_LIST_HEIGHT, rowCount * ROW_HEIGHT);
+export function selfSizedHeight(rowCount: number, heightOf: (index: number) => number): number {
+  let total = 0;
+  for (let i = 0; i < rowCount && total < MAX_LIST_HEIGHT; i++) total += heightOf(i);
+  return Math.min(total, MAX_LIST_HEIGHT);
 }
 
 /**
@@ -35,4 +37,18 @@ export function selfSizedHeight(rowCount: number, hasOpenRow: boolean): number {
  */
 export function shouldLoadOlder(stopIndex: number, rowCount: number, exhausted: boolean, askedAt: number): boolean {
   return !exhausted && askedAt !== rowCount && nearEnd(stopIndex, rowCount);
+}
+
+/** The index of the row with call id `id`, or -1 when `id` is null or no row has it. */
+export function rowIndexOf(rows: ReadonlyArray<{ id: string }>, id: string | null): number {
+  return rows.findIndex((r) => r.id === id);
+}
+
+/**
+ * How many rows now sit above the row that was first: the calls pushed live
+ * since. 0 when nothing was before (`firstId` null) or the row is gone, so a
+ * different list is never read as a shifted one.
+ */
+export function prependedCount(firstId: string | null, rows: ReadonlyArray<{ id: string }>): number {
+  return Math.max(0, rowIndexOf(rows, firstId));
 }

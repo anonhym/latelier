@@ -60,16 +60,21 @@ export function outcomeTint(kind: OutcomeKind): { background: string; color: str
   return null;
 }
 
-/** What a Connection reads as in a row: its name, "(deleted Connection)" when the row names one that no longer has a name, nothing for a row with none. */
-export const DELETED_CONNECTION = '(deleted Connection)';
+/**
+ * A Connection the log names only by id: "(deleted Connection 1a2b3c4d)". The
+ * short id tells two such Connections apart, in a row and in the filter.
+ */
+export function deletedConnectionText(connectionId: string): string {
+  return `(deleted Connection ${shortId(connectionId)})`;
+}
 
 /**
- * The target column (X30 §19.6): the Connection, then `db.collection`, as
+ * The target column (X30 §19.6, a row's Connection with no name read as {@link deletedConnectionText}): the Connection, then `db.collection`, as
  * "Shop › shop.orders". A call that names no database or collection reads as
  * the Connection alone, and one with neither as nothing.
  */
 export function targetText(row: Pick<AgentCallSummary, 'database' | 'collection' | 'connectionName' | 'connectionId'>): string {
-  const connection = row.connectionName ?? (row.connectionId ? DELETED_CONNECTION : null);
+  const connection = row.connectionName ?? (row.connectionId ? deletedConnectionText(row.connectionId) : null);
   const namespace = row.database && row.collection ? `${row.database}.${row.collection}` : (row.database ?? row.collection);
   if (connection && namespace) return `${connection} › ${namespace}`;
   return connection ?? namespace ?? '';
@@ -248,10 +253,27 @@ export function callsQuery(filter: ActivityFilter, now: number): Omit<AgentCalls
   return within ? { ...rest, since: sinceFor(within, now) } : rest;
 }
 
+/** Whether a call is inside a Time window read against `now`; every call is when there is no window. */
+export function inWindow(call: Pick<AgentCallSummary, 'ts'>, within: SinceWindow | undefined, now: number): boolean {
+  return within === undefined || call.ts >= sinceFor(within, now);
+}
+
+/**
+ * The rows still inside the Time window at `now`: as the clock moves, the
+ * oldest age out. The same array when none has, so a list that did not change
+ * is not seen as changed.
+ */
+export function withinWindow<T extends Pick<AgentCallSummary, 'ts'>>(rows: readonly T[], within: SinceWindow | undefined, now: number): readonly T[] {
+  if (within === undefined) return rows;
+  const from = sinceFor(within, now);
+  const kept = rows.filter((r) => r.ts >= from);
+  return kept.length === rows.length ? rows : kept;
+}
+
 /** Whether a call pushed live belongs in a list read with `filter`, as main's own filter would answer. */
 export function callMatches(call: AgentCallSummary, filter: ActivityFilter, now: number = Date.now()): boolean {
   if ((filter.outcome === 'ok' || filter.outcome === 'refused' || filter.outcome === 'failed') && outcomeKind(call.outcome) !== filter.outcome) return false;
-  if (filter.within && call.ts < sinceFor(filter.within, now)) return false;
+  if (!inWindow(call, filter.within, now)) return false;
   const keys = ['sessionId', 'tokenId', 'connectionId', 'database', 'collection', 'tool'] as const;
   return keys.every((k) => filter[k] === undefined || filter[k] === call[k]);
 }

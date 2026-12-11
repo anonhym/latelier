@@ -1,6 +1,6 @@
 // X30 §19.6: when the All activity grid reads older rows, and how tall a list that sizes itself to its rows is.
 import { describe, expect, it } from 'vitest';
-import { MAX_LIST_HEIGHT, NEAR_END_ROWS, ROW_HEIGHT, nearEnd, selfSizedHeight, shouldLoadOlder } from '../../src/features/agents/activityGrid';
+import { MAX_LIST_HEIGHT, NEAR_END_ROWS, ROW_HEIGHT, nearEnd, prependedCount, rowIndexOf, selfSizedHeight, shouldLoadOlder } from '../../src/features/agents/activityGrid';
 
 describe('nearEnd', () => {
   it('is true from ten rows before the last one, and false before that', () => {
@@ -36,16 +36,62 @@ describe('shouldLoadOlder', () => {
 });
 
 describe('selfSizedHeight', () => {
+  const collapsed = () => ROW_HEIGHT;
+
   it('is as tall as the collapsed rows, up to the cap', () => {
     expect(ROW_HEIGHT).toBe(34);
-    expect(selfSizedHeight(0, false)).toBe(0);
-    expect(selfSizedHeight(3, false)).toBe(3 * ROW_HEIGHT);
-    expect(selfSizedHeight(1000, false)).toBe(MAX_LIST_HEIGHT);
-    expect(selfSizedHeight(MAX_LIST_HEIGHT / ROW_HEIGHT, false)).toBeLessThanOrEqual(MAX_LIST_HEIGHT);
+    expect(selfSizedHeight(0, collapsed)).toBe(0);
+    expect(selfSizedHeight(3, collapsed)).toBe(3 * ROW_HEIGHT);
+    expect(selfSizedHeight(1000, collapsed)).toBe(MAX_LIST_HEIGHT);
   });
 
-  it('takes the whole of the cap while a row is held open, whatever the rows', () => {
-    expect(selfSizedHeight(1, true)).toBe(MAX_LIST_HEIGHT);
-    expect(selfSizedHeight(0, true)).toBe(MAX_LIST_HEIGHT);
+  it('is as tall as the rows measured: an open row of 180 px adds that, not the cap', () => {
+    const heights = [34, 180, 34];
+    expect(selfSizedHeight(3, (i) => heights[i]!)).toBe(248);
+    expect(selfSizedHeight(2, (i) => heights[i]!)).toBe(214);
+  });
+
+  it('stops at the cap for a row taller than it, and reads no more rows than it needs', () => {
+    expect(selfSizedHeight(2, (i) => (i === 0 ? 900 : 34))).toBe(MAX_LIST_HEIGHT);
+    const asked: number[] = [];
+    selfSizedHeight(10_000, (i) => {
+      asked.push(i);
+      return ROW_HEIGHT;
+    });
+    expect(asked.length).toBe(Math.ceil(MAX_LIST_HEIGHT / ROW_HEIGHT));
+  });
+
+  it('is exactly the cap when the rows add up to it', () => {
+    expect(selfSizedHeight(4, () => MAX_LIST_HEIGHT / 4)).toBe(MAX_LIST_HEIGHT);
+  });
+});
+
+describe('rowIndexOf', () => {
+  const rows = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+
+  it('finds the row of a call id', () => {
+    expect(rowIndexOf(rows, 'a')).toBe(0);
+    expect(rowIndexOf(rows, 'c')).toBe(2);
+  });
+
+  it('is -1 for an id no row has, for no id, and for no rows', () => {
+    expect(rowIndexOf(rows, 'z')).toBe(-1);
+    expect(rowIndexOf(rows, null)).toBe(-1);
+    expect(rowIndexOf([], 'a')).toBe(-1);
+  });
+});
+
+describe('prependedCount', () => {
+  const rows = [{ id: 'n2' }, { id: 'n1' }, { id: 'a' }, { id: 'b' }];
+
+  it('counts the rows above the one that was first', () => {
+    expect(prependedCount('a', rows)).toBe(2);
+    expect(prependedCount('n2', rows)).toBe(0);
+  });
+
+  it('is 0 when the first row is gone, when there was none, and for no rows', () => {
+    expect(prependedCount('gone', rows)).toBe(0);
+    expect(prependedCount(null, rows)).toBe(0);
+    expect(prependedCount('a', [])).toBe(0);
   });
 });

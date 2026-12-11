@@ -1,5 +1,5 @@
-import type { AgentCallFacets } from '@shared/types';
-import { DELETED_CONNECTION } from './activityRow';
+import type { AgentCallFacets, AgentCallSummary } from '@shared/types';
+import { deletedConnectionText } from './activityRow';
 
 /**
  * The options of All activity's Connection and Tool filters (X30 §19.6), from
@@ -31,9 +31,9 @@ export function connectionOptions(
   const liveIds = new Set(live.map((c) => c.id));
   for (const f of facets) {
     if (liveIds.has(f.id)) continue;
-    options.set(f.id, f.name ? `${f.name} (deleted)` : DELETED_CONNECTION);
+    options.set(f.id, f.name ? `${f.name} (deleted)` : deletedConnectionText(f.id));
   }
-  if (selected !== undefined && !options.has(selected)) options.set(selected, DELETED_CONNECTION);
+  if (selected !== undefined && !options.has(selected)) options.set(selected, deletedConnectionText(selected));
   return [...options].map(([value, label]) => ({ value, label })).sort(byLabel);
 }
 
@@ -42,4 +42,10 @@ export function toolOptions(tools: AgentCallFacets['tools'], selected: string | 
   const names = new Set(tools);
   if (selected !== undefined) names.add(selected);
   return [...names].map((name) => ({ value: name, label: name })).sort(byLabel);
+}
+
+/** Whether a call names a tool or a Connection the facets do not list yet, so the filters' options are out of date. */
+export function namesUnseenFacet(call: Pick<AgentCallSummary, 'tool' | 'connectionId'>, facets: AgentCallFacets): boolean {
+  if (!facets.tools.includes(call.tool)) return true;
+  return call.connectionId !== null && !facets.connections.some((c) => c.id === call.connectionId);
 }

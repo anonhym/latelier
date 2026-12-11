@@ -241,6 +241,13 @@ describe('agentAccess:* channels', () => {
       ['an extra key', { outcome: 'all', limit: 10, request: true }],
       ['a since that is not text', { outcome: 'all', limit: 10, since: 1_700_000_000_000 }],
       ['a since over 64 characters', { outcome: 'all', limit: 10, since: 'x'.repeat(65) }],
+      ['a since that is a word', { outcome: 'all', limit: 10, since: 'yesterday' }],
+      ['a since with an offset instead of Z', { outcome: 'all', limit: 10, since: '2026-11-27T10:00:00.000+02:00' }],
+      ['a since without milliseconds', { outcome: 'all', limit: 10, since: '2026-11-27T10:00:00Z' }],
+      ['a since with no time', { outcome: 'all', limit: 10, since: '2026-11-27' }],
+      ['a since that is not a real date', { outcome: 'all', limit: 10, since: '2026-13-45T10:00:00.000Z' }],
+      ['a cursor ts with an offset', { outcome: 'all', limit: 10, before: { ts: '2026-11-27T10:00:00.000+00:00', id: uuid() } }],
+      ['a cursor ts that is a word', { outcome: 'all', limit: 10, before: { ts: 'now', id: uuid() } }],
       ['no payload', undefined],
     ])('list-calls refuses %s', async (_name, payload) => {
       const env = await invoke(IPC_CHANNELS.agentAccessListCalls, payload);
@@ -428,7 +435,8 @@ describe('agentAccess:* channels', () => {
         collection: 'c'.repeat(256),
         tool: 't'.repeat(256),
         outcome: 'refused',
-        before: { ts: 'x'.repeat(64), id: uuid() },
+        since: '2026-11-27T00:00:00.000Z',
+        before: { ts: '2026-11-27T10:00:00.000Z', id: uuid() },
         limit: 200,
       };
       expect(await ok(IPC_CHANNELS.agentAccessListCalls, full)).toEqual([]);

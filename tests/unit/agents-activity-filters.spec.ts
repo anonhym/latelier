@@ -1,6 +1,6 @@
 // X30 §19.6: the Connection and Tool options of All activity, from the log's facets and the Connections the app holds.
 import { describe, expect, it } from 'vitest';
-import { connectionOptions, toolOptions } from '../../src/features/agents/activityFilters';
+import { connectionOptions, namesUnseenFacet, toolOptions } from '../../src/features/agents/activityFilters';
 
 describe('connectionOptions', () => {
   it('offers each Connection the app holds, by its current name, sorted', () => {
@@ -19,13 +19,17 @@ describe('connectionOptions', () => {
     ]);
   });
 
-  it('reads a deleted Connection whose rows held no name as "(deleted Connection)"', () => {
-    expect(connectionOptions([{ id: 'gone', name: null }], [], undefined)).toEqual([{ value: 'gone', label: '(deleted Connection)' }]);
-    expect(connectionOptions([{ id: 'gone', name: '' }], [], undefined)).toEqual([{ value: 'gone', label: '(deleted Connection)' }]);
+  it('reads a deleted Connection whose rows held no name as "(deleted Connection <short id>)", so two such are told apart', () => {
+    expect(connectionOptions([{ id: 'gone-1234-5678', name: null }], [], undefined)).toEqual([{ value: 'gone-1234-5678', label: '(deleted Connection gone-123)' }]);
+    expect(connectionOptions([{ id: 'gone-1234-5678', name: '' }], [], undefined)).toEqual([{ value: 'gone-1234-5678', label: '(deleted Connection gone-123)' }]);
+    expect(connectionOptions([{ id: 'aaaaaaaa-1', name: null }, { id: 'bbbbbbbb-2', name: null }], [], undefined).map((o) => o.label)).toEqual([
+      '(deleted Connection aaaaaaaa)',
+      '(deleted Connection bbbbbbbb)',
+    ]);
   });
 
   it('always offers the selected Connection, so the select does not show another one', () => {
-    expect(connectionOptions([], [], 'c9')).toEqual([{ value: 'c9', label: '(deleted Connection)' }]);
+    expect(connectionOptions([], [], 'c9')).toEqual([{ value: 'c9', label: '(deleted Connection c9)' }]);
     // A selected one the app holds keeps its name, once.
     expect(connectionOptions([], [{ id: 'c1', name: 'Shop' }], 'c1')).toEqual([{ value: 'c1', label: 'Shop' }]);
     expect(connectionOptions([{ id: 'c1', name: 'Shop' }], [], 'c1')).toEqual([{ value: 'c1', label: 'Shop (deleted)' }]);
@@ -55,5 +59,27 @@ describe('toolOptions', () => {
 
   it('has nothing to offer for no tool', () => {
     expect(toolOptions([], undefined)).toEqual([]);
+  });
+});
+
+describe('namesUnseenFacet', () => {
+  const facets = { connections: [{ id: 'c1', name: 'Shop' }], tools: ['find'] };
+
+  it('is false for a call whose tool and Connection are listed', () => {
+    expect(namesUnseenFacet({ tool: 'find', connectionId: 'c1' }, facets)).toBe(false);
+  });
+
+  it('is true for a tool that is not listed, or a Connection that is not', () => {
+    expect(namesUnseenFacet({ tool: 'count', connectionId: 'c1' }, facets)).toBe(true);
+    expect(namesUnseenFacet({ tool: 'find', connectionId: 'c2' }, facets)).toBe(true);
+  });
+
+  it('does not count a call with no Connection as an unseen one', () => {
+    expect(namesUnseenFacet({ tool: 'find', connectionId: null }, facets)).toBe(false);
+    expect(namesUnseenFacet({ tool: 'count', connectionId: null }, facets)).toBe(true);
+  });
+
+  it('is true for everything while nothing is listed yet', () => {
+    expect(namesUnseenFacet({ tool: 'find', connectionId: 'c1' }, { connections: [], tools: [] })).toBe(true);
   });
 });

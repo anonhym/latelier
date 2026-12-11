@@ -26,6 +26,9 @@ const PAGE_LIMIT = z.number().int().min(1).max(200);
 // Names an Agent sent or a log row holds: matched exactly, never parsed.
 const LoggedName = z.string().max(256);
 const Timestamp = z.string().max(64);
+// The log's `ts` is `Date.toISOString()` text and is compared as text, so a bound or a cursor must have exactly that shape:
+// UTC, milliseconds, `Z`. An offset or a word would filter wrongly with no error.
+const CallTimestamp = z.iso.datetime({ precision: 3 });
 
 const ListCallsInput = z.strictObject({
   sessionId: z.string().uuid().optional(),
@@ -36,8 +39,8 @@ const ListCallsInput = z.strictObject({
   tool: LoggedName.optional(),
   outcome: z.enum(['all', 'ok', 'refused', 'failed']),
   fields: z.enum(['full', 'summary']).optional(),
-  since: Timestamp.optional(),
-  before: z.strictObject({ ts: Timestamp, id: z.string().uuid() }).optional(),
+  since: CallTimestamp.optional(),
+  before: z.strictObject({ ts: CallTimestamp, id: z.string().uuid() }).optional(),
   limit: PAGE_LIMIT,
 });
 const SESSION_SORTS = ['started', 'lastCall', 'calls'] as const;
