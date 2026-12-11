@@ -87,7 +87,7 @@ describe('describeZodIssues', () => {
     expect(describeFor(findInputSchema, { ...target(), projection: 5 })).toBe('projection: must be a JSON object, not a number');
     expect(describeFor(findInputSchema, { ...target(), sort: [1] })).toBe('sort: must be a JSON object, not an array');
     expect(describeFor(aggregateInputSchema, { ...target(), pipeline: [{}, 'x'] }, ['pipeline'])).toBe(
-      'pipeline.1: must be a JSON object, not a string',
+      'pipeline[1]: must be a JSON object, not a string',
     );
   });
 
@@ -97,7 +97,7 @@ describe('describeZodIssues', () => {
     const deep = z.strictObject({ filter: z.strictObject({ inner: z.custom<string>((v) => v === 'ok') }) });
     expect(describeFor(deep, { filter: { inner: 'x' } }, ['filter'])).toBe('filter.inner: custom');
     const wrongRoot = z.strictObject({ stages: z.array(z.custom<string>((v) => v === 'ok')) });
-    expect(describeFor(wrongRoot, { stages: ['x'] }, ['stages'])).toBe('stages.0: custom');
+    expect(describeFor(wrongRoot, { stages: ['x'] }, ['stages'])).toBe('stages[0]: custom');
   });
 
   it('lists an unknown field with the fields the tool takes', () => {
@@ -114,6 +114,25 @@ describe('describeZodIssues', () => {
   it('names the path of an unknown field that is not at the root', () => {
     const nested = z.strictObject({ inner: z.strictObject({}) });
     expect(describeFor(nested, { inner: { x: 1 } }, ['inner'])).toBe('inner: unknown field x; allowed: inner');
+  });
+
+  it('writes an array index in brackets and a name after a dot, as the guards do', () => {
+    const nested = z.strictObject({ a: z.strictObject({ list: z.array(z.strictObject({ n: z.number() })) }) });
+    expect(describeFor(nested, { a: { list: [{ n: 1 }, { n: 'x' }] } }, ['a'])).toBe('a.list[1].n: must be a number');
+    expect(describeFor(z.strictObject({ rows: z.array(z.array(z.number())) }), { rows: [[1], [2, 'x']] }, ['rows'])).toBe('rows[1][1]: must be a number');
+    expect(describeFor(z.array(z.number()), ['x'], [])).toBe('[0]: must be a number');
+  });
+
+  it('keeps a numeric-looking object key as a name, not an index', () => {
+    expect(describeFor(z.strictObject({ ['0']: z.string() }), { ['0']: 5 }, [])).toBe('0: must be a string');
+  });
+
+  it('lists the first ten unknown fields and counts the rest', () => {
+    const many = Object.fromEntries(Array.from({ length: 13 }, (_, i) => [`f${i}`, i]));
+    expect(describeFor(z.strictObject({}), many, ['x'])).toBe('unknown field f0, f1, f2, f3, f4, f5, f6, f7, f8, f9 and 3 more; allowed: x');
+    const ten = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`f${i}`, i]));
+    expect(describeFor(z.strictObject({}), ten, [])).toBe('unknown field f0, f1, f2, f3, f4, f5, f6, f7, f8, f9');
+    expect(describeFor(z.strictObject({}), { ...ten, f10: 1 }, [])).toBe('unknown field f0, f1, f2, f3, f4, f5, f6, f7, f8, f9 and 1 more');
   });
 
   it('names the zod code for any other issue', () => {
