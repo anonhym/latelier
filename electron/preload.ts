@@ -191,7 +191,11 @@ const api: IpcApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.agentAccessStateEvent, listener);
     },
     listCalls: (input) => call(IPC_CHANNELS.agentAccessListCalls, input),
+    listCallFacets: () => call(IPC_CHANNELS.agentAccessListCallFacets, {}),
     listSessions: (input) => call(IPC_CHANNELS.agentAccessListSessions, input),
+    getSession: (input) => call(IPC_CHANNELS.agentAccessGetSession, input),
+    sessionReached: (input) => call(IPC_CHANNELS.agentAccessSessionReached, input),
+    clearSessions: (input) => call(IPC_CHANNELS.agentAccessClearSessions, input),
     endSession: (input) => call(IPC_CHANNELS.agentAccessEndSession, input),
     onCall: (cb) => {
       const listener = (_evt: unknown, row: unknown) => cb(row as Parameters<typeof cb>[0]);

@@ -9,16 +9,23 @@ import {
   type AgentsPageNames,
 } from '../../src/features/agents/agentsPage';
 
+const NOW = new Date(2026, 10, 27, 12, 0).getTime();
+const AT_0912 = new Date(2026, 10, 27, 9, 12).toISOString();
+
+/** The labels of a page's crumbs. */
+const labels = (crumbs: ReadonlyArray<{ label: string }>) => crumbs.map((c) => c.label);
+
 const names: AgentsPageNames = {
   tokens: [
     { id: 't1', name: 'laptop-claude' },
     { id: 't2', name: 'cursor-work' },
   ],
   sessions: [
-    { id: 's1', tokenName: 'laptop-claude', clientName: 'claude-code', folder: '~/Projects/shop-api' },
-    { id: 's2', tokenName: 'cursor-work', clientName: 'cursor', folder: null },
-    { id: 's3', tokenName: 'cursor-work', clientName: null, folder: null },
+    { id: 's1', tokenId: 't1', tokenName: 'laptop-claude', clientName: 'claude-code', folder: '~/Projects/shop-api', startedAt: AT_0912 },
+    { id: 's2', tokenId: 't2', tokenName: 'cursor-work', clientName: 'cursor', folder: null, startedAt: AT_0912 },
+    { id: 's3', tokenId: 't2', tokenName: 'cursor-work', clientName: null, folder: null, startedAt: AT_0912 },
   ],
+  now: NOW,
 };
 
 describe('folderLastSegment', () => {
@@ -51,34 +58,83 @@ describe('agentsTabLabel and agentsBreadcrumb', () => {
     expect(agentsTabLabel({ kind: 'connect' }, names)).toBe('Agents · Connect an Agent');
     expect(agentsTabLabel({ kind: 'setup' }, names)).toBe('Agents · Setup & capabilities');
     expect(agentsTabLabel({ kind: 'activity' }, names)).toBe('Agents · All activity');
-    expect(agentsBreadcrumb(HOME_PAGE, names)).toEqual(['Agents', 'Home']);
+    expect(labels(agentsBreadcrumb(HOME_PAGE, names))).toEqual(['Agents', 'Home']);
   });
 
   it("names an Agent page by the token's name, or 'Agent' when it is not known", () => {
     expect(agentsTabLabel({ kind: 'agent', tokenId: 't2' }, names)).toBe('Agents · cursor-work');
-    expect(agentsPageCrumbs({ kind: 'agent', tokenId: 'gone' }, names)).toEqual(['Agent']);
+    expect(labels(agentsPageCrumbs({ kind: 'agent', tokenId: 'gone' }, names))).toEqual(['Agent']);
   });
 
   it('names a live session by its Agent and its folder, else its client', () => {
-    expect(agentsTabLabel({ kind: 'session', sessionId: 's1' }, names)).toBe('Agents · laptop-claude · shop-api');
-    expect(agentsBreadcrumb({ kind: 'session', sessionId: 's2' }, names)).toEqual(['Agents', 'cursor-work', 'cursor']);
+    expect(agentsTabLabel({ kind: 'session', sessionId: 's1' }, names)).toBe('Agents · laptop-claude · shop-api · today 09:12');
+    expect(labels(agentsBreadcrumb({ kind: 'session', sessionId: 's2' }, names))).toEqual(['Agents', 'cursor-work', 'cursor · today 09:12']);
   });
 
   it('prefers the live record over what the link carried', () => {
     expect(
-      agentsPageCrumbs({ kind: 'session', sessionId: 's1', agentName: 'old', where: 'elsewhere' }, names),
-    ).toEqual(['laptop-claude', 'shop-api']);
-    expect(agentsPageCrumbs({ kind: 'session', sessionId: 's3', where: 'elsewhere' }, names)).toEqual([
+      labels(agentsPageCrumbs({ kind: 'session', sessionId: 's1', agentName: 'old', where: 'elsewhere' }, names)),
+    ).toEqual(['laptop-claude', 'shop-api · today 09:12']);
+    expect(labels(agentsPageCrumbs({ kind: 'session', sessionId: 's3', where: 'elsewhere', startedAt: '2020-01-01T00:00:00.000Z' }, names))).toEqual([
       'cursor-work',
-      'Session',
+      'Session · today 09:12',
     ]);
   });
 
   it('falls back to what the link carried for an ended session, then to the kind', () => {
-    expect(agentsPageCrumbs({ kind: 'session', sessionId: 'ended', agentName: 'desktop', where: 'reports' }, names)).toEqual([
+    expect(labels(agentsPageCrumbs({ kind: 'session', sessionId: 'ended', agentName: 'desktop', where: 'reports' }, names))).toEqual([
       'desktop',
       'reports',
     ]);
-    expect(agentsPageCrumbs({ kind: 'session', sessionId: 'ended' }, names)).toEqual(['Agent', 'Session']);
+    expect(labels(agentsPageCrumbs({ kind: 'session', sessionId: 'ended' }, names))).toEqual(['Agent', 'Session']);
+  });
+
+  it("tells two sessions in one folder apart by their start: the link's for an ended one, a date past today", () => {
+    const at = (h: number, m: number, d: number) => new Date(2026, 10, d, h, m).toISOString();
+    const crumbs = (startedAt: string) =>
+      labels(agentsPageCrumbs({ kind: 'session', sessionId: 'gone', agentName: 'desktop', where: 'shop-api', startedAt }, names));
+    expect(crumbs(at(9, 12, 27))).toEqual(['desktop', 'shop-api · today 09:12']);
+    expect(crumbs(at(18, 5, 26))).toEqual(['desktop', 'shop-api · yesterday 18:05']);
+    expect(crumbs(at(8, 30, 20))).toEqual(['desktop', 'shop-api · Nov 20 08:30']);
+    expect(agentsTabLabel({ kind: 'session', sessionId: 'gone', agentName: 'desktop', where: 'shop-api', startedAt: at(9, 12, 27) }, names)).toBe(
+      'Agents · desktop · shop-api · today 09:12',
+    );
+  });
+});
+
+// X30 §19.8: every crumb but the last opens its page.
+describe('crumbs carry the page they open', () => {
+  it('opens Home from Agents, and the page in front from its own crumb', () => {
+    expect(agentsBreadcrumb(HOME_PAGE, names)).toEqual([
+      { label: 'Agents', page: HOME_PAGE },
+      { label: 'Home', page: HOME_PAGE },
+    ]);
+    const activity = { kind: 'activity', connectionId: 'c1', sessionId: 's9' } as const;
+    expect(agentsBreadcrumb(activity, names)).toEqual([
+      { label: 'Agents', page: HOME_PAGE },
+      { label: 'All activity', page: activity },
+    ]);
+    const agent = { kind: 'agent', tokenId: 't2' } as const;
+    expect(agentsPageCrumbs(agent, names)).toEqual([{ label: 'cursor-work', page: agent }]);
+  });
+
+  it("opens a live session's Agent from its crumb, and the session from its own", () => {
+    const page = { kind: 'session', sessionId: 's1' } as const;
+    expect(agentsBreadcrumb(page, names)).toEqual([
+      { label: 'Agents', page: HOME_PAGE },
+      { label: 'laptop-claude', page: { kind: 'agent', tokenId: 't1' } },
+      { label: 'shop-api · today 09:12', page },
+    ]);
+  });
+
+  it("opens an ended session's Agent from the link's token, and leaves the crumb unlinked when none is known", () => {
+    const linked = { kind: 'session', sessionId: 'gone', agentName: 'desktop', where: 'reports', tokenId: 't2' } as const;
+    expect(agentsPageCrumbs(linked, names)[0]).toEqual({ label: 'desktop', page: { kind: 'agent', tokenId: 't2' } });
+    expect(agentsPageCrumbs({ ...linked, tokenId: null }, names)[0]).toEqual({ label: 'desktop', page: null });
+    expect(agentsPageCrumbs({ kind: 'session', sessionId: 'gone' }, names)[0]).toEqual({ label: 'Agent', page: null });
+  });
+
+  it('prefers the live session\'s token over the one the link carried', () => {
+    expect(agentsPageCrumbs({ kind: 'session', sessionId: 's1', tokenId: 'stale' }, names)[0]?.page).toEqual({ kind: 'agent', tokenId: 't1' });
   });
 });

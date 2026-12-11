@@ -1,6 +1,8 @@
 import type { AgentSessionInfo, AgentSessionRow, AgentTokenInfo } from '@shared/types';
 import { folderLastSegment } from './agentsPage';
+import { shortId } from './activityRow';
 import { ago, clock, dayWord, elapsedShort } from './agentsTime';
+import { compareCodeUnits } from '../../utils/codeUnitOrder';
 
 /** The ended sessions an Agent row lists before **Show all** (X30 §3). */
 export const ENDED_SHOWN = 5;
@@ -25,7 +27,7 @@ export function agentRows(
     .map((t) => {
       const live = sessions
         .filter((s) => s.tokenId === t.id)
-        .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+        .sort((a, b) => compareCodeUnits(b.startedAt, a.startedAt));
       const meta =
         live.length > 0
           ? `${live.length} live`
@@ -36,23 +38,71 @@ export function agentRows(
     });
 }
 
-/** A live session's second line: "shop-api · 34 min", or the client's version when no folder was reported. */
-export function liveSessionLine(session: Pick<AgentSessionInfo, 'folder' | 'clientVersion' | 'startedAt'>, now: number): string {
+const callsText = (n: number): string => `${n} ${n === 1 ? 'call' : 'calls'}`;
+
+/** A live session's second line: "shop-api · 34 min · 12 calls", or the client's version when no folder was reported. */
+export function liveSessionLine(
+  session: Pick<AgentSessionInfo, 'folder' | 'clientVersion' | 'startedAt' | 'callCount'>,
+  now: number,
+): string {
   const where = folderLastSegment(session.folder) ?? session.clientVersion;
   const since = elapsedShort(session.startedAt, now);
-  return where ? `${where} · ${since}` : since;
+  return `${where ? `${where} · ${since}` : since} · ${callsText(session.callCount)}`;
 }
 
-/** "ended · today 09:12–09:40". */
-export function endedSessionLine(session: Pick<AgentSessionRow, 'startedAt' | 'endedAt'>, now: number): string {
+/** "ended · today 09:12–09:40 · 12 calls". */
+export function endedSessionLine(session: Pick<AgentSessionRow, 'startedAt' | 'endedAt' | 'callCount'>, now: number): string {
   const end = session.endedAt ? `–${clock(session.endedAt)}` : '';
-  return `ended · ${dayWord(session.startedAt, now)} ${clock(session.startedAt)}${end}`;
+  return `ended · ${dayWord(session.startedAt, now)} ${clock(session.startedAt)}${end} · ${callsText(session.callCount)}`;
 }
 
-/** The ended rows to draw under an Agent and whether **Show all** is needed. */
+/** The first line of an ended row: the folder's last segment, else the client, else "Unknown client". */
+export function endedSessionTitle(session: Pick<AgentSessionRow, 'folder' | 'clientName'>): string {
+  return folderLastSegment(session.folder) ?? session.clientName ?? 'Unknown client';
+}
+
+/** A problem marker on a session row: the tint and the words a screen reader gets. */
+export interface SessionMarker {
+  kind: 'refused' | 'failed';
+  label: string;
+}
+
+/** "has refused calls" and "has failed calls", for the counts that are non-zero. */
+export function sessionMarkers(session: Pick<AgentSessionInfo, 'refusedCount' | 'failedCount'>): SessionMarker[] {
+  const out: SessionMarker[] = [];
+  if (session.refusedCount > 0) out.push({ kind: 'refused', label: 'has refused calls' });
+  if (session.failedCount > 0) out.push({ kind: 'failed', label: 'has failed calls' });
+  return out;
+}
+
+/**
+ * A session row's accessible name: the client, live or ended, the line under
+ * it, then the markers. The markers are drawn as dots, so the name is the only
+ * place a screen reader hears "has refused calls".
+ */
+export function sessionRowLabel(client: string, state: 'live' | 'ended', line: string, markers: ReadonlyArray<SessionMarker>): string {
+  return [client, state, line, ...markers.map((m) => m.label)].join(', ');
+}
+
+/** The tooltip of a session row: the client, the full folder and the short id, one per line. Every part is untrusted text. */
+export function sessionTooltip(session: Pick<AgentSessionInfo, 'id' | 'clientName' | 'clientVersion' | 'folder'>): string {
+  const client = [session.clientName ?? 'Unknown client', session.clientVersion].filter(Boolean).join(' ');
+  return [client, session.folder, shortId(session.id)].filter((line) => line !== null && line !== '').join('\n');
+}
+
+/**
+ * The ended rows to draw under an Agent and whether **Show all** is needed.
+ * An ended session with no call is never listed (X30 §19.4); the read leaves
+ * them out already, and a row kept from before still goes.
+ */
 export function endedSlice(rows: ReadonlyArray<AgentSessionRow>): { shown: AgentSessionRow[]; more: boolean } {
-  const ended = rows.filter((r) => r.endedAt !== null);
+  const ended = rows.filter((r) => r.endedAt !== null && r.callCount > 0);
   return { shown: ended.slice(0, ENDED_SHOWN), more: ended.length > ENDED_SHOWN };
+}
+
+/** "Show all (61)": the Agent's stored sessions, empty ones included. */
+export function showAllLabel(sessionCount: number): string {
+  return `Show all (${sessionCount})`;
 }
 
 /**

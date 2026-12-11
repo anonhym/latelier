@@ -128,3 +128,24 @@ export function copySetupBox(agentName: string, clientLabel: string, liveSession
     ].join('\n\n'),
   };
 }
+
+const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** Button 1 of the clear confirm deletes; 0 (Cancel, and Escape) does nothing. */
+export const CLEAR_CONFIRMED = 1;
+
+/**
+ * X27 §17.7: clearing sessions deletes Agent Read Log rows too, so main asks,
+ * with the counts, before anything goes. The sentence is the spec's.
+ */
+export function clearSessionsBox(sessions: number, calls: number): AgentMessageBox {
+  return {
+    type: 'warning',
+    buttons: ['Cancel', 'Delete'],
+    defaultId: 0,
+    cancelId: 0,
+    title: 'Clear ended sessions?',
+    message: `Delete ${count(sessions, 'ended session', 'ended sessions')}${calls === 0 ? '' : ` and ${sessions === 1 ? 'its' : 'their'} ${count(calls, 'Agent Read Log row', 'Agent Read Log rows')}`}? This cannot be undone.`,
+    detail: '',
+  };
+}

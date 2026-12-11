@@ -2,12 +2,17 @@ import { randomUUID } from 'node:crypto';
 import type { MongoClient } from 'mongodb';
 import type {
   AgentAccessState,
+  AgentCallFacets,
   AgentCallRow,
   AgentCopyResult,
   AgentCallSummary,
   AgentCallsQuery,
+  AgentClearSessionsInput,
+  AgentClearSessionsResult,
+  AgentSessionDetail,
   AgentSessionEndReason,
   AgentSessionInfo,
+  AgentSessionReach,
   AgentSessionRow,
   AgentSessionsQuery,
   AgentTokenInfo,
@@ -20,6 +25,8 @@ import type { Logger } from '../log.ts';
 import { ConflictError, NotFoundError, SystemError, ValidationError } from '../errors.ts';
 import { classifyMongoOpError } from '../mongo/errors.ts';
 import {
+  clearSessionsBox,
+  CLEAR_CONFIRMED,
   connectClientBox,
   COPY_CONFIRMED,
   copySetupBox,
@@ -36,12 +43,14 @@ import { ConnectionRequests } from '../agent/connectionRequests.ts';
 import { AgentGate, type AgentPool } from '../agent/AgentGate.ts';
 import { AgentServer, type AgentSessionEvent } from '../agent/AgentServer.ts';
 import { displayFolder } from '../agent/folderDisplay.ts';
+import { outcomeKind } from '../agent/outcomeClass.ts';
+import { sessionKeyFitsSort, sessionSortKey } from '../agent/callQuery.ts';
 import { AgentToolRunner } from '../agent/AgentToolRunner.ts';
 import { AGENT_TOOLS, type AgentProposals, type AgentReferenceRules } from '../agent/tools.ts';
 import { generateToken, hashToken } from '../agent/token.ts';
 import type { AgentTokenRepo, AgentTokenRow } from '../db/repositories/AgentTokenRepo.ts';
 import type { AgentReadLogRepo } from '../db/repositories/AgentReadLogRepo.ts';
-import type { AgentSessionRepo } from '../db/repositories/AgentSessionRepo.ts';
+import type { AgentSessionRepo, SessionCounts } from '../db/repositories/AgentSessionRepo.ts';
 import { connectionIdentityFingerprint, type ConnectionRepo } from '../db/repositories/ConnectionRepo.ts';
 import type { AppStateService } from './AppStateService.ts';
 
@@ -98,8 +107,12 @@ export interface AgentAccessDeps {
 interface SessionStats {
   callCount: number;
   refusedCount: number;
+  failedCount: number;
   lastCallAt: string | null;
 }
+
+/** Sessions read per query while a folder search looks for matches: the folder is sealed, so each is opened in main. */
+const FOLDER_SCAN_BATCH = 200;
 
 /** Read counts are pushed at most this often: a burst of tool calls is one update. */
 const READ_COUNT_EMIT_MS = 250;
@@ -110,12 +123,14 @@ export const CLIPBOARD_CLEAR_MS = 5 * 60 * 1000;
 /** How often quiet Connection requests are looked for; each one lives 30 minutes past its last refusal. */
 const REQUEST_SWEEP_MS = 60 * 1000;
 
-function toInfo(row: AgentTokenRow): AgentTokenInfo {
+function toInfo(row: AgentTokenRow, counts: SessionCounts | undefined): AgentTokenInfo {
   return {
     id: row.id,
     name: row.name,
     createdAt: row.created_at,
     lastUsedAt: row.last_used_at ?? undefined,
+    sessionCount: counts?.sessionCount ?? 0,
+    emptySessionCount: counts?.emptySessionCount ?? 0,
   };
 }
 
@@ -137,6 +152,10 @@ export class AgentAccessService {
   /** Last privilege verdict per Connection, this run only. Display only: sharing always re-checks. */
   private privilegeByConnection = new Map<string, PrivilegeResult>();
   private enabling: Promise<{ enabled: boolean }> | null = null;
+  /** One clear question at a time: the same request while main's dialog is up is the same question. */
+  private clearing: { key: string; answer: Promise<AgentClearSessionsResult> } | null = null;
+  /** Each Agent's session counts, read once and dropped when a session opens, closes or is cleared. */
+  private tokenCounts: Map<string, SessionCounts> | null = null;
   /** One share question per Connection at a time. */
   private sharing = new Map<string, Promise<{ shared: boolean; privilege?: PrivilegeResult }>>();
   private emitTimer: NodeJS.Timeout | null = null;
@@ -282,6 +301,7 @@ export class AgentAccessService {
         folder: this.displayFolder(s.folder),
         callCount: stats?.callCount ?? 0,
         refusedCount: stats?.refusedCount ?? 0,
+        failedCount: stats?.failedCount ?? 0,
         lastCallAt: stats?.lastCallAt ?? null,
       };
     });
@@ -292,25 +312,111 @@ export class AgentAccessService {
     return this.deps.readLogRepo.listCalls(query);
   }
 
+  /** Every Connection and tool the log holds, each Connection with the name on its newest row (X27 §17.7). */
+  listCallFacets(): AgentCallFacets {
+    return this.deps.readLogRepo.callFacets();
+  }
+
   /**
-   * Stored sessions, newest first, with the folder in display form. The raw path never leaves main.
+   * Stored sessions on the query's sort, with the folder in display form. The raw path never leaves main.
    * An open row the server no longer holds is left out: its end could not be written, and showing
    * it as live would disagree with `getState`. The next launch closes it as `unknown`.
+   * The folder is sealed, so each candidate is opened and matched here (X27 §17.7).
    */
   listSessions(query: AgentSessionsQuery): AgentSessionRow[] {
+    if (query.before && !sessionKeyFitsSort(query.before.key, query.sort)) {
+      throw new ValidationError('The cursor key does not fit the sort: a number for calls, a time for the others.');
+    }
     const live = new Set(this.server.liveSessions().map((s) => s.id));
+    const needle = query.folder?.toLowerCase();
     // Rows are left out after the limit is applied, so reads go on until a full page survives
     // or the table runs out: a short or empty page would tell the caller there is nothing older.
     const out: AgentSessionRow[] = [];
     let before = query.before;
+    // A folder search may scan far past the page it fills, so it reads in large batches; without one a batch is the page.
+    const batch = needle === undefined ? query.limit : FOLDER_SCAN_BATCH;
     for (;;) {
-      const page = this.deps.sessionRepo.list({ ...query, ...(before ? { before } : {}) });
-      for (const row of page) if (row.endedAt !== null || live.has(row.id)) out.push(row);
+      const page = this.deps.sessionRepo.list({ ...query, limit: batch, ...(before ? { before } : {}) });
+      for (const row of page) {
+        if (row.endedAt === null && !live.has(row.id)) continue;
+        const folder = this.displayFolder(row.folder);
+        if (needle !== undefined && !(folder ?? '').toLowerCase().includes(needle)) continue;
+        out.push({ ...row, folder });
+      }
       const last = page[page.length - 1];
-      if (out.length >= query.limit || !last || page.length < query.limit) break;
-      before = { startedAt: last.startedAt, id: last.id };
+      if (out.length >= query.limit || !last || page.length < batch) break;
+      // From the last row scanned, not the last kept: the rows between were left out for good.
+      before = { key: sessionSortKey(last, query.sort), id: last.id };
     }
-    return out.slice(0, query.limit).map((row) => ({ ...row, folder: this.displayFolder(row.folder) }));
+    return out.slice(0, query.limit);
+  }
+
+  /**
+   * One session with its Agent's previous and next ones by start time, skipping ended sessions with no call.
+   * Null for an unknown id and for an open row the server does not hold, as `listSessions` leaves it out.
+   */
+  getSession(id: string): AgentSessionDetail | null {
+    const live = new Set(this.server.liveSessions().map((s) => s.id));
+    const shown = (row: { id: string; endedAt: string | null }): boolean => row.endedAt !== null || live.has(row.id);
+    const stored = this.deps.sessionRepo.findById(id);
+    if (!stored || !shown(stored)) return null;
+    const step = (direction: 'older' | 'newer'): string | null => {
+      if (stored.tokenId === null) return null;
+      let from = { startedAt: stored.startedAt, id: stored.id };
+      for (;;) {
+        const next = this.deps.sessionRepo.neighbour(direction, stored.tokenId, from);
+        if (!next) return null;
+        if (shown(next)) return next.id;
+        // An open row the server does not hold is not a page the reader can open: step past it.
+        from = { startedAt: next.startedAt, id: next.id };
+      }
+    };
+    return { session: { ...stored, folder: this.displayFolder(stored.folder) }, olderId: step('older'), newerId: step('newer') };
+  }
+
+  /** The Connections one session named, newest first, with their counts. */
+  sessionReached(sessionId: string): AgentSessionReach[] {
+    return this.deps.readLogRepo.sessionReach(sessionId);
+  }
+
+  /**
+   * Deletes ended sessions and their Agent Read Log rows, but only after main's own dialog says how many:
+   * the log is the user's record of what Agents read, so the renderer cannot clear it on its own say.
+   * The sessions are chosen before the dialog and deleted by id after it, so the number shown is the most
+   * that can go. A live session, a session that backs a pending or later Proposal, and a row with no session stay.
+   */
+  clearSessions(input: AgentClearSessionsInput): Promise<AgentClearSessionsResult> {
+    const key = JSON.stringify([input.scope, input.days ?? null, input.tokenId ?? null]);
+    if (this.clearing) {
+      // Two clicks while the dialog is up are one question; a different request is refused, not asked over it.
+      // Not `{ cancelled: true }`: the renderer cannot tell that from the user pressing Cancel.
+      return this.clearing.key === key ? this.clearing.answer : Promise.reject(new ConflictError('A clear is already being confirmed.'));
+    }
+    const answer = this.askToClear(input).finally(() => {
+      this.clearing = null;
+    });
+    this.clearing = { key, answer };
+    return answer;
+  }
+
+  private async askToClear(input: AgentClearSessionsInput): Promise<AgentClearSessionsResult> {
+    const days = input.days;
+    if ((input.scope === 'olderThan') !== (days !== undefined)) {
+      throw new ValidationError('days is required with olderThan, and only with it.');
+    }
+    const cutoff = days === undefined ? undefined : new Date(this.now() - days * 86_400_000).toISOString();
+    const ids = this.deps.sessionRepo.clearableIds({
+      scope: input.scope,
+      ...(input.tokenId === undefined ? {} : { tokenId: input.tokenId }),
+      ...(cutoff === undefined ? {} : { cutoff }),
+    });
+    if (ids.length === 0) return { sessions: 0, calls: 0 };
+    const answer = await this.deps.dialogs.showMessageBox(clearSessionsBox(ids.length, this.deps.sessionRepo.countLogRows(ids)));
+    if (answer.response !== CLEAR_CONFIRMED) return { cancelled: true };
+    const done = this.deps.sessionRepo.deleteSessionsAndCalls(ids, input.scope);
+    this.tokenCounts = null;
+    this.emitState();
+    return done;
   }
 
   /** Ends one live session at the user's request. Throws NotFoundError when it is not live. */
@@ -325,7 +431,14 @@ export class AgentAccessService {
   }
 
   listTokens(): AgentTokenInfo[] {
-    return this.deps.tokenRepo.list().map(toInfo);
+    const counts = this.sessionCounts();
+    return this.deps.tokenRepo.list().map((row) => toInfo(row, counts.get(row.id)));
+  }
+
+  private sessionCounts(): Map<string, SessionCounts> {
+    // Only what the lists show: an open row the server does not hold is left out of them, so out of the counts too.
+    this.tokenCounts ??= this.deps.sessionRepo.countsByToken(this.server.liveSessions().map((s) => s.id));
+    return this.tokenCounts;
   }
 
   /** The plaintext token is returned once, to the caller that shows it; only its hash is stored. */
@@ -339,7 +452,7 @@ export class AgentAccessService {
       last_used_at: null,
     };
     this.deps.tokenRepo.insert(row);
-    return { info: toInfo(row), token };
+    return { info: toInfo(row, undefined), token };
   }
 
   /** A new token replaces the hash: the old one stops working at once, live sessions at their next call. */
@@ -350,7 +463,7 @@ export class AgentAccessService {
     this.server.closeSessionsForToken(id);
     const row = this.deps.tokenRepo.findById(id);
     if (!row) throw new NotFoundError(`agent token ${id} not found`);
-    return { info: toInfo(row), token };
+    return { info: toInfo(row, this.sessionCounts().get(id)), token };
   }
 
   revokeToken(id: string): void {
@@ -586,7 +699,7 @@ export class AgentAccessService {
     const row = this.deps.tokenRepo.findById(id);
     if (!row) throw new NotFoundError(`agent token ${id} not found`);
     this.emitState();
-    return toInfo(row);
+    return toInfo(row, this.sessionCounts().get(id));
   }
 
   /**
@@ -667,9 +780,13 @@ export class AgentAccessService {
     if (row.outcome !== 'INPUT_REQUIRED') {
       this.readCount += 1;
       const stats = row.sessionId === null ? undefined : this.sessionStats.get(row.sessionId);
+      // A call that finished after its session ended: the session's stored count moved, and the cached read took the session as empty.
+      if (row.sessionId !== null && !stats) this.tokenCounts = null;
       if (stats) {
         stats.callCount += 1;
-        if (row.outcome !== 'ok') stats.refusedCount += 1;
+        const kind = outcomeKind(row.outcome);
+        if (kind === 'refused') stats.refusedCount += 1;
+        else if (kind === 'failed') stats.failedCount += 1;
         stats.lastCallAt = row.ts;
       }
     }
@@ -696,9 +813,11 @@ export class AgentAccessService {
 
   /** A session opening or closing is pushed at once, not coalesced. */
   private onSessionEvent(event: AgentSessionEvent): void {
+    // The session's row was written (or closed) before this event, so the next read counts it.
+    this.tokenCounts = null;
     const id = event.session.identity.sessionId;
     if (event.kind === 'opened') {
-      this.sessionStats.set(id, { callCount: 0, refusedCount: 0, lastCallAt: null });
+      this.sessionStats.set(id, { callCount: 0, refusedCount: 0, failedCount: 0, lastCallAt: null });
     } else {
       this.sessionStats.delete(id);
       this.requests.endSession(id);

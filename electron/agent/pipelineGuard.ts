@@ -1,5 +1,6 @@
 import { isWriteStage } from '../mongo/writeStages.ts';
 import { AgentToolError } from './errorMap.ts';
+import { echoKey, UNPRINTABLE } from './safeText.ts';
 
 /** X27 §7.2: the only stages an Agent may run, at any depth. A stage a later server adds stays refused until it is listed here. */
 export const ALLOWED_STAGES: ReadonlySet<string> = new Set([
@@ -39,7 +40,19 @@ export const MAX_PIPELINE_NESTING = 16;
 /** How deep any JSON value an Agent sends may nest, so no walk below can exhaust the stack. */
 export const MAX_JSON_DEPTH = 100;
 
-const MAX_OPERATOR_NAME = 64;
+/**
+ * What an Agent can use in place of a stage that is refused (X27 §17.2).
+ * Keyed by the stage, held as an own-property record so no inherited name matches.
+ */
+export const STAGE_ALTERNATIVES: Readonly<Record<string, string>> = Object.freeze({
+  $collStats: 'Use count for a document count, collection_stats for sizes and indexes, or collection_schema for the shape.',
+  $indexStats: 'list_indexes lists the indexes.',
+  $out: 'Agents are read-only.',
+  $merge: 'Agents are read-only.',
+  $search: 'Atlas Search is not available to Agents.',
+  $searchMeta: 'Atlas Search is not available to Agents.',
+  $vectorSearch: 'Atlas Search is not available to Agents.',
+});
 
 function invalid(message: string): AgentToolError {
   return new AgentToolError('INVALID_INPUT', message);
@@ -77,22 +90,25 @@ export function assertNoServerJs(value: unknown): void {
     if (typeof node !== 'object' || node === null) continue;
     // Own keys; an array's are its indices. A loop, not `push(...node)`, which a long array would break.
     for (const key of Object.keys(node)) {
-      if (SERVER_JS_KEYS.has(key)) throw new AgentToolError('JS_NOT_ALLOWED');
+      if (SERVER_JS_KEYS.has(key)) {
+        throw new AgentToolError('JS_NOT_ALLOWED', `${key} runs JavaScript on the server and is not allowed. Use $expr instead.`);
+      }
       stack.push((node as Record<string, unknown>)[key]);
     }
   }
 }
 
-export type StageVisitor = (op: string, body: unknown) => void;
+/** Called for every stage with its operator, its body and where it sits (`pipeline[2]`, `pipeline[1].$lookup.pipeline[0]`). */
+export type StageVisitor = (op: string, body: unknown, path: string) => void;
 
-/** The pipelines nested in one stage's body. A malformed container is refused rather than skipped. */
-function nestedPipelines(op: string, body: unknown): unknown[] {
+/** The pipelines nested in one stage's body, each with the path that names it. A malformed container is refused rather than skipped. */
+function nestedPipelines(op: string, body: unknown, path: string): Array<[path: string, pipeline: unknown]> {
   if (op === '$facet') {
-    if (!isRecord(body)) throw invalid('$facet takes an object of pipelines.');
-    return Object.keys(body).map((key) => body[key]);
+    if (!isRecord(body)) throw invalid(`${path}: $facet takes an object of pipelines.`);
+    return Object.keys(body).map((key): [string, unknown] => [`${path}.$facet.${echoKey(key)}`, body[key]]);
   }
   if ((op === '$lookup' || op === '$unionWith') && isRecord(body) && Object.hasOwn(body, 'pipeline')) {
-    return [body.pipeline];
+    return [[`${path}.${op}.pipeline`, body.pipeline]];
   }
   return [];
 }
@@ -100,21 +116,23 @@ function nestedPipelines(op: string, body: unknown): unknown[] {
 /**
  * Calls `visit` for every stage of `pipeline` and of every pipeline nested in
  * it, outermost first. A stage that is not an object with exactly one operator
- * key is INVALID_INPUT: the server would refuse it anyway, and a stage this
- * walk cannot read is one it cannot vouch for.
+ * key is INVALID_INPUT, and says where: the server would refuse it anyway, and
+ * a stage this walk cannot read is one it cannot vouch for. `path` names
+ * `pipeline` itself; a `$facet` key in it is the Agent's own text.
  */
-export function walkStages(pipeline: unknown, visit: StageVisitor, level = 0): void {
-  if (level > MAX_PIPELINE_NESTING) throw invalid('The pipeline is nested too deeply.');
-  if (!Array.isArray(pipeline)) throw invalid('A pipeline must be an array of stages.');
-  for (const stage of pipeline) {
-    if (!isRecord(stage)) throw invalid('Each pipeline stage must be an object.');
+export function walkStages(pipeline: unknown, visit: StageVisitor, level = 0, path = 'pipeline'): void {
+  if (level > MAX_PIPELINE_NESTING) throw invalid(`${path}: The pipeline is nested too deeply.`);
+  if (!Array.isArray(pipeline)) throw invalid(`${path}: A pipeline must be an array of stages.`);
+  pipeline.forEach((stage: unknown, index) => {
+    const at = `${path}[${index}]`;
+    if (!isRecord(stage)) throw invalid(`${at}: Each pipeline stage must be an object.`);
     const keys = Object.keys(stage);
-    if (keys.length !== 1) throw invalid('Each pipeline stage must have exactly one operator.');
+    if (keys.length !== 1) throw invalid(`${at}: Each pipeline stage must have exactly one operator.`);
     const op = keys[0]!;
     const body = stage[op];
-    visit(op, body);
-    for (const inner of nestedPipelines(op, body)) walkStages(inner, visit, level + 1);
-  }
+    visit(op, body, at);
+    for (const [innerPath, inner] of nestedPipelines(op, body, at)) walkStages(inner, visit, level + 1, innerPath);
+  });
 }
 
 /**
@@ -125,7 +143,13 @@ export function walkStages(pipeline: unknown, visit: StageVisitor, level = 0): v
 export function assertPipeline(pipeline: unknown, allowed: ReadonlySet<string> = ALLOWED_STAGES): void {
   walkStages(pipeline, (op) => {
     if (allowed.has(op) && !isWriteStage(op)) return;
-    const shown = op.length > MAX_OPERATOR_NAME ? `${op.slice(0, MAX_OPERATOR_NAME)}...` : op;
-    throw new AgentToolError('STAGE_NOT_ALLOWED', `The pipeline stage ${shown} is not allowed.`);
+    // The operator is the Agent's own key: cut, and hidden when it holds an unsafe character.
+    const shown = echoKey(op);
+    const cut = op.length > shown.length && shown !== UNPRINTABLE ? '...' : '';
+    const alternative = Object.hasOwn(STAGE_ALTERNATIVES, op) ? ` ${STAGE_ALTERNATIVES[op]}` : '';
+    throw new AgentToolError(
+      'STAGE_NOT_ALLOWED',
+      `The pipeline stage ${shown}${cut} is not allowed.${alternative} Allowed stages: ${[...ALLOWED_STAGES].join(', ')}.`,
+    );
   });
 }

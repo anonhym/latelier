@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button, Switch, Tooltip, VisuallyHidden } from '@mantine/core';
+import { Button, Switch, Tooltip, UnstyledButton, VisuallyHidden } from '@mantine/core';
 import { IconPlus } from '@tabler/icons-react';
 import { api, getErrorMessage } from '../../api/atelier';
 import { notify } from '../../theme/notifications';
@@ -9,6 +9,7 @@ import { AGENT_ACCESS_COPY, privilegeText } from '../agentAccess/agentAccessCopy
 import { shareWithAgents, stopSharingWithAgents } from '../agentAccess/useShareWithAgents';
 import type { AgentsPage } from './agentsPage';
 import { connectionRows, homeStatusLine, privilegePill, setupSteps, showSetup, type ConnectionActivity, type ConnectionRow, type SetupStep, type StatusTone } from './homeModel';
+import { dismissRequests } from './dismissRequests';
 import { laterItems, needsYouItems, type ProposalItem } from './needsYou';
 import { useOpenProposals } from './proposalStore';
 import { NeedsYouList } from './NeedsYouList';
@@ -115,10 +116,13 @@ function ConnectionTableRow({
   row,
   onShared,
   onOpen,
+  onActivity,
 }: {
   row: ConnectionRow;
   onShared: (row: ConnectionRow, shared: boolean) => void;
   onOpen: (id: string) => void;
+  /** Opens All activity for this Connection. */
+  onActivity: (id: string) => void;
 }) {
   const asked = row.askedBy.length > 0;
   const pill = privilegePill(row.privilege);
@@ -180,7 +184,18 @@ function ConnectionTableRow({
         {asked ? `Asked for by ${row.askedBy.join(', ')}` : row.usedNowBy}
       </span>
       <span role="cell" style={{ color: T.textGhost, whiteSpace: 'nowrap' }}>
-        {row.lastCall}
+        {row.hasCall ? (
+          <UnstyledButton
+            aria-label={`${row.lastCall}: show ${row.name} in All activity`}
+            title={`Show ${row.name} in All activity`}
+            onClick={() => onActivity(row.id)}
+            style={{ font: 'inherit', color: 'inherit', textDecoration: 'underline', textUnderlineOffset: 2 }}
+          >
+            {row.lastCall}
+          </UnstyledButton>
+        ) : (
+          row.lastCall
+        )}
       </span>
       <span role="cell" style={{ textAlign: 'right' }}>
         {row.showOpen && (
@@ -240,10 +255,6 @@ export function AgentsHome({
 
   const enable = () =>
     void api.agentAccess.requestEnable().catch((err: unknown) => notify.error(getErrorMessage(err, 'Could not turn on Agent Access.')));
-  const dismiss = (sessionId: string, connectionId: string) =>
-    void api.agentAccess
-      .dismissRequest({ sessionId, connectionId })
-      .catch((err: unknown) => notify.error(getErrorMessage(err, 'Could not dismiss the request.')));
 
   return (
     <div data-testid="agents-home" style={{ display: 'flex', flexDirection: 'column', gap: themeVars.gapLg }}>
@@ -282,7 +293,7 @@ export function AgentsHome({
         reviewing={reviewing}
         handlers={{
           onOpenConnection: openConnection,
-          onNotNow: (item) => dismiss(item.sessionId, item.connectionId),
+          onNotNow: (items) => dismissRequests(items),
           onReview: review,
           // Review goes to the session page; only one whose session was not kept opens here.
           reviewsInPlace: (item) => item.sessionId === null,
@@ -331,6 +342,7 @@ export function AgentsHome({
               row={row}
               onShared={(r, shared) => void (shared ? shareWithAgents(r.id) : stopSharingWithAgents(r.id))}
               onOpen={openConnection}
+              onActivity={(connectionId) => onNavigate({ kind: 'activity', connectionId })}
             />
           ))}
         </div>

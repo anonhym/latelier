@@ -3,6 +3,7 @@ import { api } from '../../api/atelier';
 import { logFailure } from '../../utils/rendererLog';
 import type { AgentCallSummary } from '@shared/types';
 import { USED_NOW_WINDOW_MS, foldActivity, type ConnectionActivity } from './homeModel';
+import { compareCodeUnits } from '../../utils/codeUnitOrder';
 
 const PAGE = 50;
 
@@ -17,7 +18,7 @@ export async function readRecentCalls(connectionId: string, now: number): Promis
   const cutoff = now - USED_NOW_WINDOW_MS;
   let before: { ts: string; id: string } | undefined;
   for (;;) {
-    const page = await api.agentAccess.listCalls({ connectionId, outcome: 'all', limit: PAGE, ...(before ? { before } : {}) });
+    const page = await api.agentAccess.listCalls({ connectionId, outcome: 'all', fields: 'summary', limit: PAGE, ...(before ? { before } : {}) });
     if (page.length === 0) return out;
     const last = page[page.length - 1]!;
     // A page that does not move past the last one would loop forever.
@@ -38,7 +39,7 @@ export async function readRecentCalls(connectionId: string, now: number): Promis
 export function useConnectionActivity(connectionIds: readonly string[], active: boolean): ReadonlyMap<string, ConnectionActivity> {
   const [activity, setActivity] = React.useState<ReadonlyMap<string, ConnectionActivity>>(new Map());
   const read = React.useRef(new Set<string>());
-  const idsKey = [...connectionIds].sort((a, b) => a.localeCompare(b)).join('\u0000');
+  const idsKey = [...connectionIds].sort(compareCodeUnits).join('\u0000');
 
   React.useEffect(() => {
     if (!active) return;

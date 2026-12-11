@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use crate::peer::{self, PeerCheck, PipeOwner};
 use crate::poll_relay::{self, PollPipe};
-use crate::relay::{HandshakeVerdict, ReplyTap, RunError};
+use crate::relay::{HandshakeVerdict, ReplyTap, RunError, SessionEnd};
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -91,7 +91,8 @@ const ERROR_PIPE_BUSY: i32 = 231;
 const BUSY_RETRIES: u32 = 20;
 const BUSY_WAIT: Duration = Duration::from_millis(50);
 
-struct Pipe(File);
+/// What `connect` hands to `run`: the open pipe, already checked to be served by this user.
+pub struct Pipe(File);
 
 impl Read for Pipe {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -268,10 +269,17 @@ fn open(name: &str) -> io::Result<File> {
     }
 }
 
-pub fn run(endpoint: &str, handshake: &[u8]) -> Result<(), RunError> {
-    let mut pipe = Pipe(open(endpoint).map_err(|_| RunError::Unreachable)?);
-    // Before the first byte: the handshake line is the token.
+pub type Stream = Pipe;
+
+/// Opens the pipe and checks who serves it, writing nothing, so `--doctor` can use it without the
+/// token leaving the process. The check comes before the first byte: the handshake line is the token.
+pub fn connect(endpoint: &str) -> Result<Stream, RunError> {
+    let pipe = Pipe(open(endpoint).map_err(|_| RunError::Unreachable)?);
     peer::enforce(check_peer(&pipe.0)).map_err(RunError::PeerRejected)?;
+    Ok(pipe)
+}
+
+pub fn run(mut pipe: Stream, handshake: &[u8]) -> Result<SessionEnd, RunError> {
     pipe.write_all(handshake).and_then(|()| pipe.flush()).map_err(RunError::Io)?;
 
     // Stdin gets its own thread, and that thread never touches the pipe. The channel is

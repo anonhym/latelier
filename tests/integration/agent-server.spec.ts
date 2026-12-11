@@ -214,6 +214,34 @@ describe('Agent server', () => {
       }
     });
 
+    describe('what the log says about a refused handshake', () => {
+      const calls = (fn: unknown) => (fn as { mock: { calls: unknown[][] } }).mock.calls.filter((c) => c[0] === 'agent');
+
+      it.each([
+        ['a line that is not a handshake', () => 'hello\n', 'malformed'],
+        ['a line over 4,096 bytes', () => `${'x'.repeat(4_200)}\n`, 'too-long'],
+        ['a protocol this app does not speak', (token: string) => handshakeLine(token, 3), 'unsupported-protocol'],
+        ['a token it does not know', () => handshakeLine('A'.repeat(43)), 'unknown-token'],
+      ])('warns with the reason for %s', async (_what, line, reason) => {
+        const { socketPath, token } = await start();
+        const s = await openSocket(socketPath);
+        sockets.push(s);
+        const reading = readUntilClosed(s);
+        s.write(line(token));
+        await reading;
+        expect(calls(h.log.warn)).toContainEqual(['agent', 'handshake refused', { reason }]);
+        expect(calls(h.log.debug).filter((c) => c[1] === 'handshake not completed')).toEqual([]);
+      });
+
+      it('only notes at debug a peer that hung up before it sent a line', async () => {
+        const { socketPath } = await start();
+        const s = await openSocket(socketPath);
+        s.destroy();
+        await vi.waitFor(() => expect(calls(h.log.debug)).toContainEqual(['agent', 'handshake not completed', { reason: 'closed-before-handshake' }]));
+        expect(calls(h.log.warn).filter((c) => c[1] === 'handshake refused')).toEqual([]);
+      });
+    });
+
     it('accepts a line of exactly 4,096 bytes', async () => {
       const { socketPath, token } = await start();
       const base = JSON.stringify({ agentToken: token, protocol: 1, pad: '' });
@@ -263,7 +291,7 @@ describe('Agent server', () => {
       const server = await accepted;
       const started = Date.now();
       const outcome = await readHandshake(server, { timeoutMs: 80 });
-      expect(outcome).toEqual({ ok: false, refusal: 'refused' });
+      expect(outcome).toEqual({ ok: false, refusal: 'refused', reason: 'timeout' });
       expect(Date.now() - started).toBeGreaterThanOrEqual(70);
       server.destroy();
       a.close();
@@ -277,7 +305,7 @@ describe('Agent server', () => {
       const server = await accepted;
       const pending = readHandshake(server, { timeoutMs: 5_000 });
       client.destroy();
-      expect(await pending).toEqual({ ok: false, refusal: 'refused' });
+      expect(await pending).toEqual({ ok: false, refusal: 'refused', reason: 'closed-before-handshake' });
       a.close();
     });
 
@@ -322,7 +350,7 @@ describe('Agent server', () => {
       expect(connectionsIn(text)).toEqual([
         { id: 'dormant', name: 'Dormant one', state: 'unavailable' },
         // The fake pool opens no client, so the open one's databases cannot be listed: null, not a failed call.
-        { id: 'open', name: 'Open one', state: 'available', databases: null },
+        { id: 'open', name: 'Open one', state: 'available', databases: null, databasesError: 'UNREACHABLE' },
       ]);
       expect(text).not.toContain('Hidden one');
       expect(text).not.toContain('secret-host');
@@ -394,7 +422,7 @@ describe('Agent server', () => {
       const call = async () => connectionsIn(textOf(await a.client.callTool({ name: 'list_connections', arguments: {} })));
       expect(await call()).toEqual([{ id: 'c1', name: 'Flip', state: 'unavailable' }]);
       h.statuses.set('c1', 'connected');
-      expect(await call()).toEqual([{ id: 'c1', name: 'Flip', state: 'available', databases: null }]);
+      expect(await call()).toEqual([{ id: 'c1', name: 'Flip', state: 'available', databases: null, databasesError: 'UNREACHABLE' }]);
       h.svc.setShared('c1', false);
       expect(await call()).toEqual([]);
     });
@@ -514,6 +542,9 @@ describe('Agent server', () => {
         'list_references',
         'suggest_references',
         'propose_reference_rule',
+        'distinct',
+        'server_info',
+        'collection_stats',
         'get_proposal',
       ]);
       for (const tool of tools) {
@@ -528,6 +559,12 @@ describe('Agent server', () => {
         'collection', 'connectionId', 'database', 'filter', 'limit', 'projection', 'skip', 'sort',
       ]);
       expect((find.inputSchema.properties as Record<string, unknown>).filter).toMatchObject({ type: 'object' });
+      // X27 §17.9: the three tools added later, each with the fields the spec lists and a description on every one.
+      const fieldsOf = (name: string) => tools.find((t) => t.name === name)!.inputSchema.properties as Record<string, { description?: string }>;
+      expect(Object.keys(fieldsOf('distinct'))).toEqual(['connectionId', 'database', 'collection', 'field', 'filter', 'limit']);
+      expect(Object.keys(fieldsOf('server_info'))).toEqual(['connectionId']);
+      expect(Object.keys(fieldsOf('collection_stats'))).toEqual(['connectionId', 'database', 'collection']);
+      expect(tools.find((t) => t.name === 'distinct')!.inputSchema.properties).toMatchObject({ limit: { default: 100, maximum: 1000, minimum: 1 } });
     });
 
     it('carries instructions that call results untrusted data', async () => {
@@ -553,6 +590,9 @@ describe('Agent server', () => {
         'truncated',
         'appliedLimits',
         'skip is at most 10000',
+        'distinct returns 100 values by default, at most 1000',
+        'server_info gives the server version',
+        'collection_stats the sizes and index sizes',
         '30 stages',
         '64 KiB',
         '16 KiB',
@@ -568,6 +608,9 @@ describe('Agent server', () => {
         'nothing is refused because of it',
         'call list_references before sampling documents',
         'suggest_references',
+        'allowDiskUse is off, so a $sort or $group over more than 100 MB fails',
+        'sort on an indexed field, or $match and $limit first',
+        'The 10-second limit applies to each call.',
       ]) {
         expect(text, fact).toContain(fact);
       }
@@ -583,7 +626,7 @@ describe('Agent server', () => {
     function serverWith(tmpdir: string) {
       const userData = path.join(fs.mkdtempSync(path.join(tmpdir, 'u-')), 'x'.repeat(120));
       cleanup.push(path.dirname(userData));
-      const log = { info: () => undefined, warn: () => undefined, error: () => undefined };
+      const log = { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined };
       return new AgentServer({
         userData,
         runner: {} as never,
@@ -664,7 +707,7 @@ describe('Agent server', () => {
       vi.spyOn(net, 'createServer').mockImplementation(() => new FakePipeServer() as unknown as net.Server);
       const userData = fs.mkdtempSync(path.join('/tmp', 'win-'));
       dirs.push(userData);
-      const log = { info: () => undefined, warn: () => undefined, error: () => undefined };
+      const log = { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined };
       const server = new AgentServer({
         userData,
         runner: {} as never,

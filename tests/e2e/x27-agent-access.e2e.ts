@@ -8,6 +8,7 @@ import { MongoClient } from 'mongodb';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { displayFolder } from '../../electron/agent/folderDisplay';
+import { envelopeBody } from '../helpers/agentSocket';
 import { assertBridgeBuiltOnCi, bridgeBinaryPresent } from '../helpers/bridgeBinary';
 import { isCi } from '../helpers/ci';
 import { baseConnInput, startMemoryServer, stopAllMemoryServers, withApp } from '../helpers/e2eApp';
@@ -26,8 +27,10 @@ test.afterAll(stopAllMemoryServers);
  */
 test.skip(!bridgeBinaryPresent() && !isCi(), 'the Agent Bridge is not built (no Rust toolchain: scripts/build-bridge.mjs only warned)');
 
-const NOT_RUNNING = "L'Atelier is not running or Agent Access is off\n";
-const TOKEN_REFUSED = "L'Atelier refused this Agent token\n";
+/** The exit-3 line: the fixed start, then the cause in parentheses (X27 section 17.8). */
+const NOT_RUNNING_LINE = /^L'Atelier is not running or Agent Access is off \(.+\)\n$/;
+const TOKEN_REFUSED =
+  "L'Atelier refused this Agent token. Copy the setup again from L'Atelier \u2192 Agents (Copy setup again\u2026) and paste it into your Agent client.\n";
 const DB = 'x27_e2e';
 const CONNECTION_NAME = 'X27 Target';
 
@@ -196,6 +199,27 @@ test('an Agent reads a shared Connection through the bridge, and every gate hold
       expect(textOf(found)).toContain('x27-marker-alpha');
       expect(textOf(found)).toContain('x27-marker-beta');
       expect(Object.keys(found)).not.toContain('structuredContent');
+
+      // X27 §17.9: collection_stats answers through the bridge with the documented figures, inside the envelope, and no host or namespace outside it.
+      const stats = await client.callTool({ name: 'collection_stats', arguments: { connectionId, database: DB, collection: 'items' } });
+      expect(stats.isError).toBeUndefined();
+      const statsText = textOf(stats);
+      expect(statsText).toMatch(/<untrusted-data-[0-9a-f]{32}>/);
+      const figures = JSON.parse(envelopeBody(statsText)) as Record<string, unknown>;
+      expect(Object.keys(figures).sort((a, b) => a.localeCompare(b))).toEqual(
+        ['avgObjSize', 'count', 'indexSizes', 'nindexes', 'size', 'storageSize', 'totalIndexSize'],
+      );
+      expect(figures).toMatchObject({ count: 2, nindexes: 1 });
+      expect(Object.keys(figures.indexSizes as object)).toEqual(['_id_']);
+      expect(statsText).not.toContain(String(mongo.port));
+      expect(Object.keys(stats)).not.toContain('structuredContent');
+
+      // X27 §17.4: a find on a collection that does not exist is an empty answer that says so, and never names the collection.
+      const missing = await client.callTool({ name: 'find', arguments: { connectionId, database: DB, collection: 'no_such_collection_x27' } });
+      expect(missing.isError).toBeUndefined();
+      expect(envelopeBody(textOf(missing))).toBe('[]');
+      expect(textOf(missing)).toContain('No collection named this exists in this database; list_collections shows those that do.');
+      expect(textOf(missing)).not.toContain('no_such_collection_x27');
 
       // X27 §16.6: the Connection closes, so a 2025-era client is refused, and the app shows a request.
       const mongoApi = (op: 'connect' | 'disconnect') =>
@@ -366,7 +390,10 @@ test('an Agent reads a shared Connection through the bridge, and every gate hold
     expect(off.enabled).toBe(false);
     const closed = await runToExit(server.command, bridgeEnv, userDataDir);
     expect(closed.code).toBe(3);
-    expect(closed.stderr).toBe(NOT_RUNNING);
+    expect(closed.stderr).toMatch(NOT_RUNNING_LINE);
+    expect(closed.stderr).toBe(
+      `L'Atelier is not running or Agent Access is off (nothing answers at LATELIER_AGENT_SOCKET=${bridgeEnv.LATELIER_AGENT_SOCKET}; unset it to use L'Atelier's default)\n`,
+    );
     expect(closed.stdout).toBe('');
     expect(fs.existsSync(path.join(userDataDir, 'agent', 'endpoint'))).toBe(false);
   });

@@ -70,6 +70,7 @@ import { FeatureHint } from '../hints/FeatureHint';
 import { useAgentAccessState } from '../features/agentAccess/useAgentAccessState';
 import { useSidebarMode, type SidebarMode } from '../features/agents/useSidebarMode';
 import { useAgentsTab } from '../features/agents/useAgentsTab';
+import { useNow } from '../features/agents/useNow';
 import { agentsBreadcrumb, agentsTabLabel, HOME_PAGE, type AgentsPage } from '../features/agents/agentsPage';
 import { AGENTS_TAB_ID, nthTab, steppedTab, stripOrder } from '../features/agents/tabOrder';
 import { needsYouCount } from '../features/agents/needsYou';
@@ -105,6 +106,8 @@ function WorkspaceInner() {
   // Agents mode (X30 §2–§4): the sidebar's mode, and the one renderer-only Agents tab.
   const [sidebarMode, setSidebarMode] = useSidebarMode();
   const agentsTab = useAgentsTab();
+  // The Agents tab's label says "today" or a date; a day word needs no finer clock than this.
+  const agentsNow = useNow(5 * 60_000);
   const agentsFocused = agentsTab.open && agentsTab.focused;
   const tabs = useStoredTabsFront(useWorkspaceTabs(), agentsTab.unfocus);
   const {
@@ -1974,7 +1977,7 @@ function WorkspaceInner() {
 
   const welcome = !connectionsLoading && connections.length === 0;
 
-  const agentsNames = { tokens: agentAccess?.tokens ?? [], sessions: agentAccess?.sessions ?? [] };
+  const agentsNames = { tokens: agentAccess?.tokens ?? [], sessions: agentAccess?.sessions ?? [], now: agentsNow };
   const agentsShell = {
     mode: sidebarMode,
     onMode: (mode: SidebarMode) => changeSidebarMode(mode),
@@ -1991,6 +1994,7 @@ function WorkspaceInner() {
         }
       : null,
     breadcrumb: agentsFocused ? agentsBreadcrumb(agentsTab.page, agentsNames) : null,
+    onNavigate: agentsTab.show,
     onStoredTabFocus: agentsTab.unfocus,
   };
   const agentsView = agentsFocused ? (

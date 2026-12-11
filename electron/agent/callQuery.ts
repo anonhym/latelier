@@ -1,4 +1,5 @@
-import type { AgentCallsQuery, AgentSessionsQuery } from '@shared/types';
+import type { AgentCallsQuery, AgentSessionSort, AgentSessionsQuery } from '@shared/types';
+import { FAILED_OUTCOME_SQL, REFUSED_OUTCOME_SQL } from './outcomeClass.ts';
 
 /**
  * The SQL filters behind `agentAccess:list-calls` and `list-sessions`
@@ -11,9 +12,6 @@ export interface SqlFilter {
   where: string;
   params: Record<string, string | number>;
 }
-
-/** Outcomes that are neither a success nor the asking round of a paused call. */
-export const REFUSED_OUTCOME_SQL = "outcome NOT IN ('ok', 'INPUT_REQUIRED')";
 
 const CALL_COLUMNS = [
   ['sessionId', 'session_id'],
@@ -40,6 +38,11 @@ export function callsFilter(query: AgentCallsQuery): SqlFilter {
   }
   if (query.outcome === 'ok') clauses.push("outcome = 'ok'");
   else if (query.outcome === 'refused') clauses.push(REFUSED_OUTCOME_SQL);
+  else if (query.outcome === 'failed') clauses.push(FAILED_OUTCOME_SQL);
+  if (query.since !== undefined) {
+    clauses.push('ts >= @since');
+    params.since = query.since;
+  }
   if (query.before) {
     clauses.push('(ts < @beforeTs OR (ts = @beforeTs AND id < @beforeId))');
     params.beforeTs = query.before.ts;
@@ -48,7 +51,51 @@ export function callsFilter(query: AgentCallsQuery): SqlFilter {
   return filter(clauses, params);
 }
 
-/** Newest first on `(started_at, id)`, paged the same way as the calls. */
+/** The sort an absent `sort` means. */
+export const DEFAULT_SESSION_SORT: AgentSessionSort = 'started';
+
+/**
+ * The column or expression each sort orders by. The expression for `lastCall`
+ * is spelled exactly as migration 024's indexes spell it, so the planner can
+ * use them: a different spelling would still be correct, but would sort.
+ */
+const SESSION_SORT_SQL: Record<AgentSessionSort, string> = {
+  started: 'started_at',
+  lastCall: 'COALESCE(last_call_at, started_at)',
+  calls: 'call_count',
+};
+
+/** The `ORDER BY` of a sessions page: the sort descending, then `id` descending. */
+export function sessionsOrderBy(sort: AgentSessionSort | undefined): string {
+  return `ORDER BY ${SESSION_SORT_SQL[sort ?? DEFAULT_SESSION_SORT]} DESC, id DESC`;
+}
+
+/** The cursor key of a row for a sort: what the next page must come strictly after. */
+export function sessionSortKey(
+  row: { startedAt: string; lastCallAt: string | null; callCount: number },
+  sort: AgentSessionSort | undefined,
+): string | number {
+  switch (sort ?? DEFAULT_SESSION_SORT) {
+    case 'started':
+      return row.startedAt;
+    case 'lastCall':
+      return row.lastCallAt ?? row.startedAt;
+    case 'calls':
+      return row.callCount;
+  }
+}
+
+/** Whether a cursor key has the type its sort compares with: a number for `calls`, text otherwise. */
+export function sessionKeyFitsSort(key: string | number, sort: AgentSessionSort | undefined): boolean {
+  return (sort ?? DEFAULT_SESSION_SORT) === 'calls' ? typeof key === 'number' : typeof key === 'string';
+}
+
+/**
+ * The filters of a sessions page. The cursor is keyed by the sort
+ * (`sessionsOrderBy`): the next page starts strictly after `(key, id)` in
+ * descending order. `hideEmpty` leaves out ended sessions with no call, never
+ * a live one.
+ */
 export function sessionsFilter(query: AgentSessionsQuery): SqlFilter {
   const clauses: string[] = [];
   const params: Record<string, string | number> = {};
@@ -57,9 +104,12 @@ export function sessionsFilter(query: AgentSessionsQuery): SqlFilter {
     params.tokenId = query.tokenId;
   }
   if (!query.includeEnded) clauses.push('ended_at IS NULL');
+  if (query.hideEmpty === true) clauses.push('NOT (ended_at IS NOT NULL AND call_count = 0)');
+  if (query.hasProblems === true) clauses.push('(refused_count + failed_count) > 0');
   if (query.before) {
-    clauses.push('(started_at < @beforeStartedAt OR (started_at = @beforeStartedAt AND id < @beforeId))');
-    params.beforeStartedAt = query.before.startedAt;
+    const key = SESSION_SORT_SQL[query.sort ?? DEFAULT_SESSION_SORT];
+    clauses.push(`(${key} < @beforeKey OR (${key} = @beforeKey AND id < @beforeId))`);
+    params.beforeKey = query.before.key;
     params.beforeId = query.before.id;
   }
   return filter(clauses, params);

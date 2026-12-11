@@ -27,6 +27,13 @@ import { SERVER_INSTRUCTIONS, toolListEntries, type AgentTool } from './tools.ts
 /** An oversized message closes that session only (X27 §4.5). */
 export const MAX_MESSAGE_BYTES = 1_048_576;
 
+/**
+ * How the SDK's `ReadBuffer` words its refusal of a message over the limit: a
+ * plain `Error` with no class or code of its own, so the start of its text is
+ * the only thing that names it. A test pins this against the SDK itself.
+ */
+export const READ_BUFFER_OVERFLOW_PREFIX = 'ReadBuffer exceeded maximum size';
+
 export { MAX_CLIENT_INFO_CHARS } from './openConnectionPause.ts';
 
 const SERVER_INFO = { name: 'latelier', version: '1' };
@@ -225,8 +232,18 @@ export class AgentSession {
     return server;
   }
 
-  /** The SDK's message can name the oversize; it never carries a token. Class only, to stay safe. */
+  /**
+   * A transport error. The SDK's text is matched, never logged: the one
+   * message that is worth its own line is the oversize, which says what the
+   * app already knows. Anything else logs its class only, to stay safe.
+   */
   private warn(err: Error): void {
+    if (typeof err.message === 'string' && err.message.startsWith(READ_BUFFER_OVERFLOW_PREFIX)) {
+      this.deps.log.warn('agent', `Agent session closed: a message exceeded ${MAX_MESSAGE_BYTES / 1024 / 1024} MiB`, {
+        session: this.identity.sessionId,
+      });
+      return;
+    }
     this.deps.log.warn('agent', 'session transport error', { errName: err.name, session: this.identity.sessionId });
   }
 

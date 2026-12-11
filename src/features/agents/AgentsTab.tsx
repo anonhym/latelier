@@ -83,6 +83,7 @@ export function AgentsTab({
             state={state}
             openConnection={openConnection}
             onOpenQuery={onOpenQuery}
+            onNavigate={onNavigate}
           />
         );
         break;
@@ -93,14 +94,18 @@ export function AgentsTab({
         body = <AllActivityPage page={page} state={state} connections={connections} onNavigate={onNavigate} onOpenQuery={onOpenQuery} />;
     }
   }
+  // All activity is a table that fills the page and scrolls itself; every other page scrolls the panel.
+  const fills = state !== null && page.kind === 'activity';
   return (
     <div
       role="tabpanel"
       aria-label="Agents"
       data-testid="agents-tab-panel"
-      style={{ flex: 1, minHeight: 0, overflow: 'auto', background: T.bg }}
+      style={{ flex: 1, minHeight: 0, overflow: fills ? 'hidden' : 'auto', background: T.bg, ...(fills ? { display: 'flex', flexDirection: 'column' } : {}) }}
     >
-      <div style={{ padding: '22px 28px', boxSizing: 'border-box' }}>{body}</div>
+      <div style={{ padding: '22px 28px', boxSizing: 'border-box', ...(fills ? { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } : {}) }}>
+        {body}
+      </div>
     </div>
   );
 }

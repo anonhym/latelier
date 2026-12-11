@@ -68,18 +68,30 @@ describe('assertPipelineNamespaces', () => {
     }
   });
 
-  it('refuses the object form of from and coll outright, even for an allowed name', () => {
-    for (const stage of [
-      lookup({ db: 'app', coll: 'orders' }),
-      graph({ db: 'app', coll: 'orders' }),
-      { $unionWith: { coll: { db: 'app', coll: 'orders' } } },
-      lookup(42),
-      lookup(null),
-      graph(['orders']),
-      { $unionWith: { coll: 7 } },
-    ]) {
+  it.each([
+    ['an object-form $lookup.from', lookup({ db: 'app', coll: 'orders' }), '$lookup.from'],
+    ['an object-form $graphLookup.from', graph({ db: 'app', coll: 'orders' }), '$graphLookup.from'],
+    ['an object-form $unionWith.coll', { $unionWith: { coll: { db: 'app', coll: 'orders' } } }, '$unionWith.coll'],
+    ['a numeric $lookup.from', lookup(42), '$lookup.from'],
+    ['a null $lookup.from', lookup(null), '$lookup.from'],
+    ['an array $graphLookup.from', graph(['orders']), '$graphLookup.from'],
+    ['a numeric $unionWith.coll', { $unionWith: { coll: 7 } }, '$unionWith.coll'],
+  ])('refuses %s as input that is not a name, even for an allowed one, naming the field', (_what, stage, field) => {
+    expect(codeOf(() => assertPipelineNamespaces([stage]))).toBe('INVALID_INPUT');
+    expect(() => assertPipelineNamespaces([stage])).toThrow(`${field} must be a collection name string`);
+  });
+
+  it('refuses a system collection as a namespace, not as input', () => {
+    for (const stage of [lookup('system.users'), graph('system.views'), { $unionWith: 'system.profile' }, { $unionWith: { coll: 'system.x' } }]) {
       expect(codeOf(() => assertPipelineNamespaces([stage]))).toBe('NAMESPACE_DENIED');
     }
+  });
+
+  it('says where a stage that cannot be read sits', () => {
+    expect(() => assertPipelineNamespaces([{ $match: {} }, { $lookup: 'x' }])).toThrow('pipeline[1]: $lookup takes an object.');
+    expect(() => assertPipelineNamespaces([{ $facet: { a: [{ $unionWith: 5 }] } }])).toThrow(
+      'pipeline[0].$facet.a[0]: $unionWith takes a collection name or an object.',
+    );
   });
 
   it('accepts ordinary names, and stages that name no source', () => {
@@ -117,7 +129,7 @@ describe('assertPipelineNamespaces', () => {
   });
 
   it('carries the fixed refusal message, with no name in it', () => {
-    expect(() => assertPipelineNamespaces([lookup('system.secret-name')])).toThrow('Agents cannot read this database or collection.');
+    expect(() => assertPipelineNamespaces([lookup('system.secret-name')])).toThrow('The admin, local and config databases and system.* collections are never readable by Agents.');
   });
 });
 

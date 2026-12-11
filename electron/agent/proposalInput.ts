@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { pairKey, type RulePair } from '../../src/utils/referenceDiscovery.ts';
 import { MAX_NAME } from '../services/familyExportFormat.ts';
 import { AgentToolError, defaultAgentMessage } from './errorMap.ts';
+import { connectionIdField } from './findOptions.ts';
 import { hasUnsafeChars } from './safeText.ts';
 
 /**
@@ -21,22 +22,22 @@ export const MAX_REASON = 500;
 /** A bound on what the schema accepts before check 3 refuses it: no Agent input is unbounded. */
 const MAX_RAW_FIELD = 4096;
 
-const name = z.string().min(1).max(MAX_NAME);
-const field = z.string().max(MAX_RAW_FIELD);
+const name = (description: string) => z.string().min(1).max(MAX_NAME).meta({ description });
+const field = (description: string) => z.string().max(MAX_RAW_FIELD).meta({ description });
 
 export const proposeInputSchema = z.strictObject({
-  connectionId: z.uuid(),
-  sourceDb: name,
-  sourceCollection: name,
-  sourceField: field,
-  targetDb: name,
-  targetCollection: name,
-  targetField: field.default('_id'),
-  reason: z.string().min(1).max(MAX_REASON),
+  connectionId: connectionIdField(),
+  sourceDb: name('The database of the collection that holds the reference field.'),
+  sourceCollection: name('The collection that holds the reference field.'),
+  sourceField: field('The reference field, as a dotted path such as "customer.id".'),
+  targetDb: name('The database of the collection the field points to.'),
+  targetCollection: name('The collection the field points to.'),
+  targetField: field('The field in the target collection the reference matches; _id when omitted.').default('_id'),
+  reason: z.string().min(1).max(MAX_REASON).meta({ description: `Why you think these collections relate, in at most ${MAX_REASON} characters. The user reads it when they review the Proposal.` }),
 });
 
 export const getProposalInputSchema = z.strictObject({
-  proposalId: z.uuid(),
+  proposalId: z.uuid().meta({ description: 'The proposalId that propose_reference_rule returned.' }),
 });
 
 export type ProposeInput = z.infer<typeof proposeInputSchema>;

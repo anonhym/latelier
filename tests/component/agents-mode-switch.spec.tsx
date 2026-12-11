@@ -11,12 +11,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const request = (sessionId: string): AgentConnectionRequest => ({
+const request = (sessionId: string, connectionId = 'c1'): AgentConnectionRequest => ({
   sessionId,
   tokenName: 'laptop-claude',
   clientName: 'claude-code',
   folder: null,
-  connectionId: 'c1',
+  connectionId,
   connectionName: 'Prod',
   firstAt: '2026-11-27T10:00:00.000Z',
   lastAt: '2026-11-27T10:00:00.000Z',
@@ -35,7 +35,8 @@ const pressModeKey = (target: Element | Window = window) =>
 
 describe('the sidebar mode switch', () => {
   it('shows the Needs you count on Agents, named for screen readers, and nothing at zero', async () => {
-    const ws = mountAgentsWorkspace({ state: agentState({ connectionRequests: [request('s1'), request('s2')] }) });
+    // Three sessions on two Connections are two items: the badge counts the list's items (X30 §19.7).
+    const ws = mountAgentsWorkspace({ state: agentState({ connectionRequests: [request('s1'), request('s2'), request('s3', 'c2')] }) });
     await waitFor(async () => expect((await agentsSegment()).textContent).toContain('2'));
     expect(within(await switcher()).getByRole('tab', { name: /2 Agent requests/ })).toBe(await agentsSegment());
     ws.push(agentState({ connectionRequests: [] }));

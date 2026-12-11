@@ -133,6 +133,12 @@ describe('proposalsForTab', () => {
     expect(proposalsForTab(list, tab).map((p) => p.id)).toEqual(['old', 'tie-a', 'tie-b', 'new']);
   });
 
+  it('breaks a tie in time by id in code-unit order, as main orders', () => {
+    const at = '2026-11-27T11:00:00.000Z';
+    const list = [proposal({ id: 'a', createdAt: at }), proposal({ id: 'B', createdAt: at }), proposal({ id: 'c-9', createdAt: at }), proposal({ id: 'c1', createdAt: at })];
+    expect(proposalsForTab(list, tab).map((p) => p.id)).toEqual(['B', 'a', 'c-9', 'c1']);
+  });
+
   it('does not reorder the list it was given', () => {
     const list = [proposal({ id: 'b', createdAt: '2026-11-27T12:00:00.000Z' }), proposal({ id: 'a', createdAt: '2026-11-27T09:00:00.000Z' })];
     proposalsForTab(list, tab);

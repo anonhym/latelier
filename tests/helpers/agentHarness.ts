@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { vi } from 'vitest';
-import type { MongoClient } from 'mongodb';
+import { MongoNetworkError, type MongoClient } from 'mongodb';
 import type { AgentMessageBox } from '../../electron/agent/dialogCopy';
 import type { BridgeHandle } from '../../electron/agent/bridgeInstall';
 import type { Logger } from '../../electron/log';
@@ -56,7 +56,8 @@ class FakePool extends EventEmitter implements AgentAccessPool {
   }
 
   openAgentClient(): Promise<MongoClient> {
-    return Promise.reject(new Error('the fake pool opens no client'));
+    // What a driver says when nothing answers, so the gate reads it as an unreachable server.
+    return Promise.reject(new MongoNetworkError('the fake pool opens no client'));
   }
 
   readClient(): Promise<MongoClient> {
@@ -113,6 +114,8 @@ export interface AgentHarness {
   clipboardReadFails: boolean;
   /** When set, a clipboard write waits for it before it returns. */
   clipboardHold: Promise<void> | null;
+  /** When set, a message box waits for it before it is answered. */
+  dialogHold: Promise<void> | null;
   /** The real Reference Rules the relation tools read, on the harness database. */
   refs: ReferenceRulesService;
   /** The real Proposals the X28 tools file, on the harness database. */
@@ -213,6 +216,7 @@ export function createAgentHarness(options: AgentHarnessOptions = {}): AgentHarn
       showMessageBox: async (box) => {
         boxes.push(box);
         harness.onBox?.(box);
+        if (harness.dialogHold) await harness.dialogHold;
         return { response: answers.shift() ?? 0 };
       },
       writeClipboard: async (text) => {
@@ -257,6 +261,7 @@ export function createAgentHarness(options: AgentHarnessOptions = {}): AgentHarn
     clipboardClears: 0,
     clipboardReadFails: false,
     clipboardHold: null,
+    dialogHold: null,
     refs,
     proposals,
     proposalRepo,

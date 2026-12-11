@@ -1,18 +1,19 @@
 import React from 'react';
-import { Button } from '@mantine/core';
+import { Button, SegmentedControl } from '@mantine/core';
 import { api, getErrorMessage } from '../../api/atelier';
 import { notify } from '../../theme/notifications';
 import { themeVars } from '../../theme/themeVars';
-import type { AgentAccessState, AgentSessionEndReason } from '@shared/types';
+import type { AgentAccessState, AgentCallOutcomeFilter, AgentSessionEndReason } from '@shared/types';
 import { endReasonWords, reachedConnections, shortId, type QuerySeed } from './activityRow';
 import { ActivityTable } from './ActivityTable';
-import type { AgentsPage } from './agentsPage';
-import { clock, dayWord, elapsedShort } from './agentsTime';
+import { sessionWhere, type AgentsPage } from './agentsPage';
+import { dayAndClock, elapsedShort } from './agentsTime';
 import { forSession, laterItems, needsYouItems, type ProposalItem } from './needsYou';
 import { NeedsYouList } from './NeedsYouList';
 import { useOpenProposals } from './proposalStore';
 import { useAgentTokenActions } from './useAgentTokenActions';
-import { useSessionCalls, useStoredSession } from './useActivity';
+import { dismissRequests } from './dismissRequests';
+import { useSessionReached, useStoredSession } from './useActivity';
 import { useNow } from './useNow';
 
 const T = themeVars;
@@ -22,6 +23,8 @@ type SessionPageProps = {
   state: AgentAccessState;
   openConnection: (id: string) => void;
   onOpenQuery: (seed: QuerySeed) => void;
+  /** Moves to another page: Previous session and Next session, and the page's own details once read. */
+  onNavigate: (page: AgentsPage) => void;
 };
 
 /** What the page knows of a session, live or ended. Every text came from the Agent's side. */
@@ -37,23 +40,45 @@ interface SessionView {
   endReason: AgentSessionEndReason | null;
   callCount: number;
   refusedCount: number;
+  failedCount: number;
 }
 
-type Tone = 'ok' | 'warn' | 'neutral';
+type Tone = 'ok' | 'warn' | 'error' | 'neutral';
 
-function Pill({ children, tone, testId }: { children: React.ReactNode; tone: Tone; testId?: string }) {
+const OUTCOME_FILTERS: Array<{ value: AgentCallOutcomeFilter; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'ok', label: 'OK' },
+  { value: 'refused', label: 'Refused' },
+  { value: 'failed', label: 'Failed' },
+];
+
+const NO_CALL_TEXT: Record<AgentCallOutcomeFilter, string> = {
+  all: 'No call in this session yet.',
+  ok: 'No successful call in this session.',
+  refused: 'No refused call in this session.',
+  failed: 'No failed call in this session.',
+};
+
+function Pill({ children, tone, testId, onClick }: { children: React.ReactNode; tone: Tone; testId?: string; onClick?: () => void }) {
   const colors =
     tone === 'ok'
       ? { background: T.greenSoft, borderColor: T.greenBorder, color: T.greenText }
       : tone === 'warn'
         ? { background: T.warnSoft, borderColor: T.warnBorder, color: T.warnText }
-        : { background: 'transparent', borderColor: T.borderMed, color: T.textMuted };
+        : tone === 'error'
+          ? { background: T.redSoft, borderColor: T.redBorder, color: T.redText }
+          : { background: 'transparent', borderColor: T.borderMed, color: T.textMuted };
+  const style: React.CSSProperties = { fontSize: T.fsSm, borderRadius: 10, padding: '1px 8px', border: '1px solid', whiteSpace: 'nowrap', ...colors };
+  // A pill that goes somewhere is a button: native, so the keyboard reaches it.
+  if (onClick) {
+    return (
+      <button type="button" className="agents-pill-button" data-testid={testId} data-tone={tone} onClick={onClick} style={{ ...style, font: 'inherit', fontSize: T.fsSm, cursor: 'pointer' }}>
+        {children}
+      </button>
+    );
+  }
   return (
-    <span
-      data-testid={testId}
-      data-tone={tone}
-      style={{ fontSize: T.fsSm, borderRadius: 10, padding: '1px 8px', border: '1px solid', whiteSpace: 'nowrap', ...colors }}
-    >
+    <span data-testid={testId} data-tone={tone} style={style}>
       {children}
     </span>
   );
@@ -71,42 +96,77 @@ function Identity({ label, value, note }: { label: string; value: React.ReactNod
   );
 }
 
-function when(iso: string, now: number): string {
-  return `${dayWord(iso, now)} ${clock(iso)}`;
-}
+const when = dayAndClock;
 
 /**
  * A session page (X30 §5.2): who the Agent is and where each fact comes
  * from, the Connections it reached, what needs you from it, and its
  * Activity, live. An ended session's page shows the same, read-only.
  */
-export function SessionPage({ page, state, openConnection, onOpenQuery }: SessionPageProps) {
+export function SessionPage({ page, state, openConnection, onOpenQuery, onNavigate }: SessionPageProps) {
   const now = useNow();
   const live = state.sessions.find((s) => s.id === page.sessionId) ?? null;
   // A session that ends while shown is read again from the stored sessions;
   // the row read while it was live stays on screen meanwhile.
-  const stored = useStoredSession(page.sessionId, page.tokenId ?? live?.tokenId, live ? 'live' : 'ended');
+  const stored = useStoredSession(page.sessionId, live ? 'live' : 'ended');
   const known: SessionView | null = live ? { ...live, endedAt: null, endReason: null } : stored.row;
 
-  const calls = useSessionCalls(page.sessionId);
-  const reached = reachedConnections(calls);
+  const reachRead = useSessionReached(page.sessionId);
+  const reached = reachedConnections(reachRead.reach);
+
+  // A page opened by an id alone (Previous, Next, a toast) learns its Agent, folder and start from the
+  // session once read, so the tab's label tells it from the others. Only a difference is sent: no loop.
+  const learned = known
+    ? {
+        agentName: known.tokenName ?? page.agentName,
+        where: sessionWhere(known) ?? page.where,
+        startedAt: known.startedAt,
+        // The breadcrumb's Agent crumb links to this token.
+        tokenId: known.tokenId ?? page.tokenId ?? null,
+      }
+    : null;
+  const shown =
+    learned !== null &&
+    (learned.agentName !== page.agentName ||
+      learned.where !== page.where ||
+      learned.startedAt !== page.startedAt ||
+      learned.tokenId !== (page.tokenId ?? null));
+  React.useEffect(() => {
+    if (shown && learned) onNavigate({ ...page, ...learned });
+    // `learned` is derived from `known` and `page`, which the flag already covers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, known?.id, known?.startedAt]);
+
   const proposals = useOpenProposals().list;
   const items = forSession(needsYouItems(state, now, proposals, state.sessions), page.sessionId);
   const later = forSession(laterItems(proposals, now, state.sessions), page.sessionId);
   const [reviewing, setReviewing] = React.useState<string | null>(page.proposalId ?? null);
-  const [refusedOnly, setRefusedOnly] = React.useState(false);
+  const [outcome, setOutcome] = React.useState<AgentCallOutcomeFilter>('all');
   const actions = useAgentTokenActions();
   const ended = !live;
   const token = known?.tokenId ? state.tokens.find((t) => t.id === known.tokenId) : undefined;
   const agentName = known?.tokenName ?? page.agentName ?? 'Agent';
 
   if (!known) {
+    if (stored.failed) {
+      return (
+        <div data-testid="agents-page-session" role="alert" style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapSm, fontSize: T.fsMd, color: T.redText }}>
+          <span>Could not load this session.</span>
+          <Button size="compact-xs" variant="default" onClick={stored.retry}>
+            Retry
+          </Button>
+        </div>
+      );
+    }
     return (
       <div data-testid="agents-page-session" style={{ fontSize: T.fsMd, color: T.textMuted }}>
         {stored.done ? 'This session is not in the Agent Read Log any more.' : 'Loading…'}
       </div>
     );
   }
+  const step = (id: string | null) => {
+    if (id) onNavigate({ kind: 'session', sessionId: id, tokenId: known.tokenId, agentName: known.tokenName });
+  };
 
   const endSession = () =>
     void api.agentAccess.endSession({ sessionId: known.id }).catch((err: unknown) => notify.error(getErrorMessage(err, 'Could not end the session.')));
@@ -132,8 +192,15 @@ export function SessionPage({ page, state, openConnection, onOpenQuery }: Sessio
             />
             <h1 style={{ margin: 0, fontSize: T.fsLg, fontWeight: 600, overflowWrap: 'anywhere' }}>{agentName}</h1>
             {ended ? <Pill tone="neutral">Ended</Pill> : <Pill tone="ok">Live · {elapsedShort(known.startedAt, now)}</Pill>}
-            <Pill tone={known.refusedCount > 0 ? 'warn' : 'neutral'} testId="session-counts">
-              {known.callCount} {known.callCount === 1 ? 'call' : 'calls'} · {known.refusedCount} refused
+            <Pill tone="neutral" testId="session-counts">
+              {known.callCount} {known.callCount === 1 ? 'call' : 'calls'} ·{' '}
+              <span data-testid="session-refused" data-tone={known.refusedCount > 0 ? 'warn' : 'neutral'} style={known.refusedCount > 0 ? { color: T.warnText } : undefined}>
+                {known.refusedCount} refused
+              </span>{' '}
+              ·{' '}
+              <span data-testid="session-failed" data-tone={known.failedCount > 0 ? 'error' : 'neutral'} style={known.failedCount > 0 ? { color: T.redText } : undefined}>
+                {known.failedCount} failed
+              </span>
             </Pill>
           </div>
           <dl style={{ display: 'grid', gridTemplateColumns: '118px minmax(0,1fr)', rowGap: themeVars.gapSm, columnGap: themeVars.gapMd, margin: 0 }}>
@@ -157,12 +224,21 @@ export function SessionPage({ page, state, openConnection, onOpenQuery }: Sessio
             <Identity
               label="Reached"
               value={
-                reached.length === 0 ? (
+                reachRead.failed && reached.length === 0 ? (
+                  <span data-testid="session-reached-failed" style={{ color: T.redText }}>
+                    could not be read
+                  </span>
+                ) : reached.length === 0 ? (
                   <span style={{ color: T.textGhost }}>no Connection yet</span>
                 ) : (
                   <span style={{ display: 'flex', flexWrap: 'wrap', gap: themeVars.gapXs }}>
                     {reached.map((r) => (
-                      <Pill key={r.connectionId} tone={r.tone} testId="session-reached">
+                      <Pill
+                        key={r.connectionId}
+                        tone={r.tone}
+                        testId="session-reached"
+                        onClick={() => onNavigate({ kind: 'activity', sessionId: known.id, connectionId: r.connectionId })}
+                      >
                         {r.label}
                       </Pill>
                     ))}
@@ -172,6 +248,14 @@ export function SessionPage({ page, state, openConnection, onOpenQuery }: Sessio
               note={null}
             />
           </dl>
+          <div style={{ display: 'flex', gap: themeVars.gapXs }}>
+            <Button size="compact-xs" variant="default" disabled={!stored.olderId} onClick={() => step(stored.olderId)}>
+              Previous session
+            </Button>
+            <Button size="compact-xs" variant="default" disabled={!stored.newerId} onClick={() => step(stored.newerId)}>
+              Next session
+            </Button>
+          </div>
         </div>
         {!ended && (
           <div style={{ width: 170, display: 'flex', flexDirection: 'column', gap: themeVars.gapSm }}>
@@ -200,10 +284,7 @@ export function SessionPage({ page, state, openConnection, onOpenQuery }: Sessio
           reviewing={reviewing}
           handlers={{
             onOpenConnection: openConnection,
-            onNotNow: (item) =>
-              void api.agentAccess
-                .dismissRequest({ sessionId: item.sessionId, connectionId: item.connectionId })
-                .catch((err: unknown) => notify.error(getErrorMessage(err, 'Could not dismiss the request.'))),
+            onNotNow: (items) => dismissRequests(items),
             onReview: review,
             reviewsInPlace: () => true,
           }}
@@ -213,21 +294,20 @@ export function SessionPage({ page, state, openConnection, onOpenQuery }: Sessio
             <h2 id="session-activity-heading" style={{ margin: 0, fontSize: T.fsMd, fontWeight: 600 }}>
               Activity <span style={{ color: T.textGhost, fontWeight: 400 }}>this session</span>
             </h2>
-            <Button
-              size="compact-xs"
-              variant={refusedOnly ? 'light' : 'subtle'}
-              color="gray"
-              aria-pressed={refusedOnly}
+            <SegmentedControl
+              size="xs"
+              aria-label="Outcome"
+              data-testid="activity-outcome"
               style={{ marginLeft: 'auto' }}
-              onClick={() => setRefusedOnly(!refusedOnly)}
-            >
-              Refused only
-            </Button>
+              value={outcome}
+              data={OUTCOME_FILTERS}
+              onChange={(v) => setOutcome(v as AgentCallOutcomeFilter)}
+            />
           </div>
           <ActivityTable
-            filter={{ sessionId: page.sessionId, outcome: refusedOnly ? 'refused' : 'all' }}
+            filter={{ sessionId: page.sessionId, outcome }}
             onOpenQuery={onOpenQuery}
-            empty={refusedOnly ? 'No refused call in this session.' : 'No call in this session yet.'}
+            empty={NO_CALL_TEXT[outcome]}
           />
         </section>
       </div>

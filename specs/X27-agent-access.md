@@ -1,6 +1,8 @@
 # X27 — Agent Access: read-only MCP access to shared Connections
 
-> **Status: Implemented.** §1–§16 shipped; where §16 names a part of §4.5, §5.2, §8, §11 or the Scope, §16 is what ships. The UI of §11.3 and §12 is superseded by [X30](./X30-agents-mode.md).
+> **Status: Implemented.** §1–§17 shipped; where §16 names a part of §4.5, §5.2, §8, §11 or the Scope, §16 is what ships. The UI of §11.3 and §12 is superseded by [X30](./X30-agents-mode.md).
+>
+> **Amended 2026-12-10:** §17 is Implemented.
 
 ## Purpose
 
@@ -123,6 +125,8 @@ There is no HTTP server and no TCP port. Every Agent client in scope supports st
 
 ### 4.2 Agent Bridge
 
+> Amended on 2026-12-10 by §17.8: the exit-3 line names its cause, the refusal lines say how to fix them, a mid-session close prints a line, and the bridge gains `--version` and `--doctor`.
+
 - The bridge is **a separate Rust executable**, `latelier-agent-bridge`, in a `bridge/` crate, using the standard library only (no dependencies). It is built for every target the app ships, copied into the bundle as an extra resource, unpacked from the asar, and signed and notarized with the app on macOS and signed on Windows.
 - It is not the Electron binary. A spike measured `--agent-stdio` on the Electron binary at about 185 ms median to the first handshake byte, about 214 MB RSS across three processes (the main process plus two Chromium helpers), and a short Foreground activation state before `app.dock.hide()` could run. A Rust spike measured about 2 ms median, 1.9 MB RSS, 296 KB on disk, and no Dock registration at all. See §14.
 - The bridge opens no window, database, vault or Mongo client. It reads `LATELIER_AGENT_TOKEN` from its environment (and refuses a token with characters outside `A-Z a-z 0-9 - _`, so it can never build a malformed handshake), connects to the socket (§4.3), sends the handshake (§4.5), then pipes bytes both ways until either side closes, and exits. It never logs the token.
@@ -198,6 +202,8 @@ So the Agent tools use their own small find, count and aggregate functions over 
 
 ### 6.4 Load limits
 
+> Amended on 2026-12-10 by §17.9: `distinct` returns at most 1,000 values.
+
 | Limit | Value |
 | --- | --- |
 | `maxTimeMS` on every operation | 10 000 ms |
@@ -235,13 +241,15 @@ Denied in every tool, for every Agent:
 - the databases `admin`, `local` and `config`;
 - any collection whose name starts with `system.`.
 
-These names are checked on the tool's own target, on `$lookup.from`, `$graphLookup.from` and `$unionWith.coll` (string form). The object form of `from` (`{ db, coll }`, used by Atlas Data Federation) is refused outright. `$lookup` joins only within the same database (MongoDB documents this for `$lookup`; for `$graphLookup` and `$unionWith` it is to verify), so checking the collection names covers the reachable set.
+These names are checked on the tool's own target, on `$lookup.from`, `$graphLookup.from` and `$unionWith.coll` (string form). The object form of `from` (`{ db, coll }`, used by Atlas Data Federation), or any `from` or `coll` that is not a string, is refused outright with `INVALID_INPUT` ("$lookup.from must be a collection name string", naming the stage), and a denied name with `NAMESPACE_DENIED` (§17.2). `$lookup` joins only within the same database (MongoDB documents this for `$lookup`; for `$graphLookup` and `$unionWith` it is to verify), so checking the collection names covers the reachable set.
 
 The same rule filters `list_databases` and `list_collections`, so the Agent is never shown what it cannot read.
 
 ## 8. Tools
 
 > Amended by [X29](./X29-agent-access-mcp-2026.md) §4: in the 2026-07-28 era, a call on a shared Connection that is closed can pause and ask the user to open it.
+>
+> Amended on 2026-12-10 by §17.4 and §17.9: every input field carries a description, results say when a collection does not exist and how to read the next page, `list_connections` says why a Connection's databases are missing, and three tools join: `distinct`, `server_info` and `collection_stats`.
 
 Every tool has `annotations: { readOnlyHint: true, openWorldHint: false }`, and a strict input schema. A tool returns no `outputSchema` and no `structuredContent`: some clients show the model only the structured part of a result and drop the text, which hid the documents themselves (found in a real client).
 
@@ -269,7 +277,7 @@ Documents are **Relaxed EJSON** (numbers as numbers, dates as `$date` ISO string
 ### 9.2 Limits and truncation
 
 - `limit` defaults to 50, at most 200.
-- Each response carries at most 1 MiB of serialised Relaxed EJSON. The cursor is iterated with a byte budget: when the next document would exceed it, iteration stops and the cursor is closed. A single document larger than the budget is replaced by a stub naming its `_id` and size.
+- Each response carries at most 1 MiB of serialised Relaxed EJSON. The cursor is iterated with a byte budget: when the next document would exceed it, iteration stops and the cursor is closed. A single document larger than the budget is replaced by a stub naming its `_id` and size, and the sentence says that a document over 1 MiB was replaced (reading went on), not that it stopped at the size limit.
 - Truncation is always explicit: `truncated: true`, `appliedLimits: ["limit" | "bytes"]`, and a sentence in the text content saying how many documents were returned and why it stopped.
 
 ### 9.3 Untrusted-data envelope
@@ -280,7 +288,23 @@ Documents are **Relaxed EJSON** (numbers as numbers, dates as `$date` ISO string
 
 ### 9.4 Errors
 
-Errors are mapped to stable codes (`NOT_SHARED`, `NOT_OPEN`, `ACCESS_OFF`, `NAMESPACE_DENIED`, `STAGE_NOT_ALLOWED`, `JS_NOT_ALLOWED`, `INVALID_INPUT`, `BUSY`, `TIMEOUT`, `CANCELLED`, `DB_ERROR`). They come with a short message the app wrote. The driver's own message is never forwarded, because it can echo field values, namespaces and hosts. `DB_ERROR` carries the server's numeric error code only.
+> Amended on 2026-12-10 by §17.2: the codes `UNREACHABLE` and `INTERNAL`, the server's code name and an app-written hint on `DB_ERROR`, and messages that say what to do next.
+
+Errors are mapped to stable codes (`NOT_SHARED`, `NOT_OPEN`, `ACCESS_OFF`, `NAMESPACE_DENIED`, `STAGE_NOT_ALLOWED`, `JS_NOT_ALLOWED`, `INVALID_INPUT`, `BUSY`, `TIMEOUT`, `CANCELLED`, `UNREACHABLE`, `INTERNAL`, `DB_ERROR`). They come with a short message the app wrote, and the message says what the Agent can do next where there is something to do. The driver's own message (`errmsg`) is never forwarded, because it can echo field values, namespaces and hosts.
+
+The text of an error result is one line: `<CODE>: <app message>`. On `DB_ERROR` it is followed by ` (server code <n> <codeName>)` and, when the app knows the code, ` Hint: <hint>`:
+
+- `<n>` is the server's numeric error code.
+- `<codeName>` is the server's code name (for example `QueryExceededMemoryLimitNoDiskUseAllowed`), included only when it matches `^[A-Za-z0-9]{1,64}$`; anything else is left out, and the number stands alone.
+- The hint is written by the app, chosen from a fixed table keyed by the numeric code (§17.2). A code the table does not know gets no hint. Nothing in the hint comes from the server's reply.
+
+Which code applies:
+
+- `UNREACHABLE`: the agent client could not reach or log in to the Connection's server: server selection, network and TLS failures, a closed topology, and a MongoDB driver error while the agent client is being opened (an authentication failure included).
+- `INTERNAL`: anything thrown that is not a MongoDB driver error and not one the app raised on purpose: a defect in L'Atelier, not the Agent's input. That includes a failure that is not a driver error while the agent client is being opened. Also a call whose Agent Read Log row cannot be written (§11.2).
+- `DB_ERROR`: any other MongoDB driver error.
+
+Results stay text-only: codes and hints are in the text line, never in `structuredContent`.
 
 ## 10. Revocation and in-flight work
 
@@ -325,7 +349,8 @@ One row per tool call, including refused ones: a refusal is the most interesting
 - **No foreign key cascade.** Rows survive the deletion of their Connection or token, because the history is the point, and the copied names keep them readable.
 - **Retention: 90 days**, the same as the Audit Log, pruned by `MaintenanceService`.
 - It is not the Audit Log: [ADR 0002](../docs/adr/0002-audit-log-scope.md) scopes that to writes with undo, and its `op` CHECK constraint is fixed.
-- **Fail closed.** The row is written before any data is returned to the Agent, and a call whose row cannot be written returns `DB_ERROR` with no data. A read the user cannot see afterwards does not happen.
+- **Fail closed.** The row is written before any data is returned to the Agent, and a call whose row cannot be written returns `INTERNAL` with no data: "L'Atelier could not record this call in its Agent Read Log, so it returned no data. Not caused by your query." A read the user cannot see afterwards does not happen. (Until 2026-12-10 this was `DB_ERROR`, which sent Agents looking for a fault in their query; §17.2.)
+- **Error detail** (§17.3): a row that ends in an error also stores the server's numeric code and code name, in plaintext, and the exact error text the Agent received, sealed by `ColumnCipher` like `request_json`.
 - `request_json` is capped at 16 KiB, with a truncation marker, so oversized requests (which are refused and still logged) cannot grow the table.
 
 ### 11.3 Iteration 1 UI
@@ -465,7 +490,7 @@ None block implementation. Each was decided before it started:
 - `agent-privilege-check.spec.ts`: read-only user, readWrite user and auth-off server, each giving its §3.3 result.
 - `agent-read-log.spec.ts`:
   - one row per call, including refusals;
-  - a failing insert makes the call return `DB_ERROR` with no documents;
+  - a failing insert makes the call return `INTERNAL` with no documents;
   - `request_json` is encrypted at rest and capped at 16 KiB;
   - rows survive Connection deletion;
   - retention prunes at 90 days.
@@ -509,6 +534,8 @@ The user could not tell which Agent did what. A session existed only in main's m
 
 ### 16.2 Agent sessions
 
+> Amended on 2026-12-10 by §17.6: each session row also stores its call, refusal and failure counts and its last call time.
+
 A new append-only migration (the next free number; this section is built before [X28](./X28-agent-proposals.md), whose table refers to sessions) adds:
 
 - A table `agent_sessions`:
@@ -543,6 +570,8 @@ The best way to tell two sessions of one client apart is the folder the client w
 
 ### 16.4 Live state
 
+> Amended on 2026-12-10 by §17.5: `refusedCount` counts refusals only, and `failedCount` joins it for runtime failures.
+
 `AgentAccessState` gains:
 
 - `sessions: AgentSessionInfo[]`, the live sessions: `id`, `tokenId`, `tokenName`, `clientName`, `clientVersion`, `folder` (display form or null), `startedAt`, `callCount`, `refusedCount`, `lastCallAt`. An `INPUT_REQUIRED` row ([X29 §5](./X29-agent-access-mcp-2026.md)) counts as neither a call nor a refusal, so a paused call counts once, as X29 counts reads.
@@ -551,6 +580,8 @@ The best way to tell two sessions of one client apart is the folder the client w
 `sessionCount` stays and equals `sessions.length`. Because a call changes counts, `agentAccess:state-event` is coalesced to at most four pushes a second; a session opening or closing, and a new Connection request, push at once.
 
 ### 16.5 Reading the log
+
+> Amended on 2026-12-10 by §17.5 and §17.7: `outcome` also takes `failed`, `list-calls` gains `since` and `fields`, `list-sessions` gains a sort, filters and a cursor keyed by the sort, and four channels join: `get-session`, `session-reached`, `list-call-facets` and `clear-sessions`.
 
 This lifts §11.3's "the viewer is out of scope". The renderer reads the log through main; it still never reads SQLite or decrypts anything.
 
@@ -656,3 +687,215 @@ Added, through the 5-file contract and `registerAgentAccessChannels`: `agentAcce
 ### 16.12 Definition of done
 
 All eight gates in `CLAUDE.md` § Definition of done apply: this is a migration, IPC, main-process code and a bridge change.
+
+## 17. Amendment — error detail, failed calls, sessions at scale, bridge diagnostics, three more tools
+
+> **Implemented.** Agreed on 2026-12-10 with [X30 §19](./X30-agents-mode.md). It amends §4.2, §6.4, §7.4, §8, §9.4, §11.2, §16.2, §16.4 and §16.5, each of which points here. Everything else in §1–§16 stands. Nothing here lets an Agent write, connect a Connection, or see a host, URI, credential or driver message.
+
+### 17.1 Why
+
+An audit of real sessions found three gaps:
+
+- **Errors told the Agent too little.** A server error reached it as `DB_ERROR` and a bare number, a network fault and a bug in L'Atelier looked the same, a schema error said `limit: too_big`, and a find on a collection that does not exist returned an empty list with no hint that the name was wrong. Agents retried blindly or concluded the data was empty.
+- **The user saw even less than the Agent.** The Agent Read Log kept the code only, and every outcome but `ok` read as "refused", so a timeout looked like a policy decision.
+- **Sessions did not scale.** Claude Code starts a session per window and per probe. One real profile had 61 sessions, 59 of them with no call, and every list re-read and re-counted all of them.
+
+### 17.2 Error codes and messages
+
+§9.4 lists the codes and the text format. The messages are these. Anything an Agent sent that is echoed back is cut and checked as below; nothing from a driver message is ever read.
+
+| Code | When | Message |
+| --- | --- | --- |
+| `NOT_SHARED` | an unknown id, or a Connection that is not shared | "No shared Connection has this id. Call list_connections for the ids you can use." The same text for both, so an Agent cannot learn that an id exists. |
+| `NOT_OPEN` | unchanged (§16.6) | unchanged |
+| `ACCESS_OFF` | the token was revoked or regenerated, or Agent Access went off, before or during the call | "This Agent Token is no longer valid, or Agent Access is off." |
+| `NAMESPACE_DENIED` | §7.4 | "The admin, local and config databases and system.* collections are never readable by Agents." |
+| `STAGE_NOT_ALLOWED` | §7.2 | "The pipeline stage <op> is not allowed." then the stage's alternative, if it has one, then "Allowed stages: <the §7.2 list>." |
+| `JS_NOT_ALLOWED` | §7.3 | "<op> runs JavaScript on the server and is not allowed. Use $expr instead." `<op>` is one of the three fixed names. |
+| `INVALID_INPUT` | schema and shape errors | field-level text, below |
+| `BUSY` | §6.4 | "Too many Agent operations on this Connection: 2 run at once and up to 4 more wait. Try again shortly." |
+| `TIMEOUT` | `maxTimeMS` | "Stopped after 10 s (maxTimeMS). Narrow the filter, add a limit, or call explain_find or explain_aggregate to check for a COLLSCAN; list_indexes shows the indexes a query can use." |
+| `CANCELLED` | the client cancelled the request | "The client cancelled this call." |
+| `CANCELLED` | the Connection closed, dropped or stopped being shared while the call ran | "The Connection was closed or stopped being shared while this call ran." |
+| `UNREACHABLE` | §9.4 | "L'Atelier could not reach this Connection's server. Ask the user to check the Connection in L'Atelier." |
+| `INTERNAL` | §9.4 | "L'Atelier hit an internal error; this is not caused by your input. The user can find details in L'Atelier's log." |
+| `DB_ERROR` | §9.4 | "The database rejected the operation." with the server code, code name and hint |
+
+A call stopped mid-way is reported by why it stopped, checked in this order: the token or Agent Access first (`ACCESS_OFF`), then the Connection (`CANCELLED`, Connection wording), then the client's cancel (`CANCELLED`, client wording). [X29 §4.1](./X29-agent-access-mcp-2026.md)'s rule is unchanged: a Connection that closes during a call is not asked about.
+
+**Stage alternatives.** `$collStats` → "Use count for a document count, collection_stats for sizes and indexes, or collection_schema for the shape."; `$indexStats` → "list_indexes lists the indexes."; `$out` and `$merge` → "Agents are read-only."; `$search`, `$searchMeta` and `$vectorSearch` → "Atlas Search is not available to Agents." Other refused stages get none.
+
+**Where in a pipeline.** A stage-shape error and an Extended JSON error say where: `pipeline[2]: Each pipeline stage must have exactly one operator.`, `pipeline[1].$lookup.pipeline[0]: …`, `pipeline[0].$facet.<key>[3]: …`, `pipeline[3] is not valid Extended JSON.` A `$facet` key is the Agent's own text: it is cut to 64 characters, and shown as `(unprintable)` when `hasUnsafeChars` finds a control, format or separator character in it. A `from` or `coll` that is not a string is `INVALID_INPUT`, "$lookup.from must be a collection name string" (naming the stage it is in).
+
+**Field-level argument errors.** `INVALID_INPUT` lists up to five issues, `<path>: <what is wrong>`. The text is built from the issue's fixed fields (code, bounds, expected type, format) and from the tool's own schema, never from the issue's `message`, which can quote the value:
+
+- a number or string over its bound: `limit: must be at most 200`, `database: must be at most 256 characters`; under it: `must be at least 1`; an array: `pipeline: must have at most 30 items`;
+- a missing field: `database: required string`; a field of the wrong type: `skip: must be a number`;
+- `connectionId` not a UUID: `connectionId: must be a Connection id from list_connections`;
+- a filter, projection, sort or pipeline stage that is not an object: `filter: must be a JSON object, not a string` (the type named from the value the Agent sent: string, number, boolean, array or null);
+- an unknown field: `unknown field <names>; allowed: <the tool's own field names>`;
+- any other issue: its zod code, as before.
+
+Path parts and unknown field names are the Agent's own keys: each is cut to 64 characters and shown as `(unprintable)` when it holds an unsafe character. An unknown tool is "Unknown tool. The tools are: <names>." The Proposal tools' own messages (`proposalId: unknown`, `ALREADY_CONFIGURED`, `PROPOSAL_DECLINED`) are unchanged.
+
+**The hint table.** A pure module keyed by the server's numeric code. It holds at least:
+
+| Code | Hint |
+| --- | --- |
+| 2 (BadValue), 9 (FailedToParse) | The server rejected the query's syntax: check operator names and value types. |
+| 13 (Unauthorized) | The Connection's database user lacks permission on this namespace. |
+| 26 (NamespaceNotFound) | The namespace does not exist; list_collections shows those that do. |
+| 166 (CommandNotSupportedOnView) | This is a view, and this operation does not apply to views. |
+| 168 (InvalidPipelineOperator) | An operator is unknown to this server version. |
+| 292 (QueryExceededMemoryLimitNoDiskUseAllowed) | Agent reads cannot spill to disk (allowDiskUse is off). Sort on an indexed field, or $match and $limit before $sort or $group. |
+| 31249, 31254 (projection) | A projection cannot mix inclusion and exclusion (except _id), and two of its paths may not overlap. |
+| 40324 (unknown stage) | This stage is unknown to this server version: $setWindowFields needs 5.0, $densify and $fill 5.1. |
+
+An entry is added only with a test that reproduces its code against the test server, or that names a code the server's published error list defines.
+
+**Logging.** `DB_ERROR`, `UNREACHABLE` and `INTERNAL` are logged at warn with the tool, the error class and the numeric code. `INTERNAL` also logs the stack frames without the stack's first line, which repeats the message. No log line carries a driver message.
+
+### 17.3 Error detail in the Agent Read Log
+
+A new append-only migration, `023`, adds to `agent_read_log`:
+
+- `server_code INTEGER`: the numeric code of a `DB_ERROR`, else null;
+- `code_name TEXT`: the validated code name, else null;
+- `error_message BLOB`: the exact text of the error result the Agent received, sealed by `ColumnCipher` (it can hold field names the Agent typed), capped at 4 KiB; null on `ok` and `INPUT_REQUIRED`. It is a sealed-only column, like `request_json`.
+
+They are written in the same insert as the rest of the row. `list-calls` returns them as `serverCode`, `codeName` and `errorMessage`, the message opened for that answer only. `call-event` carries `serverCode` and `codeName`, never the message. Rows written before the migration have nulls, and the UI says "no detail recorded".
+
+### 17.4 What results say
+
+- **A collection that does not exist.** When `find`, `aggregate`, `count`, `collection_schema` or `distinct` returns nothing, the tool runs one `listCollections` filtered to the collection's name on the same lease, under §6.4's limits. If the collection is absent, the app-written note after the envelope adds "No collection named this exists in this database; list_collections shows those that do." An empty `list_collections` adds "This database has no collections, or does not exist; list_databases shows those that do." `list_indexes` and `collection_stats` on a missing collection answer `ok`, the first with no indexes and the second with an empty object, each with the same note, instead of `DB_ERROR` with code 26. A note never names the namespace.
+- **The next page.** A `find` cut at its limit adds "Call again with skip: <skip + returned> for the next page." When that would pass 10,000 it says instead "skip stops at 10000: sort on _id and filter on _id greater than the last _id returned for later pages." An `aggregate` cut at its limit adds "For the next page, add $skip, or a $match on _id greater than the last _id."
+- **Field descriptions.** Every input field of every tool carries a description in its JSON Schema, for example `filter`: "Extended JSON object, e.g. {\"_id\":{\"$oid\":\"…\"}}; pass an object, not a string", and `skip`: "At most 10000; for deeper pages filter on _id greater than the last _id."
+- **`list_connections`.** A Connection whose databases could not be listed has `databases: null` and `databasesError`: `BUSY`, `TIMEOUT`, `UNREACHABLE`, `INTERNAL` or `DB_ERROR`.
+- **Instructions.** The server instructions add: allowDiskUse is off, so a `$sort` or `$group` over more than 100 MB fails, and the 10-second limit applies to each call. They name the three tools of §17.9.
+
+### 17.5 Refused and failed
+
+Every outcome other than `ok` and `INPUT_REQUIRED` is one of two kinds, everywhere it is counted, filtered or labelled:
+
+- **Refused**, a policy decision: `NOT_SHARED`, `NOT_OPEN`, `ACCESS_OFF`, `NAMESPACE_DENIED`, `STAGE_NOT_ALLOWED`, `JS_NOT_ALLOWED`, `INVALID_INPUT`, `PROPOSAL_DECLINED`, `ALREADY_CONFIGURED`, `PROPOSAL_LIMIT`.
+- **Failed**, a runtime fault: `TIMEOUT`, `DB_ERROR`, `UNREACHABLE`, `INTERNAL`, `BUSY`, `CANCELLED`, and any outcome a later version adds that is not listed as refused.
+
+`shared/types.ts` names both lists as string-literal unions, and main and the renderer each hold a `Record` over them, so a code added to one side and not classified fails the type check. `list-calls`' `outcome` takes `all`, `ok`, `refused` or `failed`. `refusedCount` counts refusals only, and `failedCount` joins it on `AgentSessionInfo` and `AgentSessionRow`.
+
+### 17.6 Session counters
+
+A new append-only migration, `024`, adds to `agent_sessions` `call_count`, `refused_count` and `failed_count` (`INTEGER NOT NULL DEFAULT 0`) and `last_call_at TEXT`, backfills them from the log, and indexes the sort keys of §17.7.
+
+- `AgentReadLogRepo.insert` updates the session's counters in the same transaction as the row: one call unless the outcome is `INPUT_REQUIRED`, one refusal or failure by §17.5, and `last_call_at` as the row's `ts`. A row whose counter update fails is not written, and the call fails closed (§11.2).
+- The counters are lifetime totals of the session. Pruning the log at 90 days does not lower them; a session is itself pruned 90 days after it ended (§16.2).
+- The list queries read the stored counters instead of counting the log per row.
+
+### 17.7 Reading sessions at scale
+
+Changes to §16.5's channels, and new ones, all through the 5-file contract and `registerAgentAccessChannels`:
+
+- `agentAccess:list-calls` gains `outcome: 'failed'`, `since?` (an ISO time; only rows at or after it), and `fields?: 'full' | 'summary'`. `summary` opens no sealed column: `request` and `errorMessage` come back null. Reads that need only times and outcomes (presence, reached Connections, a live head refresh) use it.
+- `agentAccess:list-sessions` gains `sort?: 'started' | 'lastCall' | 'calls'` (default `started`), `hideEmpty?` (leaves out ended sessions with no call; a live session always shows), `hasProblems?` (only sessions with a refusal or a failure) and `folder?` (1 to 256 characters, matched case-insensitively against the display form of the folder). Its cursor becomes `before?: { key, id }`, where `key` is the last row's `startedAt`, its `lastCallAt ?? startedAt`, or its `callCount`, by sort. All orders are descending, with `id` descending as the tie-break. The folder is sealed, so main opens each candidate row and matches it before filling the page, in the same loop that already leaves out unheld open rows: a page can come back short, and a reader pages on until an empty page.
+- `agentAccess:get-session` `{ id }` → `{ session, olderId, newerId }` or null: one row with its counts and display folder, and the ids of the same Agent's previous and next sessions by start time, skipping ended sessions with no call. Null for an unknown id and for an open row the running app does not hold.
+- `agentAccess:session-reached` `{ sessionId }` → one entry per Connection the session named: `connectionId`, `connectionName` (from its newest row), `calls`, `refused`, `failed`, `lastAt` and `lastProblem` (the outcome of its newest refused or failed row, or null). One grouped query, newest first; rows without a Connection are left out.
+- `agentAccess:list-call-facets` `{}` → `{ connections: [{ id, name }], tools: string[] }`: every Connection and tool in the log, each Connection with the name of its newest row, so the filters can offer Connections that have since been deleted. At most 500 Connections and 64 tools.
+- `agentAccess:clear-sessions` `{ scope: 'empty' | 'ended' | 'olderThan', days?, tokenId? }`: `days` (1 to 90) is required with `olderThan`. Main counts what would go and asks in a native dialog: "Delete <n> ended sessions and their <m> Agent Read Log rows? This cannot be undone." The words follow the counts: "1 ended session" for one, "its" for "their" when one session goes, "1 Agent Read Log row" for one row, and with no row to delete (the empty scope) the clause is left out, as in "Delete 3 ended sessions? This cannot be undone." On confirm it deletes, in one transaction, the matching ended sessions and their log rows, and returns `{ sessions, calls }`; cancel returns `{ cancelled: true }`. A live session is never deleted, and neither is a session that backs a pending or later Proposal ([X28](./X28-agent-proposals.md)). Rows written outside a session are never touched. The renderer cannot clear anything without main's dialog: the log is the user's record of what Agents read.
+- `AgentAccessState.tokens` entries gain `sessionCount` and `emptySessionCount` (ended with no call), cached in main and refreshed when a session opens, closes or is cleared.
+
+No channel carries a secret, and none returns a token.
+
+### 17.8 Agent Bridge diagnostics
+
+The bridge still speaks no MCP. Its stderr lines change, and it gains two flags:
+
+- **Exit 3 names its cause.** Every line starts with "L'Atelier is not running or Agent Access is off", then the cause in parentheses: `(no endpoint file at <path>)`, `(the endpoint file at <path> is empty)`, `(nothing answers at <socket or pipe>)`, `(nothing answers at LATELIER_AGENT_SOCKET=<path>; unset it to use L'Atelier's default)`, or `(cannot find L'Atelier's data folder: HOME is not set)` (`APPDATA is not set` on Windows). An app that turned Agent Access off removes its listener, so from the bridge "off" and "not running" look alike, and the line says both.
+- **Refusals say how to fix them.** Exit 4 for a token: "L'Atelier refused this Agent token. Copy the setup again from L'Atelier → Agents (Copy setup again…) and paste it into your Agent client." For a protocol: "L'Atelier does not support this bridge's protocol version (this bridge speaks protocol 2). Update L'Atelier, or restart your Agent client so it starts the bridge L'Atelier installed." The could-not-record line is unchanged, and so is its 24-byte `-32003` prefix check.
+- **A close from the app's side** while the client's input is still open prints "L'Atelier ended this session (it quit, Agent Access was turned off, the token was revoked, or the user ended the session)." and exits 0. Requests in flight get no synthesized reply: the bridge never parses the stream.
+- **`--version`** prints `latelier-agent-bridge <crate version> (handshake protocol 2)` and exits 0.
+- **`--doctor`** never sends the token: it reports whether `LATELIER_AGENT_TOKEN` is set and well formed (never its value), where the endpoint came from (the override or the endpoint file, with its path), and whether something answers there, running the Windows owner check where it applies. It connects and closes **without sending the handshake**, so the token never leaves the process. It exits 0 when everything checks out, else with the code a normal start would have used (2, 3 or 5).
+- Any other argument prints "Unknown argument. Use --version or --doctor, or no argument to run." and exits 2.
+
+### 17.9 Three more tools
+
+Each is read-only (`readOnlyHint: true`, `openWorldHint: false`), passes the three gates, takes a concurrency slot, carries `comment`, `maxTimeMS` and `allowDiskUse: false` where the command takes them, writes one Agent Read Log row, and keeps every name inside the §9.3 envelope, cut to 256 characters.
+
+| Tool | Input | Returns |
+| --- | --- | --- |
+| `distinct` | target + `field`, `filter?`, `limit?` (default 100, at most 1,000) | The distinct values of `field` among the documents `filter` matches, as Relaxed EJSON, at most `limit` and at most 1 MiB, with the same explicit truncation as `find`. |
+| `server_info` | `connectionId` | `version`, `gitVersion` and `storageEngines` from `buildInfo`, plus `topology` (`standalone`, `replicaSet`, `sharded`, or `unknown` when the client's topology description is none of those) read from the agent client's own topology description. A direct connection to a replica-set member reports `replicaSet`. No host, port, set member, URI or user. |
+| `collection_stats` | target | `count`, `size`, `avgObjSize`, `storageSize`, `nindexes`, `totalIndexSize` and `indexSizes` (index name → bytes). Summed over shards on a sharded collection. Nothing else from the server's reply. |
+
+- `distinct` runs the server's `distinct` command, which flattens arrays as the server documents, and the app caps the answer it got. `field` is 1 to 256 characters, holds no NUL, and no path segment starts with `$`. The filter takes `find`'s guards (§6.4, §7.3, §7.4). A reply over the server's 16 MB limit is the server's error, mapped as §9.4 says.
+- `collection_stats` runs an app-built pipeline, `[{ $collStats: { storageStats: {} } }]`, through the agent client. The stage stays refused in any pipeline an Agent writes (§7.2): only this fixed form runs, and only the fields above leave main. On a view the server answers code 166, which gets its hint.
+- `server_info` does not read the feature compatibility version: `getParameter` needs a privilege a read-only user lacks, and a read-only user is what §3.3 recommends.
+
+§6.4 gains a row: `distinct` returns at most 1,000 values. [X30 §7](./X30-agents-mode.md) lists the three under What an Agent can do.
+
+### 17.10 Diagnostics in the app log
+
+- A session closed because a message exceeded 1 MiB keeps `end_reason` `client-closed` (021's `CHECK` lists the reasons, and changing it would mean rebuilding the table), and main logs "Agent session closed: a message exceeded 1 MiB" at warn, with the session id.
+- A refused handshake is logged with its own reason: `malformed`, `too-long`, `unknown-token`, `unsupported-protocol` at warn, and `timeout` and `closed-before-handshake` at debug, since a `--doctor` run and a client's probe end that way. The reply on the socket is unchanged, so a bridge never learns which check failed.
+
+### 17.11 Decisions recorded
+
+- **The error text is stored whole and sealed**, not rebuilt from structured fields: the user sees exactly what the Agent saw, and rebuilding field-level text would need the Agent's keys stored anyway.
+- **The folder filter runs in main after opening each row**, not on a keyed hash: no backfill pass, and the cost is one open per session within retention.
+- **An oversized message and a refused handshake are distinguished in the app log only** (§17.10).
+- **`collection_stats` reads an app-built `$collStats`**, not the `collStats` command, deprecated since MongoDB 6.2. Both need the `collStats` action, which the built-in `read` role grants.
+- **`server_info` reads `buildInfo` only**: `hello` names hosts, and the feature compatibility version needs `getParameter`.
+- **`distinct` uses the server's command and caps afterwards**, because a `$group` does not flatten arrays as `distinct` does.
+- **`list_indexes` on a missing collection is `ok` with a note**, like every other tool, not `DB_ERROR`.
+- **A bridge that cannot reach the app does not answer MCP itself** (with no tools and the reason in its instructions): the bridge speaks no MCP (§1), and a client already shows a server that exited with its stderr line.
+- **`CANCELLED` is kept for both kinds of mid-call stop**, with a message for each; a revoked token is `ACCESS_OFF`.
+- **Session counters are lifetime totals**, kept in the insert's transaction by the repository rather than by a trigger, so the refused and failed lists live in TypeScript.
+- **Clearing sessions deletes their log rows too**, behind main's dialog, and keeps sessions that back open Proposals.
+
+### 17.12 Acceptance criteria
+
+- A server error reaches the Agent as `DB_ERROR: The database rejected the operation. (server code <n> <codeName>)`, plus `Hint: …` for a code in the table; a code name outside `^[A-Za-z0-9]{1,64}$` is left out. No driver message, value, namespace or host appears in any error text or log line.
+- A selection, network or TLS failure, and a driver error opening the agent client, authentication included, is `UNREACHABLE`. A non-driver error, including one while opening the client, is `INTERNAL`, logged with stack frames and without the message. A Read Log write failure is `INTERNAL` with no data.
+- Every message in §17.2's table is the one sent. Schema errors are field-level and never read an issue's `message`. Unknown keys list the allowed fields. An unknown tool lists the tools. Pipeline errors say which stage, by index.
+- An unknown and an unshared Connection id get the same `NOT_SHARED` text.
+- A client cancel, a Connection closing, and a revoked token mid-call give the two `CANCELLED` texts and `ACCESS_OFF` respectively.
+- An empty answer on a missing collection carries the note; `list_indexes` on a missing collection is `ok` and empty with it.
+- A `find` cut at its limit says the next `skip`, or the `_id` way past 10,000.
+- Every input field of every tool has a description in `tools/list`.
+- `list_connections` gives `databasesError` with every `databases: null`.
+- Error rows store the server code, code name and sealed text; `list-calls` opens the text only with `fields: 'full'`; `call-event` never carries it.
+- `refused` and `failed` partition every outcome but `ok` and `INPUT_REQUIRED`, in SQL, in main and in the renderer, and a new code that is not classified fails the type check.
+- Session counters match the log after the backfill and after every insert, ignore `INPUT_REQUIRED`, and change in the same transaction as the row.
+- `list-sessions` sorts by start, last call or calls, filters by folder, hidden empties and problems, and pages each order without gaps or repeats past 200 sessions. `get-session`, `session-reached`, `list-call-facets` and `clear-sessions` behave as §17.7 says; clearing needs main's dialog and never removes a live session or one backing an open Proposal.
+- The bridge's exit-3 line names its cause, the refusal lines carry their fix, a close from the app prints its line, `--version` prints the crate version and protocol, and `--doctor` never sends the token.
+- `distinct`, `server_info` and `collection_stats` return only the fields §17.9 lists, pass the gates, and write one row each.
+
+### 17.13 Test cases
+
+**Unit**
+
+- `agent-error-map.spec.ts` (rewritten): each code's message; `UNREACHABLE` for every selection and network error class and for an error raised while opening the client; `INTERNAL` for a plain `Error`, `TypeError` and `RangeError`; `DB_ERROR` text with and without a valid code name, a code name that fails the pattern, a known and an unknown code; a driver message carrying a canary never appears.
+- `agent-server-hints.spec.ts`: every table entry, and no hint for an unknown code.
+- `agent-zod-describe.spec.ts`: each issue kind's text, a string where an object is expected, unknown keys with the allowed list, a hostile key cut and shown as `(unprintable)`, at most five issues, and that a canary in a value never appears.
+- `agent-outcome-class.spec.ts`: every code classified, an unknown outcome is failed, and the SQL fragments list the same codes.
+- `agent-pipeline-guard.spec.ts` (extend): stage index paths at depth, the stage alternatives, the allowlist line, the operator named in `JS_NOT_ALLOWED`.
+- `agent-result-budget.spec.ts` (extend): the next-page sentence below and past 10,000.
+- `agent-tool-runner.spec.ts` (extend): a write failure is `INTERNAL`; the row stores the error text and code fields.
+- `agent-call-query.spec.ts` (extend): `failed`, `since`, and each sort's cursor clause.
+
+**Integration** (real SQLite, `mongodb-memory-server`)
+
+- `agent-tools.spec.ts` (extend): code 2 with its code name and hint; code 292 from a `$sort` over more than 100 MB; a timeout's text; a missing collection's note on each tool; `list_indexes` on a missing collection; unknown and unshared ids alike; `databasesError` with a busy Connection; descriptions in `tools/list`.
+- `agent-gate.spec.ts` (extend): the three mid-call stops; an agent client that cannot connect is `UNREACHABLE`.
+- `migration-023-agent-read-log-errors.spec.ts` and `migration-024-agent-session-counters.spec.ts`: columns, backfill against a seeded log, indexes.
+- `agent-read-log.spec.ts` (extend): error fields stored, the text sealed at rest, `summary` opens nothing; counters after inserts of every kind; `list-sessions` sorted and filtered over 500 seeded sessions with tied keys, paged to the end in each order; `get-session` neighbours; `session-reached`; facets; `clear-sessions` in each scope, skipping live and Proposal-backing sessions, cancel changing nothing.
+- `agent-new-tools.spec.ts`: `distinct` on scalars and arrays, its cap and its filter guards; `server_info` fields and no host anywhere in its text; `collection_stats` fields, a view's code 166, and a `$collStats` in an Agent's own pipeline still refused.
+- `agent-bridge.spec.ts` (extend): each exit-3 cause line; `--version`; `--doctor` against a running app writes no token to the socket.
+
+**Bridge** (`cargo test`): `--version` and `--doctor` output, each resolve failure's line, the refusal lines, the close line, and the `-32003` prefix tests unchanged. Windows code keeps compiling.
+
+**E2E**
+
+- `x27-agent-access.e2e.ts`: the exit-3 line with Agent Access off now names its cause; a find on a missing collection carries the note; `collection_stats` on a shared Connection.
+
+### 17.14 Definition of done
+
+All eight gates in `CLAUDE.md` § Definition of done apply: two migrations, IPC, main-process code, a bridge change and renderer code.

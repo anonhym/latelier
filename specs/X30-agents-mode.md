@@ -1,6 +1,8 @@
 # X30 — Agents mode: a sidebar for Agents and their sessions
 
 > **Status: Implemented.** The design was reviewed and approved in Claude Design on 2026-11-27 (canvas "Atelier — Agents, first class", page "Agents mode").
+>
+> **Amended 2026-12-10:** §19 is Implemented.
 
 ## Purpose
 
@@ -57,6 +59,8 @@ X27 §1's terms are kept in every string. "MCP" appears only where the user must
 
 ## 3. The Agents sidebar
 
+> Amended on 2026-12-10 by §19.4: rows show the folder, the call count and a problem marker, empty ended sessions are hidden, Show all carries a count, and only the Agent whose sessions changed is re-read.
+
 From top to bottom:
 
 1. **Home**, with the Needs you badge.
@@ -74,6 +78,8 @@ From top to bottom:
 
 ## 4. The Agents tab
 
+> Amended on 2026-12-10 by §19.5 and §19.8: a session's label carries its start time, and the breadcrumb's crumbs open their pages.
+
 - One tab, labelled "Agents · {page}" (Home, the Agent's name, or "{Agent} · {folder or client}" for a session), with the plug as its kind icon. The breadcrumb ([W01 §14.2](./W01-workspace-shell.md)) reads `Agents › {page}`, or `Agents › {Agent} › {session}`.
 - Opening any sidebar item shows it in this tab. There is never a second Agents tab.
 - It is a **renderer-only tab**. It is never sent to `tabs:*` or stored in `workspace_tabs`: every row there belongs to a Connection by foreign key, and the Agents tab has none. So:
@@ -85,6 +91,8 @@ From top to bottom:
 ## 5. Pages
 
 ### 5.1 Home
+
+> Amended on 2026-12-10 by §19.2, §19.6 and §19.8: refused and failed are told apart, All activity gains columns, filters and a virtualized table, and Last Agent call opens the activity behind it.
 
 - **Header**: "Agents", one status line ("Agent Access is on · 3 live sessions from 2 Agents", "Agent Access is off", "Bridge not installed"), and **All activity** and **+ Connect an Agent**.
 - **Setup.** While Agent Access is off, or no Connection is shared, or no session has ever been recorded, a checklist comes first: **Turn on Agent Access** (X27 §3.1's main dialog), **Share a Connection** (scrolls to the table below), **Connect an Agent** (§6). Each step is ticked from real state; the last ticks when the first session is recorded. It shows whenever one of the three is not true, so turning Agent Access off later brings it back with the other steps already ticked.
@@ -102,6 +110,8 @@ From top to bottom:
 
 ### 5.2 Session page
 
+> Amended on 2026-12-10 by §19.2 and §19.5: Refused only becomes an outcome filter, the detail shows what the Agent was told, Reached pills open the activity behind them, and previous and next session buttons join.
+
 - **Identity**, each value with where it comes from:
   - **Agent**: the token's name, "your name for this token, checked at connect";
   - **Client**: name and version, "as the client reports it";
@@ -118,6 +128,8 @@ From top to bottom:
 - An ended session's page shows the same sections, read-only.
 
 ### 5.3 Agent page
+
+> Amended on 2026-12-10 by §19.3: sort, folder filter, hidden empty sessions, a count, live updates that keep the loaded pages, and Clear ended sessions.
 
 - The token's name, when it was created and last used, and its sessions, live and ended, with **Show more** paging through `agentAccess:list-sessions`.
 - **Copy setup again…** runs X27 §16.8's `copy-setup` for a chosen client. The confirm says the token will be regenerated and live sessions will end.
@@ -144,11 +156,13 @@ The gear in the Agents sidebar header opens it in the Agents tab:
 - **Agent Access**: the switch (X27 §3.1's main dialog to turn on; off is immediate) and one status line.
 - **Bridge**: installed or not, its path, and **Remove bridge** (refused while Agent Access is on, as today).
 - **Troubleshooting**, collapsed: the socket path and, on Windows, X27 §4.3's pipe caveat in plain words.
-- **What an Agent can do**: the tools in groups. Explore: list Connections, databases, collections and indexes, collection schema. Read: find, count, aggregate. Check: explain. Relations: list and suggest references. Propose: a Reference Rule. Then the limits from X27 §6.4 and §9.2 as a short table.
+- **What an Agent can do**: the tools in groups. Explore: list Connections, databases, collections and indexes, collection schema, collection stats, server info. Read: find, count, distinct values, aggregate. Check: explain. Relations: list and suggest references. Propose: a Reference Rule. Then the limits from X27 §6.4 and §9.2 as a short table.
 - **What an Agent never does**: write to a database, see a host, URI or credential, open a Connection, run `$out` or `$merge`, read `admin`, `local`, `config` or `system.*`.
 - **Prompts that work**: three examples ("Which collections in Local dev reference customers?", "How many orders failed yesterday on Local dev?", "Propose Reference Rules for shop.orders").
 
 ## 8. Needs you
+
+> Amended on 2026-12-10 by §19.7: Connection requests are grouped by Connection, with Not now for all.
 
 One list model, used on Home, on a session page and by the toasts:
 
@@ -228,6 +242,14 @@ Settled at the canvas review on 2026-11-27, with the proposed defaults:
 - History's filter defaults to **All**.
 - The costs: a migration for sessions (X27 §16.2) and a bridge change for the folder (X27 §16.3).
 
+Settled for §19 on 2026-12-10, inside the approved layout, with no new canvas review: the additions are columns, filters, row text and toolbar controls in places the canvas already has.
+
+- **Refused and failed are two words**, with two tints: a policy decision is not a fault, and a timeout must not read as the user's sharing choice.
+- **Hide empty sessions is on by default**, on the Agent page and in the sidebar. A live session always shows.
+- **Needs you groups by Connection**, and the badge counts groups: three sessions asking for one Connection is one thing to do.
+- **Clearing sessions is confirmed by main**, not by an app dialog: it deletes Agent Read Log rows, which are the user's record of what Agents read.
+- **A session is named by its start time** in its tab label, not by its id: two sessions in one folder differ by when they started.
+
 ## 16. Acceptance criteria
 
 - The switch shows Databases and Agents with the Needs you count, survives relaunch, and ⌘⇧A toggles it except under a dialog.
@@ -269,3 +291,100 @@ Settled at the canvas review on 2026-11-27, with the proposed defaults:
 ## 18. Definition of done
 
 All eight gates in `CLAUDE.md` § Definition of done apply. Run the `spec-compliance-reviewer` agent against this spec, X27 §16 and X28 in the PR that ships them, and update each status line there.
+
+## 19. Amendment — failed calls, sessions at scale, activity and navigation
+
+> **Implemented.** Agreed on 2026-12-10 with [X27 §17](./X27-agent-access.md), which adds the main-process side. It amends §3, §4, §5.1–§5.3 and §8, each of which points here, and is recorded in §15. Everything stays inside the approved layout: nothing moves, and nothing here lets an Agent act without a click.
+
+### 19.1 Why
+
+A real profile had 61 sessions, 59 of them with no call. The Agent page blanked and lost its pages each time a session started, the sidebar re-read every expanded Agent on any change, and sessions in one folder could not be told apart. All activity could not say which Agent made a call or filter by tool or time, and a timeout read as "refused". Three sessions asking for one Connection were three things to do.
+
+### 19.2 Refused and failed
+
+- Every outcome but `ok` and `INPUT_REQUIRED` is **refused** or **failed** (X27 §17.5). A row's result reads `refused · {words}` with the warning tint, or `failed · {words}` with the error tint. The words cover every code: for example `UNREACHABLE` "server unreachable" and `INTERNAL` "internal error".
+- The session page's **Refused only** becomes a segmented outcome filter, **All · OK · Refused · Failed**, as All activity's.
+- Session pills read "{n} calls · {r} refused · {f} failed", the refused part in the warning style and the failed part in the error style when non-zero.
+- Home's **Last Agent call** reads "refused · {relative}" or "failed · {relative}".
+- The detail panel shows **What the Agent was told**: the error text from the log, as text (it can hold field names the Agent typed), with the server code and code name when there are any, or "No detail recorded" for a row written before X27 §17.3.
+
+### 19.3 Agent page
+
+- **Toolbar**: a sort (Started, Last call, Calls), a folder filter (a text field, applied 250 ms after typing stops), **Hide empty sessions** (on by default), **Only with problems**, and a menu with **Clear ended sessions…**. Each change re-reads from the first page.
+- The header counts: "{n} sessions", and "{e} empty hidden" while empty ones are hidden, from the token's `sessionCount` and `emptySessionCount`.
+- Each row: the folder's last segment (or the client when there is none), the client and version, the start time, live or how long it ran, the call count with refused and failed counts, and the short id.
+- A session starting or ending updates the rows it touches, merged by id; the loaded pages stay, and so does the scroll position.
+- A read that fails says "Could not load this Agent's sessions." with **Retry**, never "This Agent has not connected yet."
+- **Clear ended sessions…** offers Empty sessions only, Ended more than 30 days ago, and All ended sessions. The choice goes to `agentAccess:clear-sessions` for this Agent; main asks with the counts (X27 §17.7). After it, the page re-reads.
+
+### 19.4 Sidebar
+
+- A live session's second line adds the call count: "shop-api · 34 min · 12 calls".
+- An ended session's first line is the folder's last segment, or the client when there is none, and its second line "ended · today 09:12–09:40 · 12 calls".
+- A session with a refusal or a failure carries a small marker in the matching tint, labelled for screen readers ("has refused calls", "has failed calls").
+- Each session's tooltip gives the client, the full folder and the short id.
+- Ended sessions with no call are not listed. **Show all** reads "Show all ({n})", with the Agent's `sessionCount`.
+- When sessions open or close, only the Agents whose live sessions changed are re-read, at most once per 500 ms.
+
+### 19.5 Session page
+
+- The tab label and the last crumb read "{folder or client} · {start}", the start as "today 09:12" or a local date, so sessions in one folder differ.
+- The page reads its session with `agentAccess:get-session`, and the Reached pills from `agentAccess:session-reached`; it no longer pages through every session or every call.
+- Each **Reached** pill opens All activity filtered to this session and that Connection.
+- **Previous session** and **Next session** buttons move through the same Agent's sessions by start time, skipping ended ones with no call. Each is disabled at the end of the list.
+- A read that fails says "Could not load this session." with **Retry**. "Not in the Agent Read Log any more" is kept for a session that is truly gone.
+
+### 19.6 All activity
+
+- **Columns**: Time, **Agent** (the Agent's name and the client, opening the session; only on tables that span sessions), Tool, **Target** (the Connection, then `db.collection`; the Connection is always shown), Result.
+- **Filters**: Agent, Connection, Tool, Outcome (All · OK · Refused · Failed), **Time** (Any time, Last hour, Last 24 hours, Last 7 days, Last 30 days), and a **Session** chip when the page was opened for one session, removable like the namespace chip. The Connection and Tool options come from `agentAccess:list-call-facets`, so a Connection deleted since still filters by its last name.
+- The detail panel gains **View session** when the row has one.
+- The table fills the page and is virtualized with `react-window`. It is a `role="grid"` with a header row screen readers read and `aria-rowcount`. Arrow keys move between rows, Enter or Space opens a row's detail, and older rows load as the end comes into view.
+- The time cell's tooltip is the local date and time, never the stored UTC text.
+
+### 19.7 Needs you
+
+- Connection requests for the same Connection are one item: "{n} sessions asked for **{Connection}**", with each session listed under it (Agent · client · folder · time · `{tool} on {db.collection}`). A single request reads as in §8.
+- **Open {Connection}** appears once. **Not now for all** dismisses every request in the group (`agentAccess:dismiss-request` per pair); each listed session keeps its own **Not now**.
+- The badge counts items as listed: one per Connection with requests, plus each `pending` Proposal.
+- Toasts are unchanged: one per new request (§10.1).
+
+### 19.8 Navigation and time
+
+- Every crumb but the last is a link to its page, keyboard-reachable.
+- Home's **Last Agent call** cell opens All activity filtered to that Connection.
+- A relative time older than five weeks shows the local date, never a UTC one.
+
+### 19.9 Acceptance criteria
+
+- No row, filter, count or label calls a runtime failure "refused". The outcome filters offer All, OK, Refused and Failed, and every outcome code has words.
+- The detail shows the text the Agent received for any error row written after X27 §17.3, as text.
+- The Agent page sorts, filters by folder, hides empty sessions by default, counts its sessions, keeps its loaded pages when sessions start or end, shows a failed read as failed, and clears ended sessions only through main's dialog.
+- Sidebar rows show folder, calls and a problem marker; empty ended sessions are hidden; Show all carries a count; a session event re-reads only the affected Agent, at most twice a second.
+- The session page loads with one `get-session` and one `session-reached` call, labels itself with its start time, steps to the previous and next session, and its Reached pills open filtered activity.
+- All activity names the Agent and Connection of every row, filters by tool, session and time, offers deleted Connections from the log, opens a row's session, stays smooth over thousands of rows, and is a keyboard-usable grid.
+- Needs you shows one item per Connection with Not now for all.
+- Crumbs and the Last Agent call cell navigate; no time is shown or tooltipped in UTC.
+
+### 19.10 Test cases
+
+**Unit**
+
+- `agent-activity-row.spec.ts` (extend): refused and failed words and tints for every code; `outcome` filter matching; local time text.
+- `agents-sidebar-model.spec.ts` (extend): live and ended lines with call counts, markers, hidden empties, the Show all count.
+- `agents-page.spec.ts` (extend): the session label with its start time; crumbs carrying their pages.
+- `needs-you.spec.ts` (extend): grouping by Connection, the badge counting groups.
+- `agents-home-model.spec.ts` (extend): Last Agent call with refused and failed.
+- An `agentsTime` test: past five weeks, the local date.
+
+**Component** (mocked `window.atelier`)
+
+- `agents-agent-page.spec.tsx` (extend): sort, folder filter, Hide empty sessions on by default, the header count, a session start that keeps the second page loaded, the failed state and Retry, Clear ended sessions calling the channel with each scope.
+- `agents-sidebar.spec.tsx` (extend): row text, markers, Show all count, a session event re-reading only its Agent.
+- `agents-session-page.spec.tsx` (extend): one `getSession` and one `sessionReached` call, previous and next, Reached pills navigating, the outcome filter, the failed state.
+- `agents-all-activity.spec.tsx` (new): columns, every filter, facet options including a deleted Connection, View session, grid roles and keyboard, 2,000 rows rendering only a window of them.
+- `needs-you-list.spec.tsx` (extend): a group of three, Open once, Not now for all dismissing three pairs.
+
+**E2E**
+
+- `x30-agents-mode.e2e.ts` (extend): forty sessions of one Agent, most empty; the Agent page hides the empties and counts them; a new session keeps the loaded rows; Clear ended sessions with a stubbed main dialog.

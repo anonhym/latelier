@@ -87,6 +87,18 @@ describe('ColumnCipher', () => {
     expect(cipher.open('agent_read_log', 'request_json', ID, cell)).toBe('{"filter":{}}');
   });
 
+  it('refuses a TEXT cell in agent_read_log.error_message, which was born sealed by migration 023', () => {
+    expectDecryptFailed(
+      () => cipher.open('agent_read_log', 'error_message', ID, 'INTERNAL: planted'),
+      'plaintext cell in a sealed-only column',
+    );
+    const cell = cipher.seal('agent_read_log', 'error_message', ID, 'DB_ERROR: x');
+    expect(cipher.open('agent_read_log', 'error_message', ID, cell)).toBe('DB_ERROR: x');
+    // Sealed for another column of the same row, it does not open here.
+    const other = cipher.seal('agent_read_log', 'request_json', ID, '{}');
+    expectDecryptFailed(() => cipher.open('agent_read_log', 'error_message', ID, other), 'authentication failed');
+  });
+
   it('rejects a cell opened under another table, column or id', () => {
     const cell = cipher.seal('saved_queries', 'payload_json', ID, 'x');
     expectDecryptFailed(() => cipher.open('recent_queries', 'payload_json', ID, cell), 'authentication failed');
