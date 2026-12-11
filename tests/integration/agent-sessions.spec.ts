@@ -679,6 +679,46 @@ describe('Sessions at scale through the service (X27 §17.6, §17.7)', () => {
       expect(counts()).toEqual([1, 0]);
     });
 
+    it('count only the sessions the lists show: an open row the server does not hold is left out', async () => {
+      h = createAgentHarness();
+      const tokenId = h.svc.addToken('A').info.id;
+      seed('ended', { tokenId, sec: 1, calls: 1 });
+      seed('unheld-open', { tokenId, sec: 2, calls: 0, ended: false });
+      const token = h.svc.getState().tokens.find((t) => t.id === tokenId)!;
+      expect(token).toMatchObject({ sessionCount: 1, emptySessionCount: 0 });
+      expect(h!.svc.listSessions({ includeEnded: true, tokenId, limit: 10 })).toHaveLength(token.sessionCount);
+    });
+
+    it('follow a call that finishes after its session ended: the late row drops the cached count', async () => {
+      const { socketPath, token, tokenId } = await startWithAgent();
+      const a = await connectAgent(socketPath, token, { name: 'spec-client', version: '1' });
+      agents.push(a);
+      await until(() => h!.svc.getState().sessions.length === 1);
+      const sessionId = h!.svc.getState().sessions[0]!.id;
+      await a.close();
+      await a.closed;
+      await until(() => h!.states.at(-1)?.sessions.length === 0);
+      // The state read after the close fills the cache: the session ended with no call.
+      expect(h!.svc.getState().tokens.find((t) => t.id === tokenId)).toMatchObject({ sessionCount: 1, emptySessionCount: 1 });
+      // The call's row lands now, through the runner's own path: the counter moves, and so must the cache.
+      const row = logRow(sessionId, at(5), { tokenId });
+      const id = h!.readLogRepo.insert(row);
+      (h!.svc as unknown as { onRowWritten(r: unknown, answered: boolean): void }).onRowWritten({ ...row, id, serverCode: null, codeName: null }, false);
+      expect(h!.svc.getState().tokens.find((t) => t.id === tokenId)).toMatchObject({ sessionCount: 1, emptySessionCount: 0 });
+    });
+
+    it('keep a row written for a session that no longer exists, and move no counter', async () => {
+      h = createAgentHarness();
+      const { info } = h.svc.addToken('A');
+      seed('gone', { tokenId: info.id, sec: 1, calls: 0 });
+      h.answers.push(1);
+      expect(await h.svc.clearSessions({ scope: 'empty' })).toEqual({ sessions: 1, calls: 0 });
+      h.readLogRepo.insert(logRow('gone', at(5)));
+      expect(h.readLogRepo.listCalls({ sessionId: 'gone', outcome: 'all', limit: 5 })).toHaveLength(1);
+      expect(h.sessionRepo.findById('gone')).toBeNull();
+      expect(h.svc.getState().tokens.find((t) => t.id === info.id)).toMatchObject({ sessionCount: 0, emptySessionCount: 0 });
+    });
+
     it('are zero for a token just made, and carried by the info a rename or a regeneration returns', () => {
       h = createAgentHarness();
       const { info } = h.svc.addToken('A');

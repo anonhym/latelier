@@ -191,10 +191,13 @@ export class AgentSessionRepo {
     return row ? { id: row.id, startedAt: row.started_at, endedAt: row.ended_at } : null;
   }
 
-  /** Per token: its sessions, and its ended ones with no call. A token with none is absent. */
-  countsByToken(): Map<string, SessionCounts> {
+  /**
+   * Per token: its sessions, and its ended ones with no call. A token with none is absent.
+   * An open row counts only when its id is in `liveIds`: the lists leave out an open row the app does not hold.
+   */
+  countsByToken(liveIds: readonly string[]): Map<string, SessionCounts> {
     const out = new Map<string, SessionCounts>();
-    for (const row of this.countsStmt.all() as Array<{ token_id: string; n: number; empty: number | null }>) {
+    for (const row of this.countsStmt.all({ live: JSON.stringify(liveIds) }) as Array<{ token_id: string; n: number; empty: number | null }>) {
       out.set(row.token_id, { sessionCount: row.n, emptySessionCount: row.empty ?? 0 });
     }
     return out;

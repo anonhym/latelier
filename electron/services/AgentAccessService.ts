@@ -430,7 +430,8 @@ export class AgentAccessService {
   }
 
   private sessionCounts(): Map<string, SessionCounts> {
-    this.tokenCounts ??= this.deps.sessionRepo.countsByToken();
+    // Only what the lists show: an open row the server does not hold is left out of them, so out of the counts too.
+    this.tokenCounts ??= this.deps.sessionRepo.countsByToken(this.server.liveSessions().map((s) => s.id));
     return this.tokenCounts;
   }
 
