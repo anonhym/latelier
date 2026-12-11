@@ -2,7 +2,7 @@
 // Later ones wait under a collapsed Later; Decline is "Never for this pair"
 // and asks the app confirm first.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '../helpers/render';
+import { act, fireEvent, render, screen, waitFor, within } from '../helpers/render';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { backer, proposal } from '../helpers/agentProposalFixture';
 import { NEEDS_YOU_EMPTY, NeedsYouList, type NeedsYouHandlers } from '../../src/features/agents/NeedsYouList';
@@ -29,7 +29,7 @@ function mount(proposals: AgentProposal[], reviewing: string | null = null) {
       check: async () => ({ kind: 'not-open' as const, connectionName: 'Shop (prod)' }),
     },
   });
-  const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(), onReview: vi.fn(), reviewsInPlace: (item) => item.proposal.id !== 'p-elsewhere' };
+  const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(async () => {}), onReview: vi.fn(), reviewsInPlace: (item) => item.proposal.id !== 'p-elsewhere' };
   render(
     <NeedsYouList
       items={needsYouItems(null, NOW, proposals, [])}
@@ -137,7 +137,7 @@ describe('Needs you, grouped by Connection', () => {
 
   function mountRequests(requests: AgentConnectionRequest[], proposals: AgentProposal[] = []) {
     installAtelierMock({ agentProposals: { list: async () => [] } });
-    const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(), onReview: vi.fn(), reviewsInPlace: () => true };
+    const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(async () => {}), onReview: vi.fn(), reviewsInPlace: () => true };
     render(
       <NeedsYouList
         items={needsYouItems({ connectionRequests: requests }, NOW, proposals, [])}
@@ -156,9 +156,9 @@ describe('Needs you, grouped by Connection', () => {
     expect(within(group).getByText(/sessions asked for/).textContent).toBe('3 sessions asked for Shop (prod)');
     const sessions = within(group).getAllByTestId('needs-you-group-session');
     expect(sessions.map((s) => s.textContent)).toEqual([
-      'agent-s2 · claude-code · ~/Projects/s2 · 1m ago · count on shop.ordersNot now',
-      'agent-s3 · claude-code · ~/Projects/s3 · 4m ago · find on shop.ordersNot now',
-      'agent-s1 · claude-code · ~/Projects/s1 · 8m ago · find on shop.ordersNot now',
+      'agent-s2 · claude-code · ~/Projects/s2 · 1m ago · count on shop.orderss2Not now',
+      'agent-s3 · claude-code · ~/Projects/s3 · 4m ago · find on shop.orderss3Not now',
+      'agent-s1 · claude-code · ~/Projects/s1 · 8m ago · find on shop.orderss1Not now',
     ]);
     // One item in the badge, not three.
     expect(screen.getByTestId('needs-you').querySelector('h2')?.textContent).toContain('1');
@@ -174,20 +174,45 @@ describe('Needs you, grouped by Connection', () => {
     expect(h.onOpenConnection).toHaveBeenCalledWith('c-shop');
   });
 
-  it('Not now for all dismisses every request of the group, one call each', () => {
+  it('Not now for all hands every request of the group over together, and no other Connection\'s', () => {
     const h = mountRequests([...three, asked('other', { connectionId: 'c-logs', connectionName: 'Logs' })]);
     fireEvent.click(within(screen.getByTestId('needs-you-request-group')).getByRole('button', { name: 'Not now for all' }));
-    expect(h.onNotNow).toHaveBeenCalledTimes(3);
-    expect((h.onNotNow as ReturnType<typeof vi.fn>).mock.calls.map(([r]) => (r as { sessionId: string; connectionId: string }).sessionId).sort((a, b) => (a < b ? -1 : 1))).toEqual(['s1', 's2', 's3']);
-    // The other Connection's request is not touched.
-    expect((h.onNotNow as ReturnType<typeof vi.fn>).mock.calls.every(([r]) => (r as { connectionId: string }).connectionId === 'c-shop')).toBe(true);
+    expect(h.onNotNow).toHaveBeenCalledTimes(1);
+    const items = (h.onNotNow as ReturnType<typeof vi.fn>).mock.calls[0]![0] as Array<{ sessionId: string; connectionId: string }>;
+    expect(items.map((r) => r.sessionId).sort((a, b) => (a < b ? -1 : 1))).toEqual(['s1', 's2', 's3']);
+    expect(items.every((r) => r.connectionId === 'c-shop')).toBe(true);
   });
 
   it('gives each listed session its own Not now, which dismisses only that one', () => {
     const h = mountRequests(three);
-    fireEvent.click(screen.getByRole('button', { name: 'Not now: agent-s3' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Not now: agent-s3 · .* · s3$/ }));
     expect(h.onNotNow).toHaveBeenCalledTimes(1);
-    expect(h.onNotNow).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's3', connectionId: 'c-shop' }));
+    expect(h.onNotNow).toHaveBeenCalledWith([expect.objectContaining({ sessionId: 's3', connectionId: 'c-shop' })]);
+  });
+
+  it('names the Not now of two like sessions of one Agent apart, and draws what tells them apart', () => {
+    mountRequests([
+      asked('0123456789ab', { tokenName: 'laptop-claude', folder: '~/Projects/shop', lastAt: minutesAgo(1) }),
+      asked('fedcba987654', { tokenName: 'laptop-claude', folder: '~/Projects/shop', lastAt: minutesAgo(1) }),
+    ]);
+    const names = screen.getAllByRole('button', { name: /^Not now: / }).map((b) => b.getAttribute('aria-label'));
+    expect(new Set(names).size).toBe(2);
+    expect(names.map((n) => n!.endsWith('01234567') || n!.endsWith('fedcba98'))).toEqual([true, true]);
+    expect(screen.getAllByTestId('needs-you-group-session-id').map((e) => e.textContent).sort((a, b) => (a! < b! ? -1 : 1))).toEqual(['01234567', 'fedcba98']);
+  });
+
+  it('keeps every Not now of the group off while a dismissal runs, and on again once it settled', async () => {
+    const h = mountRequests(three);
+    let settle: () => void = () => {};
+    vi.mocked(h.onNotNow).mockImplementationOnce(() => new Promise<void>((resolve) => (settle = resolve)));
+    const all = screen.getByRole('button', { name: 'Not now for all' }) as HTMLButtonElement;
+    fireEvent.click(all);
+    await waitFor(() => expect(all.disabled).toBe(true));
+    expect((screen.getAllByRole('button', { name: /^Not now: / }) as HTMLButtonElement[]).every((b) => b.disabled)).toBe(true);
+    fireEvent.click(all);
+    expect(h.onNotNow).toHaveBeenCalledTimes(1);
+    await act(async () => settle());
+    expect(all.disabled).toBe(false);
   });
 
   it('draws a group of one exactly as a single request, with no group controls', () => {
@@ -198,6 +223,7 @@ describe('Needs you, grouped by Connection', () => {
     expect(screen.queryByRole('button', { name: 'Not now for all' })).toBeNull();
     fireEvent.click(within(row).getByRole('button', { name: 'Not now' }));
     expect(h.onNotNow).toHaveBeenCalledTimes(1);
+    expect(h.onNotNow).toHaveBeenCalledWith([expect.objectContaining({ sessionId: 's1' })]);
   });
 
   it('keeps separate Connections apart, each its own item', () => {

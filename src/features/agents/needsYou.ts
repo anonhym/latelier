@@ -1,4 +1,5 @@
 import type { AgentAccessState, AgentConnectionRequest, AgentProposal, AgentSessionInfo } from '@shared/types';
+import { shortId } from './activityRow';
 import { ago } from './agentsTime';
 import { proposalPairText, proposalWho, reviewSessionId } from './proposalView';
 import { compareCodeUnits } from '../../utils/codeUnitOrder';
@@ -221,4 +222,9 @@ export function needsYouBySession(
     for (const b of p.backers) if (b.sessionId) add(b.sessionId);
   }
   return out;
+}
+
+/** What a session's Not now is named for: the Agent, where it ran, and its short id, so two like sessions differ. */
+export function requestLabel(request: ConnectionRequestItem): string {
+  return [request.agent, request.meta, shortId(request.sessionId)].filter((part) => part !== '').join(' · ');
 }
