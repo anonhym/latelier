@@ -26,10 +26,13 @@ export function sessionRecordFailedLine(id: string | number): string {
   return `${SESSION_RECORD_FAILED_PREFIX}"message":"L'Atelier could not record this session"},"jsonrpc":"2.0","id":${JSON.stringify(id)}}\n`;
 }
 
+/** Why a handshake did not complete: for the log only, never sent to the peer. */
+export type HandshakeFailure = 'malformed' | 'too-long' | 'timeout' | 'closed-before-handshake' | 'unsupported-protocol';
+
 export type HandshakeOutcome =
   /** `folder` is the bridge's report, unchecked: the caller cleans it before it is stored or shown. */
   | { ok: true; token: string; folder: string | null }
-  | { ok: false; refusal: 'refused' | 'unsupported-protocol' };
+  | { ok: false; refusal: 'refused' | 'unsupported-protocol'; reason: HandshakeFailure };
 
 const NEWLINE = 0x0a;
 
@@ -66,11 +69,11 @@ export function readHandshake(
       buffered = Buffer.concat([buffered, chunk]);
       const end = buffered.indexOf(NEWLINE);
       if (end < 0) {
-        if (buffered.length > maxBytes) finish({ ok: false, refusal: 'refused' });
+        if (buffered.length > maxBytes) finish({ ok: false, refusal: 'refused', reason: 'too-long' });
         return;
       }
       if (end > maxBytes) {
-        finish({ ok: false, refusal: 'refused' });
+        finish({ ok: false, refusal: 'refused', reason: 'too-long' });
         return;
       }
       const line = buffered.subarray(0, end).toString('utf8');
@@ -78,10 +81,11 @@ export function readHandshake(
       buffered = Buffer.alloc(0);
       const parsed = parseHandshake(line);
       if (parsed.ok) finish({ ok: true, token: parsed.token, folder: parsed.folder }, rest);
-      else finish({ ok: false, refusal: parsed.reason === 'malformed' ? 'refused' : parsed.reason });
+      else if (parsed.reason === 'malformed') finish({ ok: false, refusal: 'refused', reason: 'malformed' });
+      else finish({ ok: false, refusal: 'unsupported-protocol', reason: 'unsupported-protocol' });
     };
-    const onClose = (): void => finish({ ok: false, refusal: 'refused' });
-    const timer = setTimeout(() => finish({ ok: false, refusal: 'refused' }), timeoutMs);
+    const onClose = (): void => finish({ ok: false, refusal: 'refused', reason: 'closed-before-handshake' });
+    const timer = setTimeout(() => finish({ ok: false, refusal: 'refused', reason: 'timeout' }), timeoutMs);
 
     socket.on('data', onData);
     socket.once('close', onClose);

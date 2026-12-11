@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { vi } from 'vitest';
-import type { MongoClient } from 'mongodb';
+import { MongoNetworkError, type MongoClient } from 'mongodb';
 import type { AgentMessageBox } from '../../electron/agent/dialogCopy';
 import type { BridgeHandle } from '../../electron/agent/bridgeInstall';
 import type { Logger } from '../../electron/log';
@@ -56,7 +56,8 @@ class FakePool extends EventEmitter implements AgentAccessPool {
   }
 
   openAgentClient(): Promise<MongoClient> {
-    return Promise.reject(new Error('the fake pool opens no client'));
+    // What a driver says when nothing answers, so the gate reads it as an unreachable server.
+    return Promise.reject(new MongoNetworkError('the fake pool opens no client'));
   }
 
   readClient(): Promise<MongoClient> {

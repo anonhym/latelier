@@ -1,7 +1,9 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import net from 'node:net';
+import { MongoNetworkError, MongoServerError } from 'mongodb';
 import { randomUUID } from 'node:crypto';
 import { AgentGate, type AgentSessionIdentity } from '../../electron/agent/AgentGate';
+import { toAgentError } from '../../electron/agent/errorMap';
 import * as ejsonModule from '../../electron/mongo/ejson';
 import { AGENT_ACCESS_KEY } from '../../electron/ipc/prefKeys';
 import { hashToken } from '../../electron/agent/token';
@@ -155,8 +157,9 @@ describe('AgentGate with a real pool', () => {
 
     it('retries the open on the next call after one failed, and delivers the failure to the caller', async () => {
       await setup();
-      const open = vi.spyOn(f.m.pool, 'openAgentClient').mockRejectedValueOnce(Object.assign(new Error('boom'), { code: 91 }));
-      await expect(gate.acquire(f.connectionId, identity(), live())).rejects.toThrow('boom');
+      const boom = Object.assign(new MongoNetworkError('boom'), { code: 91 });
+      const open = vi.spyOn(f.m.pool, 'openAgentClient').mockRejectedValueOnce(boom);
+      await expect(gate.acquire(f.connectionId, identity(), live())).rejects.toMatchObject({ code: 'UNREACHABLE', cause: boom });
       expect(gate.hasClient(f.connectionId)).toBe(false);
       (await gate.acquire(f.connectionId, identity(), live())).release();
       expect(open).toHaveBeenCalledTimes(2);
@@ -165,8 +168,39 @@ describe('AgentGate with a real pool', () => {
 
     it('frees the slot of a call whose client could not be opened', async () => {
       await setup();
-      vi.spyOn(f.m.pool, 'openAgentClient').mockRejectedValue(new Error('boom'));
-      for (let i = 0; i < 8; i += 1) await expect(gate.acquire(f.connectionId, identity(), live())).rejects.toThrow('boom');
+      vi.spyOn(f.m.pool, 'openAgentClient').mockRejectedValue(new MongoNetworkError('boom'));
+      for (let i = 0; i < 8; i += 1) await expect(gate.acquire(f.connectionId, identity(), live())).rejects.toMatchObject({ code: 'UNREACHABLE' });
+    });
+
+    it('a defect while opening the agent client is INTERNAL, not an unreachable server, and keeps the error as its cause', async () => {
+      await setup();
+      const defect = new TypeError('LEAKMSG secret-host is undefined');
+      vi.spyOn(f.m.pool, 'openAgentClient').mockRejectedValue(defect);
+      await expect(gate.acquire(f.connectionId, identity(), live())).rejects.toMatchObject({ code: 'INTERNAL', cause: defect });
+      const reply = await f.call('find', f.on('orders'));
+      expect(textOf(reply)).toMatch(/^INTERNAL: L'Atelier hit an internal error; this is not caused by your input\./);
+      expect(textOf(reply)).not.toContain('LEAKMSG');
+      expect(f.rows().at(-1)).toMatchObject({ tool: 'find', outcome: 'INTERNAL' });
+      // The defect itself is what is logged, with where it came from.
+      const logged = (f.h.log.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls.find((c) => c[1] === 'tool failed');
+      expect(logged?.[2]).toMatchObject({ tool: 'find', errName: 'TypeError', frames: expect.arrayContaining([expect.stringContaining('agent-gate.spec')]) });
+      expect(JSON.stringify(logged)).not.toContain('LEAKMSG');
+    });
+
+    it('an agent client that cannot connect is UNREACHABLE, an authentication failure included, and says nothing of why', async () => {
+      await setup();
+      const authFailure = new MongoServerError({ message: 'Authentication failed for secret-user@secret-host', code: 18, codeName: 'AuthenticationFailed' });
+      vi.spyOn(f.m.pool, 'openAgentClient').mockRejectedValue(authFailure);
+      const err = await gate.acquire(f.connectionId, identity(), live()).catch((e: unknown) => e);
+      expect(toAgentError(err)).toEqual({
+        code: 'UNREACHABLE',
+        message: "L'Atelier could not reach this Connection's server. Ask the user to check the Connection in L'Atelier.",
+      });
+      expect(JSON.stringify(toAgentError(err))).not.toContain('secret');
+      const reply = await f.call('find', f.on('orders'));
+      expect(textOf(reply)).toMatch(/^UNREACHABLE: /);
+      expect(textOf(reply)).not.toContain('secret');
+      expect(f.rows().at(-1)).toMatchObject({ tool: 'find', outcome: 'UNREACHABLE' });
     });
   });
 
@@ -319,19 +353,50 @@ describe('AgentGate with a real pool', () => {
       lease.release();
     });
 
+    const STOPPED = 'The Connection was closed or stopped being shared while this call ran.';
+    const TOKEN = 'This Agent Token is no longer valid, or Agent Access is off.';
     it.each([
-      ['the share flag is off', () => f.h.connRepo.setShared(f.connectionId, false)],
-      ['Agent Access is off', () => (accessOn = false)],
-      ['the token is gone', () => f.h.tokenRepo.deleteById(f.tokenId)],
-      ['the token was replaced', () => f.h.tokenRepo.replaceHash(f.tokenId, hashToken('replacement'))],
-      ['the Connection row is gone', () => f.h.connRepo.deleteById(f.connectionId)],
-      ['the Connection is no longer open', () => f.m.pool.emit('status', { id: f.connectionId, status: 'disconnected' })],
-    ])('assertStill throws CANCELLED once %s', async (_label, change) => {
+      ['the share flag is off', () => f.h.connRepo.setShared(f.connectionId, false), 'CANCELLED', STOPPED],
+      ['Agent Access is off', () => (accessOn = false), 'ACCESS_OFF', TOKEN],
+      ['the token is gone', () => f.h.tokenRepo.deleteById(f.tokenId), 'ACCESS_OFF', TOKEN],
+      ['the token was replaced', () => f.h.tokenRepo.replaceHash(f.tokenId, hashToken('replacement')), 'ACCESS_OFF', TOKEN],
+      ['the Connection row is gone', () => f.h.connRepo.deleteById(f.connectionId), 'CANCELLED', STOPPED],
+      ['the Connection is no longer open', () => f.m.pool.emit('status', { id: f.connectionId, status: 'disconnected' }), 'CANCELLED', STOPPED],
+    ])('assertStill throws the reason once %s', async (_label, change, code, message) => {
       await setup();
       const lease = await gate.acquire(f.connectionId, identity(), live());
       expect(() => lease.assertStill()).not.toThrow();
       await change();
-      expect(() => lease.assertStill()).toThrow(expect.objectContaining({ code: 'CANCELLED' }));
+      expect(() => lease.assertStill()).toThrow(expect.objectContaining({ code, message }));
+      lease.release();
+    });
+
+    it('assertStill says the app is closing once revokeAll aborted the call, and not that the client cancelled', async () => {
+      await setup();
+      const lease = await gate.acquire(f.connectionId, identity(), live());
+      gate.revokeAll();
+      const expected = { code: 'CANCELLED', message: "L'Atelier is closing, so this call was stopped." };
+      expect(() => lease.assertStill()).toThrow(expect.objectContaining(expected));
+      expect(lease.stopReason(new Error('x'))).toMatchObject(expected);
+      lease.release();
+    });
+
+    it('a revocation that came first keeps its own reason when revokeAll follows', async () => {
+      await setup();
+      const lease = await gate.acquire(f.connectionId, identity(), live());
+      gate.revokeConnection(f.connectionId);
+      gate.revokeAll();
+      expect(lease.stopReason()).toMatchObject({ code: 'CANCELLED', message: 'The Connection was closed or stopped being shared while this call ran.' });
+      lease.release();
+    });
+
+    it('assertStill says the client cancelled when only the client did', async () => {
+      await setup();
+      const mcp = new AbortController();
+      const lease = await gate.acquire(f.connectionId, identity(), mcp.signal);
+      mcp.abort();
+      expect(() => lease.assertStill()).toThrow(expect.objectContaining({ code: 'CANCELLED', message: 'The client cancelled this call.' }));
+      expect(lease.stopReason(new Error('x'))).toMatchObject({ code: 'CANCELLED', message: 'The client cancelled this call.' });
       lease.release();
     });
   });
@@ -541,10 +606,17 @@ describe('revocation mid-query, through the socket', () => {
     await f?.cleanup();
   });
 
-  type Event = [label: string, fire: (fx: ReadFixture) => Promise<void> | void, closesSession: boolean];
+  const STOP_TEXT = {
+    CANCELLED: 'CANCELLED: The Connection was closed or stopped being shared while this call ran.',
+    ACCESS_OFF: 'ACCESS_OFF: This Agent Token is no longer valid, or Agent Access is off.',
+    CLIENT: 'CANCELLED: The client cancelled this call.',
+    APP: "CANCELLED: L'Atelier is closing, so this call was stopped.",
+  } as const;
+
+  type Event = [label: string, fire: (fx: ReadFixture) => Promise<void> | void, closesSession: boolean, code: 'CANCELLED' | 'ACCESS_OFF' | 'CLIENT' | 'APP'];
   const events: Event[] = [
-    ['Shared with Agents turned off', (fx) => fx.h.svc.setShared(fx.connectionId, false), false],
-    ['the Connection closes', (fx) => fx.m.pool.disconnect(fx.connectionId), false],
+    ['Shared with Agents turned off', (fx) => fx.h.svc.setShared(fx.connectionId, false), false, 'CANCELLED'],
+    ['the Connection closes', (fx) => fx.m.pool.disconnect(fx.connectionId), false, 'CANCELLED'],
     [
       'the Connection is deleted',
       async (fx) => {
@@ -552,12 +624,13 @@ describe('revocation mid-query, through the socket', () => {
         fx.h.connRepo.deleteById(fx.connectionId);
       },
       false,
+      'CANCELLED',
     ],
-    ['the Connection drops', (fx) => void fx.m.pool.emit('status', { id: fx.connectionId, status: 'disconnected' }), false],
-    ['Agent Access turned off', (fx) => fx.h.appState.set(AGENT_ACCESS_KEY, false), true],
-    ['the token is revoked', (fx) => fx.h.svc.revokeToken(fx.tokenId), true],
-    ['the token is regenerated', (fx) => void fx.h.svc.regenerateToken(fx.tokenId), true],
-    ['the app quits', (fx) => fx.h.svc.stop(), true],
+    ['the Connection drops', (fx) => void fx.m.pool.emit('status', { id: fx.connectionId, status: 'disconnected' }), false, 'CANCELLED'],
+    ['Agent Access turned off', (fx) => fx.h.appState.set(AGENT_ACCESS_KEY, false), true, 'ACCESS_OFF'],
+    ['the token is revoked', (fx) => fx.h.svc.revokeToken(fx.tokenId), true, 'ACCESS_OFF'],
+    ['the token is regenerated', (fx) => void fx.h.svc.regenerateToken(fx.tokenId), true, 'ACCESS_OFF'],
+    ['the app quits', (fx) => fx.h.svc.stop(), true, 'APP'],
   ];
 
   async function startFind(mode: 'before' | 'after') {
@@ -574,7 +647,7 @@ describe('revocation mid-query, through the socket', () => {
   }
 
   describe.each(['after', 'before'] as const)('with the result held %s the driver answers', (mode) => {
-    it.each(events)('%s cancels the call and no data leaves the app', async (_label, fire, closesSession) => {
+    it.each(events)('%s stops the call and no data leaves the app', async (_label, fire, closesSession, code) => {
       const { pending } = await startFind(mode);
       await fire(f);
       f.m.hold.release();
@@ -582,7 +655,7 @@ describe('revocation mid-query, through the socket', () => {
 
       if (outcome.reply) {
         expect(outcome.reply.isError).toBe(true);
-        expect(textOf(outcome.reply)).toMatch(/^CANCELLED: /);
+        expect(textOf(outcome.reply)).toBe(STOP_TEXT[code]);
         expect(JSON.stringify(outcome.reply)).not.toContain('LEAK-CANARY');
         expect(JSON.stringify(outcome.reply)).not.toContain('order-');
       } else {
@@ -590,7 +663,7 @@ describe('revocation mid-query, through the socket', () => {
         expect(closesSession).toBe(true);
       }
       await vi.waitFor(() => expect(f.rows()).toHaveLength(1));
-      expect(f.rows()[0]).toMatchObject({ tool: 'find', outcome: 'CANCELLED', doc_count: 0, truncated: 0 });
+      expect(f.rows()[0]).toMatchObject({ tool: 'find', outcome: code === 'ACCESS_OFF' ? 'ACCESS_OFF' : 'CANCELLED', doc_count: 0, truncated: 0 });
     });
   });
 
@@ -612,20 +685,29 @@ describe('revocation mid-query, through the socket', () => {
     encode.mockRestore();
   });
 
-  it('reports any driver failure after a revocation as CANCELLED, and the same failure without one as DB_ERROR', async () => {
+  it('reports any failure after a revocation by why it stopped, and the same failure without one by its class', async () => {
     const first = await startFind('before');
     f.m.hold.failWith = new Error('Topology is closed LEAK-CANARY');
     f.h.svc.setShared(f.connectionId, false);
     f.m.hold.release();
-    expect(textOf((await first.pending).reply!)).toMatch(/^CANCELLED: /);
+    expect(textOf((await first.pending).reply!)).toBe(STOP_TEXT.CANCELLED);
     await f.cleanup();
 
     const second = await startFind('before');
     f.m.hold.failWith = new Error('Topology is closed LEAK-CANARY');
     f.m.hold.release();
     const reply = (await second.pending).reply!;
-    expect(textOf(reply)).toMatch(/^DB_ERROR: /);
+    // Not a driver error: a defect in the app, whatever its message says.
+    expect(textOf(reply)).toMatch(/^INTERNAL: /);
     expect(textOf(reply)).not.toContain('LEAK-CANARY');
+    await f.cleanup();
+
+    const third = await startFind('before');
+    f.m.hold.failWith = new MongoServerError({ message: 'bad LEAK-CANARY', code: 2, codeName: 'BadValue' });
+    f.m.hold.release();
+    const driverReply = (await third.pending).reply!;
+    expect(textOf(driverReply)).toMatch(/^DB_ERROR: The database rejected the operation\. \(server code 2 BadValue\) Hint: /);
+    expect(textOf(driverReply)).not.toContain('LEAK-CANARY');
   });
 
   it('answers the next call after an unshare with NOT_SHARED, and closes the agent client', async () => {
@@ -692,6 +774,7 @@ describe('revocation mid-query, through the socket', () => {
     await f.m.hold.waitEntered(2);
     const seventh = await f.call('find', f.on('orders'));
     expect(textOf(seventh)).toMatch(/^BUSY: /);
+    expect(textOf(seventh)).toBe('BUSY: Too many Agent operations on this Connection: 2 run at once and up to 4 more wait. Try again shortly.');
     expect(seventh.isError).toBe(true);
     expect(f.m.agentClients.opened).toBe(1);
     f.m.hold.release();

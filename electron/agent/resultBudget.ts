@@ -1,5 +1,6 @@
 import { SystemError } from '../errors.ts';
 import { ejsonStringifyRelaxed } from '../mongo/ejson.ts';
+import { LIMITS } from './findOptions.ts';
 
 /** X27 §9.2: at most 1 MiB of serialised Relaxed EJSON per response. */
 export const MAX_RESPONSE_BYTES = 1_048_576;
@@ -96,8 +97,24 @@ export async function takeWithinBudget(
   };
 }
 
-/** The sentence after the envelope: how many documents came back, and why it stopped when it did. */
-export function describeResult(result: Pick<BudgetResult, 'count' | 'appliedLimits'>, limit: number): string {
+/** Where a cut result's next page starts: a `find` pages by `skip`, an `aggregate` by its own `$skip` or an `_id` filter. */
+export type NextPage = { skip: number } | 'aggregate';
+
+function nextPageHint(next: NextPage, count: number): string {
+  if (next === 'aggregate') return 'For the next page, add $skip, or a $match on _id greater than the last _id.';
+  const nextSkip = next.skip + count;
+  if (nextSkip > LIMITS.skip) {
+    return `skip stops at ${LIMITS.skip}: sort on _id and filter on _id greater than the last _id returned for later pages.`;
+  }
+  return `Call again with skip: ${nextSkip} for the next page.`;
+}
+
+/**
+ * The sentence after the envelope: how many documents came back, and why it
+ * stopped when it did. A result cut at its limit also says how to ask for the
+ * next page (X27 §17.4); one cut by size alone does not.
+ */
+export function describeResult(result: Pick<BudgetResult, 'count' | 'appliedLimits'>, limit: number, next?: NextPage): string {
   const noun = result.count === 1 ? 'document' : 'documents';
   const reasons: string[] = [];
   if (result.appliedLimits.includes('limit')) {
@@ -106,7 +123,7 @@ export function describeResult(result: Pick<BudgetResult, 'count' | 'appliedLimi
   if (result.appliedLimits.includes('bytes')) {
     reasons.push(`stopped at the ${MAX_RESPONSE_BYTES / 1024 / 1024} MiB size limit`);
   }
-  return reasons.length === 0
-    ? `Returned ${result.count} ${noun}.`
-    : `Returned ${result.count} ${noun}; ${reasons.join(' and ')}.`;
+  if (reasons.length === 0) return `Returned ${result.count} ${noun}.`;
+  const head = `Returned ${result.count} ${noun}; ${reasons.join(' and ')}.`;
+  return next !== undefined && result.appliedLimits.includes('limit') ? `${head} ${nextPageHint(next, result.count)}` : head;
 }

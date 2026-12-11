@@ -118,7 +118,7 @@ describe('Agent metadata tools', () => {
       }
     });
 
-    it('shows null for a Connection whose databases could not be listed, and still answers', async () => {
+    it('shows null and why for a Connection whose databases could not be listed, and still answers', async () => {
       f.m.hold.arm('before');
       f.m.hold.failWith = new Error(`Topology is closed ${LEAK}`);
       const pending = f.call('list_connections');
@@ -128,7 +128,7 @@ describe('Agent metadata tools', () => {
       f.m.hold.failWith = null;
       expect(r.isError).toBeUndefined();
       const [row] = body<{ connections: Array<Record<string, unknown>> }>(r).connections;
-      expect(row).toEqual({ id: f.connectionId, name: 'prod', state: 'available', databases: null });
+      expect(row).toEqual({ id: f.connectionId, name: 'prod', state: 'available', databases: null, databasesError: 'INTERNAL' });
       expect(textOf(r)).not.toContain(LEAK);
       expect(f.rows().at(-1)).toMatchObject({ tool: 'list_connections', outcome: 'ok' });
     });
@@ -187,10 +187,13 @@ describe('Agent metadata tools', () => {
       expect(sent?.command).toMatchObject({ nameOnly: true, authorizedCollections: true, comment: 'latelier-agent', maxTimeMS: 10_000 });
     });
 
-    it('is empty, not an error, for a database that does not exist', async () => {
+    it('is empty, not an error, for a database that does not exist, and says how that can be', async () => {
       const r = await f.call('list_collections', { connectionId: f.connectionId, database: 'agent_s3_no_such_db' });
       expect(r.isError).toBeUndefined();
       expect(body<unknown[]>(r)).toEqual([]);
+      expect(outsideEnvelope(textOf(r))).toContain(
+        'Returned 0 collections. This database has no collections, or does not exist; list_databases shows those that do.',
+      );
     });
   });
 
@@ -224,10 +227,15 @@ describe('Agent metadata tools', () => {
       expect(f.rows().at(-1)).toMatchObject({ tool: 'list_indexes', outcome: 'NAMESPACE_DENIED' });
     });
 
-    it('answers DB_ERROR with only a server code for a collection that does not exist', async () => {
+    it('is ok and empty, with the missing-collection note, for a collection that does not exist', async () => {
       const r = await f.call('list_indexes', f.on('no_such_collection_quux'));
-      expect(textOf(r)).toMatch(/^DB_ERROR: The database returned an error\. \(server code 26\)$/);
+      expect(r.isError).toBeUndefined();
+      expect(body<unknown[]>(r)).toEqual([]);
+      expect(outsideEnvelope(textOf(r))).toContain(
+        'Returned 0 indexes. No collection named this exists in this database; list_collections shows those that do.',
+      );
       expect(textOf(r)).not.toContain('quux');
+      expect(f.rows().at(-1)).toMatchObject({ tool: 'list_indexes', outcome: 'ok' });
     });
   });
 
@@ -300,7 +308,8 @@ describe('Agent metadata tools', () => {
       f.m.hold.release();
       const r = await pending;
       expect(r.isError).toBe(true);
-      expect(textOf(r)).toMatch(/^DB_ERROR: /);
+      // Not a driver error: a defect in the app, whatever its message says.
+      expect(textOf(r)).toMatch(/^INTERNAL: /);
       expect(textOf(r)).not.toContain(LEAK);
       expect(r.structuredContent).toBeUndefined();
       f.m.hold.failWith = null;
@@ -486,6 +495,26 @@ describe('Agent metadata tools', () => {
         ['list_collections', 'NAMESPACE_DENIED'],
         ['explain_find', 'INVALID_INPUT'],
       ]);
+    });
+
+    it('list_connections says BUSY for a Connection whose slots are all taken, and still answers', async () => {
+      const fx = await createReadFixture();
+      try {
+        fx.m.hold.arm('after');
+        const six = [
+          ...Array.from({ length: 2 }, () => fx.call('list_collections', { connectionId: fx.connectionId, database: fx.dbName })),
+          ...Array.from({ length: 4 }, () => fx.call('list_databases', { connectionId: fx.connectionId })),
+        ];
+        await fx.m.hold.waitEntered(2);
+        const listed = await fx.call('list_connections', {});
+        expect(listed.isError).toBeUndefined();
+        const rows = JSON.parse(envelopeBody(textOf(listed))).connections as Array<Record<string, unknown>>;
+        expect(rows.find((r) => r.id === fx.connectionId)).toMatchObject({ state: 'available', databases: null, databasesError: 'BUSY' });
+        fx.m.hold.release();
+        await Promise.all(six);
+      } finally {
+        await fx.cleanup();
+      }
     });
 
     it('takes a concurrency slot: two parked listings and four waiting leave the seventh call BUSY', async () => {

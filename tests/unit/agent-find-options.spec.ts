@@ -47,7 +47,9 @@ describe('find input schema', () => {
       const result = findInputSchema.safeParse(input);
       expect(result.success).toBe(false);
       expect(parseCode(findInputSchema, input)).toBe('INVALID_INPUT');
-      expect(toAgentError(result.error).message).toContain(`unknown field ${option}`);
+      expect(toAgentError(result.error, { input, allowedKeys: Object.keys(findInputSchema.shape) }).message).toBe(
+        `The input is invalid. unknown field ${option}; allowed: connectionId, database, collection, filter, projection, sort, limit, skip`,
+      );
     },
   );
 
@@ -105,12 +107,12 @@ describe('tools/list schema', () => {
       properties: Record<string, unknown>;
     };
     for (const field of ['filter', 'projection', 'sort']) {
-      expect(find.properties[field]).toEqual({ type: 'object', additionalProperties: true });
+      expect(find.properties[field]).toEqual({ type: 'object', additionalProperties: true, description: expect.any(String) });
     }
     const agg = z.toJSONSchema(aggregateInputSchema, { target: 'draft-7', io: 'input', unrepresentable: 'any' }) as unknown as {
       properties: { pipeline: unknown };
     };
-    expect(agg.properties.pipeline).toMatchObject({ type: 'array', maxItems: 30, items: { type: 'object', additionalProperties: true } });
+    expect(agg.properties.pipeline).toMatchObject({ type: 'array', maxItems: 30, items: { type: 'object', additionalProperties: true, description: expect.any(String) } });
   });
 });
 
