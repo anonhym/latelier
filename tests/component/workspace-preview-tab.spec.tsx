@@ -11,6 +11,8 @@ import {
   uninstallAtelierMock,
 } from '../helpers/atelierMock';
 import type { CollectionTab, ScriptTab, WorkspaceTab } from '@shared/types';
+import { flushAll } from '../../src/state/pendingFlush';
+import { notify } from '../../src/theme/notifications';
 
 // W01 §14.9 — the preview tab lives in the hook's own state, so these drive
 // the real hook against an in-memory tab store: "kept" only shows once a patch
@@ -45,6 +47,11 @@ function store(initial: WorkspaceTab[] = []) {
       return tab;
     },
   );
+  // As main does: a save for a tab it no longer has is NOT_FOUND.
+  const update = vi.fn(async (id: string) => {
+    if (!rows.some((t) => t.id === id)) throw new Error(`workspace tab ${id} not found`);
+    return undefined;
+  });
   const openScript = vi.fn(async (input: { connectionId: string; initialState?: { title?: string } }) => {
     const tab: ScriptTab = {
       id: `s${++n}`,
@@ -77,11 +84,12 @@ function store(initial: WorkspaceTab[] = []) {
       openCollection: openCollection as never,
       openScript: openScript as never,
       close: close as never,
-      update: async () => undefined as never,
+      update: update as never,
       setPinned: async () => undefined as never,
     },
     close,
     openScript,
+    update,
   };
 }
 
@@ -289,5 +297,58 @@ describe('preview tab in the mounted Workspace', () => {
     await waitFor(() => expect(strip.getByRole('tab').getAttribute('aria-label')).toBe('bravo — Prod'));
     expect(strip.getByRole('tab').getAttribute('title')).not.toMatch(/Preview/);
     expect(s.close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('saves for a tab that is gone', () => {
+  // A run's result waits out the save debounce; the tab can close inside it.
+  // Main has no such tab any more, so sending the save only raises a false
+  // "could not be saved".
+  const runResult = { totalCount: 3, lastRunQueryKey: 'k' };
+  const savedIds = (update: ReturnType<typeof vi.fn>) => update.mock.calls.map(([id]) => id as string);
+
+  it('drops the replaced preview tab’s pending save', async () => {
+    const errorSpy = vi.spyOn(notify, 'error');
+    const { hook, update } = await mount();
+    const first = await act(() => hook.result.current.openCollection({ ...ns('orders'), preview: true }));
+    act(() => hook.result.current.patchCollectionState(first.id, runResult));
+    const second = await act(() => hook.result.current.openCollection({ ...ns('users'), preview: true }));
+    act(() => hook.result.current.patchCollectionState(second.id, runResult));
+    await act(() => flushAll());
+
+    expect(savedIds(update)).toEqual([second.id]);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it('drops a closed tab’s pending save, and one that arrives after the close', async () => {
+    const errorSpy = vi.spyOn(notify, 'error');
+    const { hook, update } = await mount();
+    const kept = await act(() => hook.result.current.openCollection({ ...ns('orders') }));
+    act(() => hook.result.current.patchCollectionState(kept.id, runResult));
+    // A run still in flight answers after main closed the tab but before the
+    // list read that takes it out of the strip.
+    const tabs = window.atelier?.tabs;
+    if (!tabs) throw new Error('the atelier mock is not installed');
+    const list = tabs.list.bind(tabs) as () => Promise<WorkspaceTab[]>;
+    vi.spyOn(tabs, 'list').mockImplementationOnce(async () => {
+      hook.result.current.patchCollectionState(kept.id, { totalCount: 4 });
+      return list();
+    });
+    await act(() => hook.result.current.close(kept.id));
+    await act(() => flushAll());
+
+    expect(savedIds(update)).not.toContain(kept.id);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it('still says so when a save for an open tab fails', async () => {
+    const errorSpy = vi.spyOn(notify, 'error');
+    const { hook, update } = await mount();
+    const tab = await act(() => hook.result.current.openCollection({ ...ns('orders') }));
+    update.mockRejectedValueOnce(new Error('disk full'));
+    act(() => hook.result.current.patchCollectionState(tab.id, runResult));
+    await act(() => flushAll());
+
+    expect(errorSpy).toHaveBeenCalledWith('Tab changes could not be saved');
   });
 });
