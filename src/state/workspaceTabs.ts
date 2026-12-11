@@ -213,6 +213,14 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
     new Map(),
   );
   const flushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Tabs main has closed. Their pending edits are dropped, and an edit that
+  // lands after the close (a run still in flight) is never sent: main has no
+  // such tab, so the save could only fail. Ids are never reused.
+  const closedIds = useRef<Set<string>>(new Set());
+  const forgetClosed = useCallback((id: string) => {
+    closedIds.current.add(id);
+    pendingPatches.current.delete(id);
+  }, []);
 
   const activeId = tabs.find((t) => t.isActive)?.id ?? null;
 
@@ -355,6 +363,7 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
         // hands focus to a neighbour first.
         if (replaced && listed.current.some((t) => t.id === replaced)) {
           await api.tabs.close(replaced);
+          forgetClosed(replaced);
           await refresh();
         }
         return tab;
@@ -365,7 +374,7 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
       openChain.current = result.catch(() => undefined);
       return result;
     },
-    [openCollectionTab, keepTab, setPreview, refresh],
+    [openCollectionTab, keepTab, setPreview, refresh, forgetClosed],
   );
 
   const openAggregation: WorkspaceTabsState['openAggregation'] = useCallback(
@@ -469,6 +478,7 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
       keepTab(id);
       const closing = openTabsNow().find((t) => t.id === id);
       await api.tabs.close(id);
+      forgetClosed(id);
       // Recorded the moment main has closed it, before the refresh: from here
       // the renderer's copy of the source is the only one left.
       const entry = closing ? noteClosed(closing) : null;
@@ -485,7 +495,7 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
         });
       }
     },
-    [refresh, keepTab, openTabsNow, noteClosed],
+    [refresh, keepTab, openTabsNow, noteClosed, forgetClosed],
   );
 
   const closeForConnection = useCallback(async (connectionId: string) => {
@@ -516,6 +526,7 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
       toClose.map((t) =>
         api.tabs.close(t.id).then(
           () => {
+            forgetClosed(t.id);
             noteClosed(latest.get(t.id) ?? t);
           },
           (err: unknown) => logFailure('closing a tab', err),
@@ -523,7 +534,7 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
       ),
     );
     await refresh();
-  }, [refresh, noteClosed, openTabsNow]);
+  }, [refresh, noteClosed, openTabsNow, forgetClosed]);
 
   const closeForNamespace: WorkspaceTabsState['closeForNamespace'] = useCallback(
     async ({ connectionId, dbName, collection }) => {
@@ -548,11 +559,19 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
         if (!proceed) return;
       }
       await Promise.all(
-        matches.map((t) => api.tabs.close(t.id).then(() => forgetScroll(t.id)).catch((err) => logFailure('closing a tab', err))),
+        matches.map((t) =>
+          api.tabs
+            .close(t.id)
+            .then(() => {
+              forgetClosed(t.id);
+              forgetScroll(t.id);
+            })
+            .catch((err) => logFailure('closing a tab', err)),
+        ),
       );
       await refresh();
     },
-    [refresh],
+    [refresh, forgetClosed],
   );
 
   const retargetCollection: WorkspaceTabsState['retargetCollection'] = useCallback(
@@ -638,7 +657,7 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
       clearTimeout(flushTimer.current);
       flushTimer.current = null;
     }
-    const entries = [...pendingPatches.current.entries()];
+    const entries = [...pendingPatches.current.entries()].filter(([id]) => !closedIds.current.has(id));
     pendingPatches.current.clear();
     await Promise.all(
       entries.map(async ([id, patch]) => {
