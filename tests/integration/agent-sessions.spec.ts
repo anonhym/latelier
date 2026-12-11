@@ -7,7 +7,7 @@ import { createAgentHarness, type AgentHarness, type AgentHarnessOptions } from 
 import { connectAgent, handshakeLine, openSocket, type AgentConnection, type ConnectAgentOptions } from '../helpers/agentSocket';
 import { cellType } from '../helpers/db';
 import { sessionRecordFailedLine } from '../../electron/agent/handshake';
-import { NotFoundError, ValidationError } from '../../electron/errors';
+import { ConflictError, NotFoundError, ValidationError } from '../../electron/errors';
 import { sessionSortKey } from '../../electron/agent/callQuery';
 import { compareSessions } from '../../src/features/agents/sessionList';
 import type { AgentReadLogEntry } from '../../electron/db/repositories/AgentReadLogRepo';
@@ -637,6 +637,17 @@ describe('Sessions at scale through the service (X27 §17.6, §17.7)', () => {
       expect(rows.some((r) => r.id === 'no-folder')).toBe(false);
     });
 
+    it('scans a folder search in batches of 200, not of the page: a search that matches nothing reads 500 sessions in three queries', () => {
+      seedFive00();
+      const list = vi.spyOn(h!.sessionRepo, 'list');
+      expect(h!.svc.listSessions({ includeEnded: true, folder: 'matches-nothing', limit: 20 })).toEqual([]);
+      expect(list.mock.calls.map(([q]) => q.limit)).toEqual([200, 200, 200]);
+      list.mockClear();
+      // Without a folder the batch is the page, as before.
+      h!.svc.listSessions({ includeEnded: true, limit: 20 });
+      expect(list.mock.calls.map(([q]) => q.limit)).toEqual([20]);
+    });
+
     it('refuses a cursor key of the wrong type for the sort', () => {
       h = createAgentHarness();
       expect(() => h!.svc.listSessions({ includeEnded: true, limit: 5, sort: 'calls', before: { key: 'x', id: 'i' } })).toThrow(ValidationError);
@@ -690,6 +701,46 @@ describe('Sessions at scale through the service (X27 §17.6, §17.7)', () => {
       expect(await h!.svc.clearSessions({ scope: 'empty', tokenId })).toEqual({ sessions: 2, calls: 0 });
       expect(h!.states.at(-1)!.tokens.find((t) => t.id === tokenId)).toMatchObject({ sessionCount: 1, emptySessionCount: 0 });
       expect(counts()).toEqual([1, 0]);
+    });
+
+    it('count only the sessions the lists show: an open row the server does not hold is left out', async () => {
+      h = createAgentHarness();
+      const tokenId = h.svc.addToken('A').info.id;
+      seed('ended', { tokenId, sec: 1, calls: 1 });
+      seed('unheld-open', { tokenId, sec: 2, calls: 0, ended: false });
+      const token = h.svc.getState().tokens.find((t) => t.id === tokenId)!;
+      expect(token).toMatchObject({ sessionCount: 1, emptySessionCount: 0 });
+      expect(h!.svc.listSessions({ includeEnded: true, tokenId, limit: 10 })).toHaveLength(token.sessionCount);
+    });
+
+    it('follow a call that finishes after its session ended: the late row drops the cached count', async () => {
+      const { socketPath, token, tokenId } = await startWithAgent();
+      const a = await connectAgent(socketPath, token, { name: 'spec-client', version: '1' });
+      agents.push(a);
+      await until(() => h!.svc.getState().sessions.length === 1);
+      const sessionId = h!.svc.getState().sessions[0]!.id;
+      await a.close();
+      await a.closed;
+      await until(() => h!.states.at(-1)?.sessions.length === 0);
+      // The state read after the close fills the cache: the session ended with no call.
+      expect(h!.svc.getState().tokens.find((t) => t.id === tokenId)).toMatchObject({ sessionCount: 1, emptySessionCount: 1 });
+      // The call's row lands now, through the runner's own path: the counter moves, and so must the cache.
+      const row = logRow(sessionId, at(5), { tokenId });
+      const id = h!.readLogRepo.insert(row);
+      (h!.svc as unknown as { onRowWritten(r: unknown, answered: boolean): void }).onRowWritten({ ...row, id, serverCode: null, codeName: null }, false);
+      expect(h!.svc.getState().tokens.find((t) => t.id === tokenId)).toMatchObject({ sessionCount: 1, emptySessionCount: 0 });
+    });
+
+    it('keep a row written for a session that no longer exists, and move no counter', async () => {
+      h = createAgentHarness();
+      const { info } = h.svc.addToken('A');
+      seed('gone', { tokenId: info.id, sec: 1, calls: 0 });
+      h.answers.push(1);
+      expect(await h.svc.clearSessions({ scope: 'empty' })).toEqual({ sessions: 1, calls: 0 });
+      h.readLogRepo.insert(logRow('gone', at(5)));
+      expect(h.readLogRepo.listCalls({ sessionId: 'gone', outcome: 'all', limit: 5 })).toHaveLength(1);
+      expect(h.sessionRepo.findById('gone')).toBeNull();
+      expect(h.svc.getState().tokens.find((t) => t.id === info.id)).toMatchObject({ sessionCount: 0, emptySessionCount: 0 });
     });
 
     it('are zero for a token just made, and carried by the info a rename or a regeneration returns', () => {
@@ -838,7 +889,7 @@ describe('Sessions at scale through the service (X27 §17.6, §17.7)', () => {
       h!.answers.push(1);
       expect(await h!.svc.clearSessions({ scope: 'empty' })).toEqual({ sessions: 3, calls: 0 });
       expect(sessionIds()).toEqual(['had-calls', 'open-live']);
-      expect(h!.boxes[0]!.message).toContain('Delete 3 ended sessions and their 0 Agent Read Log rows?');
+      expect(h!.boxes[0]!.message).toBe('Delete 3 ended sessions? This cannot be undone.');
     });
 
     it('limits itself to one Agent when given its token', async () => {
@@ -889,27 +940,41 @@ describe('Sessions at scale through the service (X27 §17.6, §17.7)', () => {
       expect(sessionIds()).toEqual(['open-live']);
     });
 
-    it('is one question while its dialog is up: the same request joins it, a different one is not asked over it', async () => {
+    it('is one question while its dialog is up: the same request joins it, a different one is refused with a conflict', async () => {
       world();
       let release!: () => void;
-      const held = new Promise<void>((resolve) => (release = resolve));
-      const show = h!.svc['deps'].dialogs.showMessageBox;
-      let shown = 0;
-      h!.svc['deps'].dialogs.showMessageBox = async (box) => {
-        shown += 1;
-        await held;
-        return show(box);
-      };
+      h!.dialogHold = new Promise<void>((resolve) => (release = resolve));
       h!.answers.push(1);
       const first = h!.svc.clearSessions({ scope: 'ended' });
       const same = h!.svc.clearSessions({ scope: 'ended' });
-      const other = await h!.svc.clearSessions({ scope: 'empty' });
-      expect(other).toEqual({ cancelled: true });
+      // Not { cancelled: true }: the renderer could not tell that from the user pressing Cancel.
+      await expect(h!.svc.clearSessions({ scope: 'empty' })).rejects.toThrow(ConflictError);
+      await expect(h!.svc.clearSessions({ scope: 'ended', tokenId: 't2' })).rejects.toThrow(/already being confirmed/);
       release();
       const [a, b] = await Promise.all([first, same]);
       expect(a).toEqual(b);
       expect(a).toEqual({ sessions: 4, calls: 4 });
-      expect(shown).toBe(1);
+      expect(h!.boxes).toHaveLength(1);
+      // Once answered, a different request is a new question again.
+      h!.dialogHold = null;
+      h!.answers.push(0);
+      expect(await h!.svc.clearSessions({ scope: 'empty' })).toEqual({ sessions: 0, calls: 0 });
+    });
+
+    it('words the dialog by the counts: one session, one row, and no row to delete', async () => {
+      h = createAgentHarness();
+      seed('a', { sec: 1, calls: 1 });
+      seed('b', { sec: 2, calls: 0 });
+      seed('c', { sec: 3, calls: 0 });
+      h.answers.push(0, 0, 0, 0);
+      await h.svc.clearSessions({ scope: 'empty' });
+      await h.svc.clearSessions({ scope: 'empty', tokenId: 'nobody' });
+      expect(h.boxes.map((b) => b.message)).toEqual(['Delete 2 ended sessions? This cannot be undone.']);
+      await h.svc.clearSessions({ scope: 'ended' });
+      expect(h.boxes[1]!.message).toBe('Delete 3 ended sessions and their 1 Agent Read Log row? This cannot be undone.');
+      h.tmp.db.prepare("DELETE FROM agent_sessions WHERE id IN ('b', 'c')").run();
+      await h.svc.clearSessions({ scope: 'ended' });
+      expect(h.boxes[2]!.message).toBe('Delete 1 ended session and its 1 Agent Read Log row? This cannot be undone.');
     });
 
     it('pushes the state once cleared, so counts follow', async () => {
