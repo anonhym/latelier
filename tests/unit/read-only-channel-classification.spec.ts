@@ -141,6 +141,7 @@ const NON_MONGO_CHANNELS = new Set<string>([
   IPC_CHANNELS.agentAccessCallEvent,
   IPC_CHANNELS.agentAccessListCalls,
   IPC_CHANNELS.agentAccessListSessions,
+  IPC_CHANNELS.agentAccessListCallFacets,
   IPC_CHANNELS.agentAccessGetSession,
   IPC_CHANNELS.agentAccessSessionReached,
   IPC_CHANNELS.agentAccessClearSessions,
