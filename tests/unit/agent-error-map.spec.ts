@@ -211,19 +211,67 @@ describe('errorText', () => {
 });
 
 describe('stackFrames', () => {
-  it('returns the frames only, never the lines that hold the message', () => {
-    const err = new Error('first-line-canary\nsecond-line-canary\n    at fake (not-a-frame-but-looks-like-one)');
-    const frames = stackFrames(err);
-    expect(frames.length).toBeGreaterThan(0);
-    for (const frame of frames) expect(frame).toMatch(/^at /);
-    expect(frames.join('\n')).not.toContain('first-line-canary');
-    expect(frames.join('\n')).not.toContain('second-line-canary');
+  const frames = (...lines: string[]) => lines.map((line) => `    at ${line}`);
+  const withStack = (message: string, stack: string): Error => Object.assign(new Error(message), { stack });
+
+  it('returns the frames of a real error and never the lines that hold its message', () => {
+    const err = new Error('first-line-LEAKMSG\nsecond-line-LEAKMSG');
+    const found = stackFrames(err);
+    expect(found.length).toBeGreaterThan(0);
+    for (const frame of found) expect(frame).toMatch(/^at /);
+    expect(found.join('\n')).not.toContain('LEAKMSG');
+  });
+
+  it('drops a message line that looks like a frame and passes the frame pattern', () => {
+    const message = 'x\n    at evil (/secret-host/db.js:1:1)';
+    const err = withStack(message, `Error: ${message}\n${frames('real (/app/main.js:10:5)').join('\n')}`);
+    expect(stackFrames(err)).toEqual(['at real (/app/main.js:10:5)']);
+  });
+
+  it('drops a message line that looks like a frame but does not pass the frame pattern', () => {
+    const message = 'x\n    at evil (secret-host:1:1)';
+    const err = withStack(message, `Error: ${message}\n${frames('real (/app/main.js:10:5)').join('\n')}`);
+    const found = stackFrames(err);
+    expect(found).toEqual(['at real (/app/main.js:10:5)']);
+    expect(JSON.stringify(found)).not.toContain('secret');
+  });
+
+  it('cuts the message by its line count when the stack does not begin with it', () => {
+    const message = 'a\n    at evil (/secret-host/db.js:1:1)\nc';
+    const err = withStack(message, `Wrapped\n    at evil (/secret-host/db.js:1:1)\nc\n${frames('real (/app/main.js:10:5)').join('\n')}`);
+    expect(stackFrames(err)).toEqual(['at real (/app/main.js:10:5)']);
+  });
+
+  it('keeps the shapes a Node frame takes', () => {
+    const err = withStack(
+      'm',
+      ['Error: m', ...frames(
+        'fn (/app/a.js:1:2)',
+        '/app/b.js:3:4',
+        'async Object.run (file:///app/c.mjs:5:6)',
+        'new Thing (node:internal/mod:7:8)',
+        'win (C:\\app\\d.js:9:10)',
+        '<anonymous>',
+        'nowhere (secret-host:1:1)',
+      )].join('\n'),
+    );
+    expect(stackFrames(err)).toEqual([
+      'at fn (/app/a.js:1:2)',
+      'at /app/b.js:3:4',
+      'at async Object.run (file:///app/c.mjs:5:6)',
+      'at new Thing (node:internal/mod:7:8)',
+      'at win (C:\\app\\d.js:9:10)',
+    ]);
+  });
+
+  it('skips a line too long to be a frame', () => {
+    const long = `at fn (/app/${'x'.repeat(600)}.js:1:1)`;
+    expect(stackFrames(withStack('m', `Error: m\n    ${long}`))).toEqual([]);
   });
 
   it('keeps at most eight frames', () => {
-    const err = new Error('x');
-    err.stack = ['Error: x', ...Array.from({ length: 20 }, (_v, i) => `    at fn${i} (file.ts:${i}:1)`)].join('\n');
-    expect(stackFrames(err)).toEqual(Array.from({ length: 8 }, (_v, i) => `at fn${i} (file.ts:${i}:1)`));
+    const err = withStack('x', ['Error: x', ...frames(...Array.from({ length: 20 }, (_v, i) => `fn${i} (/app/file.ts:${i}:1)`))].join('\n'));
+    expect(stackFrames(err)).toEqual(Array.from({ length: 8 }, (_v, i) => `at fn${i} (/app/file.ts:${i}:1)`));
   });
 
   it('is empty for anything that is not an Error with a stack', () => {

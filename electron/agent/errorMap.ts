@@ -146,15 +146,27 @@ export function toAgentError(err: unknown, zod: ZodDescribeContext = NO_INPUT): 
   return { code: 'INTERNAL', message: DEFAULT_MESSAGES.INTERNAL };
 }
 
-const FRAME = /^\s+at\s/;
+/** What a stack frame looks like: a function and a place that is a file or a node: module, then line and column. */
+const FRAME = /^\s+at (?:.+ \()?(?:file:|node:|\/|[A-Za-z]:\\).*:\d+:\d+\)?$/;
+const MAX_FRAME_LINE = 500;
 
-/** The stack frames of an error and nothing else: the lines before them hold its message, which is never logged. */
+/** The stack with the message part taken off, however many lines the message has. */
+function framesPart(err: Error, stack: string): string {
+  const header = `${err.name}: ${err.message}`;
+  if (stack.startsWith(header)) return stack.slice(header.length);
+  return stack.split('\n').slice(String(err.message).split('\n').length).join('\n');
+}
+
+/**
+ * The stack frames of an error and nothing else. The message is cut off first
+ * (a message can hold a line that looks like a frame), and what is left must
+ * still look like a frame, so the log never carries a value or a host.
+ */
 export function stackFrames(err: unknown, max = 8): string[] {
-  const stack = err instanceof Error ? err.stack : undefined;
-  if (typeof stack !== 'string') return [];
-  return stack
+  if (!(err instanceof Error) || typeof err.stack !== 'string') return [];
+  return framesPart(err, err.stack)
     .split('\n')
-    .filter((line) => FRAME.test(line))
+    .filter((line) => line.length <= MAX_FRAME_LINE && FRAME.test(line))
     .slice(0, max)
     .map((line) => line.trim());
 }

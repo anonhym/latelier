@@ -488,7 +488,7 @@ describe('AgentToolRunner error answers', () => {
 
   it('logs the frames of an INTERNAL error and never the lines that hold its message', async () => {
     const f = failing(() => {
-      throw new Error('first-line-LEAK-CANARY\nsecond-line-LEAK-CANARY');
+      throw new Error('first-line-LEAKMSG\nsecond-line-LEAKMSG');
     });
     const text = await f.text('boom', {});
     expect(text).toBe(
@@ -500,7 +500,7 @@ describe('AgentToolRunner error answers', () => {
     expect(logged).toMatchObject({ tool: 'boom', errName: 'Error' });
     expect(logged.frames.length).toBeGreaterThan(0);
     expect(logged.frames.length).toBeLessThanOrEqual(8);
-    expect(JSON.stringify(f.warned)).not.toContain('LEAK-CANARY');
+    expect(JSON.stringify(f.warned)).not.toContain('LEAKMSG');
   });
 
   it('logs a driver error by class and server code, with no frames', async () => {
