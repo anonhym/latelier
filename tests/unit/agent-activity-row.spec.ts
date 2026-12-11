@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { Decimal128, Long, ObjectId } from 'bson';
 import {
   callMatches,
+  compareCallRows,
+  insertCallRow,
   endReasonWords,
   reachedConnections,
   canOpenAsQuery,
@@ -394,5 +396,31 @@ describe('endReasonWords', () => {
     expect(endReasonWords('app-quit')).toBe("L'Atelier quit");
     expect(endReasonWords('unknown')).toBe('reason not known');
     expect(endReasonWords(null)).toBe('reason not known');
+  });
+});
+
+describe('compareCallRows and insertCallRow', () => {
+  const c = (id: string, ts: string) => ({ id, ts });
+
+  it('orders newest first, then the id descending, by code unit', () => {
+    const rows = [c('a', '2026-11-27T10:00:01.000Z'), c('B', '2026-11-27T10:00:02.000Z'), c('a', '2026-11-27T10:00:02.000Z'), c('z', '2026-11-27T10:00:00.000Z')];
+    expect(rows.sort(compareCallRows)).toEqual([c('a', '2026-11-27T10:00:02.000Z'), c('B', '2026-11-27T10:00:02.000Z'), c('a', '2026-11-27T10:00:01.000Z'), c('z', '2026-11-27T10:00:00.000Z')]);
+    expect(compareCallRows(c('a', 't'), c('a', 't'))).toBe(0);
+  });
+
+  it('places a row where a full sort would, wherever it belongs, and never changes the list it was given', () => {
+    const base = [c('e', '5'), c('d', '4'), c('b', '2'), c('a', '1')];
+    for (const row of [c('f', '6'), c('c', '3'), c('0', '0'), c('d', '3'), c('e', '5.5'), c('b', '2.0'), c('a', '1.5')]) {
+      const before = [...base];
+      const out = insertCallRow(base, row);
+      expect(out).toEqual([...base, row].sort(compareCallRows));
+      expect(base).toEqual(before);
+    }
+  });
+
+  it('puts a row in an empty list, and leaves a list that already holds the row as it is', () => {
+    expect(insertCallRow([], c('a', '1'))).toEqual([c('a', '1')]);
+    const rows = [c('c', '3'), c('b', '2'), c('a', '1')];
+    for (const row of rows) expect(insertCallRow(rows, row)).toBe(rows);
   });
 });

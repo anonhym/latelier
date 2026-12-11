@@ -279,3 +279,28 @@ const END_REASON_WORDS: Readonly<Record<AgentSessionEndReason, string>> = {
 export function endReasonWords(reason: AgentSessionEndReason | null): string {
   return END_REASON_WORDS[reason ?? 'unknown'];
 }
+
+/** Newest first by time, then `id` descending, in code-unit order as main's SQL orders the Read Log. */
+export function compareCallRows(a: Pick<AgentCallSummary, 'ts' | 'id'>, b: Pick<AgentCallSummary, 'ts' | 'id'>): number {
+  if (a.ts !== b.ts) return a.ts < b.ts ? 1 : -1;
+  if (a.id !== b.id) return a.id < b.id ? 1 : -1;
+  return 0;
+}
+
+/**
+ * `rows` (newest first) with `row` in its place: one binary search and one
+ * copy, where sorting the whole list for each call a burst pushes is
+ * quadratic. A row already there, by id, leaves the list as it is.
+ */
+export function insertCallRow<T extends Pick<AgentCallSummary, 'ts' | 'id'>>(rows: readonly T[], row: T): readonly T[] {
+  let lo = 0;
+  let hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const order = compareCallRows(rows[mid]!, row);
+    if (order === 0) return rows;
+    if (order < 0) lo = mid + 1;
+    else hi = mid;
+  }
+  return [...rows.slice(0, lo), row, ...rows.slice(lo)];
+}

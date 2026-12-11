@@ -210,6 +210,45 @@ describe('the session page', () => {
     expect(m.sessionReached).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps the newer Reached Connections when an older read answers last, and ignores an older failure', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const reach = (name: string): AgentSessionReach => ({ connectionId: `c-${name}`, connectionName: name, calls: 1, refused: 0, failed: 0, lastAt: ago(1), lastProblem: null });
+    const m = mount({ reach: [reach('Newer')] });
+    await waitFor(() => expect(screen.getAllByTestId('session-reached')).toHaveLength(1));
+    // The read a call starts is slow; a second call starts a faster one that answers first.
+    const slow: Array<{ settle: (r: AgentSessionReach[]) => void; fail: (e: Error) => void }> = [];
+    m.sessionReached.mockImplementationOnce(() => new Promise<AgentSessionReach[]>((settle, fail) => slow.push({ settle, fail })));
+    m.push(callRow({ id: 'k1' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(slow).toHaveLength(1);
+    m.sessionReached.mockImplementationOnce(async () => [reach('Newest')]);
+    m.push(callRow({ id: 'k2' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    await waitFor(() => expect(screen.getByTestId('session-reached').textContent).toBe('Newest'));
+    await act(async () => slow[0]!.settle([reach('Stale')]));
+    expect(screen.getByTestId('session-reached').textContent).toBe('Newest');
+    // An older read that fails after a newer one answered does not mark the list failed.
+    const failing: Array<(e: Error) => void> = [];
+    m.sessionReached.mockImplementationOnce(() => new Promise<AgentSessionReach[]>((_, fail) => failing.push(fail)));
+    m.push(callRow({ id: 'k3' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    m.sessionReached.mockImplementationOnce(async () => []);
+    m.push(callRow({ id: 'k4' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    await waitFor(() => expect(screen.getByText('no Connection yet')).toBeTruthy());
+    await act(async () => failing[0]!(new Error('late')));
+    expect(screen.queryByTestId('session-reached-failed')).toBeNull();
+    expect(screen.getByText('no Connection yet')).toBeTruthy();
+  });
+
   it('says the Reached Connections could not be read, not that there are none', async () => {
     installAtelierMock({ agentAccess: { sessionReached: async () => Promise.reject(new Error('boom')) } });
     render(<SessionPage page={{ kind: 'session', sessionId: 's1', tokenId: 't1' }} state={STATE} openConnection={() => {}} onOpenQuery={() => {}} onNavigate={() => {}} />);
