@@ -267,7 +267,8 @@ describe('privilegePill', () => {
 describe('needsYou', () => {
   it('counts open Connection requests for the badge, with its accessible text', () => {
     expect(needsYouCount(null, [])).toBe(0);
-    expect(needsYouCount({ connectionRequests: [request(), request({ sessionId: 's2' })] }, [])).toBe(2);
+    // Two Connections asked for: two items. (Sessions asking for one Connection count once: needs-you.spec.ts.)
+    expect(needsYouCount({ connectionRequests: [request(), request({ sessionId: 's2', connectionId: 'c-logs' })] }, [])).toBe(2);
     expect(needsYouLabel(1)).toBe('1 Agent request');
     expect(needsYouLabel(3)).toBe('3 Agent requests');
   });
