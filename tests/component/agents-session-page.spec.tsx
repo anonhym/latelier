@@ -1,5 +1,7 @@
 // X30 §5.2: a session page — identity and where each value comes from, the
 // Connections reached, Needs you for the session, and its Activity, live.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '../helpers/render';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
@@ -184,6 +186,15 @@ describe('the session page', () => {
     expect(m.sessionReached).toHaveBeenCalledTimes(1);
     expect(m.sessionReached).toHaveBeenCalledWith({ sessionId: 's1' });
     expect(m.queries.every((q) => q.limit <= 50)).toBe(true);
+  });
+
+  it('draws a Reached pill that goes somewhere as a native button with its own keyboard focus outline', async () => {
+    mount({ reach: [{ connectionId: 'c-local', connectionName: 'Local dev', calls: 4, refused: 0, failed: 0, lastAt: ago(1), lastProblem: null }] });
+    const pill = await screen.findByRole('button', { name: 'Local dev' });
+    expect(pill.tagName).toBe('BUTTON');
+    // The outline is a `:focus-visible` rule in index.css under this class: an inline style cannot express it.
+    expect(pill.classList.contains('agents-pill-button')).toBe(true);
+    expect(readFileSync(resolve(__dirname, '../../src/index.css'), 'utf8')).toMatch(/\.agents-pill-button:focus-visible\s*\{[^}]*outline:\s*2px solid/);
   });
 
   it('opens All activity for this session and that Connection from a Reached pill, by mouse or keyboard', async () => {

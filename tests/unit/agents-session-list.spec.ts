@@ -3,6 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   callCountParts,
+  climbingLiveIds,
   compareSessions,
   dropVanished,
   hasProblem,
@@ -13,7 +14,7 @@ import {
   sessionKey,
   sessionsHeader,
 } from '../../src/features/agents/sessionList';
-import type { AgentSessionRow } from '@shared/types';
+import type { AgentSessionInfo, AgentSessionRow } from '@shared/types';
 
 const row = (id: string, over: Partial<AgentSessionRow> = {}): AgentSessionRow => ({
   id,
@@ -226,5 +227,52 @@ describe('hasProblem', () => {
     expect(hasProblem({ refusedCount: 0, failedCount: 0 })).toBe(false);
     expect(hasProblem({ refusedCount: 1, failedCount: 0 })).toBe(true);
     expect(hasProblem({ refusedCount: 0, failedCount: 1 })).toBe(true);
+  });
+});
+
+describe('climbingLiveIds', () => {
+  const info = (id: string, over: Partial<AgentSessionInfo> = {}): AgentSessionInfo => ({
+    id,
+    tokenId: 't1',
+    tokenName: 'x',
+    clientName: null,
+    clientVersion: null,
+    folder: null,
+    startedAt: '2026-11-27T09:00:00.000Z',
+    callCount: 0,
+    refusedCount: 0,
+    failedCount: 0,
+    lastCallAt: null,
+    ...over,
+  });
+  const loaded = [row('m', { callCount: 9 }), row('l', { callCount: 5 })];
+  const off = { hideEmpty: false, hasProblems: false };
+
+  it('names a live session that is not loaded and now sorts above the last loaded row', () => {
+    expect(climbingLiveIds(loaded, [info('x', { callCount: 6 }), info('y', { callCount: 4 })], 'calls', off)).toEqual(['x']);
+  });
+
+  it('breaks a tie with the id, as the sort does', () => {
+    expect(climbingLiveIds(loaded, [info('k', { callCount: 5 }), info('m2', { callCount: 5 })], 'calls', off)).toEqual(['m2']);
+  });
+
+  it('judges by the start and by the last call under those sorts', () => {
+    const rows = [row('a', { startedAt: '2026-11-27T09:00:00.000Z', lastCallAt: '2026-11-27T09:30:00.000Z' })];
+    expect(climbingLiveIds(rows, [info('b', { startedAt: '2026-11-27T10:00:00.000Z' })], 'started', off)).toEqual(['b']);
+    expect(climbingLiveIds(rows, [info('b', { startedAt: '2026-11-27T08:00:00.000Z' })], 'started', off)).toEqual([]);
+    expect(climbingLiveIds(rows, [info('b', { lastCallAt: '2026-11-27T09:45:00.000Z' })], 'lastCall', off)).toEqual(['b']);
+    expect(climbingLiveIds(rows, [info('b', { startedAt: '2026-11-27T09:10:00.000Z' })], 'lastCall', off)).toEqual([]);
+  });
+
+  it('leaves out a session that is loaded, one the filters leave out, and any when nothing is loaded and none passes', () => {
+    expect(climbingLiveIds(loaded, [info('m', { callCount: 99 })], 'calls', off)).toEqual([]);
+    expect(climbingLiveIds(loaded, [info('x', { callCount: 99 })], 'calls', { ...off, hasProblems: true })).toEqual([]);
+    expect(climbingLiveIds(loaded, [info('x', { callCount: 99, failedCount: 1 })], 'calls', { ...off, hasProblems: true })).toEqual(['x']);
+    expect(climbingLiveIds(loaded, [info('x', { callCount: 99, folder: '~/billing' })], 'calls', { ...off, folder: 'shop' })).toEqual([]);
+    expect(climbingLiveIds(loaded, [info('x', { callCount: 99, folder: '~/Shop' })], 'calls', { ...off, folder: 'shop' })).toEqual(['x']);
+  });
+
+  it('names every live session that passes when nothing is loaded, in code-unit order', () => {
+    expect(climbingLiveIds([], [info('b'), info('B'), info('a')], 'calls', off)).toEqual(['B', 'a', 'b']);
   });
 });

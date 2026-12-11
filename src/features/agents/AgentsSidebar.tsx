@@ -26,6 +26,7 @@ import { useEndedSessions } from './useEndedSessions';
 import { useNow } from './useNow';
 import { useAgentTokenActions } from './useAgentTokenActions';
 import { AgentTokenDialogs } from './AgentTokenDialogs';
+import { compareCodeUnits } from '../../utils/codeUnitOrder';
 
 const T = themeVars;
 
@@ -118,7 +119,7 @@ export function AgentsSidebar({
   const liveByToken = React.useMemo(
     () =>
       new Map(
-        rows.map((r) => [r.id, `${r.live.map((s) => s.id).sort((a, b) => a.localeCompare(b)).join(',')}|${tokens.find((t) => t.id === r.id)?.sessionCount ?? 0}`]),
+        rows.map((r) => [r.id, `${r.live.map((s) => s.id).sort(compareCodeUnits).join(',')}|${tokens.find((t) => t.id === r.id)?.sessionCount ?? 0}`]),
       ),
     [rows, tokens],
   );
@@ -292,7 +293,7 @@ export function AgentsSidebar({
           key={item.key}
           {...common}
           aria-level={2}
-          aria-label="Could not load ended sessions. Retry"
+          aria-label="Could not load sessions · Retry"
           data-testid="sidebar-ended-retry"
           style={{ ...rowStyle(false), minHeight: 28, display: 'flex', alignItems: 'center', padding: '0 10px 0 30px', fontSize: T.fsSm, color: T.redText }}
         >

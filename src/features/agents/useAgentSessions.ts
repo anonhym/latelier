@@ -2,10 +2,13 @@ import React from 'react';
 import { api } from '../../api/atelier';
 import { logFailure } from '../../utils/rendererLog';
 import { useLatest } from '../../commands/useLatest';
-import type { AgentSessionRow, AgentSessionSort } from '@shared/types';
-import { dropVanished, mergeSessions, sessionCursor } from './sessionList';
+import type { AgentSessionInfo, AgentSessionRow, AgentSessionSort } from '@shared/types';
+import { compareCodeUnits } from '../../utils/codeUnitOrder';
+import { climbingLiveIds, dropVanished, mergeSessions, overlayLive, sessionCursor } from './sessionList';
 
 export const SESSIONS_PAGE = 20;
+/** A live session that climbs into the loaded rows is read for once this long after the last change, not on each call. */
+export const CLIMB_REFRESH_MS = 400;
 
 /** What the Agent page asks of `list-sessions`; a change in any of it starts again at the first page. */
 export interface SessionsQuery {
@@ -56,16 +59,36 @@ const request = (tokenId: string, q: SessionsQuery) => ({
  * Show more reads the page after the last one read; only an empty page ends
  * the list. A session starting or ending (`liveKey` changing) reads the first
  * page again and merges it by id into what is loaded: the loaded pages, and
- * so the scroll position, stay; a `refreshKey` that changes does the same
- * with no live session leaving (a live session that now passes a filter). A
+ * so the scroll position, stay. A live session that is not loaded and now
+ * belongs among the loaded rows (it climbed under Calls or Last call, or
+ * gained a problem under Only with problems) reads the head too, once the
+ * calls have settled. A
  * failed first read says so and `reload` tries again; a failed older page
  * says so and `showMore` tries it again.
  */
-export function useAgentSessions(tokenId: string, liveKey: string, query: SessionsQuery, refreshKey = '') {
+export function useAgentSessions(tokenId: string, liveSessions: readonly AgentSessionInfo[], query: SessionsQuery) {
   const key = JSON.stringify([tokenId, query.sort, query.hideEmpty, query.hasProblems, query.folder]);
   const [state, setState] = React.useState<ListState>(() => fresh(key));
   const [nonce, setNonce] = React.useState(0);
+  const liveKey = liveSessions
+    .map((l) => l.id)
+    .sort(compareCodeUnits)
+    .join(',');
   const latest = useLatest({ query, liveKey, key });
+  const current = state.key === key ? state : fresh(key);
+  // Live sessions that belong among the loaded rows and are not in them; a live session's counts move with each call.
+  const climbing = current.loading ? '' : climbingLiveIds(overlayLive(current.rows, new Map(liveSessions.map((l) => [l.id, l])), query.sort), liveSessions, query.sort, query).join(',');
+  // A session newly climbing asks for a head read, once calls have settled; one that stopped climbing (it got loaded) asks for none.
+  const [climbTick, setClimbTick] = React.useState(0);
+  const seenClimbing = React.useRef(new Set<string>(climbing === '' ? [] : climbing.split(',')));
+  React.useEffect(() => {
+    const ids = climbing === '' ? [] : climbing.split(',');
+    const added = ids.some((id) => !seenClimbing.current.has(id));
+    seenClimbing.current = new Set(ids);
+    if (!added) return;
+    const timer = setTimeout(() => setClimbTick((n) => n + 1), CLIMB_REFRESH_MS);
+    return () => clearTimeout(timer);
+  }, [climbing]);
 
   React.useEffect(() => {
     let live = true;
@@ -89,16 +112,17 @@ export function useAgentSessions(tokenId: string, liveKey: string, query: Sessio
 
   // A live set that changed reads the head and merges it; the first value is the page's own read.
   const seenLive = React.useRef(liveKey);
-  const seenRefresh = React.useRef(refreshKey);
+  const seenTick = React.useRef(climbTick);
   // Ids that left the live set and have not been read since: a read that was superseded or failed leaves them for the next one.
   const left = React.useRef(new Set<string>());
   React.useEffect(() => {
-    if (seenLive.current === liveKey && seenRefresh.current === refreshKey) return;
     const idsOf = (k: string) => (k === '' ? [] : k.split(','));
+    const climbed = seenTick.current !== climbTick;
+    seenTick.current = climbTick;
+    if (seenLive.current === liveKey && !climbed) return;
     const liveIds = new Set(idsOf(liveKey));
     for (const id of idsOf(seenLive.current)) if (!liveIds.has(id)) left.current.add(id);
     seenLive.current = liveKey;
-    seenRefresh.current = refreshKey;
     const mine = [...left.current];
     let live = true;
     const q = latest.current.query;
@@ -148,9 +172,8 @@ export function useAgentSessions(tokenId: string, liveKey: string, query: Sessio
     return () => {
       live = false;
     };
-  }, [liveKey, refreshKey, tokenId, latest]);
+  }, [liveKey, climbTick, tokenId, latest]);
 
-  const current = state.key === key ? state : fresh(key);
   const showMore = () => {
     const cursor = current.cursor;
     if (!cursor || current.moreLoading || current.exhausted) return;

@@ -2,7 +2,7 @@
 // Connection requests and pending Proposals merged, Later apart and uncounted.
 import { describe, expect, it } from 'vitest';
 import type { AgentConnectionRequest } from '@shared/types';
-import { forSession, groupNeedsYou, laterItems, needsYouCount, needsYouItems, proposalItem } from '../../src/features/agents/needsYou';
+import { forSession, groupNeedsYou, laterItems, needsYouCount, needsYouItems, proposalItem, requestLabel } from '../../src/features/agents/needsYou';
 import { backer, proposal } from '../helpers/agentProposalFixture';
 
 const NOW = Date.parse('2026-11-27T12:00:00.000Z');
@@ -131,6 +131,12 @@ describe('needsYouItems', () => {
     expect(items.map((i) => i.key)).toEqual(['proposal:a', 'proposal:b']);
   });
 
+  it('orders a tie by key in code-unit order', () => {
+    const at = minutesAgo(4);
+    const items = needsYouItems(null, NOW, [proposal({ id: 'a', createdAt: at }), proposal({ id: 'B', createdAt: at })], []);
+    expect(items.map((i) => i.key)).toEqual(['proposal:B', 'proposal:a']);
+  });
+
   it('builds a Proposal item: who, the pair, the session Review opens, and its meta', () => {
     const [item] = needsYouItems(null, NOW, [proposal({ createdAt: minutesAgo(2), backers: [backer(), backer({ tokenId: 't2', sessionId: 's2' })] })], [
       { id: 's1', folder: '~/Projects/shop-api' },
@@ -198,5 +204,25 @@ describe('forSession', () => {
       [],
     );
     expect(forSession(items, 's1').map((i) => i.key).sort((a, b) => a.localeCompare(b))).toEqual(['proposal:mine', 's1\u0000c-shop']);
+  });
+});
+
+describe('requestLabel', () => {
+  it('names a request by its Agent, where it ran and its short id, so like sessions differ', () => {
+    const [a, b] = needsYouItems(
+      { connectionRequests: [request({ sessionId: '0123456789abcdef' }), request({ sessionId: 'fedcba9876543210' })] },
+      NOW,
+      [],
+      [],
+    );
+    const items = [a!, b!].filter((i): i is Extract<typeof a, { kind: 'connection-request' }> => i!.kind === 'connection-request');
+    expect(items.map(requestLabel).sort((x, y) => (x < y ? -1 : 1))).toEqual([
+      'laptop-claude · claude-code · ~/Projects/shop-api · 2m ago · find on shop.orders · 01234567',
+      'laptop-claude · claude-code · ~/Projects/shop-api · 2m ago · find on shop.orders · fedcba98',
+    ]);
+  });
+
+  it('leaves out an empty meta', () => {
+    expect(requestLabel({ agent: 'a', meta: '', sessionId: 'abcdefghij' } as never)).toBe('a · abcdefgh');
   });
 });

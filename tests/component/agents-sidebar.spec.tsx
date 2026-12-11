@@ -297,6 +297,9 @@ describe('the Agents sidebar over many sessions', () => {
     render(<AgentsSidebar state={agentState({ tokens: [token('t1', 'laptop-claude')], sessions: [liveSession({ id: 'l1', tokenId: 't1' })] })} page={null} onNavigate={() => {}} />);
     const retry = await screen.findByTestId('sidebar-ended-retry');
     expect(retry.getAttribute('role')).toBe('treeitem');
+    // What is read out is what is drawn.
+    expect(retry.textContent).toBe('Could not load sessions · Retry');
+    expect(screen.getByRole('treeitem', { name: 'Could not load sessions · Retry' })).toBe(retry);
     expect(screen.queryAllByTestId('agents-sidebar-ended-session')).toHaveLength(0);
     fake.listSessions.mockRejectedValueOnce(new Error('boom again'));
     fireEvent.keyDown(retry, { key: 'Enter' });
@@ -304,6 +307,22 @@ describe('the Agents sidebar over many sessions', () => {
     expect(await screen.findByTestId('sidebar-ended-retry')).toBeTruthy();
     fireEvent.click(screen.getByTestId('sidebar-ended-retry'));
     await waitFor(() => expect(screen.getAllByTestId('agents-sidebar-ended-session')).toHaveLength(1));
+    expect(screen.queryByTestId('sidebar-ended-retry')).toBeNull();
+  });
+
+  it('does not let a read that failed after its Agent collapsed flash Retry when it is expanded again', async () => {
+    const fake = sessionsFake([{ ...ended(1), id: 'e-one' }]);
+    let failFirst: (e: Error) => void = () => {};
+    fake.listSessions.mockImplementationOnce(() => new Promise<AgentSessionRow[]>((_, reject) => (failFirst = reject)));
+    installAtelierMock({ agentAccess: { listSessions: fake.listSessions } });
+    render(<AgentsSidebar state={agentState({ tokens: [token('t1', 'laptop-claude')], sessions: [liveSession({ id: 'l1', tokenId: 't1' })] })} page={null} onNavigate={() => {}} />);
+    await waitFor(() => expect(fake.listSessions).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse laptop-claude' }));
+    // It fails while the Agent is collapsed; the read on expanding is held.
+    await act(async () => failFirst(new Error('late')));
+    fake.listSessions.mockImplementationOnce(() => new Promise<AgentSessionRow[]>(() => {}));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand laptop-claude' }));
+    await waitFor(() => expect(fake.listSessions).toHaveBeenCalledTimes(2));
     expect(screen.queryByTestId('sidebar-ended-retry')).toBeNull();
   });
 

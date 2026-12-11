@@ -16,6 +16,7 @@ import type { LegacySavedFindPayload } from '../../pages/Workspace/legacyBuilder
 import { themeVars } from '../../theme/themeVars';
 import { sinceFor, type SinceWindow } from './agentsTime';
 import { outcomeKind, type OutcomeKind } from './outcomeClass';
+import { compareCodeUnits } from '../../utils/codeUnitOrder';
 
 /**
  * One Agent Read Log row as Activity and History show it (X30 §5.2, §9).
@@ -324,24 +325,22 @@ export function endReasonWords(reason: AgentSessionEndReason | null): string {
 
 /** Newest first by time, then `id` descending, in code-unit order as main's SQL orders the Read Log. */
 export function compareCallRows(a: Pick<AgentCallSummary, 'ts' | 'id'>, b: Pick<AgentCallSummary, 'ts' | 'id'>): number {
-  if (a.ts !== b.ts) return a.ts < b.ts ? 1 : -1;
-  if (a.id !== b.id) return a.id < b.id ? 1 : -1;
-  return 0;
+  return compareCodeUnits(b.ts, a.ts) || compareCodeUnits(b.id, a.id);
 }
 
 /**
- * `rows` (newest first) with `row` in its place: one binary search and one
- * copy, where sorting the whole list for each call a burst pushes is
- * quadratic. A row already there, by id, leaves the list as it is.
+ * `rows` (newest first) with `row` in its place: one scan for the id, one
+ * binary search and one copy, where sorting the whole list for each call a
+ * burst pushes is quadratic. A row already there, by id, leaves the list as it
+ * is: a pushed call can come again with another time than the read one.
  */
 export function insertCallRow<T extends Pick<AgentCallSummary, 'ts' | 'id'>>(rows: readonly T[], row: T): readonly T[] {
+  if (rows.some((r) => r.id === row.id)) return rows;
   let lo = 0;
   let hi = rows.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    const order = compareCallRows(rows[mid]!, row);
-    if (order === 0) return rows;
-    if (order < 0) lo = mid + 1;
+    if (compareCallRows(rows[mid]!, row) < 0) lo = mid + 1;
     else hi = mid;
   }
   return [...rows.slice(0, lo), row, ...rows.slice(lo)];

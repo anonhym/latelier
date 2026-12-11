@@ -3,6 +3,7 @@
 import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '../helpers/render';
+import { notifications } from '@mantine/notifications';
 import { connectionFixture, installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { agentState, liveSession } from '../helpers/agentsWorkspace';
 import { AgentsHome } from '../../src/features/agents/AgentsHome';
@@ -14,6 +15,7 @@ import type { IpcApi } from '@shared/ipc';
 import type { AgentAccessState, AgentCallSummary, AgentConnectionRequest, AgentSessionRow, ConnectionSummary } from '@shared/types';
 
 afterEach(() => {
+  notifications.clean();
   uninstallAtelierMock();
   resetProposalStore();
   vi.restoreAllMocks();
@@ -316,6 +318,36 @@ describe('Agents Home', () => {
       expect(dismissRequest).toHaveBeenCalledWith({ sessionId: 's1', connectionId: 'c-shop' });
       expect(dismissRequest).toHaveBeenCalledWith({ sessionId: 's2', connectionId: 'c-shop' });
       expect(dismissRequest).toHaveBeenCalledWith({ sessionId: 's3', connectionId: 'c-shop' });
+    });
+
+    it('says once, after all of them settled, how many of a group could not be dismissed', async () => {
+      const dismissRequest = vi.fn(async ({ sessionId }: { sessionId: string }) => {
+        if (sessionId !== 's2') throw new Error('main said no');
+        return { ok: true as const };
+      });
+      mount({
+        state: agentState({
+          connectionRequests: [request({ sessionId: 's1', lastAt: minutesAgo(6) }), request({ sessionId: 's2', lastAt: minutesAgo(3) }), request({ sessionId: 's3', lastAt: minutesAgo(1) })],
+        }),
+        agentAccess: { dismissRequest },
+      });
+      const all = within(screen.getByTestId('needs-you-request-group')).getByRole('button', { name: 'Not now for all' }) as HTMLButtonElement;
+      fireEvent.click(all);
+      await waitFor(() => expect(all.disabled).toBe(true));
+      await waitFor(() => expect(dismissRequest).toHaveBeenCalledTimes(3));
+      expect(await screen.findByText('Could not dismiss 2 of 3 requests')).toBeTruthy();
+      expect(screen.getAllByText(/Could not dismiss/)).toHaveLength(1);
+      await waitFor(() => expect(all.disabled).toBe(false));
+    });
+
+    it('keeps main\'s own message when the one request a Not now sent fails', async () => {
+      const dismissRequest = vi.fn(async () => {
+        throw new Error('main said no');
+      });
+      mount({ state: agentState({ connectionRequests: [request({ sessionId: 's1' })] }), agentAccess: { dismissRequest } });
+      fireEvent.click(within(screen.getByTestId('needs-you-request')).getByRole('button', { name: 'Not now' }));
+      expect(await screen.findByText('main said no')).toBeTruthy();
+      expect(screen.getAllByText(/main said no/)).toHaveLength(1);
     });
 
     it('renders Agent-supplied names as text', () => {
