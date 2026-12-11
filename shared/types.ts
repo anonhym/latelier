@@ -1794,6 +1794,10 @@ export interface AgentTokenInfo {
   name: string;
   createdAt: string;
   lastUsedAt?: string;
+  /** Stored sessions of this Agent, live and ended (X27 §17.7). */
+  sessionCount: number;
+  /** Of those, the ended ones with no call. */
+  emptySessionCount: number;
 }
 
 /**
@@ -1916,6 +1920,11 @@ export type AgentFailedCode = 'TIMEOUT' | 'DB_ERROR' | 'UNREACHABLE' | 'INTERNAL
 export type AgentCallOutcomeFilter = 'all' | 'ok' | 'refused' | 'failed';
 
 export interface AgentCallsQuery {
+  /**
+   * `summary` opens no sealed column: `request` and `errorMessage` come back
+   * null and `requestTruncated` false (X27 §17.7). Default `full`.
+   */
+  fields?: 'full' | 'summary';
   sessionId?: string;
   tokenId?: string;
   connectionId?: string;
@@ -1929,14 +1938,60 @@ export interface AgentCallsQuery {
   limit: number;
 }
 
+/** How `agentAccess:list-sessions` orders: all descending, `id` descending breaking ties (X27 §17.7). */
+export type AgentSessionSort = 'started' | 'lastCall' | 'calls';
+
 export interface AgentSessionsQuery {
   tokenId?: string;
   includeEnded: boolean;
-  /** The last row of the previous page. */
-  before?: { startedAt: string; id: string };
+  /** Default `started`. */
+  sort?: AgentSessionSort;
+  /** Leaves out ended sessions with no call; a live session always shows. */
+  hideEmpty?: boolean;
+  /** Only sessions with a refusal or a failure. */
+  hasProblems?: boolean;
+  /** Matched case-insensitively against the folder's display form; 1 to 256 characters. */
+  folder?: string;
+  /**
+   * The last row of the previous page. `key` is its `startedAt`, its
+   * `lastCallAt ?? startedAt` or its `callCount`, by `sort`.
+   */
+  before?: { key: string | number; id: string };
   /** 1 to 200. */
   limit: number;
 }
+
+/** `agentAccess:get-session`: one session and the ids of its Agent's neighbours by start time (X27 §17.7). */
+export interface AgentSessionDetail {
+  session: AgentSessionRow;
+  /** The Agent's previous session by start time that has a call or is live, or null. */
+  olderId: string | null;
+  /** The next one, or null. */
+  newerId: string | null;
+}
+
+/** One Connection a session named, from `agentAccess:session-reached` (X27 §17.7). */
+export interface AgentSessionReach {
+  connectionId: string;
+  /** From the Connection's newest row in this session. Untrusted text. */
+  connectionName: string | null;
+  calls: number;
+  refused: number;
+  failed: number;
+  lastAt: string;
+  /** The outcome code of the newest refused or failed row, or null. */
+  lastProblem: string | null;
+}
+
+/** `agentAccess:clear-sessions` (X27 §17.7). `days` (1 to 90) is required with `olderThan` and refused otherwise. */
+export interface AgentClearSessionsInput {
+  scope: 'empty' | 'ended' | 'olderThan';
+  days?: number;
+  tokenId?: string;
+}
+
+/** What was deleted, or a cancelled dialog. */
+export type AgentClearSessionsResult = { sessions: number; calls: number } | { cancelled: true };
 
 /**
  * A Connection request (X27 §16.6): an Agent asked for a shared Connection
