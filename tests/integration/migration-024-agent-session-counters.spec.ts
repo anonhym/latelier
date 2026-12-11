@@ -188,7 +188,6 @@ describe('migration 024: stored counters on Agent sessions', () => {
     const d = open();
     runMigrations(d, loadMigrationsFromDisk());
     for (let i = 0; i < 50; i += 1) insertSession(d, `s${i}`, `2026-11-27T10:00:${String(i).padStart(2, '0')}.000Z`, i % 2 ? 't1' : 't2');
-    d.exec('ANALYZE');
     const plan = (
       d.prepare(`EXPLAIN QUERY PLAN SELECT * FROM agent_sessions WHERE token_id = 't1' ${orderBy} LIMIT 10`).all() as Array<{ detail: string }>
     )
