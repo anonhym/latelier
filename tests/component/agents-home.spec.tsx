@@ -220,6 +220,7 @@ describe('Agents Home', () => {
       expect(within(row('Local dev')).getByText('1m ago')).toBeTruthy();
       expect(within(row('Shop (prod)')).getByText('refused · 2m ago')).toBeTruthy();
       expect(within(row('Archive 2023')).getByText('failed · 4m ago')).toBeTruthy();
+      expect(within(row('Reports replica')).getByText('never')).toBeTruthy();
       expect(listCalls).toHaveBeenCalledWith(expect.objectContaining({ connectionId: 'c-rep', outcome: 'all' }));
       pushCall(call({ id: 'k3', connectionId: 'c-rep', sessionId: 's1', ts: new Date().toISOString() }));
       await waitFor(() => expect(within(row('Reports replica')).getByText('just now')).toBeTruthy());
