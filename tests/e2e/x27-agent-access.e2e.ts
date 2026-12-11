@@ -8,6 +8,7 @@ import { MongoClient } from 'mongodb';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { displayFolder } from '../../electron/agent/folderDisplay';
+import { envelopeBody } from '../helpers/agentSocket';
 import { assertBridgeBuiltOnCi, bridgeBinaryPresent } from '../helpers/bridgeBinary';
 import { isCi } from '../helpers/ci';
 import { baseConnInput, startMemoryServer, stopAllMemoryServers, withApp } from '../helpers/e2eApp';
@@ -204,7 +205,7 @@ test('an Agent reads a shared Connection through the bridge, and every gate hold
       expect(stats.isError).toBeUndefined();
       const statsText = textOf(stats);
       expect(statsText).toMatch(/<untrusted-data-[0-9a-f]{32}>/);
-      const figures = JSON.parse(statsText.split('\n')[2]!) as Record<string, unknown>;
+      const figures = JSON.parse(envelopeBody(statsText)) as Record<string, unknown>;
       expect(Object.keys(figures).sort((a, b) => a.localeCompare(b))).toEqual(
         ['avgObjSize', 'count', 'indexSizes', 'nindexes', 'size', 'storageSize', 'totalIndexSize'],
       );
