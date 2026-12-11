@@ -2,7 +2,7 @@
 // filters by Agent, Connection, tool, outcome, session and time, opens a row's
 // session, and is a virtualized grid a keyboard can use.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '../helpers/render';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '../helpers/render';
 import { connectionFixture, installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { agentState, token } from '../helpers/agentsWorkspace';
 import { callRow } from '../helpers/agentProposalFixture';
@@ -40,6 +40,7 @@ function mount(
   } = {},
 ) {
   const rows = opts.rows ?? [];
+  let facets = opts.facets ?? { connections: [], tools: [] };
   const queries: AgentCallsQuery[] = [];
   const listeners = new Set<(c: AgentCallSummary) => void>();
   const listCalls = vi.fn(async (q: AgentCallsQuery) => {
@@ -50,7 +51,7 @@ function mount(
   });
   const listCallFacets = vi.fn(async () => {
     if (opts.facetsFail) throw new Error('facets');
-    return opts.facets ?? { connections: [], tools: [] };
+    return facets;
   });
   installAtelierMock({
     agentAccess: {
@@ -81,6 +82,10 @@ function mount(
     onNavigate,
     rerender: (page: ActivityPage) => view.rerender(element(page)),
     push: (c: AgentCallSummary) => act(() => listeners.forEach((l) => l(c))),
+    /** What the next `list-call-facets` read answers. */
+    setFacets: (next: AgentCallFacets) => {
+      facets = next;
+    },
   };
 }
 
@@ -245,6 +250,66 @@ describe('All activity: the filters', () => {
     expect(gridRows()).toHaveLength(0);
     m.push(call);
     expect(gridRows().map((r) => r.dataset.callId)).toEqual(['live']);
+  });
+});
+
+describe('All activity: facets that move', () => {
+  const FACETS = { connections: [{ id: 'c-shop', name: 'Shop' }], tools: ['find'] };
+  const toolLabels = () => [...(screen.getByLabelText('Tool') as HTMLSelectElement).options].map((o) => o.textContent);
+
+  async function mountWithClock() {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const m = mount({ facets: FACETS });
+    await waitFor(() => expect(toolLabels()).toEqual(['Every tool', 'find']));
+    expect(m.listCallFacets).toHaveBeenCalledTimes(1);
+    return m;
+  }
+  const advance = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+  it('reads the facets again, once, when calls come in naming a tool the options lack', async () => {
+    const m = await mountWithClock();
+    m.setFacets({ ...FACETS, tools: ['count', 'find'] });
+    m.push(callRow({ id: 'n1', tool: 'count' }));
+    m.push(callRow({ id: 'n2', tool: 'count' }));
+    m.push(callRow({ id: 'n3', tool: 'distinct' }));
+    expect(m.listCallFacets).toHaveBeenCalledTimes(1);
+    await advance(600);
+    expect(m.listCallFacets).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(toolLabels()).toEqual(['Every tool', 'count', 'find']));
+  });
+
+  it('reads them again for a Connection the options lack, and offers it', async () => {
+    const m = await mountWithClock();
+    m.setFacets({ connections: [...FACETS.connections, { id: 'c-new', name: 'Brand new' }], tools: ['find'] });
+    m.push(callRow({ id: 'n1', connectionId: 'c-new', connectionName: 'Brand new' }));
+    await advance(600);
+    expect(m.listCallFacets).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect([...(screen.getByLabelText('Connection') as HTMLSelectElement).options].map((o) => o.textContent)).toContain('Brand new (deleted)'));
+  });
+
+  it('does not read again for a call that names a tool and a Connection it already lists, or no Connection', async () => {
+    const m = await mountWithClock();
+    m.push(callRow({ id: 'n1', tool: 'find', connectionId: 'c-shop' }));
+    m.push(callRow({ id: 'n2', tool: 'find', connectionId: null, connectionName: null }));
+    await advance(2000);
+    expect(m.listCallFacets).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the options it had when a later read fails', async () => {
+    const m = await mountWithClock();
+    m.listCallFacets.mockRejectedValueOnce(new Error('gone'));
+    m.push(callRow({ id: 'n1', tool: 'count' }));
+    await advance(600);
+    expect(m.listCallFacets).toHaveBeenCalledTimes(2);
+    expect(toolLabels()).toEqual(['Every tool', 'find']);
+  });
+
+  it('reads no more once the page is gone', async () => {
+    const m = await mountWithClock();
+    m.push(callRow({ id: 'n1', tool: 'count' }));
+    cleanup();
+    await advance(2000);
+    expect(m.listCallFacets).toHaveBeenCalledTimes(1);
   });
 });
 

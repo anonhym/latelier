@@ -1,4 +1,4 @@
-import type { AgentCallFacets } from '@shared/types';
+import type { AgentCallFacets, AgentCallSummary } from '@shared/types';
 import { deletedConnectionText } from './activityRow';
 
 /**
@@ -42,4 +42,10 @@ export function toolOptions(tools: AgentCallFacets['tools'], selected: string | 
   const names = new Set(tools);
   if (selected !== undefined) names.add(selected);
   return [...names].map((name) => ({ value: name, label: name })).sort(byLabel);
+}
+
+/** Whether a call names a tool or a Connection the facets do not list yet, so the filters' options are out of date. */
+export function namesUnseenFacet(call: Pick<AgentCallSummary, 'tool' | 'connectionId'>, facets: AgentCallFacets): boolean {
+  if (!facets.tools.includes(call.tool)) return true;
+  return call.connectionId !== null && !facets.connections.some((c) => c.id === call.connectionId);
 }

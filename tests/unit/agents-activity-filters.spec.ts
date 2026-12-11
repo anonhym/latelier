@@ -1,6 +1,6 @@
 // X30 §19.6: the Connection and Tool options of All activity, from the log's facets and the Connections the app holds.
 import { describe, expect, it } from 'vitest';
-import { connectionOptions, toolOptions } from '../../src/features/agents/activityFilters';
+import { connectionOptions, namesUnseenFacet, toolOptions } from '../../src/features/agents/activityFilters';
 
 describe('connectionOptions', () => {
   it('offers each Connection the app holds, by its current name, sorted', () => {
@@ -59,5 +59,27 @@ describe('toolOptions', () => {
 
   it('has nothing to offer for no tool', () => {
     expect(toolOptions([], undefined)).toEqual([]);
+  });
+});
+
+describe('namesUnseenFacet', () => {
+  const facets = { connections: [{ id: 'c1', name: 'Shop' }], tools: ['find'] };
+
+  it('is false for a call whose tool and Connection are listed', () => {
+    expect(namesUnseenFacet({ tool: 'find', connectionId: 'c1' }, facets)).toBe(false);
+  });
+
+  it('is true for a tool that is not listed, or a Connection that is not', () => {
+    expect(namesUnseenFacet({ tool: 'count', connectionId: 'c1' }, facets)).toBe(true);
+    expect(namesUnseenFacet({ tool: 'find', connectionId: 'c2' }, facets)).toBe(true);
+  });
+
+  it('does not count a call with no Connection as an unseen one', () => {
+    expect(namesUnseenFacet({ tool: 'find', connectionId: null }, facets)).toBe(false);
+    expect(namesUnseenFacet({ tool: 'count', connectionId: null }, facets)).toBe(true);
+  });
+
+  it('is true for everything while nothing is listed yet', () => {
+    expect(namesUnseenFacet({ tool: 'find', connectionId: 'c1' }, { connections: [], tools: [] })).toBe(true);
   });
 });
