@@ -46,7 +46,7 @@ export function ProposalSentence({ item }: { item: ProposalItem }) {
   );
 }
 
-function IconTile({ kind }: { kind: NeedsYouListItem['kind'] }) {
+function IconTile({ kind }: { kind: NeedsYouItem['kind'] | NeedsYouListItem['kind'] }) {
   const request = kind !== 'proposal';
   return (
     <span
@@ -74,7 +74,7 @@ function Row({
   sentence,
   actions,
 }: {
-  kind: NeedsYouListItem['kind'];
+  kind: NeedsYouItem['kind'] | NeedsYouListItem['kind'];
   /** The line under the sentence; none for a group, whose requests carry their own. */
   meta: string | null;
   first: boolean;
