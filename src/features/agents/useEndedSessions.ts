@@ -3,51 +3,96 @@ import { api } from '../../api/atelier';
 import { logFailure } from '../../utils/rendererLog';
 import type { AgentSessionRow } from '@shared/types';
 import { ENDED_SHOWN } from './sidebarModel';
+import { sessionCursor } from './sessionList';
 
 const PAGE = 20;
+/** Live-set changes within this window are read together, once. */
+export const ENDED_REFRESH_MS = 500;
 
 /**
  * Reads an Agent's stored sessions until it has one more ended session than
  * the sidebar shows (which says whether Show all is needed), or the log runs
- * out. A short page is not the end: only an empty page is.
+ * out. Ended sessions with no call are left out by the read. A short page is
+ * not the end: only an empty page is.
  */
 export async function readEndedSessions(tokenId: string): Promise<AgentSessionRow[]> {
   const ended: AgentSessionRow[] = [];
-  let before: { key: string; id: string } | undefined;
+  let before: { key: string | number; id: string } | undefined;
   for (;;) {
-    const page = await api.agentAccess.listSessions({ tokenId, includeEnded: true, limit: PAGE, ...(before ? { before } : {}) });
+    const page = await api.agentAccess.listSessions({ tokenId, includeEnded: true, hideEmpty: true, limit: PAGE, ...(before ? { before } : {}) });
     if (page.length === 0) return ended;
     const last = page[page.length - 1]!;
     // A page that does not move past the last one would loop forever.
     if (before && last.id === before.id) return ended;
     for (const row of page) if (row.endedAt !== null) ended.push(row);
     if (ended.length > ENDED_SHOWN) return ended;
-    before = { key: last.startedAt, id: last.id };
+    before = sessionCursor(last, 'started');
   }
 }
 
 /**
- * The ended sessions of each expanded Agent, re-read whenever `refreshKey`
- * changes (a session starting or ending changes it).
+ * The ended sessions of each expanded Agent. An Agent is read when it is
+ * first expanded, at once; after that only when its own live sessions
+ * changed (`liveByToken`: the live ids of each Agent as one string), and
+ * every change inside `ENDED_REFRESH_MS` of the first is read together, once.
  */
-export function useEndedSessions(tokenIds: readonly string[], refreshKey: string): ReadonlyMap<string, AgentSessionRow[]> {
+export function useEndedSessions(tokenIds: readonly string[], liveByToken: ReadonlyMap<string, string>): ReadonlyMap<string, AgentSessionRow[]> {
   const [byToken, setByToken] = React.useState<ReadonlyMap<string, AgentSessionRow[]>>(new Map());
   const idsKey = [...tokenIds].sort((a, b) => a.localeCompare(b)).join('\u0000');
+  const liveSig = [...liveByToken.entries()].map(([id, live]) => `${id}=${live}`).sort((a, b) => a.localeCompare(b)).join('\u0000');
+  const readOf = React.useRef(new Map<string, string>());
+  const pending = React.useRef(new Set<string>());
+  const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mounted = React.useRef(true);
+  const requestSeq = React.useRef(new Map<string, number>());
+
+  const read = React.useCallback((id: string) => {
+    const seq = (requestSeq.current.get(id) ?? 0) + 1;
+    requestSeq.current.set(id, seq);
+    readEndedSessions(id).then(
+      (rows) => {
+        // An older answer for an Agent read again since is dropped.
+        if (!mounted.current || requestSeq.current.get(id) !== seq) return;
+        setByToken((prev) => new Map(prev).set(id, rows));
+      },
+      (err: unknown) => logFailure('listing ended Agent sessions', err),
+    );
+  }, []);
+
   React.useEffect(() => {
-    let live = true;
     const ids = idsKey === '' ? [] : idsKey.split('\u0000');
+    const live = new Map(liveSig === '' ? [] : liveSig.split('\u0000').map((e): [string, string] => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)]));
+    // An Agent collapsed since is read afresh when it is expanded again.
+    for (const id of [...readOf.current.keys()]) if (!ids.includes(id)) readOf.current.delete(id);
     for (const id of ids) {
-      readEndedSessions(id).then(
-        (rows) => {
-          if (!live) return;
-          setByToken((prev) => new Map(prev).set(id, rows));
-        },
-        (err: unknown) => logFailure('listing ended Agent sessions', err),
-      );
+      const now = live.get(id) ?? '';
+      const before = readOf.current.get(id);
+      if (before === now) continue;
+      readOf.current.set(id, now);
+      if (before === undefined) {
+        read(id);
+        continue;
+      }
+      pending.current.add(id);
+      if (timer.current === null) {
+        timer.current = setTimeout(() => {
+          timer.current = null;
+          const batch = [...pending.current];
+          pending.current.clear();
+          for (const t of batch) read(t);
+        }, ENDED_REFRESH_MS);
+      }
     }
+  }, [idsKey, liveSig, read]);
+
+  React.useEffect(() => {
+    mounted.current = true;
     return () => {
-      live = false;
+      mounted.current = false;
+      if (timer.current !== null) clearTimeout(timer.current);
+      timer.current = null;
     };
-  }, [idsKey, refreshKey]);
+  }, []);
+
   return byToken;
 }
