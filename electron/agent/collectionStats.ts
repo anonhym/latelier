@@ -21,7 +21,8 @@ export interface CollectionStats {
 }
 
 function figure(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+  // `Number.isFinite` does not coerce: a string, null or NaN is not a figure.
+  return Number.isFinite(value) ? (value as number) : undefined;
 }
 
 function sum(total: number | undefined, value: number | undefined): number | undefined {
@@ -64,12 +65,13 @@ export function foldCollStats(replies: readonly unknown[]): CollectionStats {
   }
   const indexSizes: Record<string, number> = Object.create(null) as Record<string, number>;
   for (const name of [...merged.keys()].sort((a, b) => a.localeCompare(b))) indexSizes[name] = merged.get(name)!;
-  const out: CollectionStats = { indexSizes };
+  // Built in the order the tool documents, with the index sizes last.
+  const out: Partial<CollectionStats> = {};
   if (count !== undefined) out.count = count;
   if (size !== undefined) out.size = size;
   if (count !== undefined && size !== undefined) out.avgObjSize = count === 0 ? 0 : Math.round(size / count);
   if (storageSize !== undefined) out.storageSize = storageSize;
   if (nindexes !== undefined) out.nindexes = nindexes;
   if (totalIndexSize !== undefined) out.totalIndexSize = totalIndexSize;
-  return out;
+  return { ...out, indexSizes };
 }

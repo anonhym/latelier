@@ -34,6 +34,11 @@ describe('foldCollStats', () => {
     });
   });
 
+  it('lists the figures in the documented order, the index sizes last', () => {
+    const out = foldCollStats([reply({ indexSizes: { _id_: 1 }, totalIndexSize: 1, nindexes: 1, storageSize: 1, size: 1, count: 1 })]);
+    expect(Object.keys(out)).toEqual(['count', 'size', 'avgObjSize', 'storageSize', 'nindexes', 'totalIndexSize', 'indexSizes']);
+  });
+
   it('reads nothing else of a reply', () => {
     const out = foldCollStats([
       reply(
@@ -83,8 +88,19 @@ describe('foldCollStats', () => {
     expect(out).not.toHaveProperty('avgObjSize');
   });
 
-  it('leaves the average out when there is a count but no size', () => {
-    expect(foldCollStats([reply({ count: 4 })])).not.toHaveProperty('avgObjSize');
+  it('leaves the average out when there is a count but no size, or a size but no count', () => {
+    expect(Object.keys(foldCollStats([reply({ count: 4 })]))).toEqual(['count', 'indexSizes']);
+    expect(Object.keys(foldCollStats([reply({ size: 400 })]))).toEqual(['size', 'indexSizes']);
+  });
+
+  it('carries no key at all for a figure that is absent, not even an undefined one', () => {
+    expect(Object.keys(foldCollStats([reply({ storageSize: 1 })]))).toEqual(['storageSize', 'indexSizes']);
+    expect(Object.keys(foldCollStats([reply({ nindexes: 1 })]))).toEqual(['nindexes', 'indexSizes']);
+    expect(Object.keys(foldCollStats([reply({ totalIndexSize: 1 })]))).toEqual(['totalIndexSize', 'indexSizes']);
+  });
+
+  it('reads an index map that is null as no indexes', () => {
+    expect(foldCollStats([reply({ count: 1, indexSizes: null })])).toMatchObject({ count: 1, indexSizes: {} });
   });
 
   it('is empty, with an empty index map, for no reply or a reply with no storage stats', () => {

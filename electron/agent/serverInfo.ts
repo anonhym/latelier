@@ -57,11 +57,11 @@ export function topologyKind(topology: TopologySnapshot | null): TopologyKind {
     case 'LoadBalanced':
       return 'sharded';
     case 'Single': {
-      const [only] = topology.serverTypes;
-      if (topology.serverTypes.length !== 1 || only === undefined) return 'unknown';
+      if (topology.serverTypes.length !== 1) return 'unknown';
+      const only = topology.serverTypes[0];
       if (only === 'Standalone') return 'standalone';
       if (only === 'Mongos') return 'sharded';
-      return only.startsWith('RS') ? 'replicaSet' : 'unknown';
+      return only?.startsWith('RS') === true ? 'replicaSet' : 'unknown';
     }
     default:
       return 'unknown';
