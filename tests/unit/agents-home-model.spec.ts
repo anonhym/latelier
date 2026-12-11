@@ -230,7 +230,7 @@ describe('connectionRows', () => {
       ['Archive 2023', false, false, 'Closed · not shared', 'neutral', false],
       ['Reports replica', false, true, 'Open · not shared', 'neutral', false],
     ]);
-    expect(rows.every((r) => r.askedBy.length === 0 && r.usedNowBy === '—' && r.lastCall === 'never')).toBe(true);
+    expect(rows.every((r) => r.askedBy.length === 0 && r.usedNowBy === '—' && r.lastCall === 'never' && !r.hasCall)).toBe(true);
   });
 
   it('names the Agents that asked for a Connection, and carries privilege and activity', () => {
@@ -250,6 +250,9 @@ describe('connectionRows', () => {
     expect(local.privilege).toEqual({ kind: 'read-only', roles: [] });
     expect(local.usedNowBy).toBe('1 session · laptop-claude');
     expect(local.lastCall).toBe('1m ago');
+    // Only a Connection an Agent has called opens activity from its Last Agent call cell.
+    expect(local.hasCall).toBe(true);
+    expect(rows.filter((r) => r.hasCall).map((r) => r.id)).toEqual(['c-local']);
     expect(local.askedBy).toEqual([]);
   });
 });

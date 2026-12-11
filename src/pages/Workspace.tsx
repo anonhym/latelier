@@ -1994,6 +1994,7 @@ function WorkspaceInner() {
         }
       : null,
     breadcrumb: agentsFocused ? agentsBreadcrumb(agentsTab.page, agentsNames) : null,
+    onNavigate: agentsTab.show,
     onStoredTabFocus: agentsTab.unfocus,
   };
   const agentsView = agentsFocused ? (

@@ -44,6 +44,8 @@ export const HOME_PAGE: AgentsPage = { kind: 'home' };
 /** Just what the label needs of a live session. */
 export interface AgentsPageSession {
   id: string;
+  /** The session's Agent: where its crumb links. */
+  tokenId: string;
   tokenName: string;
   clientName: string | null;
   folder: string | null;
@@ -77,35 +79,49 @@ const FIXED_TITLES = {
 } as const;
 
 /**
+ * One crumb of the title bar's breadcrumb (X30 §19.8): its words, and the page
+ * it opens. The last crumb is the page in front; an earlier one whose page is
+ * not known (a session's Agent, before its token is) has none and reads as text.
+ */
+export interface AgentsCrumb {
+  label: string;
+  page: AgentsPage | null;
+}
+
+/**
  * The page's crumbs after "Agents": one for most pages, two for a session
  * (`{Agent}`, `{folder or client} · {start}`), the start telling sessions in one
  * folder apart. A name not known yet reads as the kind.
  */
-export function agentsPageCrumbs(page: AgentsPage, names: AgentsPageNames): string[] {
+export function agentsPageCrumbs(page: AgentsPage, names: AgentsPageNames): AgentsCrumb[] {
   switch (page.kind) {
     case 'home':
     case 'connect':
     case 'setup':
     case 'activity':
-      return [FIXED_TITLES[page.kind]];
+      return [{ label: FIXED_TITLES[page.kind], page }];
     case 'agent':
-      return [names.tokens.find((t) => t.id === page.tokenId)?.name ?? 'Agent'];
+      return [{ label: names.tokens.find((t) => t.id === page.tokenId)?.name ?? 'Agent', page }];
     case 'session': {
       const live = names.sessions.find((s) => s.id === page.sessionId);
       const agent = live?.tokenName ?? page.agentName ?? 'Agent';
+      const tokenId = live?.tokenId ?? page.tokenId ?? null;
       const where = (live ? sessionWhere(live) : page.where) ?? 'Session';
       const start = dayAndClock(live?.startedAt ?? page.startedAt, names.now);
-      return [agent, start === '' ? where : `${where} · ${start}`];
+      return [
+        { label: agent, page: tokenId === null ? null : { kind: 'agent', tokenId } },
+        { label: start === '' ? where : `${where} · ${start}`, page },
+      ];
     }
   }
 }
 
 /** The tab's label: "Agents · Home", "Agents · laptop-claude", "Agents · laptop-claude · shop-api". */
 export function agentsTabLabel(page: AgentsPage, names: AgentsPageNames): string {
-  return ['Agents', ...agentsPageCrumbs(page, names)].join(' · ');
+  return ['Agents', ...agentsPageCrumbs(page, names).map((c) => c.label)].join(' · ');
 }
 
-/** The title bar's breadcrumb: `Agents › {page}` or `Agents › {Agent} › {session}`. */
-export function agentsBreadcrumb(page: AgentsPage, names: AgentsPageNames): string[] {
-  return ['Agents', ...agentsPageCrumbs(page, names)];
+/** The title bar's breadcrumb: `Agents › {page}` or `Agents › {Agent} › {session}`; each crumb but the last opens its page. */
+export function agentsBreadcrumb(page: AgentsPage, names: AgentsPageNames): AgentsCrumb[] {
+  return [{ label: 'Agents', page: HOME_PAGE }, ...agentsPageCrumbs(page, names)];
 }

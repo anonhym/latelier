@@ -227,6 +227,22 @@ describe('Agents Home', () => {
       expect(within(row('Reports replica')).getByText('1 session · laptop-claude')).toBeTruthy();
     });
 
+    it('opens All activity for a Connection from its Last Agent call, and leaves "never" as text', async () => {
+      const { onNavigate } = mount({
+        state: agentState(),
+        calls: [call({ connectionId: 'c-local', ts: minutesAgo(1) }), call({ id: 'k2', connectionId: 'c-shop', outcome: 'NOT_OPEN', ts: minutesAgo(2) })],
+      });
+      const refused = await within(row('Shop (prod)')).findByRole('button', { name: /refused · 2m ago/ });
+      expect(refused.textContent).toBe('refused · 2m ago');
+      fireEvent.click(refused);
+      expect(onNavigate).toHaveBeenLastCalledWith({ kind: 'activity', connectionId: 'c-shop' });
+      fireEvent.click(await within(row('Local dev')).findByRole('button', { name: /1m ago/ }));
+      expect(onNavigate).toHaveBeenLastCalledWith({ kind: 'activity', connectionId: 'c-local' });
+      // No call yet: nothing to open.
+      expect(within(row('Reports replica')).getByText('never')).toBeTruthy();
+      expect(within(row('Reports replica')).queryByRole('button', { name: /never/ })).toBeNull();
+    });
+
     it('reads past a short page while calls are still inside the window', async () => {
       const tsA = minutesAgo(1);
       const pages = [
@@ -273,6 +289,33 @@ describe('Agents Home', () => {
       expect(openConnection).toHaveBeenCalledWith('c-shop');
       fireEvent.click(within(items[0]!).getByRole('button', { name: 'Not now' }));
       await waitFor(() => expect(dismissRequest).toHaveBeenCalledWith({ sessionId: 's-new', connectionId: 'c-local' }));
+    });
+
+    it('groups the sessions asking for one Connection, and Not now for all dismisses each pair', async () => {
+      const dismissRequest = vi.fn(async () => ({ ok: true as const }));
+      const { openConnection } = mount({
+        state: agentState({
+          connectionRequests: [
+            request({ sessionId: 's1', lastAt: minutesAgo(6) }),
+            request({ sessionId: 's2', tokenName: 'cursor-work', lastAt: minutesAgo(3) }),
+            request({ sessionId: 's3', lastAt: minutesAgo(1) }),
+            request({ sessionId: 's4', connectionId: 'c-local', connectionName: 'Local dev', lastAt: minutesAgo(8) }),
+          ],
+        }),
+        agentAccess: { dismissRequest },
+      });
+      const group = screen.getByTestId('needs-you-request-group');
+      expect(group.textContent).toContain('3 sessions asked for Shop (prod)');
+      expect(within(group).getAllByTestId('needs-you-group-session')).toHaveLength(3);
+      // The other Connection stays a single request; the badge counts two items.
+      expect(screen.getAllByTestId('needs-you-request')).toHaveLength(1);
+      fireEvent.click(within(group).getByRole('button', { name: 'Open Shop (prod)' }));
+      expect(openConnection).toHaveBeenCalledWith('c-shop');
+      fireEvent.click(within(group).getByRole('button', { name: 'Not now for all' }));
+      await waitFor(() => expect(dismissRequest).toHaveBeenCalledTimes(3));
+      expect(dismissRequest).toHaveBeenCalledWith({ sessionId: 's1', connectionId: 'c-shop' });
+      expect(dismissRequest).toHaveBeenCalledWith({ sessionId: 's2', connectionId: 'c-shop' });
+      expect(dismissRequest).toHaveBeenCalledWith({ sessionId: 's3', connectionId: 'c-shop' });
     });
 
     it('renders Agent-supplied names as text', () => {

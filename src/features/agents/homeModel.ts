@@ -91,6 +91,8 @@ export interface ConnectionRow {
   askedBy: string[];
   usedNowBy: string;
   lastCall: string;
+  /** An Agent has called this Connection: the Last Agent call cell opens its activity. */
+  hasCall: boolean;
   /** Open, on a shared Connection that is not open. */
   showOpen: boolean;
 }
@@ -157,6 +159,7 @@ export function connectionRows(input: {
         askedBy,
         usedNowBy: usedNowText(a, state.sessions, now),
         lastCall: lastCallText(a, now),
+        hasCall: a !== undefined,
         showOpen: shared && !open,
       };
     });
