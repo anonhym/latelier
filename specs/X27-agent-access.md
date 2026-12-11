@@ -300,8 +300,8 @@ The text of an error result is one line: `<CODE>: <app message>`. On `DB_ERROR` 
 
 Which code applies:
 
-- `UNREACHABLE`: the agent client could not reach or log in to the Connection's server: server selection, network and TLS failures, a closed topology, and any failure while the agent client is being opened (an authentication failure included).
-- `INTERNAL`: anything thrown that is not a MongoDB driver error and not one the app raised on purpose: a defect in L'Atelier, not the Agent's input. Also a call whose Agent Read Log row cannot be written (§11.2).
+- `UNREACHABLE`: the agent client could not reach or log in to the Connection's server: server selection, network and TLS failures, a closed topology, and a MongoDB driver error while the agent client is being opened (an authentication failure included).
+- `INTERNAL`: anything thrown that is not a MongoDB driver error and not one the app raised on purpose: a defect in L'Atelier, not the Agent's input. That includes a failure that is not a driver error while the agent client is being opened. Also a call whose Agent Read Log row cannot be written (§11.2).
 - `DB_ERROR`: any other MongoDB driver error.
 
 Results stay text-only: codes and hints are in the text line, never in `structuredContent`.
@@ -853,7 +853,7 @@ Each is read-only (`readOnlyHint: true`, `openWorldHint: false`), passes the thr
 ### 17.12 Acceptance criteria
 
 - A server error reaches the Agent as `DB_ERROR: The database rejected the operation. (server code <n> <codeName>)`, plus `Hint: …` for a code in the table; a code name outside `^[A-Za-z0-9]{1,64}$` is left out. No driver message, value, namespace or host appears in any error text or log line.
-- A selection, network or TLS failure, and any failure opening the agent client, authentication included, is `UNREACHABLE`. A non-driver error is `INTERNAL`, logged with stack frames and without the message. A Read Log write failure is `INTERNAL` with no data.
+- A selection, network or TLS failure, and a driver error opening the agent client, authentication included, is `UNREACHABLE`. A non-driver error, including one while opening the client, is `INTERNAL`, logged with stack frames and without the message. A Read Log write failure is `INTERNAL` with no data.
 - Every message in §17.2's table is the one sent. Schema errors are field-level and never read an issue's `message`. Unknown keys list the allowed fields. An unknown tool lists the tools. Pipeline errors say which stage, by index.
 - An unknown and an unshared Connection id get the same `NOT_SHARED` text.
 - A client cancel, a Connection closing, and a revoked token mid-call give the two `CANCELLED` texts and `ACCESS_OFF` respectively.
