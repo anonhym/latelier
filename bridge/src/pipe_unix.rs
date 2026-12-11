@@ -150,10 +150,23 @@ mod tests {
         UnixStream::pair().unwrap()
     }
 
+    /// How long a stand-in app waits on the bridge before the test fails. On macOS a peer blocked in
+    /// `read` is now and then not woken by the bridge's `shutdown(Shutdown::Write)`; without a bound
+    /// that is a test that never finishes, and with one it is a failure that says what was missed.
+    const APP_PATIENCE: Duration = Duration::from_secs(5);
+
+    /// The app's end of a socket pair, set to give up waiting after `APP_PATIENCE`.
+    fn impatient(server: &UnixStream) {
+        server.set_read_timeout(Some(APP_PATIENCE)).unwrap();
+    }
+
+    const MISSED_WAKE_UP: &str = "the app never saw the bridge's shutdown of its write side (a missed wake-up, or the bridge never shut it)";
+
     #[test]
     fn the_handshake_goes_first_then_input_is_forwarded_and_replies_come_back() {
         let (client, server) = socket_pair();
         let server_thread = thread::spawn(move || {
+            impatient(&server);
             let mut reader = BufReader::new(server.try_clone().unwrap());
             let mut first = String::new();
             reader.read_line(&mut first).unwrap();
@@ -162,7 +175,7 @@ mod tests {
             // Answers only once the bridge has shut its write side, as the app does: closing earlier
             // would be the app ending the session before the client had.
             let mut rest = Vec::new();
-            reader.read_to_end(&mut rest).unwrap();
+            reader.read_to_end(&mut rest).expect(MISSED_WAKE_UP);
             let mut writer = server;
             writer.write_all(format!("echo:{second}").as_bytes()).unwrap();
             (first, second)
@@ -307,10 +320,11 @@ mod tests {
     fn stdin_ending_shuts_the_write_side_so_the_app_sees_the_end() {
         let (client, server) = socket_pair();
         let server_thread = thread::spawn(move || {
+            impatient(&server);
             let mut all = Vec::new();
             let mut reader = server.try_clone().unwrap();
             // read_to_end returns only once the bridge has shut its write side.
-            reader.read_to_end(&mut all).unwrap();
+            reader.read_to_end(&mut all).expect(MISSED_WAKE_UP);
             let mut writer = server;
             writer.write_all(b"done").unwrap();
             all
@@ -331,10 +345,11 @@ mod tests {
             let mut writer = server;
             // Echo while still reading: the app writing and reading at the same time.
             let mut hello = [0u8; 6];
+            impatient(&writer);
             reader.read_exact(&mut hello).unwrap();
             let mut buf = [0u8; 8192];
             loop {
-                let n = reader.read(&mut buf).unwrap();
+                let n = reader.read(&mut buf).expect(MISSED_WAKE_UP);
                 if n == 0 {
                     return;
                 }
