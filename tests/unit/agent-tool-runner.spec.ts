@@ -639,6 +639,15 @@ describe('AgentToolRunner error detail on the row (X27 §17.3)', () => {
     expect(b.rows[0]!.errorMessage).not.toContain('LEAK-CANARY');
   });
 
+  it('keeps a server code off any row that is not a database error, whatever the error carries', async () => {
+    const b = build(() => {
+      throw new AgentToolError('TIMEOUT', undefined, 50);
+    });
+    const text = await b.call();
+    expect(b.rows[0]).toMatchObject({ outcome: 'TIMEOUT', serverCode: null, codeName: null, errorMessage: text });
+    expect(b.pushed[0]).toMatchObject({ outcome: 'TIMEOUT', serverCode: null, codeName: null });
+  });
+
   it('stores the text of an error with no server code, and leaves the code fields null', async () => {
     const b = build(() => {
       throw new MongoNetworkError('connect ECONNREFUSED 10.0.0.1:27017');

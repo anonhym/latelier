@@ -193,8 +193,9 @@ export class AgentToolRunner {
       bytes: question === null ? Buffer.byteLength(text) : 0,
       durationMs,
       outcome: rowOutcome,
-      serverCode: detail?.serverCode ?? null,
-      codeName: detail?.codeName ?? null,
+      // Only a database error has a server code (X27 §17.3), whatever else an error carries.
+      serverCode: detail?.code === 'DB_ERROR' ? (detail.serverCode ?? null) : null,
+      codeName: detail?.code === 'DB_ERROR' ? (detail.codeName ?? null) : null,
       truncated: failure ? false : outcome!.truncated === true,
     };
     let rowId: string;
