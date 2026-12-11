@@ -56,6 +56,8 @@ fn pipe_closed(input_ended: bool) -> SessionEnd {
 
 /// Moves bytes between `pipe` and `out`/`input` until the pipe closes, or
 /// stdin ends and the pipe has been quiet for `drain_grace`. The result says which side ended it.
+/// Known miss: an app that quits within the grace after stdin ended reads as `ClientClosed` and
+/// prints no line, which is harmless because the client has already left.
 pub fn run<P, W>(pipe: &mut P, input: &Receiver<Vec<u8>>, out: &mut W, timing: &Timing) -> io::Result<SessionEnd>
 where
     P: PollPipe,

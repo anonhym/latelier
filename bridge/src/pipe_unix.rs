@@ -42,11 +42,29 @@ enum Finished {
     Socket(io::Result<()>),
 }
 
+/// Passes writes through and records that one failed, so a socket-to-stdout copy that ended on a write
+/// error (the client closed its stdout) is told apart from one that ended on the socket.
+struct WriteWatch<W> {
+    inner: W,
+    failed: Arc<AtomicBool>,
+}
+
+impl<W: Write> Write for WriteWatch<W> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.inner.write(data).inspect_err(|_| self.failed.store(true, Ordering::SeqCst))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush().inspect_err(|_| self.failed.store(true, Ordering::SeqCst))
+    }
+}
+
 /// Who closed, when the socket's end reached the channel before the input's did. The input's end can
 /// trail the app's by a moment even when it came first, since the app answers it, so the flag the
-/// input thread sets before it tells the app decides.
-fn socket_end(input_done: bool) -> SessionEnd {
-    if input_done {
+/// input thread sets before it tells the app decides. A client whose stdout went away has left too,
+/// whatever the socket did.
+fn socket_end(input_done: bool, output_failed: bool) -> SessionEnd {
+    if input_done || output_failed {
         SessionEnd::ClientClosed
     } else {
         SessionEnd::AppClosed
@@ -54,7 +72,7 @@ fn socket_end(input_done: bool) -> SessionEnd {
 }
 
 /// Sends the handshake, then copies both ways until either side closes.
-pub fn relay<R, W>(stream: UnixStream, handshake: &[u8], mut input: R, mut output: W) -> Result<SessionEnd, RunError>
+pub fn relay<R, W>(stream: UnixStream, handshake: &[u8], mut input: R, output: W) -> Result<SessionEnd, RunError>
 where
     R: Read + Send + 'static,
     W: Write + Send + 'static,
@@ -78,8 +96,11 @@ where
         let _ = to_app.shutdown(Shutdown::Write);
         let _ = tx_input.send(Finished::Input(copied));
     });
+    let output_failed = Arc::new(AtomicBool::new(false));
+    let output_failed_by_socket = Arc::clone(&output_failed);
     thread::spawn(move || {
-        let copied = copy_flushing(&mut from_app, &mut output).map(|_| ());
+        let mut watched = WriteWatch { inner: output, failed: output_failed_by_socket };
+        let copied = copy_flushing(&mut from_app, &mut watched).map(|_| ());
         let _ = tx.send(Finished::Socket(copied));
     });
 
@@ -90,7 +111,7 @@ where
     match rx.recv() {
         // The socket ended first: the app hung up while the client was still there, unless the client's
         // input had already ended and the app was only answering that.
-        Ok(Finished::Socket(result)) => settle(result, socket_end(input_done.load(Ordering::SeqCst))),
+        Ok(Finished::Socket(result)) => settle(result, socket_end(input_done.load(Ordering::SeqCst), output_failed.load(Ordering::SeqCst))),
         // Stdin is never a socket, so a closed-peer error out of the input copy is a failed write to the
         // socket: the app hung up while the client was still sending.
         Ok(Finished::Input(Err(e))) if is_closed(&e) => Ok(SessionEnd::AppClosed),
@@ -186,23 +207,87 @@ mod tests {
 
     #[test]
     fn a_socket_that_ends_after_the_input_did_is_the_clients_close() {
-        assert_eq!(socket_end(true), SessionEnd::ClientClosed);
-        assert_eq!(socket_end(false), SessionEnd::AppClosed);
+        assert_eq!(socket_end(true, false), SessionEnd::ClientClosed);
+        assert_eq!(socket_end(false, false), SessionEnd::AppClosed);
+        assert_eq!(socket_end(false, true), SessionEnd::ClientClosed);
     }
 
     #[test]
-    fn a_write_the_closed_socket_refuses_is_the_apps_close_too() {
-        // The socket reader may not have seen the end yet when the input copy's write fails; a
-        // closed-peer error out of the input side can only be the socket.
-        struct Broken;
-        impl Read for Broken {
-            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-                Err(io::Error::from(io::ErrorKind::BrokenPipe))
+    fn a_write_the_closed_socket_refuses_is_the_apps_close() {
+        // The app reads the handshake, sends a byte and hangs up. Its byte is stuck in a writer that
+        // never returns, so the socket reader raises no event, and the input's failed write to the
+        // closed socket is the only thing that can end the relay.
+        struct Stuck(mpsc::Receiver<()>);
+        impl Write for Stuck {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                let _ = self.0.recv();
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
             }
         }
-        let (client, _server) = socket_pair();
-        let end = relay(client, b"HELLO\n", Broken, Shared::default()).unwrap();
+        struct AfterTheAppLeft(mpsc::Receiver<()>);
+        impl Read for AfterTheAppLeft {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let _ = self.0.recv();
+                let request = b"a request";
+                buf[..request.len()].copy_from_slice(request);
+                Ok(request.len())
+            }
+        }
+        let (client, server) = socket_pair();
+        let (left, after_it_left) = mpsc::channel::<()>();
+        let (release, stuck) = mpsc::channel::<()>();
+        let server_thread = thread::spawn(move || {
+            let mut line = String::new();
+            BufReader::new(server.try_clone().unwrap()).read_line(&mut line).unwrap();
+            let mut writer = server;
+            writer.write_all(b"x").unwrap();
+            // Both halves are dropped here, then the input is let go.
+            drop(writer);
+            left.send(()).unwrap();
+        });
+        let end = relay(client, b"HELLO\n", AfterTheAppLeft(after_it_left), Stuck(stuck)).unwrap();
+        server_thread.join().unwrap();
         assert_eq!(end, SessionEnd::AppClosed);
+        drop(release);
+    }
+
+    #[test]
+    fn a_client_whose_stdout_went_away_is_the_clients_close() {
+        struct Gone;
+        impl Write for Gone {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        struct Open(mpsc::Receiver<()>);
+        impl Read for Open {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                let _ = self.0.recv();
+                Ok(0)
+            }
+        }
+        let (client, server) = socket_pair();
+        let (keep_open, open) = mpsc::channel::<()>();
+        let (done, hold) = mpsc::channel::<()>();
+        let server_thread = thread::spawn(move || {
+            let mut line = String::new();
+            BufReader::new(server.try_clone().unwrap()).read_line(&mut line).unwrap();
+            let mut writer = server;
+            writer.write_all(b"a reply").unwrap();
+            // Stays up: the socket never ends, only the client's stdout fails.
+            let _ = hold.recv();
+        });
+        let end = relay(client, b"HELLO\n", Open(open), Gone).unwrap();
+        assert_eq!(end, SessionEnd::ClientClosed);
+        drop(done);
+        server_thread.join().unwrap();
+        drop(keep_open);
     }
 
     #[test]
