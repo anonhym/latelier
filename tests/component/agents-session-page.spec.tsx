@@ -273,7 +273,7 @@ describe('the session page', () => {
       await vi.advanceTimersByTimeAsync(300);
     });
     expect(m.listCalls.mock.calls.length).toBeGreaterThan(before);
-    fireEvent.click(within(screen.getAllByTestId('activity-row')[0]!).getByRole('button'));
+    fireEvent.click(screen.getAllByTestId('activity-row')[0]!);
     await waitFor(() => expect(screen.getByTestId('activity-request').textContent).toContain('"filter"'));
   });
 
@@ -289,11 +289,32 @@ describe('the session page', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(300);
     });
-    const rows = screen.getAllByTestId('activity-row');
-    expect(rows).toHaveLength(60);
+    // The grid holds 60 rows and renders a window of them.
+    const grid = screen.getByRole('grid');
+    expect(grid.getAttribute('aria-rowcount')).toBe('61');
     // The oldest pushed call lies past the first page; its request is read all the same.
-    fireEvent.click(within(rows[rows.length - 1]!).getByRole('button'));
+    grid.focus();
+    fireEvent.keyDown(grid, { key: 'End' });
+    fireEvent.keyDown(grid, { key: 'Enter' });
     await waitFor(() => expect(screen.getByTestId('activity-request').textContent).toContain('"filter"'));
+    expect(screen.getAllByTestId('activity-row').find((r) => r.dataset.callId === 'b00')?.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('sizes the Activity list to its rows on a page that scrolls, and to its cap while a row is open', async () => {
+    mount({ calls: [callRow({ id: 'k1', ts: ago(2) }), callRow({ id: 'k2', ts: ago(1) })] });
+    await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(2));
+    expect(screen.getByTestId('activity-scroll').style.height).toBe('68px');
+    expect(screen.getByTestId('activity-scroll').style.flex).toBe('');
+    fireEvent.click(screen.getAllByTestId('activity-row')[0]!);
+    expect(screen.getByTestId('activity-scroll').style.height).toBe('520px');
+  });
+
+  it('has no Agent column and no View session, for every call is of this session', async () => {
+    mount({ calls: [callRow({ id: 'k1' })] });
+    await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(1));
+    expect(within(screen.getByRole('grid')).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Time', 'Tool', 'Target', 'Result']);
+    fireEvent.click(screen.getByTestId('activity-row'));
+    expect(within(screen.getByTestId('activity-detail')).queryByRole('button', { name: 'View session' })).toBeNull();
   });
 
   it('shows the result in words, and tints a refused row and a failed row apart', async () => {
@@ -311,7 +332,7 @@ describe('the session page', () => {
     const rows = screen.getAllByTestId('activity-row');
     expect(rows.map((r) => r.dataset.refused ?? null)).toEqual([null, null, 'true', null]);
     expect(rows.map((r) => r.dataset.failed ?? null)).toEqual([null, 'true', null, null]);
-    const background = (r: HTMLElement) => within(r).getAllByRole('button')[0]!.style.background;
+    const background = (r: HTMLElement) => r.style.background;
     expect(background(rows[2]!)).toContain('--atelier-warn-soft');
     expect(background(rows[1]!)).toContain('--atelier-red-soft');
     expect(background(rows[3]!)).toBe('');
@@ -344,12 +365,22 @@ describe('the session page', () => {
     expect(await screen.findByText('No refused call in this session.')).toBeTruthy();
   });
 
-  it('loads older rows until a page comes back empty', async () => {
+  it('reads older rows by itself when the end of the list is in view, until a page comes back empty', async () => {
     const m = mount({ calls: [callRow({ id: 'k1' })] });
     await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(1));
-    fireEvent.click(screen.getByRole('button', { name: 'Load older' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Load older' })).toBeNull());
     expect(m.queries.at(-1)).toMatchObject({ sessionId: 's1', before: { ts: callRow().ts, id: 'k1' } });
+  });
+
+  it('keeps Load older for a list whose end is not in view, and it reads the next page by hand', async () => {
+    const calls = Array.from({ length: 120 }, (_, i) => callRow({ id: `c${String(i).padStart(3, '0')}`, ts: new Date(Date.now() - (i + 1) * 1000).toISOString() }));
+    const m = mount({ calls, paged: true });
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51'));
+    expect(m.queries).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }));
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('101'));
+    // The page after the 50th row, newest first: c049 is the 50th.
+    expect(m.queries[1]).toMatchObject({ before: { id: 'c049' } });
   });
 
   it('opens an ok, uncut find as a query, and offers Copy only on a refused or cut one', async () => {
@@ -366,7 +397,7 @@ describe('the session page', () => {
     await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(4));
     const open = (id: string) => {
       const row = screen.getAllByTestId('activity-row').find((r) => r.dataset.callId === id)!;
-      fireEvent.click(within(row).getAllByRole('button')[0]!);
+      fireEvent.click(row);
       return within(row).getByTestId('activity-detail');
     };
     for (const id of ['no', 'cut', 'schema']) {
@@ -385,7 +416,7 @@ describe('the session page', () => {
   it('renders a hostile request as text', async () => {
     mount({ calls: [callRow({ request: '{"filter":{"x":"<img src=x onerror=alert(1)><a href=\\"https://evil\\">go</a>"}}' })] });
     await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(1));
-    fireEvent.click(within(screen.getByTestId('activity-row')).getAllByRole('button')[0]!);
+    fireEvent.click(screen.getByTestId('activity-row'));
     const request = screen.getByTestId('activity-request');
     expect(request.textContent).toContain('<img src=x');
     expect(request.querySelector('img, a')).toBeNull();
@@ -394,7 +425,7 @@ describe('the session page', () => {
   describe('the detail of an error row', () => {
     const open = (id: string) => {
       const row = screen.getAllByTestId('activity-row').find((r) => r.dataset.callId === id)!;
-      fireEvent.click(within(row).getAllByRole('button')[0]!);
+      fireEvent.click(row);
       return within(row).getByTestId('activity-detail');
     };
 

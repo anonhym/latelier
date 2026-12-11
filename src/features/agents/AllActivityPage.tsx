@@ -1,9 +1,12 @@
 import { CloseButton, NativeSelect, SegmentedControl } from '@mantine/core';
 import { themeVars } from '../../theme/themeVars';
-import type { AgentAccessState, AgentCallOutcomeFilter, ConnectionSummary } from '@shared/types';
-import type { QuerySeed } from './activityRow';
+import type { AgentAccessState, AgentCallOutcomeFilter, AgentCallRow, ConnectionSummary } from '@shared/types';
+import { connectionOptions, toolOptions } from './activityFilters';
+import { shortId, type QuerySeed } from './activityRow';
 import { ActivityTable } from './ActivityTable';
 import type { AgentsPage } from './agentsPage';
+import { asSinceWindow, SINCE_OPTIONS } from './agentsTime';
+import { useCallFacets } from './useCallFacets';
 
 const T = themeVars;
 
@@ -17,9 +20,9 @@ const OUTCOMES: Array<{ value: AgentCallOutcomeFilter; label: string }> = [
 ];
 
 /**
- * All activity (X30 §5.1): the whole Agent Read Log, as a session's Activity,
- * with filters for Agent, Connection and outcome. A link from a collection's
- * History arrives with its Connection, database and collection set.
+ * All activity (X30 §5.1, §19.6): the whole Agent Read Log, as a session's
+ * Activity, with filters for Agent, Connection, tool, outcome and time, and a
+ * chip for the one session or collection it was opened on. It fills the page.
  */
 export function AllActivityPage({
   page,
@@ -38,10 +41,16 @@ export function AllActivityPage({
   // The filters live in the page, so the tab keeps them for the run.
   const set = (patch: Partial<ActivityPage>) => onNavigate({ ...page, ...patch });
   const tokens = [...state.tokens].sort((a, b) => a.name.localeCompare(b.name));
-  const conns = [...connections].sort((a, b) => a.name.localeCompare(b.name));
+  const facets = useCallFacets();
+  const connectionChoices = connectionOptions(facets.connections, connections, page.connectionId);
+  const toolChoices = toolOptions(facets.tools, page.tool);
+  const openSession = (row: AgentCallRow) => {
+    if (row.sessionId === null) return;
+    onNavigate({ kind: 'session', sessionId: row.sessionId, agentName: row.tokenName, where: row.clientName, tokenId: row.tokenId });
+  };
   const namespace = [page.database, page.collection].filter(Boolean).join('.');
   return (
-    <div data-testid="agents-page-activity" style={{ display: 'flex', flexDirection: 'column', gap: themeVars.gapLg }}>
+    <div data-testid="agents-page-activity" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: themeVars.gapLg }}>
       <h1 style={{ margin: 0, fontSize: T.fsLg, fontWeight: 600 }}>All activity</h1>
       <div style={{ display: 'flex', gap: themeVars.gapMd, alignItems: 'flex-end', flexWrap: 'wrap' }}>
         <NativeSelect
@@ -55,9 +64,23 @@ export function AllActivityPage({
           size="xs"
           label="Connection"
           value={page.connectionId ?? ''}
-          data={[{ value: '', label: 'Every Connection' }, ...conns.map((c) => ({ value: c.id, label: c.name }))]}
+          data={[{ value: '', label: 'Every Connection' }, ...connectionChoices]}
           // A database and collection belong to the Connection they were chosen on.
           onChange={(e) => set({ connectionId: e.currentTarget.value || undefined, database: undefined, collection: undefined })}
+        />
+        <NativeSelect
+          size="xs"
+          label="Tool"
+          value={page.tool ?? ''}
+          data={[{ value: '', label: 'Every tool' }, ...toolChoices]}
+          onChange={(e) => set({ tool: e.currentTarget.value || undefined })}
+        />
+        <NativeSelect
+          size="xs"
+          label="Time"
+          value={page.since ?? ''}
+          data={SINCE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+          onChange={(e) => set({ since: asSinceWindow(e.currentTarget.value) })}
         />
         <div>
           <div id="activity-outcome-label" style={{ fontSize: T.fsSm, fontWeight: 500, marginBottom: 2 }}>
@@ -72,38 +95,62 @@ export function AllActivityPage({
           />
         </div>
         {namespace && (
-          <span
-            data-testid="activity-namespace"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: themeVars.gapXs,
-              fontSize: T.fsSm,
-              padding: '2px 4px 2px 8px',
-              borderRadius: 10,
-              border: `1px solid ${T.accentBorder}`,
-              background: T.accentSoft,
-              color: T.accentInk,
-            }}
-          >
-            <span style={{ overflowWrap: 'anywhere' }}>{namespace}</span>
-            <CloseButton size="xs" aria-label={`Show every collection, not only ${namespace}`} onClick={() => set({ database: undefined, collection: undefined })} />
-          </span>
+          <Chip testId="activity-namespace" text={namespace} closeLabel={`Show every collection, not only ${namespace}`} onClose={() => set({ database: undefined, collection: undefined })} />
+        )}
+        {page.sessionId && (
+          <Chip
+            testId="activity-session"
+            text={`Session ${shortId(page.sessionId)}`}
+            closeLabel={`Show every session, not only ${shortId(page.sessionId)}`}
+            onClose={() => set({ sessionId: undefined })}
+          />
         )}
       </div>
-      <section aria-label="Agent Read Log" style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: T.r, minWidth: 0 }}>
+      <section
+        aria-label="Agent Read Log"
+        style={{ flex: 1, minHeight: 240, display: 'flex', flexDirection: 'column', background: T.surface, border: `1px solid ${T.border}`, borderRadius: T.r, minWidth: 0 }}
+      >
         <ActivityTable
+          fill
+          showAgent
           filter={{
             outcome,
             ...(page.tokenId ? { tokenId: page.tokenId } : {}),
             ...(page.connectionId ? { connectionId: page.connectionId } : {}),
             ...(page.database ? { database: page.database } : {}),
             ...(page.collection ? { collection: page.collection } : {}),
+            ...(page.sessionId ? { sessionId: page.sessionId } : {}),
+            ...(page.tool ? { tool: page.tool } : {}),
+            ...(page.since ? { within: page.since } : {}),
           }}
           onOpenQuery={onOpenQuery}
+          onOpenSession={openSession}
           empty="No Agent call matches these filters."
         />
       </section>
     </div>
+  );
+}
+
+/** A filter the page was opened with, shown as a chip with a button that lets it go. */
+function Chip({ testId, text, closeLabel, onClose }: { testId: string; text: string; closeLabel: string; onClose: () => void }) {
+  return (
+    <span
+      data-testid={testId}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: themeVars.gapXs,
+        fontSize: T.fsSm,
+        padding: '2px 4px 2px 8px',
+        borderRadius: 10,
+        border: `1px solid ${T.accentBorder}`,
+        background: T.accentSoft,
+        color: T.accentInk,
+      }}
+    >
+      <span style={{ overflowWrap: 'anywhere' }}>{text}</span>
+      <CloseButton size="xs" aria-label={closeLabel} onClick={onClose} />
+    </span>
   );
 }

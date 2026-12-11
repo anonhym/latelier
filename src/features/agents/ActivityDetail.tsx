@@ -20,7 +20,18 @@ function outcomeLine(row: AgentCallRow): string {
  * applied and the outcome. Open as query only for an `ok`, uncut find, count
  * or aggregate, and it never runs; Copy on every row.
  */
-export function ActivityDetail({ row, pending, onOpenQuery }: { row: AgentCallRow; pending: boolean; onOpenQuery: (seed: QuerySeed) => void }) {
+export function ActivityDetail({
+  row,
+  pending,
+  onOpenQuery,
+  onOpenSession,
+}: {
+  row: AgentCallRow;
+  pending: boolean;
+  onOpenQuery: (seed: QuerySeed) => void;
+  /** Opens this call's session; given only on a table that spans sessions, for a row that has one. */
+  onOpenSession?: () => void;
+}) {
   const text = requestText(row);
   const told = toldDetail(row, pending);
   const seed = querySeed(row);
@@ -105,6 +116,11 @@ export function ActivityDetail({ row, pending, onOpenQuery }: { row: AgentCallRo
         {seed && (
           <Button size="compact-sm" leftSection={<IconExternalLink size={12} aria-hidden="true" />} onClick={() => onOpenQuery(seed)}>
             Open as query
+          </Button>
+        )}
+        {onOpenSession && (
+          <Button size="compact-sm" variant="default" onClick={onOpenSession}>
+            View session
           </Button>
         )}
         <Button

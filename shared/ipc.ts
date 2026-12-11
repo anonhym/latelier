@@ -7,6 +7,7 @@ import type {
   AgentProposalSavedFor,
   AgentProposalsQuery,
   AgentAccessState,
+  AgentCallFacets,
   AgentCallRow,
   AgentCallSummary,
   AgentCallsQuery,
@@ -384,6 +385,8 @@ export interface IpcApi {
      * from an Agent or the data is untrusted text.
      */
     listCalls: (input: AgentCallsQuery) => Promise<AgentCallRow[]>;
+    /** The Connections and tools the Agent Read Log holds, for the All activity filters (X27 §17.7). */
+    listCallFacets: () => Promise<AgentCallFacets>;
     /**
      * Stored sessions, descending on the query's sort (`started`, `lastCall` or `calls`) with `id` breaking
      * ties, keyset-paged on `(key, id)`; the folder in display form only (X27 §17.7). A page can come back
@@ -803,6 +806,7 @@ export const IPC_CHANNELS = {
   agentAccessStateEvent:      'agentAccess:state-event',
   agentAccessCallEvent:       'agentAccess:call-event',
   agentAccessListCalls:       'agentAccess:list-calls',
+  agentAccessListCallFacets:  'agentAccess:list-call-facets',
   agentAccessListSessions:    'agentAccess:list-sessions',
   agentAccessGetSession:      'agentAccess:get-session',
   agentAccessSessionReached:  'agentAccess:session-reached',
@@ -1062,6 +1066,7 @@ interface AdaptedSig {
   'agentAccess:revoke-token':     { in: ApiArg<'agentAccess', 'revokeToken'>; out: ApiOut<'agentAccess', 'revokeToken'> };
   'agentAccess:remove-bridge':    { in: EmptyObject; out: ApiOut<'agentAccess', 'removeBridge'> };
   'agentAccess:list-calls':       { in: ApiArg<'agentAccess', 'listCalls'>; out: ApiOut<'agentAccess', 'listCalls'> };
+  'agentAccess:list-call-facets': { in: EmptyObject; out: ApiOut<'agentAccess', 'listCallFacets'> };
   'agentAccess:list-sessions':    { in: ApiArg<'agentAccess', 'listSessions'>; out: ApiOut<'agentAccess', 'listSessions'> };
   'agentAccess:get-session':      { in: ApiArg<'agentAccess', 'getSession'>; out: ApiOut<'agentAccess', 'getSession'> };
   'agentAccess:session-reached':  { in: ApiArg<'agentAccess', 'sessionReached'>; out: ApiOut<'agentAccess', 'sessionReached'> };

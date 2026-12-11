@@ -1932,10 +1932,23 @@ export interface AgentCallsQuery {
   collection?: string;
   tool?: string;
   outcome: AgentCallOutcomeFilter;
+  /** An ISO time: only rows at or after it (X27 §17.7). */
+  since?: string;
   /** The last row of the previous page. */
   before?: { ts: string; id: string };
   /** 1 to 200. */
   limit: number;
+}
+
+/**
+ * What `agentAccess:list-call-facets` answers (X27 §17.7): every Connection and
+ * tool in the Agent Read Log, so a filter can offer a Connection deleted since.
+ */
+export interface AgentCallFacets {
+  /** At most 500, each with the name on its newest row: null when that row held none. Untrusted text. */
+  connections: Array<{ id: string; name: string | null }>;
+  /** At most 64. Untrusted text. */
+  tools: string[];
 }
 
 /** How `agentAccess:list-sessions` orders: all descending, `id` descending breaking ties (X27 §17.7). */

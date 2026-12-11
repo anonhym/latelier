@@ -1,0 +1,45 @@
+import type { AgentCallFacets } from '@shared/types';
+import { DELETED_CONNECTION } from './activityRow';
+
+/**
+ * The options of All activity's Connection and Tool filters (X30 §19.6), from
+ * `agentAccess:list-call-facets` and the Connections the app holds. Names that
+ * came from the log are untrusted text.
+ */
+
+export interface FilterOption {
+  value: string;
+  label: string;
+}
+
+const byLabel = (a: FilterOption, b: FilterOption) => a.label.localeCompare(b.label) || a.value.localeCompare(b.value);
+
+/**
+ * Every Connection that has a call or still exists, by name. One the log holds
+ * and the app no longer does reads by the name on its newest row, marked
+ * "(deleted)", so its calls can still be filtered. `selected` is always
+ * offered, so a select opened on a Connection nothing else lists shows it
+ * rather than another one.
+ */
+export function connectionOptions(
+  facets: AgentCallFacets['connections'],
+  live: ReadonlyArray<{ id: string; name: string }>,
+  selected: string | undefined,
+): FilterOption[] {
+  const options = new Map<string, string>();
+  for (const c of live) options.set(c.id, c.name);
+  const liveIds = new Set(live.map((c) => c.id));
+  for (const f of facets) {
+    if (liveIds.has(f.id)) continue;
+    options.set(f.id, f.name ? `${f.name} (deleted)` : DELETED_CONNECTION);
+  }
+  if (selected !== undefined && !options.has(selected)) options.set(selected, DELETED_CONNECTION);
+  return [...options].map(([value, label]) => ({ value, label })).sort(byLabel);
+}
+
+/** The tools the log holds, sorted, with `selected` always offered. */
+export function toolOptions(tools: AgentCallFacets['tools'], selected: string | undefined): FilterOption[] {
+  const names = new Set(tools);
+  if (selected !== undefined) names.add(selected);
+  return [...names].map((name) => ({ value: name, label: name })).sort(byLabel);
+}

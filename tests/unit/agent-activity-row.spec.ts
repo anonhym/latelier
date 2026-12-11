@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { Decimal128, Long, ObjectId } from 'bson';
 import {
   callMatches,
+  callsQuery,
   compareCallRows,
   insertCallRow,
   endReasonWords,
@@ -133,12 +134,20 @@ describe('result text', () => {
     expect(toldDetail(callRow({ outcome: 'INPUT_REQUIRED', errorMessage: 'x' }), false)).toBeNull();
   });
 
-  it('names the target as database.collection, else what it has', () => {
-    expect(targetText(callRow())).toBe('shop.orders');
-    expect(targetText(callRow({ collection: null }))).toBe('shop');
-    expect(targetText(callRow({ database: null }))).toBe('orders');
+  it('names the target as the Connection, then database.collection, the Connection always shown', () => {
+    expect(targetText(callRow())).toBe('Shop (prod) › shop.orders');
+    expect(targetText(callRow({ collection: null }))).toBe('Shop (prod) › shop');
+    expect(targetText(callRow({ database: null }))).toBe('Shop (prod) › orders');
     expect(targetText(callRow({ database: null, collection: null }))).toBe('Shop (prod)');
-    expect(targetText(callRow({ database: null, collection: null, connectionName: null }))).toBe('');
+  });
+
+  it('says "(deleted Connection)" for a row that names a Connection with no name, and leaves a row with none out', () => {
+    expect(targetText(callRow({ connectionName: null }))).toBe('(deleted Connection) › shop.orders');
+    expect(targetText(callRow({ database: null, collection: null, connectionName: null }))).toBe('(deleted Connection)');
+    expect(targetText(callRow({ connectionId: null, connectionName: null }))).toBe('shop.orders');
+    expect(targetText(callRow({ connectionId: null, connectionName: null, database: null, collection: null }))).toBe('');
+    // A name with no id is still a name.
+    expect(targetText(callRow({ connectionId: null, connectionName: 'Shop' }))).toBe('Shop › shop.orders');
   });
 
   it('shortens a session id', () => {
@@ -328,6 +337,37 @@ describe('callMatches', () => {
     expect(callMatches(call, { outcome: 'refused' })).toBe(false);
     expect(callMatches(paused, { outcome: 'refused' })).toBe(false);
     expect(callMatches(paused, { outcome: 'all' })).toBe(true);
+  });
+});
+
+describe('callMatches with a Time window', () => {
+  const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
+  const at = (msAgo: number) => new Date(NOW - msAgo).toISOString();
+
+  it('keeps a call at or after the window start and drops an older one', () => {
+    const filter = { outcome: 'all' as const, within: 'hour' as const };
+    expect(callMatches(callRow({ ts: at(0) }), filter, NOW)).toBe(true);
+    expect(callMatches(callRow({ ts: at(3_600_000) }), filter, NOW)).toBe(true);
+    expect(callMatches(callRow({ ts: at(3_600_001) }), filter, NOW)).toBe(false);
+  });
+
+  it('puts no bound on a filter with no window', () => {
+    expect(callMatches(callRow({ ts: '2000-01-01T00:00:00.000Z' }), { outcome: 'all' }, NOW)).toBe(true);
+  });
+
+  it('reads the clock when none is given', () => {
+    expect(callMatches(callRow({ ts: new Date().toISOString() }), { outcome: 'all', within: 'hour' })).toBe(true);
+    expect(callMatches(callRow({ ts: new Date(Date.now() - 2 * 3_600_000).toISOString() }), { outcome: 'all', within: 'hour' })).toBe(false);
+  });
+});
+
+describe('callsQuery', () => {
+  const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
+
+  it('resolves the window to the time it starts at, and leaves it out when there is none', () => {
+    expect(callsQuery({ outcome: 'ok', tool: 'find', within: 'day' }, NOW)).toEqual({ outcome: 'ok', tool: 'find', since: '2026-11-26T12:00:00.000Z' });
+    expect(callsQuery({ outcome: 'all' }, NOW)).toEqual({ outcome: 'all' });
+    expect(Object.hasOwn(callsQuery({ outcome: 'all' }, NOW), 'since')).toBe(false);
   });
 });
 

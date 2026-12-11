@@ -1,5 +1,5 @@
 import type { AgentTokenInfo } from '@shared/types';
-import { dayAndClock } from './agentsTime';
+import { dayAndClock, type SinceWindow } from './agentsTime';
 
 /** What the one Agents tab shows (X30 §4–§7). */
 export type AgentsPage =
@@ -14,6 +14,11 @@ export type AgentsPage =
       database?: string;
       collection?: string;
       outcome?: 'all' | 'ok' | 'refused' | 'failed';
+      /** One session's calls only, as the Session chip shows. */
+      sessionId?: string;
+      tool?: string;
+      /** How far back to read; resolved to a time at each read, so "last hour" keeps moving. */
+      since?: SinceWindow;
     }
   | { kind: 'agent'; tokenId: string }
   | {

@@ -21,6 +21,8 @@
     "src/features/agents/needsYou.ts",
     "src/features/agents/agentToasts.ts",
     "src/features/agents/activityRow.ts",
+    "src/features/agents/activityFilters.ts",
+    "src/features/agents/activityGrid.ts",
     "src/features/agents/outcomeClass.ts",
     "src/features/agents/historyMerge.ts",
     "src/features/agents/proposalView.ts",

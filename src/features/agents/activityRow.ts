@@ -14,6 +14,7 @@ import { humanBytes } from '../../utils/humanBytes';
 import { isWriteStage } from '../../pages/Workspace/Aggregation/pipeline';
 import type { LegacySavedFindPayload } from '../../pages/Workspace/legacyBuilder';
 import { themeVars } from '../../theme/themeVars';
+import { sinceFor, type SinceWindow } from './agentsTime';
 import { outcomeKind, type OutcomeKind } from './outcomeClass';
 
 /**
@@ -59,10 +60,19 @@ export function outcomeTint(kind: OutcomeKind): { background: string; color: str
   return null;
 }
 
-/** `shop.orders`, `shop`, or the Connection's name for a call that names no database. */
-export function targetText(row: Pick<AgentCallSummary, 'database' | 'collection' | 'connectionName'>): string {
-  if (row.database && row.collection) return `${row.database}.${row.collection}`;
-  return row.database ?? row.collection ?? row.connectionName ?? '';
+/** What a Connection reads as in a row: its name, "(deleted Connection)" when the row names one that no longer has a name, nothing for a row with none. */
+export const DELETED_CONNECTION = '(deleted Connection)';
+
+/**
+ * The target column (X30 §19.6): the Connection, then `db.collection`, as
+ * "Shop › shop.orders". A call that names no database or collection reads as
+ * the Connection alone, and one with neither as nothing.
+ */
+export function targetText(row: Pick<AgentCallSummary, 'database' | 'collection' | 'connectionName' | 'connectionId'>): string {
+  const connection = row.connectionName ?? (row.connectionId ? DELETED_CONNECTION : null);
+  const namespace = row.database && row.collection ? `${row.database}.${row.collection}` : (row.database ?? row.collection);
+  if (connection && namespace) return `${connection} › ${namespace}`;
+  return connection ?? namespace ?? '';
 }
 
 /**
@@ -226,12 +236,22 @@ export function shortId(id: string | null | undefined): string {
   return id ? id.slice(0, 8) : '';
 }
 
-/** What an Activity list shows: the `list-calls` filter without its paging. */
-export type ActivityFilter = Omit<AgentCallsQuery, 'before' | 'limit'>;
+/**
+ * What an Activity list shows: the `list-calls` filter without its paging. The
+ * Time filter is a window, not a time: each read resolves it against the clock.
+ */
+export type ActivityFilter = Omit<AgentCallsQuery, 'before' | 'limit' | 'since' | 'fields'> & { within?: SinceWindow };
+
+/** The `list-calls` query for a filter: its window resolved to a time against `now`. */
+export function callsQuery(filter: ActivityFilter, now: number): Omit<AgentCallsQuery, 'before' | 'limit'> {
+  const { within, ...rest } = filter;
+  return within ? { ...rest, since: sinceFor(within, now) } : rest;
+}
 
 /** Whether a call pushed live belongs in a list read with `filter`, as main's own filter would answer. */
-export function callMatches(call: AgentCallSummary, filter: ActivityFilter): boolean {
+export function callMatches(call: AgentCallSummary, filter: ActivityFilter, now: number = Date.now()): boolean {
   if ((filter.outcome === 'ok' || filter.outcome === 'refused' || filter.outcome === 'failed') && outcomeKind(call.outcome) !== filter.outcome) return false;
+  if (filter.within && call.ts < sinceFor(filter.within, now)) return false;
   const keys = ['sessionId', 'tokenId', 'connectionId', 'database', 'collection', 'tool'] as const;
   return keys.every((k) => filter[k] === undefined || filter[k] === call[k]);
 }
