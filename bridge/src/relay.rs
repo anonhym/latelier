@@ -17,6 +17,16 @@ pub enum RunError {
     PeerRejected(String),
 }
 
+/// How a session that ended without an error ended: which side closed first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionEnd {
+    /// The Agent client closed its input (or its output went away), and the app was given a moment to finish.
+    ClientClosed,
+    /// The app closed the socket while the client's input was still open: it quit, Agent Access was
+    /// turned off, the token was revoked, or the user ended the session.
+    AppClosed,
+}
+
 /// What the app's refusal line said (`REFUSED_CODE`, `UNSUPPORTED_PROTOCOL_CODE` and
 /// `SESSION_RECORD_FAILED_CODE` in `electron/agent/handshake.ts`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
