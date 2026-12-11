@@ -61,7 +61,8 @@ describe('agentsTime', () => {
     expect(ago(minutesAgo(60 * 24 * 6), NOW)).toBe('6d ago');
     expect(ago(minutesAgo(60 * 24 * 7), NOW)).toBe('1w ago');
     expect(ago(minutesAgo(60 * 24 * 34), NOW)).toBe('4w ago');
-    expect(ago(minutesAgo(60 * 24 * 35), NOW)).toBe('2026-10-23');
+    // Past five weeks: the local date, in the machine's locale (agents-time-local-date.spec.ts pins the zone).
+    expect(ago(minutesAgo(60 * 24 * 35), NOW)).toBe(new Date(NOW - 35 * 24 * 60 * 60_000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }));
     expect(ago(new Date(NOW + 60_000).toISOString(), NOW)).toBe('just now');
   });
 
