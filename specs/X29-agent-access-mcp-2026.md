@@ -117,6 +117,8 @@ The SDK client's default is to fulfil and retry automatically, so to the Agent t
 
 ## 6. Agent Bridge
 
+> Amended on 2026-12-10 by [X27 §17.8](./X27-agent-access.md): the bridge's stderr lines name their cause and fix, and it gains `--version` and `--doctor`. It still relays bytes and speaks no MCP.
+
 - No behaviour change. The bridge relays bytes and reads only the app's first line, to spot the token refusal (X27 §4.2).
 - In the modern era the app's first line is the reply to `server/discover`, or to whichever request the client sends first, instead of the reply to `initialize`. A result line carries no `"error"`, so it is never mistaken for a refusal. A database value inside a result is JSON-escaped (`\"code\":-32001`), so it cannot match the refusal pattern either.
 - The refusal codes `-32001` and `-32002` sit in the range 2026-07-28 leaves to implementations (`-32000` to `-32019`), so they stay as they are.
@@ -135,7 +137,7 @@ None block implementation.
 
 ## Acceptance criteria
 
-- A client pinned to 2026-07-28 can discover the server, list the ten tools with their annotations, and call each one through the bridge, with results identical to the legacy era's.
+- A client pinned to 2026-07-28 can discover the server, list every tool with its annotations, and call each one through the bridge, with results identical to the legacy era's.
 - A 2025-era client (opening with `initialize`) is served exactly as before X29.
 - The server instructions reach a modern client through `server/discover`.
 - Agent Read Log rows carry the client's name and version in both eras, cut to 128 characters, and `null` when the client sends none.
@@ -152,13 +154,13 @@ None block implementation.
 ## Test cases
 
 - `tests/integration/agent-mcp-2026.spec.ts`, over the real socket:
-  - Era negotiation: `server/discover` returns the instructions and `supportedVersions` containing `2026-07-28`; a client pinned to `2026-07-28` lists the same ten tools, annotations included, as a 2025-era client, gets the instructions, and gets the same `list_connections` result. The existing suites keep exercising the 2025 era: the default test client opens with `initialize`.
+  - Era negotiation: `server/discover` returns the instructions and `supportedVersions` containing `2026-07-28`; a client pinned to `2026-07-28` lists the same tools, annotations included, as a 2025-era client, gets the instructions, and gets the same `list_connections` result. The existing suites keep exercising the 2025 era: the default test client opens with `initialize`.
   - A session that sends only `server/discover` and closes writes no Read Log row, logs nothing at info or above and never shows in presence; a modern session shows once it sends anything else.
   - An oversized first message, before any era is chosen, and an oversized message after each era is pinned, each end that socket while another session keeps working.
   - Client info: from the envelope in the modern era, cut to 128 characters; from `initialize` in the legacy era; `null` when a modern request carries none; a malformed envelope is refused by the SDK before any row.
   - The pause matrix: modern + form elicitation + `NOT_OPEN` asks once; `decline`, `cancel`, and `accept` while still closed each end in `NOT_OPEN` with no second question; a bare `elicitation: {}` is asked; no elicitation, URL-only elicitation, a legacy client declaring form elicitation, `NOT_SHARED` and `list_connections` are never asked. Two Read Log rows per paused call, the first `INPUT_REQUIRED` with no data, and one read in the session count. No agent client is opened for an asking round. A token revoked between rounds is refused on the retry. The question names only the Connection, cut to 256 characters.
   - On a real Connection over the memory server: `accept` after the Connection is opened between rounds returns the documents, with rows `INPUT_REQUIRED` then `ok`.
-- `tests/unit/agent-tool-runner.spec.ts`: the runner asks only on `NOT_OPEN` with `canAsk` and no answer; a refused answer fails `NOT_OPEN` without running the gate; the token check comes before the answer; a Connection whose row is gone is not asked about; an asking row that cannot be written fails closed with `DB_ERROR` and asks nothing.
+- `tests/unit/agent-tool-runner.spec.ts`: the runner asks only on `NOT_OPEN` with `canAsk` and no answer; a refused answer fails `NOT_OPEN` without running the gate; the token check comes before the answer; a Connection whose row is gone is not asked about; an asking row that cannot be written fails closed with `INTERNAL` ([X27 §11.2](./X27-agent-access.md)) and asks nothing.
 - `tests/unit/agent-open-connection-pause.spec.ts`: the capability rule, the answer reading (malformed and SDK-dropped answers count as refused), the message and its 256-character cut, and client info cut to 128 characters or `null`.
 - `bridge/src/relay.rs` unit test: a `server/discover` reply as the first line is not a refusal.
 - `tests/e2e/x27-agent-access.e2e.ts`: the existing flows pass unchanged. One new flow: an SDK client pinned to 2026-07-28, through the packaged bridge, on a shared Connection that is closed, opens it from the app between rounds and gets documents.

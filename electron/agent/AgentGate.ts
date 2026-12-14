@@ -1,8 +1,8 @@
-import type { MongoClient } from 'mongodb';
+import { MongoError, type MongoClient } from 'mongodb';
 import type { ConnectionRuntime } from '@shared/types';
 import type { Logger } from '../log.ts';
 import { Semaphore } from './concurrency.ts';
-import { AgentToolError } from './errorMap.ts';
+import { AgentToolError, APP_STOPPED_MESSAGE, CONNECTION_STOPPED_MESSAGE } from './errorMap.ts';
 import { evaluateGates, type GateVerdict } from './gate.ts';
 import { matchHash } from './token.ts';
 
@@ -38,6 +38,12 @@ export interface AgentLease {
   signal: AbortSignal;
   /** Call after every `await` that returns data, before serialising it: throws CANCELLED once any gate has closed. */
   assertStill(): void;
+  /**
+   * Why this operation was stopped, as the error to throw: the token or Agent
+   * Access first (ACCESS_OFF), then the Connection (CANCELLED, Connection
+   * wording), else the client's own cancel (CANCELLED). `cause` is kept for the log.
+   */
+  stopReason(cause?: unknown): AgentToolError;
   /** Frees the concurrency slot. Idempotent. */
   release(): void;
 }
@@ -92,6 +98,8 @@ interface InFlight {
   connectionId: string;
   tokenId: string;
   ctrl: AbortController;
+  /** Who aborted it, when the gate did: a revocation the status checks alone cannot show once it is over. */
+  stoppedBy?: 'connection' | 'token' | 'app';
 }
 
 /**
@@ -167,7 +175,7 @@ export class AgentGate {
     const entry: InFlight = { connectionId, tokenId: session.tokenId, ctrl: new AbortController() };
     this.inFlight.add(entry);
     const signal = AbortSignal.any([mcpSignal, entry.ctrl.signal]);
-    const assertStill = () => this.assertStill(connectionId, session, signal);
+    const assertStill = () => this.assertStill(connectionId, session, signal, entry);
     const limit = this.limitFor(connectionId);
     let releaseSlot: (() => void) | null = null;
     const release = () => {
@@ -184,29 +192,40 @@ export class AgentGate {
       const client = await untilAborted(this.clientFor(connectionId), signal);
       // And again after it: a gate that closed during the open refuses the call here.
       assertStill();
-      return { client, signal, assertStill, release };
+      return { client, signal, assertStill, stopReason: (cause) => this.stopReason(connectionId, session, cause, entry), release };
     } catch (err) {
       release();
       // No client may outlive a Connection that fails its gates, whichever wait the refusal came from.
       if (this.checkConnection(connectionId) !== 'ok') this.closeClient(connectionId);
-      throw err;
+      throw this.explain(err, connectionId, session, signal, entry);
     }
   }
 
   /** Aborts what is running on one Connection and closes its agent client: unshared, closed, dropped, deleted or edited. */
   revokeConnection(connectionId: string): void {
-    for (const entry of this.inFlight) if (entry.connectionId === connectionId) entry.ctrl.abort();
+    for (const entry of this.inFlight) {
+      if (entry.connectionId !== connectionId) continue;
+      entry.stoppedBy ??= 'connection';
+      entry.ctrl.abort();
+    }
     this.closeClient(connectionId);
   }
 
   /** Aborts what one token's sessions are running: the token was revoked or regenerated. */
   revokeToken(tokenId: string): void {
-    for (const entry of this.inFlight) if (entry.tokenId === tokenId) entry.ctrl.abort();
+    for (const entry of this.inFlight) {
+      if (entry.tokenId !== tokenId) continue;
+      entry.stoppedBy ??= 'token';
+      entry.ctrl.abort();
+    }
   }
 
   /** Aborts everything and closes every agent client: Agent Access went off, or the app is quitting. */
   revokeAll(): void {
-    for (const entry of this.inFlight) entry.ctrl.abort();
+    for (const entry of this.inFlight) {
+      entry.stoppedBy ??= 'app';
+      entry.ctrl.abort();
+    }
     for (const connectionId of [...this.clients.keys()]) this.closeClient(connectionId);
   }
 
@@ -237,10 +256,38 @@ export class AgentGate {
     return this.clients.has(connectionId);
   }
 
-  private assertStill(connectionId: string, session: AgentSessionIdentity, signal: AbortSignal): void {
-    if (signal.aborted || this.checkToken(session) !== 'ok' || this.checkConnection(connectionId) !== 'ok') {
-      throw new AgentToolError('CANCELLED');
+  /** Why an operation stopped, by the state of the gates now: the token, then the Connection, then the client (X27 §17.2). */
+  stopReason(connectionId: string, session: AgentSessionIdentity, cause?: unknown, entry?: InFlight): AgentToolError {
+    const options = cause === undefined ? undefined : { cause };
+    if (this.checkToken(session) !== 'ok' || entry?.stoppedBy === 'token') {
+      return new AgentToolError('ACCESS_OFF', undefined, undefined, options);
     }
+    if (this.checkConnection(connectionId) !== 'ok' || entry?.stoppedBy === 'connection') {
+      return new AgentToolError('CANCELLED', CONNECTION_STOPPED_MESSAGE, undefined, options);
+    }
+    if (entry?.stoppedBy === 'app') return new AgentToolError('CANCELLED', APP_STOPPED_MESSAGE, undefined, options);
+    return new AgentToolError('CANCELLED', undefined, undefined, options);
+  }
+
+  private stopped(connectionId: string, session: AgentSessionIdentity, signal: AbortSignal): boolean {
+    return signal.aborted || this.checkToken(session) !== 'ok' || this.checkConnection(connectionId) !== 'ok';
+  }
+
+  private assertStill(connectionId: string, session: AgentSessionIdentity, signal: AbortSignal, entry: InFlight): void {
+    if (this.stopped(connectionId, session, signal)) throw this.stopReason(connectionId, session, undefined, entry);
+  }
+
+  /**
+   * What `acquire` throws for a failure while it waited. A stop is reported by
+   * why it stopped, whatever shape the failure had (the pool's own abort is not
+   * abort-shaped); an app error such as BUSY passes through; anything else came
+   * from opening the agent client: a driver error means it could not be reached
+   * or logged in to; anything else is a defect in the app, and says so.
+   */
+  private explain(err: unknown, connectionId: string, session: AgentSessionIdentity, signal: AbortSignal, entry: InFlight): unknown {
+    if (this.stopped(connectionId, session, signal)) return this.stopReason(connectionId, session, err, entry);
+    if (err instanceof AgentToolError) return err;
+    return new AgentToolError(err instanceof MongoError ? 'UNREACHABLE' : 'INTERNAL', undefined, undefined, { cause: err });
   }
 
   private limitFor(connectionId: string): Semaphore {

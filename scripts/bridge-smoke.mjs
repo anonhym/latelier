@@ -32,6 +32,8 @@ const TOKEN = randomBytes(24).toString('base64url');
 const PROTOCOL = 2;
 const MEGABYTE = 1024 * 1024;
 const TIMEOUT_MS = 20_000;
+// Exit 3's one line: the fixed sentence, then the cause in parentheses.
+const NOT_RUNNING_LINE = /^L'Atelier is not running or Agent Access is off \(.+\)\n$/;
 
 const sha = (buf) => createHash('sha256').update(buf).digest('hex');
 
@@ -136,10 +138,16 @@ async function unreachable() {
   child.stdin.end();
   const code = await exited(child);
   if (code !== 3) fail(`unreachable endpoint: expected exit 3, got ${code}`);
-  if (stderr().toString() !== "L'Atelier is not running or Agent Access is off\n") {
-    fail(`unreachable endpoint: unexpected stderr ${JSON.stringify(stderr().toString())}`);
+  // The documented line, then the cause in parentheses: with LATELIER_AGENT_SOCKET set the bridge says
+  // which endpoint nothing answered at (X27 section 17.8). The cause must name the one this run set.
+  const line = stderr().toString();
+  if (!NOT_RUNNING_LINE.test(line)) {
+    fail(`unreachable endpoint: unexpected stderr ${JSON.stringify(line)}`);
   }
-  console.log('ok  unreachable endpoint exits 3 with the documented line');
+  if (!line.includes(`LATELIER_AGENT_SOCKET=${missing}`)) {
+    fail(`unreachable endpoint: the cause does not name the endpoint ${JSON.stringify(missing)}: ${JSON.stringify(line)}`);
+  }
+  console.log('ok  unreachable endpoint exits 3 with the documented line and its cause');
 }
 
 // 2. Bad token: exit 2, and the value is not echoed.

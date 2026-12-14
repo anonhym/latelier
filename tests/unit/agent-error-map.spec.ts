@@ -1,29 +1,55 @@
 import { describe, it, expect } from 'vitest';
+import {
+  BSON,
+  MongoNetworkError,
+  MongoNetworkTimeoutError,
+  MongoParseError,
+  MongoServerError,
+  MongoServerSelectionError,
+  MongoTopologyClosedError,
+  type TopologyDescription,
+} from 'mongodb';
 import { z } from 'zod';
 import {
   AGENT_ERROR_CODES,
   AgentToolError,
+  CONNECTION_STOPPED_MESSAGE,
   defaultAgentMessage,
   errorText,
   NOT_OPEN_DECLINED_MESSAGE,
+  RECORD_FAILED_MESSAGE,
+  stackFrames,
   toAgentError,
 } from '../../electron/agent/errorMap';
 
-function driverError(message: string, extra: Record<string, unknown> = {}): Error {
+function serverError(message: string, code: number, codeName?: string): MongoServerError {
+  return new MongoServerError({ message, code, codeName });
+}
+
+function selectionError(message: string): MongoServerSelectionError {
+  return new MongoServerSelectionError(message, { servers: new Map(), type: 'Unknown', stale: false, compatible: true } as unknown as TopologyDescription);
+}
+
+function driverLike(message: string, extra: Record<string, unknown> = {}): Error {
   return Object.assign(new Error(message), extra);
 }
 
-describe('toAgentError', () => {
-  const LEAKS = ['secret-value-42', 'payroll.salaries', 'db-prod-3.internal:27017', 'ada@example.com'];
+const LEAKS = ['secret-value-42', 'payroll.salaries', 'db-prod-3.internal:27017', 'ada@example.com'];
 
+describe('toAgentError', () => {
   it.each(LEAKS)('never forwards a driver message that carries %s', (leak) => {
-    const errors = [
-      driverError(`E11000 duplicate key ${leak}`, { code: 11000 }),
-      driverError(`not authorized on ${leak}`, { code: 13, codeName: 'Unauthorized' }),
-      driverError(`connect ECONNREFUSED ${leak}`, { name: 'MongoNetworkError' }),
-      driverError(`operation exceeded time limit ${leak}`, { codeName: 'MaxTimeMSExpired' }),
-      driverError(`aborted ${leak}`, { name: 'AbortError' }),
-      driverError(`something odd ${leak}`),
+    const errors: unknown[] = [
+      serverError(`E11000 duplicate key ${leak}`, 11000, 'DuplicateKey'),
+      serverError(`not authorized on ${leak}`, 13, 'Unauthorized'),
+      new MongoNetworkError(`connect ECONNREFUSED ${leak}`),
+      new MongoNetworkTimeoutError(`timed out ${leak}`),
+      selectionError(`no server found at ${leak}`),
+      new MongoTopologyClosedError(`closed ${leak}`),
+      new MongoParseError(`bad uri ${leak}`),
+      serverError(`operation exceeded time limit ${leak}`, 50, 'MaxTimeMSExpired'),
+      driverLike(`aborted ${leak}`, { name: 'AbortError' }),
+      new TypeError(`cannot read ${leak}`),
+      new Error(`something odd ${leak}`),
       `plain string ${leak}`,
       { message: leak, code: 2 },
     ];
@@ -43,8 +69,29 @@ describe('toAgentError', () => {
     expect(toAgentError(new AgentToolError('NAMESPACE_DENIED', 'custom app text')).message).toBe('custom app text');
   });
 
-  it('maps MaxTimeMSExpired to TIMEOUT', () => {
-    expect(toAgentError(driverError('x', { codeName: 'MaxTimeMSExpired', code: 50 })).code).toBe('TIMEOUT');
+  it('maps what the BSON encoder refuses in the Agent\u2019s own input to INVALID_INPUT, with fixed text', () => {
+    let refused: unknown;
+    try {
+      BSON.serialize({ 'a\u0000b': 'LEAK-VALUE' });
+    } catch (err) {
+      refused = err;
+    }
+    expect(BSON.BSONError.isBSONError(refused)).toBe(true);
+    const mapped = toAgentError(refused);
+    expect(mapped).toEqual({
+      code: 'INVALID_INPUT',
+      message: 'The input holds a name or value the database cannot store or query, such as a field name that contains a null byte.',
+    });
+    expect(JSON.stringify(mapped)).not.toContain('LEAK');
+    expect(toAgentError(new Error('plain')).code).toBe('INTERNAL');
+  });
+
+  it('maps MaxTimeMSExpired to TIMEOUT with the text that says what to do', () => {
+    const mapped = toAgentError(serverError('x', 50, 'MaxTimeMSExpired'));
+    expect(mapped.code).toBe('TIMEOUT');
+    expect(errorText(mapped)).toBe(
+      'TIMEOUT: Stopped after 10 s (maxTimeMS). Narrow the filter, add a limit, or call explain_find or explain_aggregate to check for a COLLSCAN; list_indexes shows the indexes a query can use.',
+    );
   });
 
   it.each([
@@ -52,47 +99,120 @@ describe('toAgentError', () => {
     ['MongoAbortedError', { name: 'MongoAbortedError' }],
     ['an ABORT_ERR code', { code: 'ABORT_ERR' }],
   ])('maps %s to CANCELLED', (_n, extra) => {
-    expect(toAgentError(driverError('x', extra)).code).toBe('CANCELLED');
+    expect(toAgentError(driverLike('x', extra)).code).toBe('CANCELLED');
   });
 
-  it('keeps only the numeric server code on DB_ERROR', () => {
-    const mapped = toAgentError(driverError('has a value', { code: 11000 }));
-    expect(mapped).toEqual({ code: 'DB_ERROR', message: defaultAgentMessage('DB_ERROR'), serverCode: 11000 });
-    expect(errorText(mapped)).toBe('DB_ERROR: The database returned an error. (server code 11000)');
+  describe('UNREACHABLE', () => {
+    it.each([
+      ['a server selection error', () => selectionError('x')],
+      ['a network error', () => new MongoNetworkError('x')],
+      ['a network timeout', () => new MongoNetworkTimeoutError('x')],
+      ['a closed topology', () => new MongoTopologyClosedError()],
+    ])('maps %s to UNREACHABLE', (_name, make) => {
+      const mapped = toAgentError(make());
+      expect(mapped).toEqual({
+        code: 'UNREACHABLE',
+        message: "L'Atelier could not reach this Connection's server. Ask the user to check the Connection in L'Atelier.",
+      });
+      expect(errorText(mapped)).toBe(
+        "UNREACHABLE: L'Atelier could not reach this Connection's server. Ask the user to check the Connection in L'Atelier.",
+      );
+    });
+
+    it('wins over a numeric code on a network error', () => {
+      const err = Object.assign(new MongoNetworkError('x'), { code: 9001 });
+      expect(toAgentError(err).code).toBe('UNREACHABLE');
+      expect(toAgentError(err).serverCode).toBeUndefined();
+    });
   });
 
-  it('maps an error with no numeric code to a bare DB_ERROR', () => {
-    expect(toAgentError(driverError('x'))).toEqual({ code: 'DB_ERROR', message: defaultAgentMessage('DB_ERROR') });
-    expect(toAgentError('x').serverCode).toBeUndefined();
-    expect(toAgentError(null).code).toBe('DB_ERROR');
-    expect(toAgentError({ code: 1.5 }).serverCode).toBeUndefined();
-    expect(toAgentError({ code: '13' }).serverCode).toBeUndefined();
+  describe('INTERNAL', () => {
+    it.each([
+      ['a plain Error', new Error('x')],
+      ['a TypeError', new TypeError('x')],
+      ['a RangeError', new RangeError('x')],
+      ['a string', 'x'],
+      ['null', null],
+      ['undefined', undefined],
+      ['an object with a numeric code', { code: 2, message: 'x' }],
+      ['an Error with a numeric code that is not the driver’s', Object.assign(new Error('x'), { code: 13 })],
+    ])('maps %s to INTERNAL', (_name, err) => {
+      const mapped = toAgentError(err);
+      expect(mapped).toEqual({
+        code: 'INTERNAL',
+        message: "L'Atelier hit an internal error; this is not caused by your input. The user can find details in L'Atelier's log.",
+      });
+    });
   });
 
-  it('describes a schema failure by path and issue code, never by received value', () => {
-    const schema = z.strictObject({ limit: z.number().int().max(200), mode: z.enum(['a', 'b']) });
-    const result = schema.safeParse({ limit: 'secret-value-42', mode: 'secret-value-42', extra: 'secret-value-42' });
-    expect(result.success).toBe(false);
-    const mapped = toAgentError(result.error);
-    expect(mapped.code).toBe('INVALID_INPUT');
-    expect(mapped.message).toContain('limit: invalid_type');
-    expect(mapped.message).toContain('unknown field extra');
-    expect(mapped.message).not.toContain('secret-value-42');
+  describe('DB_ERROR', () => {
+    it('keeps the numeric server code and the code name, and the text adds the app’s hint', () => {
+      const mapped = toAgentError(serverError('has a value secret-value-42', 292, 'QueryExceededMemoryLimitNoDiskUseAllowed'));
+      expect(mapped).toEqual({
+        code: 'DB_ERROR',
+        message: 'The database rejected the operation.',
+        serverCode: 292,
+        codeName: 'QueryExceededMemoryLimitNoDiskUseAllowed',
+      });
+      expect(errorText(mapped)).toBe(
+        'DB_ERROR: The database rejected the operation. (server code 292 QueryExceededMemoryLimitNoDiskUseAllowed) Hint: Agent reads cannot spill to disk (allowDiskUse is off). Sort on an indexed field, or $match and $limit before $sort or $group.',
+      );
+    });
+
+    it('gives a code the table does not know the number and its name, and no hint', () => {
+      const mapped = toAgentError(serverError('x', 11000, 'DuplicateKey'));
+      expect(errorText(mapped)).toBe('DB_ERROR: The database rejected the operation. (server code 11000 DuplicateKey)');
+    });
+
+    it.each([
+      ['has a space', 'Bad Name'],
+      ['is empty', ''],
+      ['is 65 characters long', 'A'.repeat(65)],
+      ['holds punctuation', 'Dup-licate'],
+      ['holds a line break', 'Dup\nlicate'],
+    ])('leaves out a code name that %s, so the number stands alone', (_why, codeName) => {
+      const mapped = toAgentError(serverError('x', 2, codeName));
+      expect(mapped.codeName).toBeUndefined();
+      expect(errorText(mapped)).toMatch(/^DB_ERROR: The database rejected the operation\. \(server code 2\) Hint: /);
+    });
+
+    it('keeps a code name of exactly 64 characters', () => {
+      const name = 'A'.repeat(64);
+      expect(errorText(toAgentError(serverError('x', 11000, name)))).toBe(
+        `DB_ERROR: The database rejected the operation. (server code 11000 ${name})`,
+      );
+    });
+
+    it('maps a driver error with no numeric code to a bare DB_ERROR', () => {
+      const mapped = toAgentError(new MongoParseError('x'));
+      expect(mapped).toEqual({ code: 'DB_ERROR', message: 'The database rejected the operation.' });
+      expect(errorText(mapped)).toBe('DB_ERROR: The database rejected the operation.');
+    });
+
+    it('ignores a code that is not an integer', () => {
+      expect(toAgentError(Object.assign(new MongoParseError('x'), { code: 1.5 })).serverCode).toBeUndefined();
+      expect(toAgentError(Object.assign(new MongoParseError('x'), { code: '13' })).serverCode).toBeUndefined();
+    });
   });
 
-  it('reports at most five issues and cuts long path parts', () => {
-    const shape = Object.fromEntries(Array.from({ length: 8 }, (_v, i) => [`f${i}`, z.string()]));
-    const bad = z.strictObject(shape).safeParse({});
-    const msg = toAgentError(bad.error).message;
-    expect(msg.match(/invalid_type/g)).toHaveLength(5);
-    const long = z.strictObject({}).safeParse({ ['k'.repeat(100)]: 1 });
-    expect(toAgentError(long.error).message).toContain(`unknown field ${'k'.repeat(64)}`);
-    expect(toAgentError(long.error).message).not.toContain('k'.repeat(65));
-  });
+  describe('a schema failure', () => {
+    it('says what is wrong at each path and never repeats a received value', () => {
+      const schema = z.strictObject({ limit: z.number().int().max(200), mode: z.enum(['a', 'b']) });
+      const input = { limit: 'secret-value-42', mode: 'secret-value-42', extra: 'secret-value-42' };
+      const result = schema.safeParse(input);
+      expect(result.success).toBe(false);
+      const mapped = toAgentError(result.error, { input, allowedKeys: ['limit', 'mode'] });
+      expect(mapped.code).toBe('INVALID_INPUT');
+      expect(mapped.message).toBe(
+        'The input is invalid. limit: must be a number; mode: invalid_value; unknown field extra; allowed: limit, mode',
+      );
+      expect(mapped.message).not.toContain('secret-value-42');
+    });
 
-  it('names a root-level issue as input', () => {
-    const bad = z.strictObject({}).safeParse('nope');
-    expect(toAgentError(bad.error).message).toContain('input: invalid_type');
+    it('still maps without a context, naming no allowed fields', () => {
+      const bad = z.strictObject({}).safeParse({ extra: 1 });
+      expect(toAgentError(bad.error).message).toBe('The input is invalid. unknown field extra');
+    });
   });
 });
 
@@ -100,10 +220,89 @@ describe('errorText', () => {
   it('is the code, a colon and the message', () => {
     expect(errorText({ code: 'NOT_SHARED', message: 'm' })).toBe('NOT_SHARED: m');
   });
+
+  it('adds the server code, then the name, then the hint, in that order', () => {
+    expect(errorText({ code: 'DB_ERROR', message: 'm', serverCode: 26, codeName: 'NamespaceNotFound' })).toBe(
+      'DB_ERROR: m (server code 26 NamespaceNotFound) Hint: The namespace does not exist; list_collections shows those that do.',
+    );
+  });
 });
 
-describe('the NOT_OPEN message', () => {
-  it("tells the Agent the user was asked to open it, and to try again after they do", () => {
+describe('stackFrames', () => {
+  const frames = (...lines: string[]) => lines.map((line) => `    at ${line}`);
+  const withStack = (message: string, stack: string): Error => Object.assign(new Error(message), { stack });
+
+  it('returns the frames of a real error and never the lines that hold its message', () => {
+    const err = new Error('first-line-LEAKMSG\nsecond-line-LEAKMSG');
+    const found = stackFrames(err);
+    expect(found.length).toBeGreaterThan(0);
+    for (const frame of found) expect(frame).toMatch(/^at /);
+    expect(found.join('\n')).not.toContain('LEAKMSG');
+  });
+
+  it('drops a message line that looks like a frame and passes the frame pattern', () => {
+    const message = 'x\n    at evil (/secret-host/db.js:1:1)';
+    const err = withStack(message, `Error: ${message}\n${frames('real (/app/main.js:10:5)').join('\n')}`);
+    expect(stackFrames(err)).toEqual(['at real (/app/main.js:10:5)']);
+  });
+
+  it('drops a message line that looks like a frame but does not pass the frame pattern', () => {
+    const message = 'x\n    at evil (secret-host:1:1)';
+    const err = withStack(message, `Error: ${message}\n${frames('real (/app/main.js:10:5)').join('\n')}`);
+    const found = stackFrames(err);
+    expect(found).toEqual(['at real (/app/main.js:10:5)']);
+    expect(JSON.stringify(found)).not.toContain('secret');
+  });
+
+  it('cuts the message by its line count when the stack does not begin with it', () => {
+    const message = 'a\n    at evil (/secret-host/db.js:1:1)\nc';
+    const err = withStack(message, `Wrapped\n    at evil (/secret-host/db.js:1:1)\nc\n${frames('real (/app/main.js:10:5)').join('\n')}`);
+    expect(stackFrames(err)).toEqual(['at real (/app/main.js:10:5)']);
+  });
+
+  it('keeps the shapes a Node frame takes', () => {
+    const err = withStack(
+      'm',
+      ['Error: m', ...frames(
+        'fn (/app/a.js:1:2)',
+        '/app/b.js:3:4',
+        'async Object.run (file:///app/c.mjs:5:6)',
+        'new Thing (node:internal/mod:7:8)',
+        'win (C:\\app\\d.js:9:10)',
+        '<anonymous>',
+        'nowhere (secret-host:1:1)',
+      )].join('\n'),
+    );
+    expect(stackFrames(err)).toEqual([
+      'at fn (/app/a.js:1:2)',
+      'at /app/b.js:3:4',
+      'at async Object.run (file:///app/c.mjs:5:6)',
+      'at new Thing (node:internal/mod:7:8)',
+      'at win (C:\\app\\d.js:9:10)',
+    ]);
+  });
+
+  it('skips a line too long to be a frame', () => {
+    const long = `at fn (/app/${'x'.repeat(600)}.js:1:1)`;
+    expect(stackFrames(withStack('m', `Error: m\n    ${long}`))).toEqual([]);
+  });
+
+  it('keeps at most eight frames', () => {
+    const err = withStack('x', ['Error: x', ...frames(...Array.from({ length: 20 }, (_v, i) => `fn${i} (/app/file.ts:${i}:1)`))].join('\n'));
+    expect(stackFrames(err)).toEqual(Array.from({ length: 8 }, (_v, i) => `at fn${i} (/app/file.ts:${i}:1)`));
+  });
+
+  it('is empty for anything that is not an Error with a stack', () => {
+    expect(stackFrames('x')).toEqual([]);
+    expect(stackFrames(null)).toEqual([]);
+    const noStack = new Error('x');
+    noStack.stack = undefined;
+    expect(stackFrames(noStack)).toEqual([]);
+  });
+});
+
+describe('the default messages', () => {
+  it('tells the Agent the user was asked to open it, and to try again after they do', () => {
     expect(defaultAgentMessage('NOT_OPEN')).toBe(
       "This Connection is not open. L'Atelier has asked the user to open it; try again after they do.",
     );
@@ -113,9 +312,31 @@ describe('the NOT_OPEN message', () => {
       'The Connection is shared but not open, and the user chose not to open it now. Do not retry unless the user asks you to.',
     );
   });
-});
-
-describe('the Proposal refusals (X28 §4.1)', () => {
+  it('says the same thing for an unknown and an unshared Connection, and what to do next', () => {
+    expect(defaultAgentMessage('NOT_SHARED')).toBe('No shared Connection has this id. Call list_connections for the ids you can use.');
+  });
+  it('names the token and Agent Access together, since an Agent cannot tell which went', () => {
+    expect(defaultAgentMessage('ACCESS_OFF')).toBe('This Agent Token is no longer valid, or Agent Access is off.');
+  });
+  it('names what is never readable', () => {
+    expect(defaultAgentMessage('NAMESPACE_DENIED')).toBe(
+      'The admin, local and config databases and system.* collections are never readable by Agents.',
+    );
+  });
+  it('states the concurrency limits on BUSY', () => {
+    expect(defaultAgentMessage('BUSY')).toBe(
+      'Too many Agent operations on this Connection: 2 run at once and up to 4 more wait. Try again shortly.',
+    );
+  });
+  it('gives the two CANCELLED texts', () => {
+    expect(defaultAgentMessage('CANCELLED')).toBe('The client cancelled this call.');
+    expect(CONNECTION_STOPPED_MESSAGE).toBe('The Connection was closed or stopped being shared while this call ran.');
+  });
+  it('says a failed Read Log write is not the query’s fault', () => {
+    expect(RECORD_FAILED_MESSAGE).toBe(
+      "L'Atelier could not record this call in its Agent Read Log, so it returned no data. Not caused by your query.",
+    );
+  });
   it('tells the Agent a declined pair is final', () => {
     expect(defaultAgentMessage('PROPOSAL_DECLINED')).toBe('The user declined this relation. Do not propose it again.');
   });
@@ -128,11 +349,12 @@ describe('the Proposal refusals (X28 §4.1)', () => {
 });
 
 describe('the code list', () => {
-  it('is the fourteen stable codes and every one has a default message', () => {
+  it('is the sixteen stable codes and every one has a default message', () => {
     expect([...AGENT_ERROR_CODES].sort((a, b) => a.localeCompare(b))).toEqual(
       [
-        'ACCESS_OFF', 'ALREADY_CONFIGURED', 'BUSY', 'CANCELLED', 'DB_ERROR', 'INVALID_INPUT', 'JS_NOT_ALLOWED',
+        'ACCESS_OFF', 'ALREADY_CONFIGURED', 'BUSY', 'CANCELLED', 'DB_ERROR', 'INTERNAL', 'INVALID_INPUT', 'JS_NOT_ALLOWED',
         'NAMESPACE_DENIED', 'NOT_OPEN', 'NOT_SHARED', 'PROPOSAL_DECLINED', 'PROPOSAL_LIMIT', 'STAGE_NOT_ALLOWED', 'TIMEOUT',
+        'UNREACHABLE',
       ],
     );
     for (const code of AGENT_ERROR_CODES) expect(defaultAgentMessage(code).length).toBeGreaterThan(5);

@@ -23,7 +23,7 @@ export interface AgentServerDeps {
   tokens: {
     list(): Array<{ id: string; name: string; token_hash: string }>;
   };
-  log: Pick<Logger, 'info' | 'warn' | 'error'>;
+  log: Pick<Logger, 'debug' | 'info' | 'warn' | 'error'>;
   /** Where each counted session's row is written and closed (X27 §16.2). */
   sessions: AgentSessionStore;
   /** Whether Agent Access is on: a session the runner ends after its token check failed ended for this reason or because its token went away. */
@@ -189,7 +189,12 @@ export class AgentServer {
     const outcome = await readHandshake(socket);
     this.pending.delete(socket);
     if (!outcome.ok) {
-      this.deps.log.warn('agent', 'handshake refused', { reason: outcome.refusal });
+      // A peer that went quiet or hung up is routine (a probe, a bridge that was killed); a line that cannot be read or is not for this app is not.
+      if (outcome.reason === 'timeout' || outcome.reason === 'closed-before-handshake') {
+        this.deps.log.debug('agent', 'handshake not completed', { reason: outcome.reason });
+      } else {
+        this.deps.log.warn('agent', 'handshake refused', { reason: outcome.reason });
+      }
       refuse(socket, outcome.refusal);
       return;
     }
