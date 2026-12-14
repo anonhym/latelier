@@ -303,7 +303,14 @@ export function ConnectAgentPanel({
                 variant="default"
                 style={{ marginLeft: 'auto' }}
                 onClick={() =>
-                  onNavigate({ kind: 'session', sessionId: session.id, agentName: session.tokenName, where: sessionWhere(session), tokenId: session.tokenId })
+                  onNavigate({
+                    kind: 'session',
+                    sessionId: session.id,
+                    agentName: session.tokenName,
+                    where: sessionWhere(session),
+                    tokenId: session.tokenId,
+                    startedAt: session.startedAt,
+                  })
                 }
               >
                 View session

@@ -127,7 +127,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       expect(modern.client.getNegotiatedProtocolVersion()).toBe(MODERN);
       expect(legacy.client.getNegotiatedProtocolVersion()).not.toBe(MODERN);
       const modernTools = (await modern.client.listTools()).tools;
-      expect(modernTools).toHaveLength(14);
+      expect(modernTools).toHaveLength(17);
       expect(modernTools).toEqual((await legacy.client.listTools()).tools);
       expect(modern.client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
       // X28 §4: the one tool that writes says so, in both eras; every other one reads only.
@@ -190,7 +190,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       s.write(oversized());
       expect(await ended).toBe('');
       expect(s.destroyed || s.readableEnded).toBe(true);
-      expect((await other.client.listTools()).tools).toHaveLength(14);
+      expect((await other.client.listTools()).tools).toHaveLength(17);
     });
 
     it.each([
@@ -203,7 +203,23 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       await a.client.listTools();
       a.socket.write(oversized());
       await a.closed;
-      expect((await other.client.listTools()).tools).toHaveLength(14);
+      expect((await other.client.listTools()).tools).toHaveLength(17);
+      expect(h.log.warn).toHaveBeenCalledWith('agent', 'Agent session closed: a message exceeded 1 MiB', { session: expect.any(String) });
+      expect(h.log.warn).not.toHaveBeenCalledWith('agent', 'session transport error', expect.anything());
+    });
+
+    it('says so in the log for a first message too, and never logs the SDK\u2019s own text', async () => {
+      const { socketPath, token } = await start();
+      const s = await openSocket(socketPath);
+      sockets.push(s);
+      const ended = readUntilClosed(s, 5_000);
+      s.write(handshakeLine(token));
+      s.write(oversized());
+      await ended;
+      await vi.waitFor(() =>
+        expect(h.log.warn).toHaveBeenCalledWith('agent', 'Agent session closed: a message exceeded 1 MiB', { session: expect.any(String) }),
+      );
+      expect(JSON.stringify((h.log.warn as unknown as { mock: { calls: unknown[] } }).mock.calls)).not.toContain('ReadBuffer');
     });
   });
 
@@ -430,11 +446,14 @@ describe('X29 pause on a real Connection', () => {
       ['suggest_references', on],
       // The same token in both eras: the second call is a repeat and answers the same id (X28 §4.1 step 6).
       ['propose_reference_rule', { connectionId: f.connectionId, sourceDb: f.dbName, sourceCollection: 'orders', sourceField: 'g', targetDb: f.dbName, targetCollection: 'groups', reason: 'g names a group' }],
+      ['distinct', { ...on, field: 'g' }],
+      ['server_info', { connectionId: f.connectionId }],
+      ['collection_stats', on],
     ];
-    // The last line carries the duration, the envelope tag is random per call, and explain output carries the server's own timings. None is the era's doing.
+    // The last line carries the duration, the envelope tag is random per call, explain output carries the server's own timings, and storage sizes move as the server checkpoints. None is the era's doing.
     const stable = (result: { content?: unknown; isError?: boolean }) => ({
       isError: result.isError === true,
-      text: textOf(result).split('\n').slice(0, -1).join('\n').replaceAll(/untrusted-data-[0-9a-f]{32}/g, 'untrusted-data-TAG').replace(/"(executionTimeMillis\w*|millis|works|advanced|needTime|saveState|restoreState)":\s*\d+/g, '"$1":0'),
+      text: textOf(result).split('\n').slice(0, -1).join('\n').replaceAll(/untrusted-data-[0-9a-f]{32}/g, 'untrusted-data-TAG').replace(/"(executionTimeMillis\w*|millis|works|advanced|needTime|saveState|restoreState)":\s*\d+/g, '"$1":0').replace(/"(storageSize|totalIndexSize)":\s*\d+/g, '"$1":0').replace(/"indexSizes":\{[^}]*\}/g, '"indexSizes":{}'),
     });
     // Other integration files create and drop databases on the same server
     // between the two calls, so for the two tools that list databases keep
@@ -450,7 +469,7 @@ describe('X29 pause on a real Connection', () => {
       return { ...listed, connections: listed.connections.map((c) => ({ ...c, databases: c.databases?.filter((db) => keep.has(db)) ?? null })) };
     };
     try {
-      expect(calls).toHaveLength(13);
+      expect(calls).toHaveLength(16);
       for (const [name, args] of calls) {
         const legacyRaw = await f.call(name, args);
         const currentRaw = await modern.client.callTool({ name, arguments: args });

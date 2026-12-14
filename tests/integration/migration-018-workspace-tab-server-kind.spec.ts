@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, it, expect, afterEach } from 'vitest';
 import BetterSqlite3 from 'better-sqlite3';
 import { runMigrations, type Migration } from '../../electron/db/migrationRunner';
+import { latestMigrationVersion } from '../helpers/db';
 
 function loadMigrationsFromDisk(): Migration[] {
   const dir = path.resolve(__dirname, '..', '..', 'electron', 'db', 'migrations');
@@ -68,7 +69,7 @@ describe('migration 018 — workspace_tabs accepts the server kind', () => {
 
     expect(before).toHaveLength(2);
     expect(d.prepare('SELECT * FROM workspace_tabs ORDER BY id').all()).toEqual(before);
-    expect((d.prepare('SELECT version FROM schema_version').get() as { version: number }).version).toBe(22);
+    expect((d.prepare('SELECT version FROM schema_version').get() as { version: number }).version).toBe(latestMigrationVersion());
   });
 
   it("accepts a 'server' row, refuses an unknown kind, and keeps idx_tabs_position", () => {

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { Database, Statement } from 'better-sqlite3';
-import type { AgentCallRow, AgentCallsQuery } from '@shared/types';
+import type { AgentCallFacets, AgentCallRow, AgentCallsQuery, AgentSessionReach } from '@shared/types';
 import { SystemError } from '../../errors.ts';
 import type { Logger } from '../../log.ts';
 import { AGENT_ERROR_CODES, type AgentOutcome } from '../../agent/errorMap.ts';
 import { callsFilter, isTruncatedMarker } from '../../agent/callQuery.ts';
+import { FAILED_OUTCOME_SQL, outcomeKind, REFUSED_OUTCOME_SQL } from '../../agent/outcomeClass.ts';
 import type { ColumnCipher } from '../columnCipher.ts';
 import { openListedCell } from './listedCell.ts';
 
@@ -28,6 +29,31 @@ export function capRequestJson(json: string): string {
   }
 }
 
+/** The most Connections and tools `callFacets` answers with (X27 §17.7). */
+export const FACET_CONNECTIONS_MAX = 500;
+export const FACET_TOOLS_MAX = 64;
+
+/** `error_message` is capped here (X27 §17.3): the text of one error result, which is short, so the cap only bounds a bug. */
+export const ERROR_MESSAGE_MAX_BYTES = 4_096;
+
+/** The error text as stored: unchanged when it fits, else its first bytes cut at a character boundary. */
+export function capErrorMessage(text: string): string {
+  const bytes = Buffer.from(text, 'utf8');
+  if (bytes.length <= ERROR_MESSAGE_MAX_BYTES) return text;
+  let end = ERROR_MESSAGE_MAX_BYTES;
+  // A UTF-8 continuation byte is 10xxxxxx: the cut fell inside a character, so step back to where it starts.
+  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1;
+  return bytes.subarray(0, end).toString('utf8');
+}
+
+/** One session's counters moving by one call. */
+interface SessionBump {
+  sessionId: string;
+  ts: string;
+  refused: 0 | 1;
+  failed: 0 | 1;
+}
+
 export interface AgentReadLogEntry {
   /** The session the call came in on; absent or null for a row written outside one. */
   sessionId?: string | null;
@@ -48,9 +74,19 @@ export interface AgentReadLogEntry {
   durationMs: number;
   outcome: AgentOutcome;
   truncated: boolean;
+  /** The server's numeric code of a `DB_ERROR`; absent or null on every other row. */
+  serverCode?: number | null;
+  /** The validated code name that came with `serverCode`; absent or null otherwise. */
+  codeName?: string | null;
+  /** The exact text of the error result the Agent received; absent or null on `ok` and `INPUT_REQUIRED`. Sealed here. */
+  errorMessage?: string | null;
 }
 
 const OUTCOMES: ReadonlySet<string> = new Set<string>(['ok', 'INPUT_REQUIRED', ...AGENT_ERROR_CODES]);
+
+/** Every column but the two sealed ones: what a `summary` read selects, so it never even loads them. */
+const SUMMARY_COLUMNS =
+  'id, session_id, ts, token_id, token_name, client_name, client_version, connection_id, connection_name, database, collection, tool, doc_count, bytes, duration_ms, outcome, truncated, server_code, code_name';
 
 interface LogDbRow {
   id: string;
@@ -65,17 +101,23 @@ interface LogDbRow {
   database: string | null;
   collection: string | null;
   tool: string;
-  request_json: Buffer | null;
+  /** Absent from a `summary` read. */
+  request_json?: Buffer | null;
   doc_count: number;
   bytes: number;
   duration_ms: number;
   outcome: string;
   truncated: number;
+  server_code: number | null;
+  code_name: string | null;
+  /** Absent from a `summary` read. */
+  error_message?: Buffer | null;
 }
 
 /**
- * The Agent Read Log (X27 §11). Only `request_json` is sealed: it holds
- * literals from the user's data. Database and collection names follow the
+ * The Agent Read Log (X27 §11). `request_json` and `error_message` are sealed:
+ * the request holds literals from the user's data and the error text can hold
+ * field names the Agent typed. Database and collection names follow the
  * Audit Log and stay plaintext.
  */
 export class AgentReadLogRepo {
@@ -83,6 +125,11 @@ export class AgentReadLogRepo {
   private cipher: ColumnCipher;
   private log: Pick<Logger, 'warn'> | undefined;
   private insertStmt: Statement;
+  private bumpSessionStmt: Statement;
+  private reachStmt: Statement;
+  private facetConnectionsStmt: Statement;
+  private facetToolsStmt: Statement;
+  private writeRow: (params: Record<string, unknown>, bump: SessionBump | null) => void;
   private listStmts = new Map<string, Statement>();
   private deleteOlderThanStmt: Statement<[number]>;
   private countStmt: Statement;
@@ -94,11 +141,61 @@ export class AgentReadLogRepo {
     this.insertStmt = db.prepare(`
       INSERT INTO agent_read_log
         (id, session_id, ts, token_id, token_name, client_name, client_version, connection_id, connection_name,
-         database, collection, tool, request_json, doc_count, bytes, duration_ms, outcome, truncated)
+         database, collection, tool, request_json, doc_count, bytes, duration_ms, outcome, truncated,
+         server_code, code_name, error_message)
       VALUES
         (@id, @session_id, @ts, @token_id, @token_name, @client_name, @client_version, @connection_id, @connection_name,
-         @database, @collection, @tool, @request_json, @doc_count, @bytes, @duration_ms, @outcome, @truncated)
+         @database, @collection, @tool, @request_json, @doc_count, @bytes, @duration_ms, @outcome, @truncated,
+         @server_code, @code_name, @error_message)
     `);
+    // The session's lifetime counters move with the row (X27 §17.6). `last_call_at` only moves forward,
+    // so it stays the newest `ts` whatever order rows arrive in, as the backfill's MAX(ts) is. A session
+    // with no row (the tables have no foreign keys) matches nothing, which is not an error.
+    this.bumpSessionStmt = db.prepare(`
+      UPDATE agent_sessions SET
+        call_count = call_count + 1,
+        refused_count = refused_count + @refused,
+        failed_count = failed_count + @failed,
+        last_call_at = CASE WHEN last_call_at IS NULL OR last_call_at < @ts THEN @ts ELSE last_call_at END
+      WHERE id = @sessionId`);
+    // One transaction around the row and its counters: a counter update that throws takes the row with it. Nested in the runner's transaction this is a savepoint.
+    this.writeRow = db.transaction((params: Record<string, unknown>, bump: SessionBump | null) => {
+      this.insertStmt.run(params);
+      if (bump) this.bumpSessionStmt.run(bump);
+    });
+    this.reachStmt = db.prepare(`
+      SELECT
+        l.connection_id AS connection_id,
+        (SELECT n.connection_name FROM agent_read_log n
+          WHERE n.session_id = l.session_id AND n.connection_id = l.connection_id
+          ORDER BY n.ts DESC, n.id DESC LIMIT 1) AS connection_name,
+        SUM(CASE WHEN l.outcome <> 'INPUT_REQUIRED' THEN 1 ELSE 0 END) AS calls,
+        SUM(CASE WHEN l.${REFUSED_OUTCOME_SQL} THEN 1 ELSE 0 END) AS refused,
+        SUM(CASE WHEN l.${FAILED_OUTCOME_SQL} THEN 1 ELSE 0 END) AS failed,
+        -- Not the asking rounds, as calls and the session's last_call_at are. A Connection only ever asked for has no call, so its newest row of any kind stands in.
+        COALESCE(MAX(CASE WHEN l.outcome <> 'INPUT_REQUIRED' THEN l.ts END), MAX(l.ts)) AS last_at,
+        (SELECT p.outcome FROM agent_read_log p
+          WHERE p.session_id = l.session_id AND p.connection_id = l.connection_id
+            AND (p.${REFUSED_OUTCOME_SQL} OR p.${FAILED_OUTCOME_SQL})
+          ORDER BY p.ts DESC, p.id DESC LIMIT 1) AS last_problem
+      FROM agent_read_log l
+      WHERE l.session_id = @sessionId AND l.connection_id IS NOT NULL
+      GROUP BY l.connection_id
+      ORDER BY last_at DESC, l.connection_id DESC`);
+    // Each Connection once, with the name on its newest row, so one deleted since still reads by its last name.
+    // The newest ones stand when the log holds more than the cap.
+    this.facetConnectionsStmt = db.prepare(`
+      SELECT
+        l.connection_id AS id,
+        (SELECT n.connection_name FROM agent_read_log n
+          WHERE n.connection_id = l.connection_id
+          ORDER BY n.ts DESC, n.id DESC LIMIT 1) AS name
+      FROM agent_read_log l
+      WHERE l.connection_id IS NOT NULL
+      GROUP BY l.connection_id
+      ORDER BY MAX(l.ts) DESC, l.connection_id DESC
+      LIMIT ${FACET_CONNECTIONS_MAX}`);
+    this.facetToolsStmt = db.prepare(`SELECT DISTINCT tool FROM agent_read_log ORDER BY tool LIMIT ${FACET_TOOLS_MAX}`);
     // julianday rather than a text comparison: `ts` is ISO-8601 with a `T`
     // separator, `datetime('now', ...)` is not (see AuditRepo).
     this.deleteOlderThanStmt = db.prepare(
@@ -125,9 +222,20 @@ export class AgentReadLogRepo {
       entry.requestJson === null
         ? null
         : this.cipher.seal('agent_read_log', 'request_json', id, capRequestJson(entry.requestJson));
-    this.insertStmt.run({
+    const errorMessage =
+      entry.errorMessage == null
+        ? null
+        : this.cipher.seal('agent_read_log', 'error_message', id, capErrorMessage(entry.errorMessage));
+    const kind = outcomeKind(entry.outcome);
+    const sessionId = entry.sessionId ?? null;
+    // A paused call's asking round is not a call, and a row outside a session counts for no session.
+    const bump: SessionBump | null =
+      sessionId === null || kind === 'asked'
+        ? null
+        : { sessionId, ts: entry.ts, refused: kind === 'refused' ? 1 : 0, failed: kind === 'failed' ? 1 : 0 };
+    const params = {
       id,
-      session_id: entry.sessionId ?? null,
+      session_id: sessionId,
       ts: entry.ts,
       token_id: entry.tokenId,
       token_name: entry.tokenName,
@@ -144,7 +252,11 @@ export class AgentReadLogRepo {
       duration_ms: entry.durationMs,
       outcome: entry.outcome,
       truncated: entry.truncated ? 1 : 0,
-    });
+      server_code: entry.serverCode ?? null,
+      code_name: entry.codeName ?? null,
+      error_message: errorMessage,
+    };
+    this.writeRow(params, bump);
     return id;
   }
 
@@ -158,17 +270,24 @@ export class AgentReadLogRepo {
   }
 
   /**
-   * Newest first on `(ts, id)`, keyset-paged (X27 §16.5). The request is
-   * opened here, for this answer only; one that cannot be opened reads as none.
+   * Newest first on `(ts, id)`, keyset-paged (X27 §16.5). The request and the
+   * error text are opened here, for this answer only; one that cannot be
+   * opened reads as none. With `fields: 'summary'` neither is read or opened,
+   * and both come back null (X27 §17.7).
    */
   listCalls(query: AgentCallsQuery): AgentCallRow[] {
     const { where, params } = callsFilter(query);
-    const rows = this.prepared(where).all({ ...params, limit: query.limit }) as LogDbRow[];
+    const summary = query.fields === 'summary';
+    const rows = this.prepared(where, summary).all({ ...params, limit: query.limit }) as LogDbRow[];
     return rows.map((row) => {
       const request =
-        row.request_json === null
+        summary || row.request_json == null
           ? null
           : openListedCell(this.cipher, this.log, 'agent_read_log', 'request_json', row.id, row.request_json);
+      const errorMessage =
+        summary || row.error_message == null
+          ? null
+          : openListedCell(this.cipher, this.log, 'agent_read_log', 'error_message', row.id, row.error_message);
       return {
         id: row.id,
         sessionId: row.session_id,
@@ -186,18 +305,56 @@ export class AgentReadLogRepo {
         bytes: row.bytes,
         durationMs: row.duration_ms,
         outcome: row.outcome,
+        serverCode: row.server_code,
+        codeName: row.code_name,
         truncated: row.truncated === 1,
+        errorMessage,
         request,
         requestTruncated: request !== null && isTruncatedMarker(request, REQUEST_JSON_MAX_BYTES),
       };
     });
   }
 
-  private prepared(where: string): Statement {
-    let stmt = this.listStmts.get(where);
+  /**
+   * One entry per Connection the session named, newest first: how many calls,
+   * refusals and failures, the newest call's time, the Connection's name from
+   * its newest row, and the outcome of its newest refused or failed row.
+   * Rows with no Connection are left out. One grouped query on the session's index.
+   */
+  sessionReach(sessionId: string): AgentSessionReach[] {
+    const rows = this.reachStmt.all({ sessionId }) as Array<{
+      connection_id: string;
+      connection_name: string | null;
+      calls: number;
+      refused: number;
+      failed: number;
+      last_at: string;
+      last_problem: string | null;
+    }>;
+    return rows.map((r) => ({
+      connectionId: r.connection_id,
+      connectionName: r.connection_name,
+      calls: r.calls,
+      refused: r.refused,
+      failed: r.failed,
+      lastAt: r.last_at,
+      lastProblem: r.last_problem,
+    }));
+  }
+
+  /** Every Connection and tool the log holds (X27 §17.7): the options of All activity's filters. */
+  callFacets(): AgentCallFacets {
+    const connections = this.facetConnectionsStmt.all() as Array<{ id: string; name: string | null }>;
+    const tools = this.facetToolsStmt.all() as Array<{ tool: string }>;
+    return { connections: connections.map((c) => ({ id: c.id, name: c.name })), tools: tools.map((t) => t.tool) };
+  }
+
+  private prepared(where: string, summary: boolean): Statement {
+    const key = `${summary ? 'summary' : 'full'}\u0000${where}`;
+    let stmt = this.listStmts.get(key);
     if (!stmt) {
-      stmt = this.db.prepare(`SELECT * FROM agent_read_log ${where} ORDER BY ts DESC, id DESC LIMIT @limit`);
-      this.listStmts.set(where, stmt);
+      stmt = this.db.prepare(`SELECT ${summary ? SUMMARY_COLUMNS : '*'} FROM agent_read_log ${where} ORDER BY ts DESC, id DESC LIMIT @limit`);
+      this.listStmts.set(key, stmt);
     }
     return stmt;
   }

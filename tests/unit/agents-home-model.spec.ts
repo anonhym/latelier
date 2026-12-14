@@ -4,7 +4,6 @@ import {
   connectionRows,
   foldActivity,
   homeStatusLine,
-  isRefusedOutcome,
   lastCallText,
   privilegePill,
   setupSteps,
@@ -29,6 +28,7 @@ const session = (over: Partial<AgentSessionInfo>): AgentSessionInfo => ({
   startedAt: minutesAgo(30),
   callCount: 0,
   refusedCount: 0,
+  failedCount: 0,
   lastCallAt: null,
   ...over,
 });
@@ -61,7 +61,8 @@ describe('agentsTime', () => {
     expect(ago(minutesAgo(60 * 24 * 6), NOW)).toBe('6d ago');
     expect(ago(minutesAgo(60 * 24 * 7), NOW)).toBe('1w ago');
     expect(ago(minutesAgo(60 * 24 * 34), NOW)).toBe('4w ago');
-    expect(ago(minutesAgo(60 * 24 * 35), NOW)).toBe('2026-10-23');
+    // Past five weeks: the local date, in the machine's locale (agents-time-local-date.spec.ts pins the zone).
+    expect(ago(minutesAgo(60 * 24 * 35), NOW)).toBe(new Date(NOW - 35 * 24 * 60 * 60_000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }));
     expect(ago(new Date(NOW + 60_000).toISOString(), NOW)).toBe('just now');
   });
 
@@ -127,15 +128,6 @@ describe('setupSteps', () => {
     expect(showSetup(steps)).toBe(true);
     expect(showSetup(setupSteps({ enabled: true, anyShared: true, anySessionEver: true }))).toBe(false);
     expect(showSetup(setupSteps({ enabled: false, anyShared: true, anySessionEver: true }))).toBe(true);
-  });
-});
-
-describe('isRefusedOutcome', () => {
-  it('counts every outcome but ok and INPUT_REQUIRED as refused', () => {
-    expect(isRefusedOutcome('ok')).toBe(false);
-    expect(isRefusedOutcome('INPUT_REQUIRED')).toBe(false);
-    expect(isRefusedOutcome('NOT_OPEN')).toBe(true);
-    expect(isRefusedOutcome('BUSY')).toBe(true);
   });
 });
 
@@ -209,6 +201,10 @@ describe('usedNowText and lastCallText', () => {
     expect(lastCallText(paused, NOW)).toBe('2m ago');
     const refused = foldActivity([{ connectionId: 'c', sessionId: null, ts: minutesAgo(2), outcome: 'NOT_OPEN' }]).get('c');
     expect(lastCallText(refused, NOW)).toBe('refused · 2m ago');
+    const failed = foldActivity([{ connectionId: 'c', sessionId: null, ts: minutesAgo(2), outcome: 'TIMEOUT' }]).get('c');
+    expect(lastCallText(failed, NOW)).toBe('failed · 2m ago');
+    const future = foldActivity([{ connectionId: 'c', sessionId: null, ts: minutesAgo(2), outcome: 'FUTURE_CODE' }]).get('c');
+    expect(lastCallText(future, NOW)).toBe('failed · 2m ago');
   });
 });
 
@@ -235,7 +231,7 @@ describe('connectionRows', () => {
       ['Archive 2023', false, false, 'Closed · not shared', 'neutral', false],
       ['Reports replica', false, true, 'Open · not shared', 'neutral', false],
     ]);
-    expect(rows.every((r) => r.askedBy.length === 0 && r.usedNowBy === '—' && r.lastCall === 'never')).toBe(true);
+    expect(rows.every((r) => r.askedBy.length === 0 && r.usedNowBy === '—' && r.lastCall === 'never' && !r.hasCall)).toBe(true);
   });
 
   it('names the Agents that asked for a Connection, and carries privilege and activity', () => {
@@ -255,6 +251,9 @@ describe('connectionRows', () => {
     expect(local.privilege).toEqual({ kind: 'read-only', roles: [] });
     expect(local.usedNowBy).toBe('1 session · laptop-claude');
     expect(local.lastCall).toBe('1m ago');
+    // Only a Connection an Agent has called opens activity from its Last Agent call cell.
+    expect(local.hasCall).toBe(true);
+    expect(rows.filter((r) => r.hasCall).map((r) => r.id)).toEqual(['c-local']);
     expect(local.askedBy).toEqual([]);
   });
 });
@@ -272,7 +271,8 @@ describe('privilegePill', () => {
 describe('needsYou', () => {
   it('counts open Connection requests for the badge, with its accessible text', () => {
     expect(needsYouCount(null, [])).toBe(0);
-    expect(needsYouCount({ connectionRequests: [request(), request({ sessionId: 's2' })] }, [])).toBe(2);
+    // Two Connections asked for: two items. (Sessions asking for one Connection count once: needs-you.spec.ts.)
+    expect(needsYouCount({ connectionRequests: [request(), request({ sessionId: 's2', connectionId: 'c-logs' })] }, [])).toBe(2);
     expect(needsYouLabel(1)).toBe('1 Agent request');
     expect(needsYouLabel(3)).toBe('3 Agent requests');
   });

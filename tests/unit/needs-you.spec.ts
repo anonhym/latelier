@@ -2,7 +2,7 @@
 // Connection requests and pending Proposals merged, Later apart and uncounted.
 import { describe, expect, it } from 'vitest';
 import type { AgentConnectionRequest } from '@shared/types';
-import { forSession, laterItems, needsYouCount, needsYouItems, proposalItem } from '../../src/features/agents/needsYou';
+import { forSession, groupNeedsYou, laterItems, needsYouCount, needsYouItems, proposalItem, requestLabel } from '../../src/features/agents/needsYou';
 import { backer, proposal } from '../helpers/agentProposalFixture';
 
 const NOW = Date.parse('2026-11-27T12:00:00.000Z');
@@ -39,6 +39,79 @@ describe('needsYouCount', () => {
     expect(needsYouCount({ connectionRequests: [request()] }, [])).toBe(1);
     expect(needsYouCount(null, [])).toBe(0);
   });
+
+  it('counts a Connection once, however many sessions asked for it (X30 §19.7)', () => {
+    const asked = (sessionId: string, connectionId: string) => request({ sessionId, connectionId });
+    const state = { connectionRequests: [asked('s1', 'c-shop'), asked('s2', 'c-shop'), asked('s3', 'c-shop'), asked('s4', 'c-logs')] };
+    expect(needsYouCount(state, [])).toBe(2);
+    expect(needsYouCount(state, [proposal({ id: 'a' }), proposal({ id: 'l', status: 'later' })])).toBe(3);
+  });
+});
+
+describe('groupNeedsYou', () => {
+  const group = (requests: AgentConnectionRequest[], proposals = [] as ReturnType<typeof proposal>[]) =>
+    groupNeedsYou(needsYouItems({ connectionRequests: requests }, NOW, proposals, []));
+
+  it('makes one group of the sessions asking for a Connection, newest request first inside it', () => {
+    const [only, ...rest] = group([
+      request({ sessionId: 's-old', lastAt: minutesAgo(9) }),
+      request({ sessionId: 's-new', lastAt: minutesAgo(1), connectionName: 'Shop (renamed)' }),
+      request({ sessionId: 's-mid', lastAt: minutesAgo(5) }),
+    ]);
+    expect(rest).toEqual([]);
+    expect(only).toMatchObject({
+      kind: 'connection-group',
+      key: 'connection:c-shop',
+      connectionId: 'c-shop',
+      // The newest request names the group.
+      connectionName: 'Shop (renamed)',
+      newestAt: minutesAgo(1),
+    });
+    if (only?.kind !== 'connection-group') throw new Error('expected a group');
+    expect(only.requests.map((r) => r.sessionId)).toEqual(['s-new', 's-mid', 's-old']);
+  });
+
+  it('keeps a lone request as a group of one', () => {
+    const [only] = group([request()]);
+    expect(only?.kind === 'connection-group' && only.requests.length).toBe(1);
+  });
+
+  it('orders groups and Proposals together by newest time, a group by its newest request', () => {
+    const entries = group(
+      [
+        request({ sessionId: 'a1', connectionId: 'c-a', lastAt: minutesAgo(9) }),
+        request({ sessionId: 'b1', connectionId: 'c-b', lastAt: minutesAgo(7) }),
+        request({ sessionId: 'a2', connectionId: 'c-a', lastAt: minutesAgo(2) }),
+      ],
+      [proposal({ id: 'mid', createdAt: minutesAgo(5) })],
+    );
+    // c-a is placed by its request from 2m ago, not its first from 9m ago.
+    expect(entries.map((e) => e.key)).toEqual(['connection:c-a', 'proposal:mid', 'connection:c-b']);
+  });
+
+  it('breaks a tie in time by the requests\' keys, in code-unit order', () => {
+    const at = minutesAgo(3);
+    const entries = group([
+      request({ sessionId: 's1', connectionId: 'c-b', lastAt: at }),
+      request({ sessionId: 's1', connectionId: 'c-B', lastAt: at }),
+      request({ sessionId: 's1', connectionId: 'c-a', lastAt: at }),
+    ]);
+    // Code-unit: 'B' sorts before 'a'; a locale compare would put c-a first.
+    expect(entries.map((e) => e.key)).toEqual(['connection:c-B', 'connection:c-a', 'connection:c-b']);
+  });
+
+  it('does not change the items it was given', () => {
+    const items = needsYouItems({ connectionRequests: [request({ sessionId: 's1' }), request({ sessionId: 's2' })] }, NOW, [], []);
+    const before = items.map((i) => i.key);
+    groupNeedsYou(items);
+    expect(items.map((i) => i.key)).toEqual(before);
+  });
+
+  it('groups only what forSession kept, so a session page never lists another session\'s request', () => {
+    const items = needsYouItems({ connectionRequests: [request({ sessionId: 's1' }), request({ sessionId: 's2' })] }, NOW, [], []);
+    const [mine] = groupNeedsYou(forSession(items, 's1'));
+    expect(mine?.kind === 'connection-group' && mine.requests.map((r) => r.sessionId)).toEqual(['s1']);
+  });
 });
 
 describe('needsYouItems', () => {
@@ -56,6 +129,12 @@ describe('needsYouItems', () => {
     const at = minutesAgo(4);
     const items = needsYouItems(null, NOW, [proposal({ id: 'b', createdAt: at }), proposal({ id: 'a', createdAt: at })], []);
     expect(items.map((i) => i.key)).toEqual(['proposal:a', 'proposal:b']);
+  });
+
+  it('orders a tie by key in code-unit order', () => {
+    const at = minutesAgo(4);
+    const items = needsYouItems(null, NOW, [proposal({ id: 'a', createdAt: at }), proposal({ id: 'B', createdAt: at })], []);
+    expect(items.map((i) => i.key)).toEqual(['proposal:B', 'proposal:a']);
   });
 
   it('builds a Proposal item: who, the pair, the session Review opens, and its meta', () => {
@@ -125,5 +204,25 @@ describe('forSession', () => {
       [],
     );
     expect(forSession(items, 's1').map((i) => i.key).sort((a, b) => a.localeCompare(b))).toEqual(['proposal:mine', 's1\u0000c-shop']);
+  });
+});
+
+describe('requestLabel', () => {
+  it('names a request by its Agent, where it ran and its short id, so like sessions differ', () => {
+    const [a, b] = needsYouItems(
+      { connectionRequests: [request({ sessionId: '0123456789abcdef' }), request({ sessionId: 'fedcba9876543210' })] },
+      NOW,
+      [],
+      [],
+    );
+    const items = [a!, b!].filter((i): i is Extract<typeof a, { kind: 'connection-request' }> => i!.kind === 'connection-request');
+    expect(items.map(requestLabel).sort((x, y) => (x < y ? -1 : 1))).toEqual([
+      'laptop-claude · claude-code · ~/Projects/shop-api · 2m ago · find on shop.orders · 01234567',
+      'laptop-claude · claude-code · ~/Projects/shop-api · 2m ago · find on shop.orders · fedcba98',
+    ]);
+  });
+
+  it('leaves out an empty meta', () => {
+    expect(requestLabel({ agent: 'a', meta: '', sessionId: 'abcdefghij' } as never)).toBe('a · abcdefgh');
   });
 });
