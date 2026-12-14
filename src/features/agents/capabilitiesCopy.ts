@@ -8,6 +8,8 @@ export const TOOL_GROUPS: ReadonlyArray<{ title: string; tools: ReadonlyArray<{ 
       { names: ['list_collections'], desc: 'Collections and views, minus system.*' },
       { names: ['list_indexes'], desc: 'Index names, keys and options.' },
       { names: ['collection_schema'], desc: 'Field paths, types and how often each appears in a sample. No values.' },
+      { names: ['collection_stats'], desc: "Collection stats: document count, sizes and each index's size. Not a view." },
+      { names: ['server_info'], desc: 'Server info: the version, storage engines and whether it is standalone, a replica set or sharded. No host or port.' },
     ],
   },
   {
@@ -15,6 +17,7 @@ export const TOOL_GROUPS: ReadonlyArray<{ title: string; tools: ReadonlyArray<{ 
     tools: [
       { names: ['find'], desc: 'Filter, projection, sort, limit, skip — nothing else.' },
       { names: ['count'], desc: 'Exact with a filter; an estimate without one, labelled so.' },
+      { names: ['distinct'], desc: 'Distinct values of one field, at most 1,000, with a filter if you give one.' },
       { names: ['aggregate'], desc: 'Read-only stages only. $out, $merge, $search and admin stages are refused.' },
     ],
   },

@@ -86,6 +86,8 @@ export const I = {
   chevRR: <IconChevronsRight size={13} stroke={s} />,
   clock: <IconClock size={13} stroke={s} />,
   chevD: <IconChevronDown size={13} stroke={s} />,
+  // Sized to sit inline in the JSON view's monospace text without growing the line.
+  chevDxs: <IconChevronDown size={11} stroke={s} />,
   chevU: <IconChevronUp size={13} stroke={s} />,
   play: <IconPlayerPlayFilled size={11} />,
   plugOff: <IconPlugOff size={12} stroke={s} />,

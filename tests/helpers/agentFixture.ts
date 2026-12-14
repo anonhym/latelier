@@ -52,17 +52,20 @@ export interface FixtureOptions {
   shared?: boolean;
   /** The Proposal service's clock. Default the real one. */
   proposalsNow?: () => number;
+  /** A server of the test's own, for what the shared one must not be given: failpoints, server-wide parameters. */
+  mongoUri?: string;
 }
 
-/** Real SQLite, a real socket, a real `MongoPool` over the shared memory server, and one MCP client. */
+/** Real SQLite, a real socket, a real `MongoPool` over the shared memory server (or `mongoUri`), and one MCP client. */
 export async function createReadFixture(options: FixtureOptions = {}): Promise<ReadFixture> {
+  const mongoUri = options.mongoUri ?? getSharedMongoUri();
   const m = createAgentMongo();
   const h = createAgentHarness({ makePool: m.makePool, ...(options.proposalsNow ? { proposalsNow: options.proposalsNow } : {}) });
   const connectionId = randomUUID();
-  h.addConnection(connectionId, 'prod', { shared: options.shared ?? true, hostPort: uriToHostPort(getSharedMongoUri()) });
+  h.addConnection(connectionId, 'prod', { shared: options.shared ?? true, hostPort: uriToHostPort(mongoUri) });
   if (options.connect ?? true) await m.pool.connect(connectionId);
   const dbName = `agent_s2_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
-  const seed = new MongoClient(getSharedMongoUri());
+  const seed = new MongoClient(mongoUri);
   await seed.connect();
   const added = h.svc.addToken('Claude Code');
   const socketPath = await h.enable();

@@ -138,11 +138,13 @@ describe('pipeline guard properties', () => {
     );
   });
 
-  it('refuses any cross-collection stage that reads a system collection or uses the object form, at any depth', () => {
+  it('refuses any cross-collection stage that reads a system collection (a denied namespace) or uses the object form (not a name), at any depth', () => {
     fc.assert(
       fc.property(placed(deniedSource), (pipeline) => {
+        // The one denied stage is either a system name or an object-form source.
+        const objectForm = /"(from|coll)":\{"db"/.test(JSON.stringify(pipeline));
         expect(refusedCode(() => assertPipeline(pipeline))).toBe('accepted');
-        expect(refusedCode(() => assertPipelineNamespaces(pipeline))).toBe('NAMESPACE_DENIED');
+        expect(refusedCode(() => assertPipelineNamespaces(pipeline))).toBe(objectForm ? 'INVALID_INPUT' : 'NAMESPACE_DENIED');
       }),
     );
   });

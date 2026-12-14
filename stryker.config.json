@@ -21,8 +21,13 @@
     "src/features/agents/needsYou.ts",
     "src/features/agents/agentToasts.ts",
     "src/features/agents/activityRow.ts",
+    "src/features/agents/activityFilters.ts",
+    "src/features/agents/activityGrid.ts",
+    "src/features/agents/outcomeClass.ts",
     "src/features/agents/historyMerge.ts",
     "src/features/agents/proposalView.ts",
+    "src/features/agents/sessionList.ts",
+    "src/utils/codeUnitOrder.ts",
     "src/features/agents/sidebarModel.ts",
     "src/features/agents/tabOrder.ts",
     "src/pages/Workspace/helperLine.ts",
@@ -181,6 +186,8 @@
     "electron/agent/gate.ts",
     "electron/agent/envelope.ts",
     "electron/agent/errorMap.ts",
+    "electron/agent/serverHints.ts",
+    "electron/agent/zodDescribe.ts",
     "electron/agent/endpoint.ts",
     "electron/agent/ownedDir.ts",
     "electron/agent/concurrency.ts",
@@ -197,8 +204,11 @@
     "electron/agent/openConnectionPause.ts",
     "electron/agent/folderDisplay.ts",
     "electron/agent/callQuery.ts",
+    "electron/agent/outcomeClass.ts",
     "electron/agent/connectionRequests.ts",
     "electron/agent/proposalInput.ts",
-    "electron/agent/proposalLifecycle.ts"
+    "electron/agent/proposalLifecycle.ts",
+    "electron/agent/serverInfo.ts",
+    "electron/agent/collectionStats.ts"
   ]
 }

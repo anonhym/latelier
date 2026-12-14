@@ -106,6 +106,7 @@ describe('firstSessionOf', () => {
     startedAt,
     callCount: 0,
     refusedCount: 0,
+    failedCount: 0,
     lastCallAt: null,
   });
 
@@ -117,6 +118,8 @@ describe('firstSessionOf', () => {
     ];
     expect(firstSessionOf(sessions, 'tok-1')?.id).toBe('early');
     expect(firstSessionOf(sessions, 'tok-3')).toBeNull();
+    // Start times compare by code unit, as everywhere else.
+    expect(firstSessionOf([s('lower', 'tok-1', 'a'), s('capital', 'tok-1', 'B')], 'tok-1')?.id).toBe('capital');
     expect(firstSessionOf(sessions, null)).toBeNull();
   });
 });

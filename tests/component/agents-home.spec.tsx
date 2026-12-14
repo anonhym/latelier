@@ -3,6 +3,7 @@
 import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '../helpers/render';
+import { notifications } from '@mantine/notifications';
 import { connectionFixture, installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { agentState, liveSession } from '../helpers/agentsWorkspace';
 import { AgentsHome } from '../../src/features/agents/AgentsHome';
@@ -14,6 +15,7 @@ import type { IpcApi } from '@shared/ipc';
 import type { AgentAccessState, AgentCallSummary, AgentConnectionRequest, AgentSessionRow, ConnectionSummary } from '@shared/types';
 
 afterEach(() => {
+  notifications.clean();
   uninstallAtelierMock();
   resetProposalStore();
   vi.restoreAllMocks();
@@ -62,6 +64,8 @@ const call = (over: Partial<AgentCallSummary>): AgentCallSummary => ({
   bytes: 10,
   durationMs: 3,
   outcome: 'ok',
+  serverCode: null,
+  codeName: null,
   truncated: false,
   ...over,
 });
@@ -210,16 +214,35 @@ describe('Agents Home', () => {
       const state = agentState({ sessions: [liveSession({ id: 's1', tokenName: 'laptop-claude' })] });
       const { pushCall, listCalls } = mount({
         state,
-        calls: [call({ connectionId: 'c-local', sessionId: 's1', ts: minutesAgo(1) }), call({ id: 'k2', connectionId: 'c-shop', sessionId: 'gone', outcome: 'NOT_OPEN', ts: minutesAgo(2) })],
+        calls: [call({ connectionId: 'c-local', sessionId: 's1', ts: minutesAgo(1) }), call({ id: 'k2', connectionId: 'c-shop', sessionId: 'gone', outcome: 'NOT_OPEN', ts: minutesAgo(2) }),
+          call({ id: 'k4', connectionId: 'c-arch', sessionId: 'gone', outcome: 'TIMEOUT', ts: minutesAgo(4) }),
+        ],
       });
       await waitFor(() => expect(within(row('Local dev')).getByText('1 session · laptop-claude')).toBeTruthy());
       expect(within(row('Local dev')).getByText('1m ago')).toBeTruthy();
       expect(within(row('Shop (prod)')).getByText('refused · 2m ago')).toBeTruthy();
-      expect(within(row('Archive 2023')).getByText('never')).toBeTruthy();
+      expect(within(row('Archive 2023')).getByText('failed · 4m ago')).toBeTruthy();
+      expect(within(row('Reports replica')).getByText('never')).toBeTruthy();
       expect(listCalls).toHaveBeenCalledWith(expect.objectContaining({ connectionId: 'c-rep', outcome: 'all' }));
       pushCall(call({ id: 'k3', connectionId: 'c-rep', sessionId: 's1', ts: new Date().toISOString() }));
       await waitFor(() => expect(within(row('Reports replica')).getByText('just now')).toBeTruthy());
       expect(within(row('Reports replica')).getByText('1 session · laptop-claude')).toBeTruthy();
+    });
+
+    it('opens All activity for a Connection from its Last Agent call, and leaves "never" as text', async () => {
+      const { onNavigate } = mount({
+        state: agentState(),
+        calls: [call({ connectionId: 'c-local', ts: minutesAgo(1) }), call({ id: 'k2', connectionId: 'c-shop', outcome: 'NOT_OPEN', ts: minutesAgo(2) })],
+      });
+      const refused = await within(row('Shop (prod)')).findByRole('button', { name: /refused · 2m ago/ });
+      expect(refused.textContent).toBe('refused · 2m ago');
+      fireEvent.click(refused);
+      expect(onNavigate).toHaveBeenLastCalledWith({ kind: 'activity', connectionId: 'c-shop' });
+      fireEvent.click(await within(row('Local dev')).findByRole('button', { name: /1m ago/ }));
+      expect(onNavigate).toHaveBeenLastCalledWith({ kind: 'activity', connectionId: 'c-local' });
+      // No call yet: nothing to open.
+      expect(within(row('Reports replica')).getByText('never')).toBeTruthy();
+      expect(within(row('Reports replica')).queryByRole('button', { name: /never/ })).toBeNull();
     });
 
     it('reads past a short page while calls are still inside the window', async () => {
@@ -268,6 +291,63 @@ describe('Agents Home', () => {
       expect(openConnection).toHaveBeenCalledWith('c-shop');
       fireEvent.click(within(items[0]!).getByRole('button', { name: 'Not now' }));
       await waitFor(() => expect(dismissRequest).toHaveBeenCalledWith({ sessionId: 's-new', connectionId: 'c-local' }));
+    });
+
+    it('groups the sessions asking for one Connection, and Not now for all dismisses each pair', async () => {
+      const dismissRequest = vi.fn(async () => ({ ok: true as const }));
+      const { openConnection } = mount({
+        state: agentState({
+          connectionRequests: [
+            request({ sessionId: 's1', lastAt: minutesAgo(6) }),
+            request({ sessionId: 's2', tokenName: 'cursor-work', lastAt: minutesAgo(3) }),
+            request({ sessionId: 's3', lastAt: minutesAgo(1) }),
+            request({ sessionId: 's4', connectionId: 'c-local', connectionName: 'Local dev', lastAt: minutesAgo(8) }),
+          ],
+        }),
+        agentAccess: { dismissRequest },
+      });
+      const group = screen.getByTestId('needs-you-request-group');
+      expect(group.textContent).toContain('3 sessions asked for Shop (prod)');
+      expect(within(group).getAllByTestId('needs-you-group-session')).toHaveLength(3);
+      // The other Connection stays a single request; the badge counts two items.
+      expect(screen.getAllByTestId('needs-you-request')).toHaveLength(1);
+      fireEvent.click(within(group).getByRole('button', { name: 'Open Shop (prod)' }));
+      expect(openConnection).toHaveBeenCalledWith('c-shop');
+      fireEvent.click(within(group).getByRole('button', { name: 'Not now for all' }));
+      await waitFor(() => expect(dismissRequest).toHaveBeenCalledTimes(3));
+      expect(dismissRequest).toHaveBeenCalledWith({ sessionId: 's1', connectionId: 'c-shop' });
+      expect(dismissRequest).toHaveBeenCalledWith({ sessionId: 's2', connectionId: 'c-shop' });
+      expect(dismissRequest).toHaveBeenCalledWith({ sessionId: 's3', connectionId: 'c-shop' });
+    });
+
+    it('says once, after all of them settled, how many of a group could not be dismissed', async () => {
+      const dismissRequest = vi.fn(async ({ sessionId }: { sessionId: string }) => {
+        if (sessionId !== 's2') throw new Error('main said no');
+        return { ok: true as const };
+      });
+      mount({
+        state: agentState({
+          connectionRequests: [request({ sessionId: 's1', lastAt: minutesAgo(6) }), request({ sessionId: 's2', lastAt: minutesAgo(3) }), request({ sessionId: 's3', lastAt: minutesAgo(1) })],
+        }),
+        agentAccess: { dismissRequest },
+      });
+      const all = within(screen.getByTestId('needs-you-request-group')).getByRole('button', { name: 'Not now for all' }) as HTMLButtonElement;
+      fireEvent.click(all);
+      await waitFor(() => expect(all.disabled).toBe(true));
+      await waitFor(() => expect(dismissRequest).toHaveBeenCalledTimes(3));
+      expect(await screen.findByText('Could not dismiss 2 of 3 requests')).toBeTruthy();
+      expect(screen.getAllByText(/Could not dismiss/)).toHaveLength(1);
+      await waitFor(() => expect(all.disabled).toBe(false));
+    });
+
+    it('keeps main\'s own message when the one request a Not now sent fails', async () => {
+      const dismissRequest = vi.fn(async () => {
+        throw new Error('main said no');
+      });
+      mount({ state: agentState({ connectionRequests: [request({ sessionId: 's1' })] }), agentAccess: { dismissRequest } });
+      fireEvent.click(within(screen.getByTestId('needs-you-request')).getByRole('button', { name: 'Not now' }));
+      expect(await screen.findByText('main said no')).toBeTruthy();
+      expect(screen.getAllByText(/main said no/)).toHaveLength(1);
     });
 
     it('renders Agent-supplied names as text', () => {

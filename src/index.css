@@ -191,6 +191,14 @@ a { text-decoration: none; }
   border-radius: var(--atelier-radius-xs);
 }
 
+/* A pill on the session page that goes somewhere (a Reached Connection) is a
+   native button; its outline is drawn outside the pill, which is small and has
+   a border of its own. `:focus-visible` is a pseudo-class, so it cannot be inline. */
+.agents-pill-button:focus-visible {
+  outline: 2px solid var(--atelier-accent);
+  outline-offset: 2px;
+}
+
 /* The command palette's search input: a placeholder colour is a pseudo-element,
    which an inline style cannot reach. */
 .atelier-palette-input::placeholder {

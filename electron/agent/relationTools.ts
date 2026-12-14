@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { detectCandidateFieldsFromDocs, matchCandidates } from '../services/referenceCandidates.ts';
 import { wrap } from './envelope.ts';
 import { AgentToolError } from './errorMap.ts';
+import { connectionIdField } from './findOptions.ts';
 import { assertTargetAllowed, cutName, filterCollections, isDeniedCollection, isDeniedDatabase } from './namespaceGuard.ts';
 import { checked, closeQuietly, LISTING_LIMIT, listingNote, MAX_SAMPLE_BYTES, readOptions, withLease } from './readOps.ts';
 import { takeWithinBudget } from './resultBudget.ts';
@@ -10,23 +11,29 @@ import type { ToolContext, ToolOutcome } from './tools.ts';
 
 /** X27 §16.7: the relation tools (X05 Reference Rules, X23 Family rules), read-only. */
 
-const name = z.string().min(1).max(256);
+const name = (description: string) => z.string().min(1).max(256).meta({ description });
 
 /** `suggest_references` reads as many documents as X05 §5 does unless asked for more. */
 export const SUGGEST_SAMPLE_DEFAULT = 25;
 export const SUGGEST_SAMPLE_MAX = 200;
 
 export const listReferencesInputSchema = z.strictObject({
-  connectionId: z.uuid(),
-  database: name.optional(),
-  collection: name.optional(),
+  connectionId: connectionIdField(),
+  database: name('Only the rules that involve this database. Omit it for every rule of the Connection.').optional(),
+  collection: name('Only the rules that involve this collection; use with database.').optional(),
 });
 
 export const suggestReferencesInputSchema = z.strictObject({
-  connectionId: z.uuid(),
-  database: name,
-  collection: name,
-  sampleSize: z.number().int().min(1).max(SUGGEST_SAMPLE_MAX).default(SUGGEST_SAMPLE_DEFAULT),
+  connectionId: connectionIdField(),
+  database: name('The database name, as list_databases returns it.'),
+  collection: name('The collection to look for reference fields in, as list_collections returns it.'),
+  sampleSize: z
+    .number()
+    .int()
+    .min(1)
+    .max(SUGGEST_SAMPLE_MAX)
+    .default(SUGGEST_SAMPLE_DEFAULT)
+    .meta({ description: `How many documents to sample; at most ${SUGGEST_SAMPLE_MAX}, ${SUGGEST_SAMPLE_DEFAULT} when omitted.` }),
 });
 
 export type ListReferencesInput = z.infer<typeof listReferencesInputSchema>;

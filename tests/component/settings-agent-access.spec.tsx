@@ -23,7 +23,7 @@ const ON: AgentAccessState = {
   sessionReadCount: 3,
   sessionCount: 1,
   claudeCodeCommand: 'claude mcp add latelier -- YOUR_TOKEN',
-  tokens: [{ id: 't1', name: 'Claude Code', createdAt: '2026-11-18T00:00:00.000Z' }],
+  tokens: [{ id: 't1', name: 'Claude Code', createdAt: '2026-11-18T00:00:00.000Z', sessionCount: 0, emptySessionCount: 0 }],
 };
 
 function settings(onClose: () => void) {

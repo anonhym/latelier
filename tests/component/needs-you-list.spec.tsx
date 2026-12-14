@@ -2,13 +2,13 @@
 // Later ones wait under a collapsed Later; Decline is "Never for this pair"
 // and asks the app confirm first.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '../helpers/render';
+import { act, fireEvent, render, screen, waitFor, within } from '../helpers/render';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { backer, proposal } from '../helpers/agentProposalFixture';
 import { NEEDS_YOU_EMPTY, NeedsYouList, type NeedsYouHandlers } from '../../src/features/agents/NeedsYouList';
 import { laterItems, needsYouItems } from '../../src/features/agents/needsYou';
 import { resetProposalStore } from '../../src/features/agents/proposalStore';
-import type { AgentProposal } from '@shared/types';
+import type { AgentConnectionRequest, AgentProposal } from '@shared/types';
 
 afterEach(() => {
   uninstallAtelierMock();
@@ -29,7 +29,7 @@ function mount(proposals: AgentProposal[], reviewing: string | null = null) {
       check: async () => ({ kind: 'not-open' as const, connectionName: 'Shop (prod)' }),
     },
   });
-  const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(), onReview: vi.fn(), reviewsInPlace: (item) => item.proposal.id !== 'p-elsewhere' };
+  const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(async () => {}), onReview: vi.fn(), reviewsInPlace: (item) => item.proposal.id !== 'p-elsewhere' };
   render(
     <NeedsYouList
       items={needsYouItems(null, NOW, proposals, [])}
@@ -112,5 +112,124 @@ describe('Needs you', () => {
     fireEvent.click(within(screen.getByTestId('needs-you-proposal')).getByRole('button', { name: 'Decline' }));
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Never for this pair?' })).getByRole('button', { name: 'Never for this pair' }));
     await waitFor(() => expect(m.decline).toHaveBeenCalledWith({ id: 'p1' }));
+  });
+});
+
+// X30 §19.7: requests for one Connection are one item.
+describe('Needs you, grouped by Connection', () => {
+  const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
+  const asked = (sessionId: string, over: Partial<AgentConnectionRequest> = {}): AgentConnectionRequest => ({
+    sessionId,
+    tokenName: `agent-${sessionId}`,
+    clientName: 'claude-code',
+    folder: `~/Projects/${sessionId}`,
+    connectionId: 'c-shop',
+    connectionName: 'Shop (prod)',
+    firstAt: minutesAgo(3),
+    lastAt: minutesAgo(2),
+    count: 1,
+    lastTool: 'find',
+    database: 'shop',
+    collection: 'orders',
+    lastOutcome: 'refused',
+    ...over,
+  });
+
+  function mountRequests(requests: AgentConnectionRequest[], proposals: AgentProposal[] = []) {
+    installAtelierMock({ agentProposals: { list: async () => [] } });
+    const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(async () => {}), onReview: vi.fn(), reviewsInPlace: () => true };
+    render(
+      <NeedsYouList
+        items={needsYouItems({ connectionRequests: requests }, NOW, proposals, [])}
+        later={[]}
+        handlers={handlers}
+      />,
+    );
+    return handlers;
+  }
+
+  const three = [asked('s1', { lastAt: minutesAgo(8) }), asked('s2', { lastAt: minutesAgo(1), lastTool: 'count' }), asked('s3', { lastAt: minutesAgo(4) })];
+
+  it('says how many sessions asked, lists each with its own meta, newest first', () => {
+    mountRequests(three);
+    const group = screen.getByTestId('needs-you-request-group');
+    expect(within(group).getByText(/sessions asked for/).textContent).toBe('3 sessions asked for Shop (prod)');
+    const sessions = within(group).getAllByTestId('needs-you-group-session');
+    expect(sessions.map((s) => s.textContent)).toEqual([
+      'agent-s2 · claude-code · ~/Projects/s2 · 1m ago · count on shop.orderss2Not now',
+      'agent-s3 · claude-code · ~/Projects/s3 · 4m ago · find on shop.orderss3Not now',
+      'agent-s1 · claude-code · ~/Projects/s1 · 8m ago · find on shop.orderss1Not now',
+    ]);
+    // One item in the badge, not three.
+    expect(screen.getByTestId('needs-you').querySelector('h2')?.textContent).toContain('1');
+    expect(screen.queryByTestId('needs-you-request')).toBeNull();
+  });
+
+  it('offers Open once for the group', () => {
+    const h = mountRequests(three);
+    const buttons = screen.getAllByRole('button', { name: 'Open Shop (prod)' });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]!);
+    expect(h.onOpenConnection).toHaveBeenCalledTimes(1);
+    expect(h.onOpenConnection).toHaveBeenCalledWith('c-shop');
+  });
+
+  it('Not now for all hands every request of the group over together, and no other Connection\'s', () => {
+    const h = mountRequests([...three, asked('other', { connectionId: 'c-logs', connectionName: 'Logs' })]);
+    fireEvent.click(within(screen.getByTestId('needs-you-request-group')).getByRole('button', { name: 'Not now for all' }));
+    expect(h.onNotNow).toHaveBeenCalledTimes(1);
+    const items = (h.onNotNow as ReturnType<typeof vi.fn>).mock.calls[0]![0] as Array<{ sessionId: string; connectionId: string }>;
+    expect(items.map((r) => r.sessionId).sort((a, b) => (a < b ? -1 : 1))).toEqual(['s1', 's2', 's3']);
+    expect(items.every((r) => r.connectionId === 'c-shop')).toBe(true);
+  });
+
+  it('gives each listed session its own Not now, which dismisses only that one', () => {
+    const h = mountRequests(three);
+    fireEvent.click(screen.getByRole('button', { name: /^Not now: agent-s3 · .* · s3$/ }));
+    expect(h.onNotNow).toHaveBeenCalledTimes(1);
+    expect(h.onNotNow).toHaveBeenCalledWith([expect.objectContaining({ sessionId: 's3', connectionId: 'c-shop' })]);
+  });
+
+  it('names the Not now of two like sessions of one Agent apart, and draws what tells them apart', () => {
+    mountRequests([
+      asked('0123456789ab', { tokenName: 'laptop-claude', folder: '~/Projects/shop', lastAt: minutesAgo(1) }),
+      asked('fedcba987654', { tokenName: 'laptop-claude', folder: '~/Projects/shop', lastAt: minutesAgo(1) }),
+    ]);
+    const names = screen.getAllByRole('button', { name: /^Not now: / }).map((b) => b.getAttribute('aria-label'));
+    expect(new Set(names).size).toBe(2);
+    expect(names.map((n) => n!.endsWith('01234567') || n!.endsWith('fedcba98'))).toEqual([true, true]);
+    expect(screen.getAllByTestId('needs-you-group-session-id').map((e) => e.textContent).sort((a, b) => (a! < b! ? -1 : 1))).toEqual(['01234567', 'fedcba98']);
+  });
+
+  it('keeps every Not now of the group off while a dismissal runs, and on again once it settled', async () => {
+    const h = mountRequests(three);
+    let settle: () => void = () => {};
+    vi.mocked(h.onNotNow).mockImplementationOnce(() => new Promise<void>((resolve) => (settle = resolve)));
+    const all = screen.getByRole('button', { name: 'Not now for all' }) as HTMLButtonElement;
+    fireEvent.click(all);
+    await waitFor(() => expect(all.disabled).toBe(true));
+    expect((screen.getAllByRole('button', { name: /^Not now: / }) as HTMLButtonElement[]).every((b) => b.disabled)).toBe(true);
+    fireEvent.click(all);
+    expect(h.onNotNow).toHaveBeenCalledTimes(1);
+    await act(async () => settle());
+    expect(all.disabled).toBe(false);
+  });
+
+  it('draws a group of one exactly as a single request, with no group controls', () => {
+    const h = mountRequests([asked('s1')]);
+    const row = screen.getByTestId('needs-you-request');
+    expect(row.textContent).toContain('agent-s1 asked for Shop (prod). It is shared, but not open, so the call was refused.');
+    expect(screen.queryByTestId('needs-you-request-group')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Not now for all' })).toBeNull();
+    fireEvent.click(within(row).getByRole('button', { name: 'Not now' }));
+    expect(h.onNotNow).toHaveBeenCalledTimes(1);
+    expect(h.onNotNow).toHaveBeenCalledWith([expect.objectContaining({ sessionId: 's1' })]);
+  });
+
+  it('keeps separate Connections apart, each its own item', () => {
+    mountRequests([asked('s1'), asked('s2'), asked('s3', { connectionId: 'c-logs', connectionName: 'Logs' })]);
+    expect(screen.getAllByTestId('needs-you-request-group')).toHaveLength(1);
+    expect(screen.getAllByTestId('needs-you-request')).toHaveLength(1);
+    expect(screen.getByTestId('needs-you').querySelector('h2')?.textContent).toContain('2');
   });
 });

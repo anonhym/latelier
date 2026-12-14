@@ -13,6 +13,7 @@ import { locationModel } from './locationModel';
 import { TabStrip, type AgentsTabProps } from './TabStrip';
 import { AgentsModeSwitch } from '../../features/agents/AgentsModeSwitch';
 import { AgentsBreadcrumb } from '../../features/agents/AgentsBreadcrumb';
+import type { AgentsCrumb, AgentsPage } from '../../features/agents/agentsPage';
 import type { SidebarMode } from '../../features/agents/useSidebarMode';
 import { reopenClosedTab } from './reopenClosedTab';
 import { activateTab, closeTabGuarded } from './tabActions';
@@ -75,7 +76,9 @@ export interface ShellSectionProps {
     /** The Agents tab in the strip, or null while it is closed. */
     tab: AgentsTabProps | null;
     /** The breadcrumb while the Agents tab is in front, else null. */
-    breadcrumb: string[] | null;
+    breadcrumb: AgentsCrumb[] | null;
+    /** A crumb opens its page. */
+    onNavigate: (page: AgentsPage) => void;
     /** A stored tab is coming forward: the Agents tab steps back. */
     onStoredTabFocus: () => void;
   };
@@ -215,7 +218,7 @@ export function ShellSection({
         <TitleBar
           breadcrumb={
             agents.breadcrumb ? (
-              <AgentsBreadcrumb crumbs={agents.breadcrumb} />
+              <AgentsBreadcrumb crumbs={agents.breadcrumb} onNavigate={agents.onNavigate} />
             ) : (
             // No breadcrumb until the first list arrives, or with no Connection to name.
             location && (

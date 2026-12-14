@@ -62,6 +62,11 @@ describe('Setup & capabilities', () => {
       expect(screen.getByRole('heading', { level: 3, name: group })).toBeTruthy();
     }
     expect(screen.getByText('propose_reference_rule')).toBeTruthy();
+    // X30 §7: collection stats and server info under Explore, distinct values under Read.
+    for (const tool of ['collection_stats', 'server_info', 'distinct']) expect(screen.getByText(tool)).toBeTruthy();
+    expect(screen.getByText(/^Collection stats: /)).toBeTruthy();
+    expect(screen.getByText(/^Server info: /)).toBeTruthy();
+    expect(screen.getByText(/^Distinct values of one field/)).toBeTruthy();
     expect(screen.getByText('explain_find · explain_aggregate')).toBeTruthy();
     expect(screen.getByText('50 / 200')).toBeTruthy();
     expect(screen.getByText('2 + 4')).toBeTruthy();

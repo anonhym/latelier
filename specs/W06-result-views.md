@@ -83,7 +83,10 @@ Row layout (matches existing mock):
 - Active card: the card list is one tab stop (`role="tree"`, cards are `treeitem`s) with `aria-activedescendant` naming the active card, outlined while the list has focus — the same model as Tree and Table rows.
   - A plain click makes the card active; Cmd/Ctrl-click toggles it into the multi-selection; the per-card select toggle is the other way in.
   - Arrows, Home and End move the active card. `E` edits it (on the list, or on one of the card's own buttons). Shift+F10 or the ContextMenu key opens its document menu.
-  - Enter and Space only keep the active card: a card has nothing to expand.
+  - Enter and Space on the list only keep the active card; folding belongs to the toggles inside the card (below).
+- Folding: every non-empty object and array in a card, the document's own braces and each array item included, carries a chevron before its `{` or `[` (`aria-expanded`, named Expand / Collapse). A click, or Enter or Space on the focused toggle, folds it to `{ …N }` / `[ …N ]`, where N is its entry count. An empty `{}` or `[]` has no toggle. Only the roving card's toggles are in the Tab order.
+  - The card's document menu has `Expand all` and `Collapse all`. Collapse all folds every value nested inside the document and leaves the document's own braces open, so the card still lists its top-level fields. Both act on that card alone.
+  - Folds live in the view and are not persisted. They reset when the displayed text changes shape: a field hidden or shown, or a switch between shell form and Canonical EJSON (§8.11).
 
 ## 4. Table view
 
@@ -114,7 +117,7 @@ Row layout (matches existing mock):
 ### Keyboard
 Each view is one tab stop (`role="tree"` for Tree and JSON, the grid for Table) with `aria-activedescendant` naming the active row, outlined while the view has focus. Keys act on the active row and only when the view itself has focus (a key typed on a button inside the row is that button's).
 - `ArrowDown` / `ArrowUp` move the active row; `Home` / `End` jump to the first / last. There is no `j` / `k`.
-- `Enter` or `Space`: in Tree, expands or collapses the active row; in Table, selects only the active row (or clears it if it was already the sole selection); in JSON, only keeps the card active (a card has nothing to expand). `Cmd/Ctrl+Enter` is Run, never a row action.
+- `Enter` or `Space`: in Tree, expands or collapses the active row; in Table, selects only the active row (or clears it if it was already the sole selection); in JSON, only keeps the card active (its folds are the card's own toggles, §3). `Cmd/Ctrl+Enter` is Run, never a row action.
 - `E` edits the active document in all three views (unmodified key only).
 - `Shift+F10` or the ContextMenu key opens the document menu for the active row in Table and JSON.
 - `D` deletes the active document in all three views, through the same confirmation as the row's Delete button (unmodified key only). On a view or a read-only snapshot, which offer no delete, the key does nothing. On a read-only connection it opens the confirmation with Delete disabled and the reason, as the row's button does.
@@ -133,6 +136,7 @@ Each view is one tab stop (`role="tree"` for Tree and JSON, the grid for Table) 
 - Switching view modes is instant (no extra fetch).
 - A truncated leaf value in Tree or an expanded Table row can be read in full by mouse (`⤢`) and keyboard (Enter on the active leaf); Escape closes it without bubbling.
 - The JSON view has an active card driven by click and arrow keys, and `E` edits it.
+- Every non-empty object and array in a JSON card, array items included, folds and unfolds from a visible chevron, by mouse and by keyboard; the card's menu has Expand all and Collapse all.
 - A first load shows skeleton rows; a re-run keeps the previous rows.
 
 ## 7. Test cases

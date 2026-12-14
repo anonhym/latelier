@@ -25,9 +25,14 @@ export function assertTargetAllowed(database: string, collection?: string): void
   if (collection !== undefined && isDeniedCollection(collection)) throw new AgentToolError('NAMESPACE_DENIED');
 }
 
-/** A `from` or `coll` must be a plain collection name: the object form (`{ db, coll }`) is refused outright. */
-function assertSourceName(source: unknown): void {
-  if (typeof source !== 'string' || isDeniedCollection(source)) throw new AgentToolError('NAMESPACE_DENIED');
+/**
+ * A `from` or `coll` must be a plain collection name: the object form
+ * (`{ db, coll }`) is refused outright, as input that is not a name, and a
+ * `system.*` name is refused as a namespace. `label` names the field for the Agent.
+ */
+function assertSourceName(source: unknown, label: string): void {
+  if (typeof source !== 'string') throw new AgentToolError('INVALID_INPUT', `${label} must be a collection name string`);
+  if (isDeniedCollection(source)) throw new AgentToolError('NAMESPACE_DENIED');
 }
 
 /**
@@ -36,14 +41,14 @@ function assertSourceName(source: unknown): void {
  * A `$lookup` joins within its own database, so the names cover what is reachable.
  */
 export function assertPipelineNamespaces(pipeline: unknown): void {
-  walkStages(pipeline, (op, body) => {
+  walkStages(pipeline, (op, body, path) => {
     if (op === '$lookup' || op === '$graphLookup') {
-      if (!isRecord(body)) throw new AgentToolError('INVALID_INPUT', `${op} takes an object.`);
-      if (Object.hasOwn(body, 'from')) assertSourceName(body.from);
+      if (!isRecord(body)) throw new AgentToolError('INVALID_INPUT', `${path}: ${op} takes an object.`);
+      if (Object.hasOwn(body, 'from')) assertSourceName(body.from, `${op}.from`);
     } else if (op === '$unionWith') {
-      if (typeof body === 'string') assertSourceName(body);
-      else if (!isRecord(body)) throw new AgentToolError('INVALID_INPUT', '$unionWith takes a collection name or an object.');
-      else if (Object.hasOwn(body, 'coll')) assertSourceName(body.coll);
+      if (typeof body === 'string') assertSourceName(body, '$unionWith');
+      else if (!isRecord(body)) throw new AgentToolError('INVALID_INPUT', `${path}: $unionWith takes a collection name or an object.`);
+      else if (Object.hasOwn(body, 'coll')) assertSourceName(body.coll, '$unionWith.coll');
     }
   });
 }

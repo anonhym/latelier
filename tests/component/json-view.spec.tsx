@@ -247,6 +247,110 @@ describe('JsonView — hidden fields', () => {
   });
 });
 
+describe('JsonView — folding nested objects and arrays', () => {
+  const OID = '507f1f77bcf86cd799439011';
+
+  it('marks every non-empty object and array with a chevron toggle that reports aria-expanded', async () => {
+    const docs = [{ _id: 'x', a: { b: [1, 2] }, e: {}, f: [] }];
+    const { container } = renderJson(docs);
+
+    // The document, `a` and `b`; the empty `e` and `f` have nothing to fold.
+    const toggles = screen.getAllByRole('button', { name: 'Collapse' });
+    expect(toggles).toHaveLength(3);
+    expect(toggles.every((t) => t.getAttribute('aria-expanded') === 'true')).toBe(true);
+    expect(container.querySelectorAll('[data-testid="json-fold-chevron"]')).toHaveLength(3);
+
+    await userEvent.click(toggles[1]!);
+    const folded = screen.getByRole('button', { name: 'Expand' });
+    expect(folded.getAttribute('aria-expanded')).toBe('false');
+    expect(container.textContent).not.toContain('b:');
+    // `a` holds one entry, so it folds to `{ …1 }`.
+    expect(folded.textContent).toContain('…1');
+  });
+
+  it('keeps only the roving card\'s toggles in the Tab order', () => {
+    const docs = [{ _id: 1, a: { y: 1 } }, { _id: 2, b: { z: 2 } }];
+    renderJson(docs);
+
+    const [first, second] = screen.getAllByRole('treeitem');
+    const tabIndexes = (card: HTMLElement) =>
+      within(card).getAllByRole('button', { name: 'Collapse' }).map((t) => t.getAttribute('tabindex'));
+    expect(tabIndexes(first!)).toEqual(['0', '0']);
+    expect(tabIndexes(second!)).toEqual(['-1', '-1']);
+  });
+
+  it('folds a single array item and leaves its siblings open', async () => {
+    const docs = [{ _id: 'x', items: [{ n: 'one' }, { n: 'two' }] }];
+    renderJson(docs);
+
+    // Document, `items`, then the two items in order.
+    await userEvent.click(screen.getAllByRole('button', { name: 'Collapse' })[3]!);
+
+    expect(screen.getByText(/'one'|"one"/)).toBeTruthy();
+    expect(screen.queryByText(/'two'|"two"/)).toBeNull();
+  });
+
+  it('Enter and Space on a focused toggle fold and unfold it', async () => {
+    const docs = [{ _id: 'x', a: { y: 'yvalue' } }];
+    renderJson(docs);
+
+    const toggle = screen.getAllByRole('button', { name: 'Collapse' })[1]!;
+    toggle.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.queryByText(/yvalue/)).toBeNull();
+    await userEvent.keyboard(' ');
+    expect(screen.getByText(/yvalue/)).toBeTruthy();
+  });
+
+  it('Collapse all folds every nested value of that card only, keeping its top-level fields, and Expand all undoes it', async () => {
+    const docs = [
+      { _id: 1, a: { deep: { y: 'yvalue' } }, list: [{ z: 'zvalue' }] },
+      { _id: 2, other: { w: 'wvalue' } },
+    ];
+    const { container } = renderJson(docs);
+
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for document 1' }));
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Collapse all' }));
+
+    expect(screen.queryByText(/yvalue/)).toBeNull();
+    expect(screen.queryByText(/zvalue/)).toBeNull();
+    // The card still lists its own fields, and the other card is untouched.
+    expect(container.textContent).toContain('a:');
+    expect(container.textContent).toContain('list:');
+    expect(screen.getByText(/wvalue/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for document 1' }));
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Expand all' }));
+
+    expect(screen.getByText(/yvalue/)).toBeTruthy();
+    expect(screen.getByText(/zvalue/)).toBeTruthy();
+  });
+
+  it('resets folds when the display switches between shell and Canonical EJSON', async () => {
+    // Shell form writes `_id` as ObjectId("…") with no braces; canonical
+    // writes it as an `{"$oid": …}` group, so every group id shifts.
+    const docs = [{ _id: { $oid: OID }, a: { y: 'yvalue' } }];
+    const { rerender } = renderJson(docs);
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'Collapse' })[1]!);
+    expect(screen.queryByText(/yvalue/)).toBeNull();
+
+    rerender(
+      <CollectionWorkspaceProvider
+        state={{ ...emptyState(), jsonDisplay: 'canonical' }}
+        actions={emptyWorkspaceActions()}
+        meta={emptyWorkspaceMeta()}
+      >
+        <JsonView documents={docs} />
+      </CollectionWorkspaceProvider>,
+    );
+
+    // Neither `a` nor the `$oid` group that took its old id stays folded.
+    expect(screen.getByText(/yvalue/)).toBeTruthy();
+    expect(screen.getByText(new RegExp(OID))).toBeTruthy();
+  });
+});
+
 // N4.1 — a plain click used to toggle the card into/out of the multi-
 // selection; that surprised anyone who'd learned Table or Tree's own click
 // behavior first. The checkbox (or ⌘/Ctrl+click) is now the only way in.

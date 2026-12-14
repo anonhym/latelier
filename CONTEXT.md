@@ -85,8 +85,12 @@ The run of tabs in the tab strip that belong to one Connection. While tabs of tw
 _Avoid_: chip, connection chip, tab section
 
 **Read-Only Connection**:
-A Connection with a persisted flag that blocks every MongoDB write reachable through it — document writes, collection/database/index/user admin operations, `$out`/`$merge` aggregation stages, and script/shell-pane writes. Enforced in the main process, never only hidden in the renderer, because the shell pane is unsandboxed (see [ADR 0005](docs/adr/0005-read-only-connection-enforcement.md)). A whole-connection property, not scoped to individual Databases within it. Unrelated to the pre-existing `readOnly` prop on components like `ScriptEditor`/`BuilderPane`, which is renderer-only editor/view state and enforces nothing against MongoDB.
+A Connection with a persisted flag under which L'Atelier refuses every write on every path it controls, on any Engine. On MongoDB that covers document writes, collection/database/index/user admin operations, `$out`/`$merge` aggregation stages, and script/shell-pane writes. On a SQL Engine it covers any statement that writes or changes the session. Enforced in the main process, never only hidden in the renderer, because the shell pane is unsandboxed (see [ADR 0005](docs/adr/0005-read-only-connection-enforcement.md)). The promise is the same on every Engine: L'Atelier holds to it, and only the server's role makes it a guarantee (see [ADR 0017](docs/adr/0017-sql-read-only-role-check.md)). A whole-connection property, not scoped to individual Databases within it. Unrelated to the pre-existing `readOnly` prop on components like `ScriptEditor`/`BuilderPane`, which is renderer-only editor/view state and enforces nothing against MongoDB.
 _Avoid_: read-only mode (ambiguous with the unrelated UI-state prop of the same name)
+
+**Role Check**:
+The check L'Atelier runs on the role behind a Read-Only Connection on a SQL Engine, asking whether that role can reach server-side writes the app cannot see. Its result is *confirmed*, meaning the role has no known way past the read-only layers, or *not confirmed*, meaning it has one or the check could not tell. Write grants alone do not fail it. A Connection that is *not confirmed* stays read-only and is labelled. MongoDB Connections have no Role Check.
+_Avoid_: privilege check (it does not measure write grants), enforced / not enforced (L'Atelier enforces read-only either way), safe / unsafe
 
 **Connection Family**:
 A named set of Connections that reach separate deployments of the same schema — one per client, say — and so share configuration: Reference Rules and Row Summaries. A Connection belongs to at most one Family. Shared configuration applies to a Collection by Database and Collection name, so it reaches every member whose server has a Database and Collection of those names, and nothing anywhere else. The data is never shared: members are separate servers, which is why a value copied on one member is worth a warning when it is used on another.
@@ -152,7 +156,7 @@ Accepted on the four read-query surfaces (Filter Bar, sort, projection, aggregat
 _Avoid_: relaxed MQL, loose JSON, JS syntax
 
 **Canonical EJSON**:
-Extended JSON v2 in canonical form — strict JSON with explicit type sentinels (`{"$oid": …}`, `{"$date": …}`). The single wire format between renderer and main, and the only form a query surface stores. Corresponds to `relaxed: false` in `bson`.
+Extended JSON v2 in canonical form — strict JSON with explicit type sentinels (`{"$oid": …}`, `{"$date": …}`). The single wire format for MongoDB values between renderer and main, and the only form a MongoDB query surface stores. Values on a SQL Engine never travel as EJSON. Corresponds to `relaxed: false` in `bson`.
 _Avoid_: strict JSON, EJSON (unqualified)
 
 **Relaxed EJSON**:
@@ -162,13 +166,21 @@ Extended JSON v2 in relaxed form, where some types collapse to plain JSON values
 Canonical EJSON with only the sentinels that re-parse to the identical BSON unwrapped (an Int32 as a plain number, a date as `{"$date": "<ISO>"}`). It is the default form of a copied document and of the Document Editor's JSON view. Unlike Relaxed EJSON it never loses a type or a digit.
 _Avoid_: relaxed JSON, pretty EJSON
 
+**Server Text**:
+The exact text a SQL Engine's server prints for a value, under the output settings L'Atelier fixes for every session (UTC, ISO dates). It is the only form a SQL value takes between renderer and main, in both directions: read from a cell, and sent back as an edit, a new row or a Query Builder value, which the server then parses as the column's type. It never loses a digit or a microsecond. NULL is a separate marker, never a Server Text, and is never an empty string.
+_Avoid_: raw value, string value, SQL EJSON
+
 **Filter Bar**:
-The single-line text surface in the Data View that holds a find filter as Canonical EJSON. The text it holds is what the query actually runs.
+The single-line text surface in the Data View that holds a tab's filter: a find filter as Canonical EJSON on a Collection, a SQL condition (the body of a WHERE clause, without the keyword) on a Table. The text it holds is what the query actually runs. It holds the filter only; sort, the column or field list and paging each have their own surface.
 _Avoid_: query bar, search box
 
 **Query Builder**:
-The structured, row-per-condition panel beside the Filter Bar. It presents the same filter as editable rows, and stays in two-way sync with the Filter Bar.
+The structured, row-per-condition panel beside the Filter Bar. It presents the same filter as editable rows, and stays in two-way sync with the Filter Bar. It is a view of the Filter Bar's text, never a second copy of the filter: on every Engine the text is the truth.
 _Avoid_: filter panel, builder pane
+
+**Raw Clause**:
+A part of the filter that the Query Builder shows as editable text, because it cannot present it as a row: a MongoDB operator it does not model, or a SQL condition that is not a column compared with values. It runs exactly as written.
+_Avoid_: raw node, custom row, SQL row
 
 **Row Summary**:
 The fields a collapsed row in the Tree view shows beside its `_id`. A saved, per-Collection choice, shareable through a Connection Family; with none saved, the row shows the first visible fields of the tab's Fields list. Independent of the Fields list otherwise: choosing a Row Summary hides no column and changes no projection.
@@ -200,7 +212,7 @@ _Avoid_: action, event, mutation, write
 A read the user might want to run again. The unit of recent queries, and never an Operation — the two histories are separate on purpose.
 
 **Run**:
-Executing the Focused Tab's current Query — the Filter Bar's filter plus sort and projection — against its Collection. Always a read, never an Operation. It always includes the latest Query Builder edits; there is no separate "apply" step before it.
+Executing the Focused Tab's current Query — the Filter Bar's filter plus sort and projection — against its Collection or Table. Always a read, never an Operation, on every Connection: on a SQL Engine it runs in a read-only transaction whether or not the Connection is a Read-Only Connection, because a SQL condition can call a function that writes. It always includes the latest Query Builder edits; there is no separate "apply" step before it.
 _Avoid_: execute, search, apply
 
 **Audit Log**:

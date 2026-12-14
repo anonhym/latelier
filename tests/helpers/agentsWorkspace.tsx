@@ -50,7 +50,7 @@ export function agentState(over: Partial<AgentAccessState> = {}): AgentAccessSta
 }
 
 export function token(id: string, name: string, over: Partial<AgentTokenInfo> = {}): AgentTokenInfo {
-  return { id, name, createdAt: '2026-11-01T00:00:00.000Z', ...over };
+  return { id, name, createdAt: '2026-11-01T00:00:00.000Z', sessionCount: 0, emptySessionCount: 0, ...over };
 }
 
 export function liveSession(over: Partial<AgentSessionInfo> = {}): AgentSessionInfo {
@@ -64,6 +64,7 @@ export function liveSession(over: Partial<AgentSessionInfo> = {}): AgentSessionI
     startedAt: new Date(Date.now() - 34 * 60_000).toISOString(),
     callCount: 0,
     refusedCount: 0,
+    failedCount: 0,
     lastCallAt: null,
     ...over,
   };

@@ -5,12 +5,16 @@
 //! either side closes. It opens no window, database or Mongo client, never
 //! starts the app, and never prints the token.
 //!
+//! Two flags never touch the token's value: `--version`, and `--doctor`, which connects and hangs up
+//! without sending the handshake (X27 section 17.8).
+//!
 //! Exit codes: 0 a clean close, 1 the stream broke after it connected, 2 the
 //! token is missing or malformed, 3 the app is not reachable, 4 the app
 //! refused the session (an unknown or revoked token, a protocol it does not
 //! speak, or a session it could not record), 5 the pipe is not served by the
 //! current user's process (Windows only; the token was not sent).
 
+mod diagnostics;
 mod endpoint;
 mod peer;
 mod relay;
@@ -32,20 +36,41 @@ compile_error!("latelier-agent-bridge supports Unix and Windows only");
 
 use std::process::ExitCode;
 
+use diagnostics::Mode;
 use endpoint::{Env, Platform};
-use relay::{Refusal, RunError};
+use relay::{Refusal, RunError, SessionEnd};
 use token::{Token, TokenError, TOKEN_ENV};
 
-/// Printed on exit 3. The Agent client shows this line to the user, so it is exact.
-const NOT_RUNNING: &str = "L'Atelier is not running or Agent Access is off";
-
-/// Printed on exit 4. Never names the token, or why the app refused it.
-const TOKEN_REFUSED: &str = "L'Atelier refused this Agent token";
-const PROTOCOL_REFUSED: &str = "L'Atelier does not support this bridge's protocol version";
-/// Also exit 4, but the token is fine: the app could not record the session (X27 section 16.2).
-const RECORD_FAILED: &str = "L'Atelier could not start this session; see its log";
-
 fn main() -> ExitCode {
+    match diagnostics::parse_args(std::env::args_os().skip(1)) {
+        Mode::Run => run(),
+        Mode::Version => {
+            println!("{}", diagnostics::version());
+            ExitCode::SUCCESS
+        }
+        Mode::Doctor => doctor(),
+        Mode::Unknown => {
+            eprintln!("{}", diagnostics::UNKNOWN_ARGUMENT);
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Reports on the token, the endpoint and the connection, and hangs up without a word: the handshake
+/// line is the token, so it is never sent. Exits as a normal start would.
+fn doctor() -> ExitCode {
+    // `var` fails on a value that is not valid Unicode; a token never is. Only parsed, never printed.
+    let raw = std::env::var(TOKEN_ENV).unwrap_or_default();
+    let platform = Platform::current();
+    let resolved = endpoint::resolve(platform, &Env::from_process(), |path| std::fs::read_to_string(path));
+    let report = diagnostics::doctor(&raw, platform, &resolved, |endpoint| transport::connect(endpoint).map(drop));
+    for line in &report.lines {
+        println!("{line}");
+    }
+    ExitCode::from(report.exit)
+}
+
+fn run() -> ExitCode {
     // `var` fails on a value that is not valid Unicode; a token never is.
     let raw = std::env::var(TOKEN_ENV).unwrap_or_default();
     let token = match Token::parse(&raw) {
@@ -62,39 +87,57 @@ fn main() -> ExitCode {
     };
     drop(raw);
 
-    let env = Env::from_process();
-    let endpoint = match endpoint::resolve(Platform::current(), &env, |path| std::fs::read_to_string(path)) {
-        Ok(endpoint) => endpoint,
-        Err(_) => {
-            eprintln!("{NOT_RUNNING}");
+    // The Agent client shows these stderr lines to the user, which is why the bridge does not answer MCP
+    // itself while the app is away (X27 section 17.11): the line has to name the cause and the fix.
+    let platform = Platform::current();
+    let resolved = match endpoint::resolve(platform, &Env::from_process(), |path| std::fs::read_to_string(path)) {
+        Ok(resolved) => resolved,
+        Err(err) => {
+            eprintln!("{}", diagnostics::not_running(&err.cause(platform)));
             return ExitCode::from(3);
         }
+    };
+    let stream = match transport::connect(&resolved.endpoint) {
+        Ok(stream) => stream,
+        Err(err) => return fail(err, &resolved),
     };
 
     // Display-only in the app, so a path that is not valid Unicode is sent lossily rather than not at all.
     let folder = std::env::current_dir().ok().map(|dir| dir.to_string_lossy().into_owned());
-    match transport::run(&endpoint, token.handshake(folder.as_deref()).as_bytes()) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(RunError::Unreachable) => {
-            eprintln!("{NOT_RUNNING}");
+    match transport::run(stream, token.handshake(folder.as_deref()).as_bytes()) {
+        Ok(SessionEnd::ClientClosed) => ExitCode::SUCCESS,
+        Ok(SessionEnd::AppClosed) => {
+            eprintln!("{}", diagnostics::SESSION_ENDED);
+            ExitCode::SUCCESS
+        }
+        Err(err) => fail(err, &resolved),
+    }
+}
+
+/// Prints the one line for a failed run and gives its exit code. `resolved` says where the endpoint came
+/// from, which is what an unreachable one needs to name.
+fn fail(err: RunError, resolved: &endpoint::Resolved) -> ExitCode {
+    match err {
+        RunError::Unreachable => {
+            eprintln!("{}", diagnostics::not_running(&resolved.unreachable_cause()));
             ExitCode::from(3)
         }
-        Err(RunError::Refused(refusal)) => {
+        RunError::Refused(refusal) => {
             eprintln!(
                 "{}",
                 match refusal {
-                    Refusal::Token => TOKEN_REFUSED,
-                    Refusal::Protocol => PROTOCOL_REFUSED,
-                    Refusal::SessionRecord => RECORD_FAILED,
+                    Refusal::Token => diagnostics::TOKEN_REFUSED.to_owned(),
+                    Refusal::Protocol => diagnostics::protocol_refused(),
+                    Refusal::SessionRecord => diagnostics::RECORD_FAILED.to_owned(),
                 }
             );
             ExitCode::from(4)
         }
-        Err(RunError::PeerRejected(reason)) => {
+        RunError::PeerRejected(reason) => {
             eprintln!("latelier-agent-bridge: {reason}");
             ExitCode::from(5)
         }
-        Err(RunError::Io(err)) => {
+        RunError::Io(err) => {
             eprintln!("latelier-agent-bridge: connection lost ({:?})", err.kind());
             ExitCode::from(1)
         }

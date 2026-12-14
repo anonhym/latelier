@@ -25,6 +25,11 @@ export function loadMigrationsFromDisk(): Migration[] {
     .sort((a, b) => a.version - b.version);
 }
 
+/** The version of the newest migration on disk, so a spec that checks "the latest" needs no edit when one is added. */
+export function latestMigrationVersion(): number {
+  return Math.max(...loadMigrationsFromDisk().map((m) => m.version));
+}
+
 export interface TempDb {
   db: Database;
   dir: string;
