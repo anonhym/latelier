@@ -241,3 +241,84 @@ cases:
     head: 7fcf5606f9da6e372d418706af0e754de4b0a479
     expected_findings: []
     source: healthy control for sha-05bcdca1
+
+  - name: sha-3b443a59
+    base: 225f1f835a0bf045f5e76178e75e17b55e501fe9
+    head: 3b443a59df3ac41ab6eaf0903d24cc26ab8c96d3
+    expected_findings:
+      - file: src/features/connections/FamilyDialogs.tsx
+        line: 41
+        severity: important
+        summary: "Adding Connections to a new Family creates the Family and then sets membership in a second call; when that call fails the empty Family is left behind, and a retry with the same name fails on the unique Family name."
+        failure_scenario: "Add to new family \"Shop\" fails while setting members; pressing Add again reports that Shop already exists and an empty Shop stays in the list."
+      - file: src/features/references/ReferenceDrawer.tsx
+        line: 140
+        severity: important
+        summary: "A shared Family rule names no server, so the drawer reads its nested rules and pushed frames through the focused tab's Connection; a pinned drawer that survives a switch to another member's tab then reads documents from that member's server."
+        failure_scenario: "The drawer is pinned on the staging member; after switching to the production member's tab, a nested chip opens the production document under the staging chain."
+    source: fixed in commits d1bbb739 and 0f04dfa0
+  - name: pr-817
+    base: 147b196daabdd2fba6e30e937144cbbb8eea99da
+    head: d4ac2d3c1bb7bf91ee9fca7dc0ee3c9b41cbce2c
+    expected_findings:
+      - file: src/components/scriptEditor/stageBodyCompletions.ts
+        line: 293
+        severity: important
+        summary: "The field-slot completion replaces only up to the caret, so accepting a field with the caret inside an existing reference leaves the rest of the old word, unlike the $match value path in the same file that replaces the whole string."
+        failure_scenario: "With the caret at \"$na|me\", accepting $name produces \"$nameme\"."
+    source: fixed in commit 2b338cf0
+  - name: pr-611
+    base: 87905083c3cf61c6fc8a2e72f9ae86a4fb17132c
+    head: cee046e865689f702ea20b52cad76fbac38ec702
+    expected_findings:
+      - file: src/pages/Workspace/builderToPipeline.ts
+        line: 71
+        severity: important
+        summary: "Open as pipeline refuses find-only projection operators but copies any filter into $match, including $where, $near and $nearSphere, which $match rejects, so it opens a pipeline that cannot run."
+        failure_scenario: "The filter { $where: \"this.a > 1\" } opens as a pipeline whose first run fails with not allowed in this context."
+    source: fixed in PR 620
+  - name: pr-614
+    base: 817bf0aebb6cb1cc67c24bd8ecf6c149bee6de4c
+    head: c72f5f56a85f31da62db4b43010f4c3a4fa03012
+    expected_findings:
+      - file: src/pages/MonitorTab.tsx
+        line: 211
+        severity: important
+        summary: "Apply awaits setProfileLevel and then calls the loadProfile closure captured for the old database; if another database was picked meanwhile, that reload wins the latest-reply check and shows the old database's level and slowms under the new pick, ready to be applied there."
+        failure_scenario: "Apply level 2 on shop, then pick logs before it returns; the panel shows level 2 for logs and the next Apply sets logs to 2."
+    source: fixed in PR 626
+  - name: pr-612
+    base: 516693cd53f9e8f7ea63d790007944675bb04686
+    head: 87905083c3cf61c6fc8a2e72f9ae86a4fb17132c
+    expected_findings:
+      - file: src/pages/RolesTab.tsx
+        line: 559
+        severity: important
+        summary: "While a role drop is in flight Cancel is disabled, but Escape and an outside click still close the dialog; the drop completes anyway and onDropped never runs, so the list keeps the role."
+        failure_scenario: "Type the role name, click Drop, press Escape; the dialog closes, the role is dropped, and it still shows in the list."
+    source: fixed in PR 626
+  - name: pr-602
+    base: 780a69d0c0b17ce65d44eff8be24e8a0d05ab45d
+    head: 77e30701dbc71f4506a03b16ed19b1b0d7ebc432
+    expected_findings: []
+    source: healthy control for sha-3b443a59
+  - name: pr-664
+    base: 83fe70b06a00fe30392a3ee24bc2297e30ce1116
+    head: 218bea7ba45b03904efc99cb17ddd1ffd6d4a5f1
+    expected_findings: []
+    source: healthy control for PR 817
+  - name: pr-362
+    base: f1d8858d6b37c5c410e51d53132251c6cdf42040
+    head: fde2bc09c97f568007ac4d2706d73b5b16fa306f
+    expected_findings: []
+    source: healthy control for PR 611
+  - name: pr-613
+    base: cee046e865689f702ea20b52cad76fbac38ec702
+    head: 817bf0aebb6cb1cc67c24bd8ecf6c149bee6de4c
+    expected_findings: []
+    source: healthy control for PR 614
+  - name: pr-360
+    base: d08a5dd06aad50c9b588a59758f7bc2a436ba087
+    head: 89650b406bca4667e94ce302cd637afbea6f3d03
+    expected_findings: []
+    source: healthy control for PR 612
