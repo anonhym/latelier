@@ -150,3 +150,94 @@ cases:
     head: 22504007b37b2d346a69d5a7f60cc92e22889184
     expected_findings: []
     source: healthy control for PR 243
+
+  - name: pr-921
+    base: 4f1750e40065a98154c188268a0a08ccef063fff
+    head: 0598cf2e0d746554bb2f342ac845e8cae5a00562
+    expected_findings:
+      - file: electron/db/repositories/AgentSessionRepo.ts
+        line: 241
+        severity: important
+        summary: "Clearing empty sessions chooses ids and counts their log rows before the confirm dialog, but deleteSessionsAndCalls re-checks only that each session is ended and backs no Proposal, not that it still has no calls. A call still running when its session ended writes its row while the dialog is up, and that Agent Read Log row is deleted without being counted or confirmed."
+        failure_scenario: "A session ends while a find is still running; the user clicks Clear empty sessions, the dialog says 0 Agent Read Log rows, the find's row lands, and Delete removes the record of what was read."
+    source: fixed in PR 941
+  - name: pr-923
+    base: 0598cf2e0d746554bb2f342ac845e8cae5a00562
+    head: bd3ea4bc6fb88c5376a9b14d0252d31d92432fa6
+    expected_findings:
+      - file: src/features/agents/useAgentSessions.ts
+        line: 117
+        severity: important
+        summary: "A live session that ends outside the head page is read by id and merged into the list, but mergeSessions only applies the hide-empty and has-problems filters, not the folder filter, so a session from another folder appears in a folder-filtered Agent page."
+        failure_scenario: The Agent page is filtered to /work/app; a session in /work/other ends and appears in the list.
+    source: fixed in PR 926
+  - name: pr-860
+    base: e61b99ee6fceb4789761c891a6b6e9c04707da2b
+    head: 2b6fbf92a0ecde5518945dea5784388ef22286df
+    expected_findings:
+      - file: electron/agent/connectionRequests.ts
+        line: 68
+        severity: important
+        summary: "Any NOT_OPEN row for a session and Connection concludes a pending pause, including a refusal of a different call in the same session that could not ask, so the request reads refused and its count is one short while the paused call is still waiting for the user."
+        failure_scenario: Call A pauses asking to open Connection orders; call B in the same session is refused NOT_OPEN; Needs you shows the orders request as refused while call A still waits.
+    source: fixed in commit 766ecbb6
+  - name: pr-863
+    base: 7a3bfb93761b6bca4204df9ed79d77fcbda56db5
+    head: 5cdb2e8f1b7b8a07700d5c0a03cc60358285c375
+    expected_findings:
+      - file: src/features/agents/useActivity.ts
+        line: 73
+        severity: important
+        summary: "A pushed call stays pending until a head read lists it, and the debounced head read fetches only the newest 50 calls, so after a burst of more than 50 calls the older pushed rows are never cleared and their detail shows Reading the request forever."
+        failure_scenario: An Agent makes 80 calls in two seconds; the 30 oldest keep Reading the request in their detail.
+    source: fixed in commit 17bc9120
+  - name: pr-862
+    base: 5df8c34b3973f07e1052b4cbdc0709c695402c48
+    head: 7a3bfb93761b6bca4204df9ed79d77fcbda56db5
+    expected_findings:
+      - file: src/pages/Workspace/ShellSection.tsx
+        line: 287
+        severity: important
+        summary: "The new mode switch is placed above DbCollectionNavigator, which sizes itself to height 100% in a sidebar column with overflow visible, so the navigator runs past the column by the switch's height and its bottom rows sit under the status bar."
+        failure_scenario: "In Databases mode the last 46px of the navigator, its last rows included, are hidden behind the status bar."
+    source: fixed in commit 42899767
+  - name: sha-05bcdca1
+    base: 48959dd45c222ccc114b0b2d5c37a2d85910c403
+    head: 05bcdca117b85a78c1038c43f8532d05cee438fd
+    expected_findings:
+      - file: electron/services/FamilyExportService.ts
+        line: 187
+        severity: important
+        summary: "apply only checks that the conflict keys match the last plan, not each conflict's current row, so a Take answer overwrites a family setting that changed after the user saw it."
+        failure_scenario: The plan shows rule orders.customerId as a conflict; before Apply it is edited elsewhere to point at clients; Take overwrites that edit without asking again.
+    source: fixed in commit 9beedaac
+  - name: pr-920
+    base: 39e15d0e95621008eb8b1405b04aff76257eece6
+    head: 4f1750e40065a98154c188268a0a08ccef063fff
+    expected_findings: []
+    source: healthy control for PR 921
+  - name: pr-916
+    base: f05d3821146e93c397f55c5c3824f2c6f2d45fdb
+    head: 337a0c42811ff6890c6aea2a8e36142c4ce505c5
+    expected_findings: []
+    source: healthy control for PR 923
+  - name: pr-848
+    base: 33996ac0a205b8d5f08eb6f6f28a63da485c82ae
+    head: 6cb2dca5f0715c25e209b3318971633ab1c2ffb1
+    expected_findings: []
+    source: healthy control for PR 860
+  - name: pr-898
+    base: d6712ac355f86129aebe91d316ebc04de596ecbf
+    head: 5005eaec718fb1647fdf0082f81cd3a4a9eab346
+    expected_findings: []
+    source: healthy control for PR 863
+  - name: pr-850
+    base: d8358ef6a067b6f51756adf3cf494167fd1f6401
+    head: 8d29ab9b09878ff2e800187cc8736950884af1c7
+    expected_findings: []
+    source: healthy control for PR 862
+  - name: sha-7fcf5606
+    base: 9077e3a75a56528054acd8dbb86181b614049644
+    head: 7fcf5606f9da6e372d418706af0e754de4b0a479
+    expected_findings: []
+    source: healthy control for sha-05bcdca1
