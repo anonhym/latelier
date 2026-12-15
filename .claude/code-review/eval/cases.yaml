@@ -71,6 +71,7 @@ cases:
         failure_scenario: "Close others over 5 tabs; the second close fails, tabs 3 to 5 stay open and nothing is shown."
     source: fixed in PR 536
   - name: pr-526
+    split: test
     base: 49f7604a91154030931fc0e1df67fa3e8ae28428
     head: dc28b71bcc6cacc3c101ac84196b163c3fafc30b
     expected_findings:
@@ -81,6 +82,7 @@ cases:
         failure_scenario: A collection has 3 indexes; the user creates a fourth and the statistics still say 3.
     source: fixed in PR 537
   - name: pr-266
+    split: test
     base: aa5113946526088fa7fe8569fe10dc3889911b1a
     head: 836301a42cce9f96495934b2c2c87a1c8d38621e
     expected_findings:
@@ -91,6 +93,7 @@ cases:
         failure_scenario: A compromised renderer sends /Users/me/secrets.csv and receives its rows.
     source: fixed in PR 272
   - name: pr-262
+    split: test
     base: cb1ec7e2641a1d6e9ba16b827a80350aca815bfe
     head: aa5113946526088fa7fe8569fe10dc3889911b1a
     expected_findings:
@@ -131,6 +134,7 @@ cases:
     expected_findings: []
     source: healthy control for PR 526
   - name: pr-260
+    split: test
     base: 2e10f2a907aea09d721ad601267262518f4d45fa
     head: eb7d58705e34a89b81ec16bdf44fcc030d2d2718
     expected_findings: []
@@ -141,17 +145,20 @@ cases:
     expected_findings: []
     source: healthy control for PR 262
   - name: pr-363
+    split: test
     base: fde2bc09c97f568007ac4d2706d73b5b16fa306f
     head: 7a58c518bd87f8cd16fae7cd917f743ced0c5d86
     expected_findings: []
     source: healthy control for PR 383
   - name: pr-249
+    split: test
     base: dc57d020c86d8b3d1f1093222122b5e643f80e87
     head: 22504007b37b2d346a69d5a7f60cc92e22889184
     expected_findings: []
     source: healthy control for PR 243
 
   - name: pr-921
+    split: test
     base: 4f1750e40065a98154c188268a0a08ccef063fff
     head: 0598cf2e0d746554bb2f342ac845e8cae5a00562
     expected_findings:
@@ -182,6 +189,7 @@ cases:
         failure_scenario: Call A pauses asking to open Connection orders; call B in the same session is refused NOT_OPEN; Needs you shows the orders request as refused while call A still waits.
     source: fixed in commit 766ecbb6
   - name: pr-863
+    split: test
     base: 7a3bfb93761b6bca4204df9ed79d77fcbda56db5
     head: 5cdb2e8f1b7b8a07700d5c0a03cc60358285c375
     expected_findings:
@@ -237,6 +245,7 @@ cases:
     expected_findings: []
     source: healthy control for PR 862
   - name: sha-7fcf5606
+    split: test
     base: 9077e3a75a56528054acd8dbb86181b614049644
     head: 7fcf5606f9da6e372d418706af0e754de4b0a479
     expected_findings: []
@@ -268,6 +277,7 @@ cases:
         failure_scenario: "With the caret at \"$na|me\", accepting $name produces \"$nameme\"."
     source: fixed in commit 2b338cf0
   - name: pr-611
+    split: test
     base: 87905083c3cf61c6fc8a2e72f9ae86a4fb17132c
     head: cee046e865689f702ea20b52cad76fbac38ec702
     expected_findings:
@@ -288,6 +298,7 @@ cases:
         failure_scenario: "Apply level 2 on shop, then pick logs before it returns; the panel shows level 2 for logs and the next Apply sets logs to 2."
     source: fixed in PR 626
   - name: pr-612
+    split: test
     base: 516693cd53f9e8f7ea63d790007944675bb04686
     head: 87905083c3cf61c6fc8a2e72f9ae86a4fb17132c
     expected_findings:
@@ -298,11 +309,13 @@ cases:
         failure_scenario: "Type the role name, click Drop, press Escape; the dialog closes, the role is dropped, and it still shows in the list."
     source: fixed in PR 626
   - name: pr-602
+    split: test
     base: 780a69d0c0b17ce65d44eff8be24e8a0d05ab45d
     head: 77e30701dbc71f4506a03b16ed19b1b0d7ebc432
     expected_findings: []
     source: healthy control for sha-3b443a59
   - name: pr-664
+    split: test
     base: 83fe70b06a00fe30392a3ee24bc2297e30ce1116
     head: 218bea7ba45b03904efc99cb17ddd1ffd6d4a5f1
     expected_findings: []
@@ -318,6 +331,7 @@ cases:
     expected_findings: []
     source: healthy control for PR 614
   - name: pr-360
+    split: test
     base: d08a5dd06aad50c9b588a59758f7bc2a436ba087
     head: 89650b406bca4667e94ce302cd637afbea6f3d03
     expected_findings: []
