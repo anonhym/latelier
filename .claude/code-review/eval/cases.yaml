@@ -1,0 +1,152 @@
+cases:
+  - name: pr-480
+    base: 1f7d183f057886c788a8f34eed74296221bed2a9
+    head: db79589c6fcd45b27d681ac9cd0bd1e596c4aa94
+    expected_findings:
+      - file: electron/mongo/ejson.ts
+        line: 253
+        severity: important
+        summary: "Plain numbers past 2^53 in objects built by a shell or script print as $numberLong with rounded digits. markPromotedDoubles skips objects from another vm realm, so the new merge takes them for Longs."
+        failure_scenario: "Typing ({ n: 2 ** 60 }) in the shell prints {\"n\": {\"$numberLong\": \"1152921504606847000\"}} instead of the bare number."
+    source: fixed in PR 483
+  - name: pr-519
+    base: 5cc97f5ca7852ff466725c6053288d8f9be752c8
+    head: e431085a1909416521b0b7d002f8dc50bb24fa25
+    expected_findings:
+      - file: electron/main.ts
+        line: 482
+        severity: important
+        summary: "The new quit question comes too late for Restart to update. quitAndInstall starts the installer before before-quit fires, so Cancel can't stop it, and later restarts are ignored."
+        failure_scenario: "On Windows, a script is running and the user clicks Restart to update, then Cancel. The installer is already running, and clicking Restart again does nothing."
+      - file: src/pages/Workspace/MongoShellPane.tsx
+        line: 216
+        severity: important
+        summary: "A refused shell write leaves the pane on \"running…\". pending goes up before the write, and the empty catch never takes it back down or shows the reason."
+        failure_scenario: "A connection becomes read-only while its shell is open. The user enters db.orders.findOne(), the write is refused, and the pane says \"running…\" with no error."
+    source: fixed in PR 536
+  - name: pr-529
+    base: dc28b71bcc6cacc3c101ac84196b163c3fafc30b
+    head: 18433fce8e257120701e3e4e9561a991f36415df
+    expected_findings:
+      - file: src/pages/Workspace/useCollectionDetails.ts
+        line: 24
+        severity: important
+        summary: "A rules save that finishes after the user moves to another collection calls the old reload. That discards the new collection's details, so its statistics and validation sections stay empty."
+        failure_scenario: "The user saves rules on orders and switches to users before the save returns. users then shows no statistics or validation rules, and no error."
+      - file: src/pages/Workspace/Aggregation/AggregationTab.tsx
+        line: 716
+        severity: important
+        summary: "Save as view only shows a toast. Nothing refreshes the navigator, so the new view is missing from the tree."
+        failure_scenario: "The user saves a pipeline as the view active_users. The toast says it was created, but the navigator doesn't list it until a manual refresh."
+    source: fixed in PR 537
+  - name: pr-371
+    base: c0fba042f5d0b4c8d7f45221fccb69ae15a58081
+    head: a96075c7170389f19d7479b0176b79a6b74fcdbe
+    expected_findings: []
+    source: PR 371
+  - name: pr-413
+    base: f038b9506ad17dbadfc5c5473f7e151ab928a1f1
+    head: aa0c0bb952e2d488228b1164ffb6f09f1b618ce1
+    expected_findings: []
+    source: PR 413
+  - name: pr-256
+    base: fbf2c016da279019a93fe1f17c73cd9b6f40a259
+    head: 0a503e89b2ab5b67379917ed800a0ff2a22742c2
+    expected_findings: []
+    source: PR 256
+
+  - name: pr-521
+    base: 8b29a9119259779bcb2584d26ddeb58c697b5288
+    head: 6a18d2b9e343c206daa57ce5b728d84638f12827
+    expected_findings:
+      - file: src/pages/Workspace.tsx
+        line: 775
+        severity: important
+        summary: "The palette's background sweep calls loadColls for every database at once, on connect and again on reconnect, with no concurrency limit, so a server with many databases receives a burst of simultaneous listCollections requests."
+        failure_scenario: A server with 300 databases receives 300 listCollections requests at once on connect.
+      - file: src/pages/Workspace/ShellSection.tsx
+        line: 105
+        severity: important
+        summary: "closeMany awaits each tab close in a loop and is fired with void, so one rejected close stops the remaining closes and surfaces as an unhandled rejection with no message to the user."
+        failure_scenario: "Close others over 5 tabs; the second close fails, tabs 3 to 5 stay open and nothing is shown."
+    source: fixed in PR 536
+  - name: pr-526
+    base: 49f7604a91154030931fc0e1df67fa3e8ae28428
+    head: dc28b71bcc6cacc3c101ac84196b163c3fafc30b
+    expected_findings:
+      - file: src/pages/Workspace/StructureView.tsx
+        line: 42
+        severity: important
+        summary: "The new CollectionStatsSection shows index count and size but loads only on entry or Refresh; creating or dropping an index in the IndexesTab below it does not refresh it, so the figures go stale."
+        failure_scenario: A collection has 3 indexes; the user creates a fourth and the statistics still say 3.
+    source: fixed in PR 537
+  - name: pr-266
+    base: aa5113946526088fa7fe8569fe10dc3889911b1a
+    head: 836301a42cce9f96495934b2c2c87a1c8d38621e
+    expected_findings:
+      - file: electron/ipc/handlers/data.ts
+        line: 42
+        severity: important
+        summary: data:previewCsv reads any absolute .csv path the renderer sends and returns its parsed rows. Main must treat the renderer as untrusted and only read files its own open dialog returned.
+        failure_scenario: A compromised renderer sends /Users/me/secrets.csv and receives its rows.
+    source: fixed in PR 272
+  - name: pr-262
+    base: cb1ec7e2641a1d6e9ba16b827a80350aca815bfe
+    head: aa5113946526088fa7fe8569fe10dc3889911b1a
+    expected_findings:
+      - file: electron/mongo/ImportService.ts
+        line: 178
+        severity: important
+        summary: "The Undo capture is attached to the report only when the import finishes; an import that fails part-way throws and discards the captured ids, so batches that already landed cannot be undone."
+        failure_scenario: "A 50,000-line JSONL import loses its connection at line 30,000; about 29,000 documents landed and none can be undone."
+    source: fixed in PR 272
+  - name: pr-383
+    base: d627cb7d30ff44784289393b5acac4f51470c7fe
+    head: d00a9fd3e5208c3a980b198779374620db27bcbc
+    expected_findings:
+      - file: electron/script-runner/rpcCodec.ts
+        line: 77
+        severity: important
+        summary: "A Buffer or Uint8Array argument is not a plain object, so it passes through untouched and canonical EJSON encodes it as a document of index keys; a script that inserts bytes stores an object instead of binary data."
+        failure_scenario: "A script runs insertOne({ blob: Buffer.from([1, 2]) }) and { blob: { \"0\": 1, \"1\": 2 } } is stored."
+    source: fixed in PR 389
+  - name: pr-243
+    base: 42a5af80f870a9a5274c8245c363029aad80f0e0
+    head: 594febc0188ba9a256609894c12fe19c27811bd1
+    expected_findings:
+      - file: electron/mongo/DocumentService.ts
+        line: 212
+        severity: important
+        summary: "insertMany's Undo capture keeps the parsed input rather than the stored form; a JS number outside int32 stringifies as $numberLong while the server stores a double, so Undo's comparison fails, the document is skipped, and the entry is still marked undone."
+        failure_scenario: "The user inserts { ts: 1700000000000 }, presses Undo, and the document stays."
+    source: fixed in PR 268
+  - name: pr-261
+    base: f93b9bd0aaded82ae73b619e5c40b5a1b4ba1593
+    head: cb1ec7e2641a1d6e9ba16b827a80350aca815bfe
+    expected_findings: []
+    source: healthy control for PR 521
+  - name: pr-253
+    base: ea863710fbd2ed08c1b0164ba6cc1d732777211b
+    head: 33ffa2b4378c8f731e5354f2220565358e64f084
+    expected_findings: []
+    source: healthy control for PR 526
+  - name: pr-260
+    base: 2e10f2a907aea09d721ad601267262518f4d45fa
+    head: eb7d58705e34a89b81ec16bdf44fcc030d2d2718
+    expected_findings: []
+    source: healthy control for PR 266
+  - name: pr-365
+    base: 7a58c518bd87f8cd16fae7cd917f743ced0c5d86
+    head: f3a1c77d2e802e0a7233bbaab7122f636b3846d0
+    expected_findings: []
+    source: healthy control for PR 262
+  - name: pr-363
+    base: fde2bc09c97f568007ac4d2706d73b5b16fa306f
+    head: 7a58c518bd87f8cd16fae7cd917f743ced0c5d86
+    expected_findings: []
+    source: healthy control for PR 383
+  - name: pr-249
+    base: dc57d020c86d8b3d1f1093222122b5e643f80e87
+    head: 22504007b37b2d346a69d5a7f60cc92e22889184
+    expected_findings: []
+    source: healthy control for PR 243
