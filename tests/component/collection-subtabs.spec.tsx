@@ -83,7 +83,7 @@ afterEach(() => {
 });
 
 describe('collection view strip — keyboard and ARIA', () => {
-  it('arrow keys move focus and selection, Home and End move focus', async () => {
+  it('arrow keys, Home and End move focus and selection', async () => {
     mount();
     const list = await strip();
     const documents = within(list).getByRole('tab', { name: /Documents/ });
@@ -97,12 +97,13 @@ describe('collection view strip — keyboard and ARIA', () => {
     await waitFor(() => expect(selected('Documents')).toBe(true));
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Documents' }));
 
-    // Home and End only move focus (Mantine does not activate on them).
+    // Home and End select as well as focus, like the arrows (Mantine 9.9 activates on them).
     fireEvent.keyDown(document.activeElement!, { key: 'End' });
+    await waitFor(() => expect(selected('Schema & indexes')).toBe(true));
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Schema & indexes' }));
-    expect(selected('Documents')).toBe(true);
 
     fireEvent.keyDown(document.activeElement!, { key: 'Home' });
+    await waitFor(() => expect(selected('Documents')).toBe(true));
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Documents' }));
   });
 
