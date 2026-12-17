@@ -234,39 +234,47 @@ export class MetaService {
     const client = await this.pool.readClient(input.connectionId);
     const coll = client.db(input.dbName).collection(input.collection);
     const n = input.size ?? SAMPLE_DEFAULT;
-    // $facet runs both branches in one round trip. $sample is the first
-    // stage of its branch so Mongo can use its random cursor when the
-    // sample size is small relative to the collection.
+    // Exact like `find`: the editor warns when a row's type differs from
+    // what this sample says the field usually is.
+    const opts = { ...EXACT_BSON, allowDiskUse: false, maxTimeMS: STATS_TIMEOUT_MS };
+    // Two pipelines, not one `$facet`: a leading `$facet` reads the whole
+    // collection to feed its branches, so a `$sample` inside one can never use
+    // the random cursor. On its own, first in its pipeline, it can.
+    const [recent, random] = await Promise.allSettled([
+      coll.aggregate([{ $sort: { _id: -1 } }, { $limit: n }], opts).toArray(),
+      coll.aggregate([{ $sample: { size: n } }], opts).toArray(),
+    ]);
+    // Permission / timeout / hostile collection: fail open, so the renderer
+    // treats this source as absent rather than surfacing an error, and other
+    // sources still contribute suggestions. One failed read leaves the other's
+    // documents, which still describe the collection; both failing gives none.
+    const take = (read: PromiseSettledResult<Document[]>, which: string): Document[] => {
+      if (read.status === 'fulfilled') return read.value;
+      this.log?.warn('meta', `schema sample: the ${which} read failed`, {
+        db: input.dbName,
+        collection: input.collection,
+        error: read.reason instanceof Error ? read.reason.message : String(read.reason),
+      });
+      return [];
+    };
+    const docs = blendSample(take(recent, 'newest-first'), take(random, 'random'), n);
     try {
-      const cursor = coll.aggregate(
-        [
-          {
-            $facet: {
-              recent: [{ $sort: { _id: -1 } }, { $limit: n }],
-              random: [{ $sample: { size: n } }],
-            },
-          },
-        ],
-        // Exact like `find`: the editor warns when a row's type differs from
-        // what this sample says the field usually is.
-        { ...EXACT_BSON, allowDiskUse: false, maxTimeMS: STATS_TIMEOUT_MS },
-      );
-      const arr = await cursor.toArray();
-      const row = (arr[0] ?? {}) as { recent?: Document[]; random?: Document[] };
-      return { docs: ejsonEncodeArray(blendSample(row.recent ?? [], row.random ?? [], n), false) };
-    } catch {
-      // Permission / timeout / hostile collection: fail open so the
-      // renderer treats this source as absent rather than surfacing an
-      // error. Other sources still contribute suggestions.
+      return { docs: ejsonEncodeArray(docs, false) };
+    } catch (err) {
+      this.log?.warn('meta', 'schema sample: a sampled document could not be encoded', {
+        db: input.dbName,
+        collection: input.collection,
+        error: err instanceof Error ? err.message : String(err),
+      });
       return { docs: [] };
     }
   }
 }
 
 /**
- * At most `n` documents, the branches taking turns so neither crowds the other
- * out. Each branch asks for `n` so the other's picks can't leave the sample
- * short. Both can pick one document and `$sample` can repeat one, so a
+ * At most `n` documents, the two reads taking turns so neither crowds the
+ * other out. Each read asks for `n` so the other's picks can't leave the
+ * sample short. Both can pick one document and `$sample` can repeat one, so a
  * document counts once, by its whole canonical form: a view's `$unwind` can
  * emit several different rows under one `_id`, which must all stay.
  */

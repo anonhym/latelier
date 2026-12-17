@@ -310,7 +310,8 @@ describe('meta:sampleSchema fails open when the aggregate errors', () => {
     const client = await pool.readClient(CONN);
     await client.db('admin').command({
       configureFailPoint: 'failCommand',
-      mode: { times: 1 },
+      // The sample is two aggregates, newest-first and random: fail both.
+      mode: { times: 2 },
       // 50 is MaxTimeMSExpired, the failure a slow deployment produces.
       data: { failCommands: ['aggregate'], errorCode: 50 },
     });
@@ -318,7 +319,7 @@ describe('meta:sampleSchema fails open when the aggregate errors', () => {
     const failed = await shim.invoke<{ docs: unknown[] }>(IPC_CHANNELS.metaSampleSchema, target);
     expect(failed).toEqual({ ok: true, data: { docs: [] } });
 
-    // The failpoint fired once and is spent: the same call now samples the
+    // The failpoint fired twice and is spent: the same call now samples the
     // seeded documents, so the empty answer above was the catch and not an
     // empty collection.
     const healthy = await shim.invoke<{ docs: unknown[] }>(IPC_CHANNELS.metaSampleSchema, target);
