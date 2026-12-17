@@ -41,8 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   list has an Agent column and a View session link, moves by keyboard, stays
   quick with thousands of rows, drops rows that fall out of the Time window,
   and keeps the selected row on its call as new calls arrive.
-- **The Agent Bridge has `--version` and `--doctor`,** and says why it stopped
-  when it stops.
+- **The Agent Bridge reports its version and checks its own setup.**
+  `--version` prints the version, `--doctor` checks the setup, and the bridge
+  says why it stopped when it stops.
 
 ### Changed
 
