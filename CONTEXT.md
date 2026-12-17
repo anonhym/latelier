@@ -93,14 +93,26 @@ The check L'Atelier runs on the role behind a Read-Only Connection on a SQL Engi
 _Avoid_: privilege check (it does not measure write grants), enforced / not enforced (L'Atelier enforces read-only either way), safe / unsafe
 
 **Connection Family**:
-A named set of Connections that reach separate deployments of the same schema — one per client, say — and so share configuration: Reference Rules and Row Summaries. A Connection belongs to at most one Family. Shared configuration applies to a Collection by Database and Collection name, so it reaches every member whose server has a Database and Collection of those names, and nothing anywhere else. The data is never shared: members are separate servers, which is why a value copied on one member is worth a warning when it is used on another.
+A named set of Connections that reach separate deployments of the same schema — one per client, say — and so share configuration: Reference Rules, Row Summaries and Notes. A Connection belongs to at most one Family. Shared configuration applies to a Collection by Database and Collection name, so it reaches every member whose server has a Database and Collection of those names, and nothing anywhere else. The data is never shared: members are separate servers, which is why a value copied on one member is worth a warning when it is used on another.
 _Avoid_: connection group, group (a Tab Group is the run of tabs belonging to one Connection), cluster (MongoDB's own term for a replica set or sharded deployment)
 
 **Override**:
-A member Connection's own value for a setting its Connection Family shares, which wins over the shared value on that Connection only. A Reference Rule override replaces the shared Rule for the same Database, Collection and source field, or switches it off. A Connection's setting that has no shared counterpart is a local setting, not an Override.
+A member Connection's own value for a setting its Connection Family shares, which wins over the shared value on that Connection only. A Reference Rule override replaces the shared Rule for the same Database, Collection and source field, or switches it off. A Note override replaces the shared Note for the same target, or hides it. A Connection's setting that has no shared counterpart is a local setting, not an Override.
+
+**Catalog**:
+Everything L'Atelier knows about what a Connection holds and how it is linked: its Notes, its effective Reference Rules and the sampled schema. It describes data and never contains it. Read by the user and by Agents alike.
+_Avoid_: memory, knowledge base (both suggest it remembers data or conversations), data dictionary, overview
+
+**Note**:
+A short plain text saying what one Database, Collection or field path means: its purpose, a unit, what a code stands for. At most one per target and owner, shared through a Connection Family like a Reference Rule. A Note stays until the user deletes it, even when its target is renamed or no longer seen. Every Note that applies to a Connection Shared with Agents can be read by its Agents; there is no private Note. It is not a place for data: L'Atelier looks for values such as emails and ids in it, and what it cannot detect is the writer's responsibility.
+_Avoid_: description, comment (the server's own term on an operation or a Table), annotation, memory
+
+**Unreviewed Note**:
+A Note an Agent saved without the user's approval, which only an Agent the user has allowed to do so can write. It is marked with that Agent's name, for the user and for other Agents, until the user keeps, edits or deletes it. It never replaces a Note the user wrote or reviewed, and never travels in a Family Export.
+_Avoid_: draft (it is already in effect), pending Note (a Proposal is what waits)
 
 **Family Export**:
-A file holding one Connection Family's shared configuration — its Reference Rules and Row Summaries — and nothing else: no Connections, no member list, no Overrides or local settings, no secrets, so no passphrase. Written from a Family as a whole. **Applied**, never imported: the user picks the target — any existing Family, or a new one made from the file — and the name inside the file only suggests one. Applying merges into the target, asking on each setting that already exists for the same Database, Collection and source field, and never deletes anything; members' Overrides are left as they are and still win. Applies to Families only.
+A file holding one Connection Family's shared configuration — its Reference Rules, Row Summaries and reviewed Notes — and nothing else: no Connections, no member list, no Overrides or local settings, no secrets, so no passphrase. Written from a Family as a whole. **Applied**, never imported: the user picks the target — any existing Family, or a new one made from the file — and the name inside the file only suggests one. Applying merges into the target, asking on each setting that already exists for the same Database, Collection and source field, and never deletes anything; members' Overrides are left as they are and still win. Applies to Families only.
 _Avoid_: family import, template, profile; never call it a Connection Export
 
 **Agent**:
