@@ -22,6 +22,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] — 2026-12-17
+
+### Added
+
+- **Three more Agent tools.** `distinct` (up to 1,000 values), `server_info`
+  (the server's build information, never its host, port or URI) and
+  `collection_stats`. The `read` role is enough for all three.
+- **Agent pages that keep up with hundreds of sessions.** An Agent's page
+  sorts its sessions by start, last call or number of calls, filters them by
+  working folder, hides empty sessions by default with a count, and pages
+  through the rest. Rows already loaded stay where they are when a session
+  starts or ends, and Clear ended sessions… asks first. A session's page has
+  Previous and Next.
+- **Call counts in the sidebar.** Each Agent shows how many calls it made and
+  marks sessions with refused or failed calls, with Show all (n) for the rest.
+- **All activity filters.** Filter by Tool, Connection, Time and Session. The
+  list has an Agent column and a View session link, moves by keyboard, stays
+  quick with thousands of rows, drops rows that fall out of the Time window,
+  and keeps the selected row on its call as new calls arrive.
+- **The Agent Bridge reports its version and checks its own setup.**
+  `--version` prints the version, `--doctor` checks the setup, and the bridge
+  says why it stopped when it stops.
+
+### Changed
+
+- **Agents get errors they can act on.** A database error gives the server's
+  error code and name with a short hint, and never passes on the driver's own
+  message. An input error names the field and what was wrong with it. A query
+  on a collection that does not exist answers with a note instead of an empty
+  result, and a cut-off result says how to get the next page.
+- **A failed call is no longer shown as refused.** The Agent Read Log keeps
+  calls L'Atelier refused apart from calls that failed, and shows what the
+  Agent was told.
+- **Needs you groups requests by Connection.** Sessions waiting on the same
+  Connection show as one item, with Not now for all of them.
+- Electron 45.7.0 and the MongoDB Node.js driver 7.10.0.
+
+### Fixed
+
+- **Clicking collections quickly no longer shows "Tab changes could not be
+  saved".** A preview tab that is replaced or closed drops its pending save
+  instead of sending it.
+
+### Upgrade note
+
+- A profile from 0.24 is migrated on first launch to keep failed Agent calls
+  apart from refused ones and to store each session's call counts.
+
 ## [0.24.0] — 2026-12-01
 
 ### Added
