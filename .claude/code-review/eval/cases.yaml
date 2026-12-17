@@ -49,6 +49,27 @@ cases:
     head: aa0c0bb952e2d488228b1164ffb6f09f1b618ce1
     expected_findings: []
     source: PR 413
+    labels:
+      - answer: real
+        file: SECURITY.md
+        line: 262
+        summary: "The new SECURITY.md text says macOS applies an update only if its Developer ID signature matches the running app. The repo does not ship a Developer ID signed mac build. `electron-builder.yml` says 'The mac build is unsigned' and uses `resetAdHocDarwinSignature`, and `release.yml` sets `CSC_IDENTITY… [+399 chars]"
+      - answer: real
+        file: .github/workflows/release.yml
+        line: 53
+        summary: "macOS auto-update will not work from the build this workflow produces. The release step still sets `CSC_IDENTITY_AUTO_DISCOVERY: 'false'`, and `electron-builder.yml` still says the mac build is unsigned and ad-hoc re-signed. Squirrel.Mac only accepts an update whose code signature matches the runnin… [+299 chars]"
+      - answer: real
+        file: build/installer.nsh
+        line: 16
+        summary: "The Windows Restart path can fail to install the update. `UpdateService.restart()` calls `quitAndInstall(true, true)`, which spawns the silent NSIS installer first and only then calls `app.quit()`. The repo's installer empties `customCheckAppRunning`, so the installer never waits for the app to exit… [+344 chars]"
+      - answer: real
+        file: electron/main.ts
+        line: 431
+        summary: "The `before-quit` handler calls `preventDefault()`, then `app.exit(0)` after the shutdown work. The updater install paths (`quitAndInstall(true, true)` and install-on-quit on macOS) depend on a normal quit sequence. The spec (section 3.3 and section 8) admits that whether Squirrel.Mac still applies … [+363 chars]"
+      - answer: real
+        file: electron/services/UpdateService.ts
+        line: 226
+        summary: "A failed background download could crash the app with a modal. `autoDownload = true`, and `await updater.checkForUpdates()` only observes the check. electron-updater's result also carries a separate `downloadPromise`, which is discarded here. If I recall electron-updater correctly, that promise reje… [+372 chars]"
   - name: pr-256
     base: fbf2c016da279019a93fe1f17c73cd9b6f40a259
     head: 0a503e89b2ab5b67379917ed800a0ff2a22742c2
@@ -234,11 +255,21 @@ cases:
     head: 6cb2dca5f0715c25e209b3318971633ab1c2ffb1
     expected_findings: []
     source: healthy control for PR 860
+    labels:
+      - answer: not_worth_raising
+        file: src/pages/Workspace/BuilderPane.tsx
+        line: 597
+        summary: "The group-with strip is offered on a row inside a negation group (a one-child `$nor`, drawn as 'NOT of that child'). Its label reads 'make an AND group with this condition', but `groupWithAt` wraps the row inside the NOT, so the tree becomes `NOT(a AND c)`. A reader of 'NOT a' who drops c expects `N… [+368 chars]"
   - name: pr-898
     base: d6712ac355f86129aebe91d316ebc04de596ecbf
     head: 5005eaec718fb1647fdf0082f81cd3a4a9eab346
     expected_findings: []
     source: healthy control for PR 863
+    labels:
+      - answer: real
+        file: src/pages/Workspace/views/JsonView.tsx
+        line: 74
+        summary: "The `{ …N }` / `[ …N ]` fold summary shows the wrong entry count for groups that hold a BinData value in shell form. `buildJsonTree` counts every direct-child `,` leaf as an entry separator. `toMongoshLiteral` writes `BinData(0, \"…\")`, and the comma inside its parentheses is a flat sibling token of … [+223 chars]"
   - name: pr-850
     base: d8358ef6a067b6f51756adf3cf494167fd1f6401
     head: 8d29ab9b09878ff2e800187cc8736950884af1c7
