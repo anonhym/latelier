@@ -54,7 +54,7 @@ export const AGENT_MAX_TIME_MS = 10_000;
 export const readOptions = { maxTimeMS: AGENT_MAX_TIME_MS, comment: AGENT_COMMENT } as const;
 
 /** Revives the Extended JSON an Agent sent, once the guards have read it as plain JSON. */
-function revive(value: unknown, field: string): Document {
+export function revive(value: unknown, field: string): Document {
   try {
     return reviveEjsonDocument<Document>(value, field);
   } catch (err) {

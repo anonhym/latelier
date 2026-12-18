@@ -30,6 +30,9 @@ import { useNow } from './useNow';
 
 const T = themeVars;
 
+/** A Query toast shows this many lines of the Agent's reason; Needs you shows the rest. */
+const QUERY_REASON_LINES = 3;
+
 export interface AgentToastHandlers {
   /** The user's ordinary connect action. */
   onOpenConnection: (connectionId: string) => void;
@@ -38,7 +41,7 @@ export interface AgentToastHandlers {
   onReview: (item: ProposalItem) => void;
   onOpenAgents: () => void;
   /** Fills a tab with a Query request's query, never run (X30 §20). */
-  onOpenQuery: (seed: QuerySeed) => void;
+  onOpenQuery: (seed: QuerySeed) => void | Promise<boolean | void>;
 }
 
 function Card({
@@ -178,7 +181,8 @@ function NoteProposalToast({ item, hide, onReview }: { item: NoteProposalItem; h
  * A Query request's toast (X30 §20.3): Open fills an unrun tab, Not now hides
  * the toast only, Decline refuses the query. Each hides the toast at once.
  */
-function QueryToast({ item, hide, onOpenQuery }: { item: QueryRequestItem; hide: () => void; onOpenQuery: (seed: QuerySeed) => void }) {
+function QueryToast({ item, hide, onOpenQuery }: { item: QueryRequestItem; hide: () => void; onOpenQuery: (seed: QuerySeed) => void | Promise<boolean | void> }) {
+  const label = `${item.agent} ${item.what} on ${item.namespace}`;
   return (
     <Card
       tone="accent"
@@ -186,7 +190,7 @@ function QueryToast({ item, hide, onOpenQuery }: { item: QueryRequestItem; hide:
       title={
         <>
           <QueryRequestSentence item={item} />
-          <QueryRequestReason item={item} />
+          <QueryRequestReason item={item} clampLines={QUERY_REASON_LINES} />
         </>
       }
       sub={item.meta}
@@ -196,6 +200,7 @@ function QueryToast({ item, hide, onOpenQuery }: { item: QueryRequestItem; hide:
     >
       <Button
         size="compact-sm"
+        aria-label={`${OPEN}: ${label}`}
         onClick={() => {
           hide();
           void openQueryRequest(item, onOpenQuery);
@@ -210,6 +215,7 @@ function QueryToast({ item, hide, onOpenQuery }: { item: QueryRequestItem; hide:
         size="compact-sm"
         variant="subtle"
         color="gray"
+        aria-label={`${DECLINE}: ${label}`}
         onClick={() => {
           hide();
           void declineQueryRequest(item);

@@ -249,10 +249,38 @@ describe('Agent toasts: Query requests (X30 §20.3)', () => {
     const [card] = queryCards();
     expect(card!.textContent).toContain('laptop-claude wants to show you a find on shop.orders');
     expect(card!.textContent).toContain('Orders still open');
-    fireEvent.click(within(card!).getByRole('button', { name: 'Open' }));
+    fireEvent.click(within(card!).getByRole('button', { name: 'Open: laptop-claude a find on shop.orders' }));
     expect(queryCards()).toHaveLength(0);
     await waitFor(() => expect(m.handlers.onOpenQuery).toHaveBeenCalledWith(expect.objectContaining({ kind: 'find', queryRaw: '{"a":1}' })));
-    expect(m.openQueryRequest).toHaveBeenCalledWith({ id: 'q1' });
+    expect(m.openQueryRequest).toHaveBeenNthCalledWith(1, { id: 'q1', keep: true });
+    await waitFor(() => expect(m.openQueryRequest).toHaveBeenNthCalledWith(2, { id: 'q1' }));
+  });
+
+  it('leaves the request in main when the tab could not be filled', async () => {
+    const m = mountQueries([query('q1')]);
+    m.handlers.onOpenQuery = vi.fn(async () => false);
+    m.update({ state: agentState({ queryRequests: [query('q1')] }) });
+    fireEvent.click(within(queryCards()[0]!).getByRole('button', { name: /^Open: / }));
+    await waitFor(() => expect(m.handlers.onOpenQuery).toHaveBeenCalled());
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(m.openQueryRequest.mock.calls).toEqual([[{ id: 'q1', keep: true }]]);
+  });
+
+  it('names Open and Decline for the request, as the Needs you rows do', () => {
+    mountQueries([query('q1')]);
+    const card = queryCards()[0]!;
+    expect(within(card).getByRole('button', { name: 'Open: laptop-claude a find on shop.orders' })).toBeTruthy();
+    expect(within(card).getByRole('button', { name: 'Decline: laptop-claude a find on shop.orders' })).toBeTruthy();
+  });
+
+  it('clamps a long reason to a few lines in the toast only', () => {
+    const reason = Array.from({ length: 500 }, (_, i) => `line ${i}`).join('\n');
+    mountQueries([query('q1', { reason })]);
+    const quote = within(queryCards()[0]!).getByText(/line 0/);
+    expect(quote.style.overflow).toBe('hidden');
+    expect(quote.style.getPropertyValue('-webkit-line-clamp')).toBe('3');
+    // The text itself is whole: Needs you shows it all.
+    expect(quote.textContent).toBe(reason);
   });
 
   it('Not now hides the toast only: the request stays in main', () => {
@@ -265,7 +293,7 @@ describe('Agent toasts: Query requests (X30 §20.3)', () => {
 
   it('Decline hides the toast and refuses the request', async () => {
     const m = mountQueries([query('q1')]);
-    fireEvent.click(within(queryCards()[0]!).getByRole('button', { name: 'Decline' }));
+    fireEvent.click(within(queryCards()[0]!).getByRole('button', { name: /^Decline: / }));
     expect(queryCards()).toHaveLength(0);
     await waitFor(() => expect(m.declineQueryRequest).toHaveBeenCalledWith({ id: 'q1' }));
   });

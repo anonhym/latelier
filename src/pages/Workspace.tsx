@@ -1854,15 +1854,17 @@ function WorkspaceInner() {
           const opened = await t.openAggregation({ ...target, initialState: { stages: seed.stages, activeStageId: null, dirty: true } });
           // Marks the pipeline for the strip's Agent tag; its first Run clears it.
           if (opened) t.patchAggregationState(opened.id, { agentSeeded: true });
-          return;
+          return true;
         }
         const tab = await t.openCollection({ ...target, reuseExisting: true });
         // From here on the tab runs only on the user's Run; the load below marks it so for good.
         if (restoredTabRef.current === tab.id) restoredTabRef.current = null;
         pendingSavedRef.current = { kind: 'saved', tabId: tab.id, payload: findSeedPayload(seed), run: false, agentSeeded: true };
         setPendingSavedTick((n) => n + 1);
+        return true;
       } catch (e) {
         notify.error(getErrorMessage(e, String(e)), { title: 'Could not open the query' });
+        return false;
       }
     },
     [tabsRef, setPendingSavedTick],
@@ -2059,7 +2061,7 @@ function WorkspaceInner() {
       onConnectAction={agentsTab.connectAction}
       activity={connectionActivity}
       onRetryActivity={retryConnectionActivity}
-      onOpenQuery={(seed) => void openAgentQuery(seed)}
+      onOpenQuery={openAgentQuery}
       onOpenCollection={openAgentCollection}
     />
   ) : null;
@@ -2200,7 +2202,7 @@ function WorkspaceInner() {
                 : { kind: 'home', proposalId: item.proposal.id },
             ),
           onOpenAgents: () => showAgentsPage(HOME_PAGE),
-          onOpenQuery: (seed) => void openAgentQuery(seed),
+          onOpenQuery: openAgentQuery,
         }}
       />
 

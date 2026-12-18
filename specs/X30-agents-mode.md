@@ -480,7 +480,7 @@ An Agent that wants the user to look at a query could only paste it in its chat.
 
 - **Needs you** (§8) lists each open Query request: "**{Agent}** wants to show you a find on **{db}.{collection}**", or "… an aggregation on …" for a pipeline. The meta line is client · folder · time, as for a Proposal. When the Agent gave a reason, it shows under the sentence, labelled "In {Agent}'s words", as a quoted, italic block of plain text, as a Proposal's reason does (X28 §5): never Markdown or HTML, nothing in it a link. Every name in the item came from the Agent: text only.
 - Its icon is the code glyph on the accent tile, the Proposal's colours: like a Proposal, it is a suggestion, not a refusal.
-- **Open** opens the query in a tab filled as Open as query fills one (§5.2): a find in its collection's tab through the saved-query load, marked Agent-seeded, never run; a pipeline in its collection's tab on the Aggregation view, which never runs by itself. The request leaves Needs you. A closed Connection is no obstacle to the request; the tab opens as Open as query opens one on it.
+- **Open** opens the query in a tab filled as Open as query fills one (§5.2): a find in its collection's tab through the saved-query load, marked Agent-seeded, never run; a pipeline in its collection's tab on the Aggregation view, which never runs by itself. The request leaves Needs you only once the tab is filled: a tab that could not be opened says so in a notification and leaves the request waiting. A closed Connection is no obstacle to the request; the tab opens as Open as query opens one on it.
 - **Decline** removes the request at once, with no app confirm: it costs the Agent nothing but this query in this session. The same query from the same session is then refused `QUERY_DECLINED` until the session ends.
 - There is no Not now in the list: an open request already waits there. A session page lists its own session's Query requests (§5.2).
 - Activity and History show a `show_query` row as "filed a query request · {ms} ms": it read nothing, so it counts no documents.
@@ -488,7 +488,7 @@ An Agent that wants the user to look at a query could only paste it in its chat.
 
 ### 20.3 Toasts
 
-- One toast per new Query request, by §10.1's rules: newest on top, not while the Needs you list is on screen, stays until acted on or dismissed. Its sentence is §20.2's, with the reason quoted under it, and its actions are **Open**, **Not now** (hides the toast; the request stays in Needs you and in the badge) and **Decline**. The ✕ reads "Dismiss query from {Agent}".
+- One toast per new Query request, by §10.1's rules: newest on top, not while the Needs you list is on screen, stays until acted on or dismissed. Its sentence is §20.2's, with the reason quoted under it, and its reason is cut to three lines with an ellipsis (Needs you shows all of it), and its actions are **Open**, **Not now** (hides the toast; the request stays in Needs you and in the badge) and **Decline**. The ✕ reads "Dismiss query from {Agent}".
 - From the fourth open Query request toast they fold, by the rule of §10.1, into "{n} queries from {Agent}" when one Agent sent them all, else "{n} Agent queries", with **Open**, which shows Needs you and hides those toasts. The ✕ reads "Dismiss {title}".
 
 ### 20.4 The badge and outside the window

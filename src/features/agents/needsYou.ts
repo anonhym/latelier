@@ -201,7 +201,7 @@ function queryItems(state: Requests, now: number): QueryRequestItem[] {
     key: `query:${req.id}`,
     request: req,
     sessionId: req.sessionId,
-    agent: req.tokenName ?? 'An Agent',
+    agent: req.tokenName || 'An Agent',
     what: queryWhat(req.kind),
     namespace: `${req.database}.${req.collection}`,
     at: req.createdAt,

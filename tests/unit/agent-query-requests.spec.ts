@@ -148,6 +148,16 @@ describe('QueryRequests', () => {
     expect(requests.open(id)).toBeNull();
   });
 
+  it('reads the query without taking the request when asked to keep it', () => {
+    const { requests } = setup();
+    const id = file(requests, AUTHOR);
+    expect(requests.open(id, true)).not.toBeNull();
+    expect(requests.list().map((r) => r.id)).toEqual([id]);
+    expect(requests.open(id, true)).not.toBeNull();
+    expect(requests.open(id)).not.toBeNull();
+    expect(requests.list()).toEqual([]);
+  });
+
   it('lets a session show an opened query again', () => {
     const { requests } = setup();
     requests.open(file(requests, AUTHOR));
