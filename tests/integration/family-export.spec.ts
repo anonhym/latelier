@@ -27,6 +27,7 @@ import { EXPORT_FORMAT as CONNECTION_EXPORT_FORMAT } from '../../electron/servic
 import { createTempDb, type TempDb } from '../helpers/db';
 import { createIpcShim } from '../helpers/ipcShim';
 import { testSenderCheck } from '../helpers/ipcSender';
+import { createNotes } from '../helpers/notes';
 
 function addConnection(db: Database, id: string, name: string): void {
   const now = new Date().toISOString();
@@ -57,7 +58,7 @@ describe('Family Export', () => {
     familyRepo = new FamilyRepo(tmp.db);
     rulesRepo = new ReferenceRulesRepo(tmp.db);
     summaryRepo = new RowSummaryRepo(tmp.db);
-    families = new FamilyService(familyRepo, rulesRepo, summaryRepo);
+    families = new FamilyService(familyRepo, rulesRepo, summaryRepo, createNotes(tmp.db).svc);
     clock = Date.parse('2026-11-18T12:00:00.000Z');
     savePath = null;
     openPath = null;

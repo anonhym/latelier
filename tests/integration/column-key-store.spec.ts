@@ -153,10 +153,11 @@ describe('column key store', () => {
       target_db, target_collection, target_field, pair_key, created_at, expires_at)
       VALUES ('p', 'reference_rule', 'pending', 'c1', 'n', 'd', 'o', 'cid', 'd', 'c', '_id', 'k', ?, ?)`).run(now, now);
     tmp.db.prepare(`INSERT INTO agent_proposal_backers (id, proposal_id, token_id, reason, created_at) VALUES ('b', 'p', 'tok', x'01', ?)`).run(now);
+    tmp.db.prepare(`INSERT INTO notes (id, connection_id, db_name, body, author_kind, created_at, updated_at) VALUES ('n', 'c1', 'd', x'01', 'user', ?, ?)`).run(now, now);
 
     resetProtectedData(tmp.db, log());
 
-    for (const table of ['recent_queries', 'recent_field_values', 'audit_log', 'saved_queries', 'workspace_tabs', 'agent_read_log', 'agent_sessions', 'agent_proposals', 'agent_proposal_backers', 'column_keys']) {
+    for (const table of ['recent_queries', 'recent_field_values', 'audit_log', 'saved_queries', 'workspace_tabs', 'agent_read_log', 'agent_sessions', 'agent_proposals', 'agent_proposal_backers', 'notes', 'column_keys']) {
       expect((tmp.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n, table).toBe(0);
     }
     // Hashes only, no sealed cell: the Agent Tokens outlive a key reset.

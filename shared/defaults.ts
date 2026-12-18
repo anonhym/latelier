@@ -66,3 +66,6 @@ export const DEFAULT_SCRIPT_TAB_STATE: ScriptTabState = deepFreeze({
   maxTimeMs: 60_000,
   resultPanelHeight: 240,
 });
+
+/** The longest Note, in characters (X31 §3). Main enforces it; the editor's counter shows it. */
+export const NOTE_MAX_CHARS = 500;
