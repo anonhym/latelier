@@ -495,14 +495,26 @@ describe('NotesService over real SQLite', () => {
       expect(svc.effective(A).map((n) => n.text)).toEqual(['Readable again.']);
     });
 
-    it('is replaced by an Override of the shared Note it stands on, and can be reset by id', () => {
+    it('is replaced by an Override of the shared Note it stands on, and can then be reset by id', () => {
       const familyId = families.create({ name: 'Shop', memberIds: [A] }).id;
       const shared = set(fam(familyId), 'Shared wording.');
       const broken = unreadable(conn(A));
+      const mine = svc.override({ connectionId: A, sharedNoteId: shared.id, patch: { text: 'Mine.' } });
+      expect(mine).toMatchObject({ id: broken.id, text: 'Mine.', owner: conn(A) });
+      expect(svc.effective(A).map((n) => [n.text, n.origin])).toEqual([['Mine.', 'override']]);
       svc.resetToShared(broken.id);
       expect(raw(broken.id)).toBeUndefined();
       expect(visibleNotes(svc.effective(A)).map((n) => n.text)).toEqual(['Shared wording.']);
-      expect(shared.id).toBeTruthy();
+    });
+
+    it('can be reset by id while it is still unreadable', () => {
+      const familyId = families.create({ name: 'Shop', memberIds: [A] }).id;
+      set(fam(familyId), 'Shared wording.');
+      const broken = unreadable(conn(A));
+      expect(() => repo.findByIdOrThrow(broken.id)).toThrow(/could not be decrypted/);
+      svc.resetToShared(broken.id);
+      expect(raw(broken.id)).toBeUndefined();
+      expect(visibleNotes(svc.effective(A)).map((n) => n.text)).toEqual(['Shared wording.']);
     });
 
     it('stays a Connection\'s own row when its Family is deleted with keep, and is not an error', () => {
