@@ -59,6 +59,21 @@ describe('agentNoteProposals:* channels', () => {
     expect(await ok(IPC_CHANNELS.agentNoteProposalsList, { sessionId: randomUUID() })).toEqual([]);
   });
 
+  it('lists every open Proposal even past the history cap, and cuts only decided history', async () => {
+    const { NOTE_PROPOSAL_LIST_MAX } = await import('../../electron/db/repositories/AgentNoteProposalRepo');
+    const total = NOTE_PROPOSAL_LIST_MAX + 5;
+    for (let i = 0; i < total; i++) {
+      h.noteProposalRepo.insert({
+        id: randomUUID(), connectionId: conn, connectionName: 'prod', dbName: 'shop', collection: `c${i}`,
+        tokenId, tokenName: 'laptop-claude', sessionId: null, clientName: null,
+        createdAt: new Date(1_700_000_000_000 + i * 1000).toISOString(), expiresAt: new Date(1_800_000_000_000).toISOString(),
+      });
+    }
+    const open = await ok<AgentNoteProposal[]>(IPC_CHANNELS.agentNoteProposalsList, { status: 'open' });
+    expect(open).toHaveLength(total);
+    expect(await ok<AgentNoteProposal[]>(IPC_CHANNELS.agentNoteProposalsList, {})).toHaveLength(NOTE_PROPOSAL_LIST_MAX);
+  });
+
   it('refuses a list query with an unknown key or a bad value', async () => {
     for (const payload of [{ status: 'pending' }, { tokenId: 'nope' }, { sessionId: 'nope' }, { limit: 5 }, undefined]) {
       expect(await invoke(IPC_CHANNELS.agentNoteProposalsList, payload), JSON.stringify(payload)).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });

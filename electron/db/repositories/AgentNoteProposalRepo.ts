@@ -269,10 +269,14 @@ export class AgentNoteProposalRepo {
     });
   }
 
-  /** Newest first on `(created_at, id)`, at most `NOTE_PROPOSAL_LIST_MAX`. */
+  /**
+   * Newest first on `(created_at, id)`. The open listing is never cut: Needs you and the badge treat it as
+   * complete, and it is bounded by the per-Agent cap of open Proposals. Decided history stops at `NOTE_PROPOSAL_LIST_MAX`.
+   */
   list(query: AgentNoteProposalsQuery): StoredNoteProposal[] {
     const clauses: string[] = [];
-    const params: Record<string, string | number> = { limit: NOTE_PROPOSAL_LIST_MAX };
+    // SQLite reads a negative LIMIT as no limit.
+    const params: Record<string, string | number> = { limit: query.status === 'open' ? -1 : NOTE_PROPOSAL_LIST_MAX };
     if (query.status === 'open') clauses.push(OPEN_SQL);
     else if (query.status === 'decided') clauses.push(`status NOT IN ('pending', 'later')`);
     if (query.sessionId !== undefined) {
