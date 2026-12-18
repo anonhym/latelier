@@ -1309,6 +1309,11 @@ function QueryBarInner({
                       closeQueries();
                       requestAgentsPage({ kind: 'activity', connectionId: meta.connectionId, database: meta.dbName, collection: meta.collection });
                     }}
+                    onAgentSession={(call) => {
+                      closeQueries();
+                      // Only a call with a session shows the link, so this is never null.
+                      requestAgentsPage({ kind: 'session', sessionId: call.sessionId!, agentName: call.tokenName, tokenId: call.tokenId });
+                    }}
                   />
                 </Tabs.Panel>
               </Tabs>

@@ -203,7 +203,7 @@ Agent calls on a collection appear in its Saved | History popover ([W10 §6](./W
 
 - A segmented filter, **All · Mine · Agents**, defaulting to All.
 - Agent rows come from `agentAccess:list-calls` filtered to the tab's Connection, database and collection: finds and counts in the Documents history. The Aggregation tab has no history yet, so Agent aggregations are not shown there; that waits for an Aggregation history, a separate piece of work. They merge with the user's rows by time. Nothing is written to `recent_queries` (X27 §6.3).
-- Each Agent row carries a chip, "Agent · {client name}", and its tooltip names the Agent and session.
+- Each Agent row carries a chip, "Agent · {client name}", and its tooltip names the Agent and session. A row whose call has a session also carries a **Session** link, which closes the History and shows that session's page in the Agents tab; a call with no session has none.
 - Agent rows offer **Load**, which fills the editor without running, never "Run here". Load marks the tab Agent-seeded as Open as query does (§5.2), so the loaded query never runs automatically, on a later connect or after a relaunch, until the user runs it. Refused and cut rows offer Copy only, for the reason in §5.2.
 - The footer links to the session pages: "All Agent activity on {collection}" opens All activity filtered to it.
 
@@ -310,7 +310,7 @@ Settled for §19 on 2026-12-10, inside the approved layout, with no new canvas r
 - `agents-home.spec.tsx`: the checklist ticking, the Connections table rows and states, the switch calling `set-shared`, the request tint and its Open.
 - `agents-session-page.spec.tsx`: identity sources, the folder "not reported", live append, Refused only, Open as query rules, End and Revoke.
 - `agents-connect-panel.spec.tsx`: "copied" only after resolve, cancel leaves step 1, a second Copy calls `copy-setup` on the same token, "Connected" on the first session, no token in the DOM.
-- `history-agent-rows.spec.tsx`: merged rows, the chip, the filter, Load without run, Copy only on refused rows.
+- `history-agent-rows.spec.tsx`: merged rows, the chip, the filter, Load without run, Copy only on refused rows, the Session link.
 - `agents-tab.spec.tsx`: one tab only, always last, never sent to `tabs:*`, counted last by ⌘1–⌘9; ⌘W closes it and leaves the mode; focused at quit, the last focused stored tab is restored; All activity's filters and open call, a session's Outcome and an Agent page's Sort by and scroll come back after another tab was in front, and a cleared filter stays cleared (§5.0).
 
 **E2E**

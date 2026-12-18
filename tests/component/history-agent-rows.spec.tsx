@@ -61,8 +61,19 @@ function mount({ runs = [] as RecentQuery[], calls = [] as AgentCallRow[], failC
   const onRunHere = vi.fn<(r: RecentQuery) => void>();
   const onLoad = vi.fn<(p: LegacySavedFindPayload) => void>();
   const onAgentActivity = vi.fn();
-  render(<RecentTab connectionId="c1" dbName="shop" collection="orders" onRunHere={onRunHere} onLoad={onLoad} onAgentActivity={onAgentActivity} />);
-  return { queries, onRunHere, onLoad, onAgentActivity };
+  const onAgentSession = vi.fn<(c: AgentCallRow) => void>();
+  render(
+    <RecentTab
+      connectionId="c1"
+      dbName="shop"
+      collection="orders"
+      onRunHere={onRunHere}
+      onLoad={onLoad}
+      onAgentActivity={onAgentActivity}
+      onAgentSession={onAgentSession}
+    />,
+  );
+  return { queries, onRunHere, onLoad, onAgentActivity, onAgentSession };
 }
 
 const agentRows = () => screen.queryAllByTestId('recent-agent-row');
@@ -117,6 +128,18 @@ describe('History with Agent rows', () => {
     fireEvent.click(within(row).getByRole('button', { name: 'Load {"status":"shipped"} into the editor' }));
     expect(m.onLoad).toHaveBeenCalledWith(expect.objectContaining({ kind: 'find', queryRaw: '{"status":"shipped"}' }));
     expect(m.onRunHere).not.toHaveBeenCalled();
+  });
+
+  it('links an Agent row to its session, and leaves one with no session unlinked', async () => {
+    const m = mount({ calls: [agentFind('k1', 5, {}, { sessionId: 's9' }), agentFind('k2', 8, {}, { sessionId: null })] });
+    const rows = await screen.findAllByTestId('recent-agent-row');
+    expect(rows).toHaveLength(2);
+    expect(within(rows[1]!).queryByTestId('recent-agent-session')).toBeNull();
+    fireEvent.click(within(rows[0]!).getByRole('button', { name: 'Open the session of this find call' }));
+    expect(m.onAgentSession).toHaveBeenCalledTimes(1);
+    expect(m.onAgentSession.mock.calls[0]![0]).toMatchObject({ id: 'k1', sessionId: 's9' });
+    // The link is its own control: it never loads the row's query.
+    expect(m.onLoad).not.toHaveBeenCalled();
   });
 
   it('Load hands over the limit the Agent sent', async () => {
@@ -254,5 +277,12 @@ describe('History in the Filter Bar', () => {
     await openHistory([]);
     fireEvent.click(await screen.findByRole('button', { name: 'All Agent activity on orders' }));
     expect(takeAgentsPageRequest()).toEqual({ kind: 'activity', connectionId: 'c1', database: 'shop', collection: 'orders' });
+  });
+
+  it('an Agent row\'s Session link asks for that session in the Agents tab and closes the History', async () => {
+    await openHistory([agentFind('k1', 5, {}, { sessionId: 's9', tokenId: 't-a', tokenName: 'laptop-claude' })]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open the session of this find call' }));
+    expect(takeAgentsPageRequest()).toEqual({ kind: 'session', sessionId: 's9', agentName: 'laptop-claude', tokenId: 't-a' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });
