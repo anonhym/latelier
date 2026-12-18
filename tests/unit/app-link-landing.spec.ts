@@ -57,6 +57,27 @@ describe('landAppLink', () => {
     onlyCalled(to, 'revealConnection', 'info');
   });
 
+  it.each([
+    ['admin', 'users'],
+    ['LOCAL', 'oplog.rs'],
+    ['Config', 'settings'],
+    ['shop', 'system.profile'],
+    ['shop', 'system.views'],
+  ])('says a collection link to %s.%s points nowhere, on an open or a closed Connection', async (database, collection) => {
+    for (const connectionId of [OPEN, CLOSED]) {
+      const to = landing();
+      await landAppLink({ kind: 'collection', connectionId, database, collection }, to);
+      expect(to.error).toHaveBeenCalledWith(NOWHERE_MESSAGE);
+      onlyCalled(to, 'error');
+    }
+  });
+
+  it('opens a collection whose name only resembles a refused one', async () => {
+    const to = landing();
+    await landAppLink({ kind: 'collection', connectionId: OPEN, database: 'administrator', collection: 'mysystem.x' }, to);
+    expect(to.openCollection).toHaveBeenCalled();
+  });
+
   it('says a Connection or collection link to no saved Connection points nowhere', async () => {
     for (const link of [
       { kind: 'connection', connectionId: OTHER },

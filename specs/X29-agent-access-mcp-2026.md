@@ -83,7 +83,7 @@ Otherwise the call fails with `NOT_OPEN`, as today. `ACCESS_OFF` and `NOT_SHARED
 
 ### 4.2 The asking round
 
-The call answers `input_required` with one embedded request, keyed `openConnection`. A request that declares URL mode gets it as a URL-mode elicitation, whether or not it also declares form: `mode: "url"`, the same `message`, and `url: latelier://connection/<connectionId>`, the Connection's app link ([X32](./X32-app-links.md) §8), which only shows the Connection. A URL-only request about an id that makes no link is not asked. Otherwise it is a form:
+The call answers `input_required` with one embedded request, keyed `openConnection`. A request that declares URL mode gets it as a URL-mode elicitation, whether or not it also declares form: `mode: "url"`, a `message` worded for following the link (`The Connection "<name>" is closed. Follow the link to see it in L'Atelier, open it there, then accept to continue.`), and `url: latelier://connection/<connectionId>`, the Connection's app link ([X32](./X32-app-links.md) §8), which only shows the Connection. A URL-only request about an id that makes no link is not asked. Otherwise it is a form:
 
 - `method: "elicitation/create"`, `mode: "form"`.
 - `message`, written by the app: `The Connection "<name>" is closed. Open it in L'Atelier, then accept to continue.` `<name>` is the Connection name the user chose, cut to 256 characters. Nothing from the database goes into the message.

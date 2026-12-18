@@ -18,6 +18,8 @@ export interface AppLinkInboxDeps {
   createWindow: () => void;
   /** False until the app is ready and its database open: a link that launched the app waits for that. */
   ready: () => boolean;
+  /** Whether a link brings the window to the screen; false for a test instance, whose windows stay hidden. Default true. */
+  showWindow?: boolean;
   /** Told the kind of each link received, never its text. */
   onReceived?: (kind: ReceivedAppLink['kind']) => void;
 }
@@ -49,7 +51,7 @@ export class AppLinkInbox {
       return;
     }
     if (w.isMinimized()) w.restore();
-    w.show();
+    if (this.deps.showWindow !== false) w.show();
     w.focus();
     w.sendLinkPing();
   }

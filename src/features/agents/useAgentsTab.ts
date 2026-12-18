@@ -84,7 +84,10 @@ export function useAgentsTab(): AgentsTabApi {
   );
 }
 
-/** All activity's filters as the page now has them, kept so a bare link to it can bring them back. */
+/**
+ * All activity's filters as the page now has them, kept so a bare link to it can bring them back. A page that
+ * names a call carries no filters by design (so none can hide the call), which is not the user clearing them.
+ */
 function rememberFilters(views: AgentsPageViews, page: AgentsPage): AgentsPageViews {
-  return page.kind === 'activity' ? withView(views, viewKey(page), { filters: activityFiltersOf(page) }) : views;
+  return page.kind === 'activity' && page.callId === undefined ? withView(views, viewKey(page), { filters: activityFiltersOf(page) }) : views;
 }

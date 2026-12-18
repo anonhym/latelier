@@ -109,7 +109,7 @@ import { AgentProposalService } from './services/AgentProposalService.ts';
 import { NeedsYouNotifier } from './services/NeedsYouNotifier.ts';
 import { NeedsYouFocus } from './services/needsYouFocus.ts';
 import { AppLinkInbox } from './links/appLinkInbox.ts';
-import { APP_LINK_SCHEME, linkFromArgv } from './links/appLink.ts';
+import { linkFromArgv, registerAppLinkScheme } from './links/appLink.ts';
 import { registerAppLinkChannels } from './ipc/handlers/appLinks.ts';
 import { AgentProposalRepo } from './db/repositories/AgentProposalRepo.ts';
 import { registerAgentNoteProposalsChannels } from './ipc/handlers/agentNoteProposals.ts';
@@ -255,6 +255,8 @@ const appLinks = new AppLinkInbox({
     if (db) createWindow();
   },
   ready: () => appLinksReady,
+  // An e2e run keeps its windows hidden: a link must not show one on the user's screen.
+  showWindow: !isTestInstance,
   // The kind only: the link's text is whatever its sender wrote.
   onReceived: (kind) => log?.info('app-link', 'link received', { kind }),
 });
@@ -1237,9 +1239,7 @@ app.whenReady().then(() => {
   app.once('will-quit', () => updateSvc.stop());
 
   // 6. Window
-  // Only an installed build takes the scheme: a dev build or an e2e run would
-  // take it over from the installed app, and links would open the wrong one.
-  if (app.isPackaged && !isTestInstance && !app.setAsDefaultProtocolClient(APP_LINK_SCHEME)) {
+  if (registerAppLinkScheme(app, isTestInstance) === 'failed') {
     log.warn('app-link', 'could not register the latelier:// scheme');
   }
   // A cold start on Windows and Linux carries its link as an argument.

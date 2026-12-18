@@ -183,7 +183,7 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
       const reply = await r.call(session, 'find', findArgs, signal, { canAsk, canAskUrl: true, answer: 'none' });
       expect(reply).toEqual({
         kind: 'ask',
-        message: `The Connection "prod" is closed. Open it in L'Atelier, then accept to continue.`,
+        message: `The Connection "prod" is closed. Follow the link to see it in L'Atelier, open it there, then accept to continue.`,
         url: `latelier://connection/${CONNECTION}`,
       });
       expect(written).toEqual(['INPUT_REQUIRED']);

@@ -506,6 +506,8 @@ function WorkspaceInner() {
     | { kind: 'saved'; tabId: string; payload: LegacySavedFindPayload; run: boolean; agentSeeded?: true }
     | { kind: 'filter'; tabId: string; request: FilterRequest }
     | { kind: 'rename'; tabId: string; savedId: string }
+    // A tab a `latelier://` link opened (X32 §6): it shows and does not run, since a link carries no query.
+    | { kind: 'hold'; tabId: string }
     // `before` is the tab list the open was asked against: the run waits for a newer one.
     | { kind: 'runPipeline'; tabId: string; savedId: string; before: WorkspaceTab[] }
     | null
@@ -1808,6 +1810,11 @@ function WorkspaceInner() {
       return;
     }
     pendingSavedRef.current = null;
+    if (pending.kind === 'hold') {
+      // The auto-run above re-fires once after this clears; it must not run the default find.
+      skipAutoRunRef.current = tab.id;
+      return;
+    }
     if (pending.kind === 'rename') {
       // The Saved list's own inline rename, in the Filter Bar row's popover,
       // which opens on the request.
@@ -1879,6 +1886,19 @@ function WorkspaceInner() {
     },
     [tabsRef],
   );
+  // X32 §6: a link's collection opens in its tab, reused when it has one, and does not run: the link carries no query.
+  const openLinkedCollection = React.useCallback(
+    (target: CollectionTarget) => {
+      tabsRef.current
+        .openCollection({ connectionId: target.connectionId, dbName: target.database, collection: target.collection, reuseExisting: true })
+        .then((tab) => {
+          pendingSavedRef.current = { kind: 'hold', tabId: tab.id };
+          setPendingSavedTick((n) => n + 1);
+        })
+        .catch((e: unknown) => notify.error(getErrorMessage(e, String(e)), { title: 'Could not open the collection' }));
+    },
+    [tabsRef, setPendingSavedTick],
+  );
   // X32 §6: a `latelier://` link lands once Connections and tabs have loaded.
   // Main holds the link; the mount and each ping take it, so it lands once.
   // Landing only navigates: no path here connects, runs or changes anything.
@@ -1901,7 +1921,7 @@ function WorkspaceInner() {
     },
     openCollection: (target) => {
       changeSidebarMode('databases');
-      openAgentCollection(target);
+      openLinkedCollection(target);
     },
     showAgentsPage,
     findSession: async (id) => {
