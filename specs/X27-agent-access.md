@@ -146,6 +146,7 @@ There is no HTTP server and no TCP port. Every Agent client in scope supports st
 ### 4.4 Lifecycle
 
 - **Starts** when Agent Access is on, after the pool and services are built in `app.whenReady()`.
+- **A failed start is recorded.** When the switch is on and the server cannot listen, `AgentAccessState.listenError` carries a short reason and the app logs the error code only: another program answering on the socket ("another copy of L'Atelier or another program is already listening on the Agent socket"), `EADDRINUSE` ("the socket path is in use"), `EACCES` or `EPERM` ("permission was denied on the socket folder"), anything else ("an unexpected error (see the log)"). It clears on a successful start and when the switch goes off.
 - **Stops** when Agent Access is turned off: the listener closes, every live session closes, and in-flight work is cancelled (§10).
 - **At quit**, "stop agent server" is the **first** step of the teardown sequence in `beginShutdown`, before the pool disconnects. Agent work does not count in `runningWork()` and never triggers the quit prompt.
 - **Test instances** (`ATELIER_USER_DATA_DIR` set) put the socket under their throwaway `userData`, so parallel or leftover instances never collide.
@@ -331,6 +332,8 @@ Each of these cancels every Agent operation in flight on the affected Connection
 | MCP `notifications/cancelled` from the client | that one request (the SDK exposes it as the handler's abort signal) |
 
 The driver (7.7) accepts no abort signal on `listIndexes` or `estimatedDocumentCount`. Those two run to their end after a token revoke or an MCP cancel; revoking or closing the Connection, or turning Agent Access off, still stops them because the agent client is closed. Their result is discarded either way. An edit that changes which server or user a Connection points at (the fields the app already treats as identity) clears its Shared with Agents flag and cancels its in-flight work; the user shares it again through the dialog.
+
+Closing is orderly: the server stops listening, waits for each running `tools/call` to send its answer (up to 3 seconds, 0.5 at quit), then ends each socket with a graceful FIN. A call that Agent Access going off cut short therefore reaches the client as its `ACCESS_OFF` answer before the socket closes, not as a dropped connection. A client that never lets its socket close cannot hold this up: pending sockets (not yet past the handshake) are destroyed at once, and after 2 seconds (0.5 at quit) the server destroys every socket still open, however its session ended, and the stop completes. At quit a call that arrives during the drain is refused `CANCELLED` unread.
 
 A request the bridge had relayed and the app had not answered when the socket closed (Agent Access turned off, token revoked, app quit) is answered by the bridge with `UNREACHABLE` (§17.15), so the Agent gets an answer where it used to get silence.
 
@@ -616,6 +619,7 @@ The two fit together: X29's question tells the user to open the Connection in L'
 - **Only `NOT_OPEN` and `INPUT_REQUIRED` make a request.** `NOT_SHARED` never does: an unknown id reads as not shared (`AgentGate.checkConnection`), so a request built on it would let text the Agent read point a "share this?" prompt at any Connection id it guessed. A Connection an Agent can name has been shared already, and §2 lists it as `unavailable`.
 - A request ends when its Connection opens, when the user dismisses it (`agentAccess:dismiss-request` `{ sessionId, connectionId }`), when its session ends, when the Connection is unshared or deleted, or 30 minutes after its `lastAt`. Requests are not persisted.
 - **A dismissal holds for the session.** After the user dismisses a (session, Connection) pair, further `NOT_OPEN` or `INPUT_REQUIRED` rows on it make no new request for the rest of that session, so an Agent steered by its data cannot keep asking the user to open a Connection. The refusals are still logged.
+- **An open clears the marks.** When a Connection becomes open, every session's dismissal and host decline for it are forgotten, so the user's earlier no (which answered a question about a closed Connection) does not outlive the Connection having been open: if it is closed again, a later `NOT_OPEN` raises a new request and asks once more. A decline with no open in between stays quiet.
 - **The Agent never opens anything.** The renderer's Open button runs the user's ordinary connect action. §1's "letting an Agent open, wake or connect a Connection" stays out of scope: the Agent asks, and a person clicks.
 - The `NOT_OPEN` message to the Agent depends on whether the user has already said no:
   - By default it is "This Connection is not open. L'Atelier has asked the user to open it. Call list_connections to see when its state is \"available\", or ask the user to tell you when it is open."

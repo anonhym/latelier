@@ -21,6 +21,7 @@ type Deep<T> = {
 export const AGENT_ACCESS_OFF: AgentAccessState = {
   enabled: false,
   socketPath: '',
+  listenError: null,
   sessionReadCount: 0,
   sessionCount: 0,
   sessions: [],

@@ -164,7 +164,7 @@ Losing the clipboard means **Copy setup again**: the token is never on screen an
 
 The gear in the Agents sidebar header opens it in the Agents tab:
 
-- **Agent Access**: the switch (X27 §3.1's main dialog to turn on; off is immediate) and one status line.
+- **Agent Access**: the switch (X27 §3.1's main dialog to turn on; off is immediate) and one status line. While the switch is on but the server could not start listening (X27 §4.4), one more line in the red inline-error style (`role="alert"`) says "Agent Access is on, but L'Atelier could not start listening: {reason}." The same line shows in Settings (§11), which draws the same switch.
 - **Bridge**: installed or not, its path, and **Remove bridge** (refused while Agent Access is on, as today).
 - **Troubleshooting**, collapsed: the socket path and, on Windows, X27 §4.3's pipe caveat in plain words.
 - **What an Agent can do**: the tools in groups. Explore: list Connections, databases, collections and indexes, collection schema, collection stats, server info. Read: find, count, distinct values, aggregate. Check: explain. Relations: list and suggest references. Propose: a Reference Rule, and reading the status of a Proposal it filed. Then the limits from X27 §6.4 and §9.2 as a short table; the size card reads "64 KiB per answer by default, up to 1 MiB on request, cut cleanly and labelled", and the queue card reads "2 + 16 running + waiting per Connection (15 s at most), then BUSY", the numbers of X27 §6.4.
