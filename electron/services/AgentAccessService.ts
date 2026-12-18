@@ -38,7 +38,7 @@ import {
 } from '../agent/dialogCopy.ts';
 import type { BridgeHandle } from '../agent/bridgeInstall.ts';
 import { failedVerdict, privilegeVerdict } from '../agent/privilegeVerdict.ts';
-import { assignServerNames, claudeCodeCommandTemplate, configSnippet, snippetLabel, snippetTemplates } from '../agent/snippets.ts';
+import { assignServerNames, MCP_SERVER_NAME, NEW_AGENT_SLUG, claudeCodeCommandTemplate, configSnippet, snippetLabel, snippetTemplates } from '../agent/snippets.ts';
 import { ConnectionRequests } from '../agent/connectionRequests.ts';
 import { AgentGate, type AgentPool } from '../agent/AgentGate.ts';
 import { AgentServer, type AgentSessionEvent } from '../agent/AgentServer.ts';
@@ -491,7 +491,8 @@ export class AgentAccessService {
     if (!this.deps.tokenRepo.deleteById(id)) throw new NotFoundError(`agent token ${id} not found`);
     const stored = this.storedServerNames();
     if (Object.hasOwn(stored, id)) {
-      const { [id]: _gone, ...rest } = stored;
+      const rest = { ...stored };
+      delete rest[id];
       this.deps.appState.set(AGENT_SERVER_NAMES_KEY, rest);
     }
     this.gate.revokeToken(id);
@@ -519,6 +520,8 @@ export class AgentAccessService {
     for (const [id, serverName] of this.serverNames()) {
       agentSetups[id] = { serverName, templates: snippetTemplates(this.deps.bridge.installedPath, this.deps.platform, serverName) };
     }
+    // An Agent not yet created takes latelier while it is free; otherwise its name comes from the name typed, which main does not know yet.
+    const newServerName = [...this.serverNames().values()].includes(MCP_SERVER_NAME) ? `${MCP_SERVER_NAME}-${NEW_AGENT_SLUG}` : MCP_SERVER_NAME;
     const privilege: Record<string, PrivilegeResult> = {};
     for (const [id, result] of this.privilegeByConnection) {
       if (shared.has(id)) privilege[id] = result;
@@ -535,6 +538,10 @@ export class AgentAccessService {
       claudeCodeCommand: claudeCodeCommandTemplate(this.deps.bridge.installedPath, this.deps.platform),
       snippetTemplates: snippetTemplates(this.deps.bridge.installedPath, this.deps.platform),
       agentSetups,
+      newAgentSetup: {
+        serverName: newServerName,
+        templates: snippetTemplates(this.deps.bridge.installedPath, this.deps.platform, newServerName),
+      },
       connectionRequests: this.requests.list(),
       platformCaveat: this.deps.platform === 'win32' ? 'windows-pipe' : null,
       privilege,

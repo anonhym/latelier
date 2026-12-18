@@ -266,6 +266,33 @@ describe('Agents Home', () => {
       expect(within(shop).queryByRole('button', { name: /retry/i })).toBeNull();
     });
 
+    it('keeps saying could not read while a Retry is out, and a second press is no second read', async () => {
+      let release!: () => void;
+      let failing = true;
+      const held = new Promise<void>((r) => (release = r));
+      const listCalls = vi.fn(async (q: { connectionId?: string }) => {
+        if (q.connectionId !== 'c-shop') return [];
+        if (failing) throw new Error('database is locked');
+        await held;
+        return [];
+      });
+      mount({ state: agentState(), agentAccess: { listCalls: listCalls as never } });
+      const shop = row('Shop (prod)');
+      await within(shop).findByText('could not read');
+      failing = false;
+      const before = listCalls.mock.calls.length;
+      fireEvent.click(within(shop).getByRole('button', { name: /retry/i }));
+      fireEvent.click(within(shop).getByRole('button', { name: /retry/i }));
+      await waitFor(() => expect(listCalls.mock.calls.length).toBe(before + 1));
+      // Nothing is known yet: never "never".
+      expect(within(shop).getByText('could not read')).toBeTruthy();
+      expect(within(shop).queryByText('never')).toBeNull();
+      await act(async () => release());
+      // Only a read that found no calls may say never.
+      expect(await within(shop).findByText('never')).toBeTruthy();
+      expect(listCalls.mock.calls.length).toBe(before + 1);
+    });
+
     it('a live call replaces a failed read with the call it saw', async () => {
       const listCalls = vi.fn(async (q: { connectionId?: string }) => {
         if (q.connectionId === 'c-shop') throw new Error('database is locked');

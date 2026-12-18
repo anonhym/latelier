@@ -2060,6 +2060,11 @@ export interface AgentAccessState {
    * placeholder. Never holds a token.
    */
   agentSetups: Record<string, { serverName: string; templates: Record<SnippetClient, string> }>;
+  /**
+   * The setup of an Agent not yet created: `latelier` while no live Agent holds
+   * it, else `latelier-AGENT_NAME`, standing for the name derived from the name typed.
+   */
+  newAgentSetup: { serverName: string; templates: Record<SnippetClient, string> };
   platformCaveat: 'windows-pipe' | null;
   /** Last privilege result per Connection id, this app run only; display only, never consulted before sharing. */
   privilege: Record<string, PrivilegeResult>;

@@ -46,15 +46,21 @@ export function useConnectionActivity(
   const read = React.useRef(new Set<string>());
   const idsKey = [...connectionIds].sort(compareCodeUnits).join('\u0000');
 
+  // Connections whose read is out: a Retry pressed twice is one read, and the failed record stays until the read answers.
+  const inFlight = React.useRef(new Set<string>());
   const readOne = React.useCallback((id: string, now: number) => {
+    if (inFlight.current.has(id)) return;
+    inFlight.current.add(id);
     read.current.add(id);
-    readRecentCalls(id, now).then(
-      (rows) => setActivity((prev) => foldActivity(rows, markRead(prev, id))),
-      (err: unknown) => {
-        logFailure('reading recent Agent calls', err);
-        setActivity((prev) => markFailed(prev, id));
-      },
-    );
+    readRecentCalls(id, now)
+      .then(
+        (rows) => setActivity((prev) => foldActivity(rows, markRead(prev, id))),
+        (err: unknown) => {
+          logFailure('reading recent Agent calls', err);
+          setActivity((prev) => markFailed(prev, id));
+        },
+      )
+      .finally(() => inFlight.current.delete(id));
   }, []);
 
   React.useEffect(() => {

@@ -133,7 +133,7 @@ From top to bottom:
 > Amended on 2026-12-10 by §19.3: sort, folder filter, hidden empty sessions, a count, live updates that keep the loaded pages, and Clear ended sessions.
 
 - The token's name, when it was created and last used, and its sessions, live and ended, with **Show more** paging through `agentAccess:list-sessions`.
-- **Copy setup again…** opens the Connect panel (§6) bound to this Agent, in its reconnect wording, instead of a dialog of its own. Pressing Copy there runs X27 §16.8's `copy-setup`; the confirm says the token will be regenerated and live sessions will end.
+- **Copy setup again…** opens the Connect panel (§6) bound to this Agent, in its reconnect wording, instead of a dialog of its own. If the Agent is revoked while the panel is open, it says "This Agent no longer exists: it was revoked." with a way back to Home. A new Agent's preview shows `latelier`, or `latelier-AGENT_NAME` once `latelier` is taken, since the name derives from the name typed (`AgentAccessState.newAgentSetup`). Pressing Copy there runs X27 §16.8's `copy-setup`; the confirm says the token will be regenerated and live sessions will end.
 - **Rename…** (`agentAccess:rename-token` `{ id, name }`, 1 to 64 characters, as `agent_tokens.name`). The Read Log keeps the name each row was written with.
 - **Revoke…**, as on the session page.
 
@@ -148,7 +148,7 @@ A panel in the Agents tab, from + Connect an Agent, the checklist, or the palett
 
 The wording of where to paste for Claude Desktop and Cursor is checked against the current clients when this is built (manual test). Until then it names the client's MCP settings without a menu path.
 
-**Copy is blocked** while Agent Access is off ("Agent Access is off") or the bridge is not installed ("The Agent Bridge is not installed"): the button is disabled and one line of red text beside it gives the reason, since a setup copied then would wait for a first call that cannot arrive. Agent Access is checked first.
+**Copy is blocked** while Agent Access is off ("Agent Access is off") or the bridge is not installed ("The Agent Bridge is not installed"): the button is disabled and one line of red text below it gives the reason, since a setup copied then would wait for a first call that cannot arrive. Agent Access is checked first.
 
 **Reconnecting.** An Agent's **Copy setup again…** (the sidebar menu, the Agent page) opens this panel bound to that Agent, always fresh: the heading is "Reconnect {name}", step 1 reads "Copy the setup again (this replaces the old token; its live sessions end)", there is no name field to fill, and the last step reads "Waiting for {name} to reconnect…" until a session of that token starts **after** the copy, since copying ended the ones before it. Then it turns to "Connected" with the link to the session, as for a first connect.
 

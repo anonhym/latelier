@@ -6,6 +6,9 @@ export type { SnippetClient };
 /** The MCP server name the first Agent registers, and the prefix of every later Agent's. */
 export const MCP_SERVER_NAME = 'latelier';
 
+/** What stands for the slug in a setup shown before the Agent has a name: it is derived from the name typed. */
+export const NEW_AGENT_SLUG = 'AGENT_NAME';
+
 /** Longest slug a derived server name carries after `latelier-`. */
 const SLUG_MAX = 40;
 

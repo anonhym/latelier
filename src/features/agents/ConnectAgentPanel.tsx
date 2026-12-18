@@ -20,7 +20,7 @@ import {
   type ConnectDrafts,
   type ConnectPanelAction,
 } from './connectPanel';
-import { afterPasteLines, DEFAULT_SERVER_NAME, pasteWhere, TOKEN_PLACEHOLDER } from './connectCopy';
+import { afterPasteLines, pasteWhere, TOKEN_PLACEHOLDER } from './connectCopy';
 import { announceCopied, clientLabel } from './useAgentTokenActions';
 
 const T = themeVars;
@@ -182,10 +182,10 @@ export function ConnectAgentPanel({
   // Copying again ends the Agent's live sessions, so any session after a copy here is a new one.
   const session = panel.copiedAt ? firstSessionOf(state.sessions, panel.tokenId, panel.copiedAt) : null;
   const blocked = copyBlockedReason(state);
-  // A bound Agent's setup names its own server; a new one shows the first Agent's until it has a token.
-  const setup = panel.tokenId ? state.agentSetups[panel.tokenId] : undefined;
-  const serverName = setup?.serverName ?? DEFAULT_SERVER_NAME;
-  const snippet = setup?.templates[panel.client] ?? state.snippetTemplates[panel.client];
+  // A bound Agent's setup names its own server; a new one shows what its first copy would write.
+  const setup = (panel.tokenId ? state.agentSetups[panel.tokenId] : undefined) ?? state.newAgentSetup;
+  const serverName = setup.serverName;
+  const snippet = setup.templates[panel.client];
   const afterPaste = afterPasteLines(panel.client, serverName, state.bridgePath);
 
   const copy = async () => {
@@ -204,6 +204,18 @@ export function ConnectAgentPanel({
       notify.error(getErrorMessage(err, 'Could not copy the setup.'));
     }
   };
+
+  // Revoked while its panel was open: there is nothing left to reconnect.
+  if (panel.reconnect && !token) {
+    return (
+      <div data-testid="connect-agent-missing" style={{ display: 'flex', flexDirection: 'column', gap: themeVars.gapMd, alignItems: 'flex-start' }}>
+        <div style={{ fontSize: T.fsMd, color: T.textMuted }}>This Agent no longer exists: it was revoked.</div>
+        <Button size="xs" variant="default" onClick={() => onNavigate({ kind: 'home' })}>
+          Back to Agents
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div data-testid="connect-agent-panel" style={{ display: 'flex', flexDirection: 'column', gap: themeVars.gapLg, maxWidth: 760 }}>

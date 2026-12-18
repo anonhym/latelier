@@ -1,8 +1,5 @@
 import type { SnippetClient } from '@shared/types';
 
-/** The server name the first Agent registers, as main's `MCP_SERVER_NAME`. */
-export const DEFAULT_SERVER_NAME = 'latelier';
-
 /**
  * Whether the bridge's `--doctor` checks the Agent Token. Until it does, the
  * paste text only promises what it checks today: that the app is reachable.
@@ -31,9 +28,14 @@ export function pasteWhere(client: SnippetClient, serverName: string): string {
  * What to run afterwards, for the one client with a command line to check
  * with: how to see the server, how to remove it, and the bridge's own check.
  */
-export function afterPasteLines(client: SnippetClient, serverName: string, bridgePath: string): string[] {
+export function afterPasteLines(
+  client: SnippetClient,
+  serverName: string,
+  bridgePath: string,
+  doctorChecksToken: boolean = DOCTOR_CHECKS_TOKEN,
+): string[] {
   if (client !== 'claude-code-cli') return [];
-  const doctor = DOCTOR_CHECKS_TOKEN
+  const doctor = doctorChecksToken
     ? `Troubleshoot: run "${bridgePath}" --doctor with LATELIER_AGENT_TOKEN set; it checks the bridge, the app and the token.`
     : `Troubleshoot: run "${bridgePath}" --doctor; it checks that the bridge can reach the app.`;
   return [

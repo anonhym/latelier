@@ -269,6 +269,16 @@ describe('the Connect an Agent panel', () => {
     });
   });
 
+  it('says the Agent is gone when it is revoked while its reconnect panel is open, with a way back', () => {
+    const m = mount(agentState({ tokens: [token('t-old', 'desktop')] }), 't-old');
+    expect(screen.getByTestId('connect-agent-panel')).toBeTruthy();
+    m.rerender(agentState({ tokens: [] }));
+    expect(screen.queryByTestId('connect-agent-panel')).toBeNull();
+    expect(screen.getByTestId('connect-agent-missing').textContent).toContain('This Agent no longer exists: it was revoked.');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Agents' }));
+    expect(m.onNavigate).toHaveBeenCalledWith({ kind: 'home' });
+  });
+
   describe('the setup text names the server (X30 §6)', () => {
     const two = [token('t-first', 'Work laptop', { createdAt: '2026-11-01T00:00:00.000Z' }), token('t-second', 'Mac Mini', { createdAt: '2026-11-02T00:00:00.000Z' })];
     const setups = {
@@ -290,6 +300,19 @@ describe('the Connect an Agent panel', () => {
       expect(after).toContain('claude mcp list should show latelier-mac-mini connected.');
       expect(after).toContain('claude mcp remove latelier-mac-mini --scope user');
       expect(after).toContain('"/bridge/latelier-agent-bridge" --doctor');
+    });
+
+    it('a second new Agent previews the name its copy will write, not latelier', () => {
+      const taken = agentState({
+        tokens: [two[0]!],
+        newAgentSetup: {
+          serverName: 'latelier-AGENT_NAME',
+          templates: { ...agentState().snippetTemplates, 'claude-code-cli': 'claude mcp add latelier-AGENT_NAME --scope user -e LATELIER_AGENT_TOKEN=YOUR_TOKEN -- /b' },
+        },
+      });
+      mount(taken);
+      expect(screen.getByTestId('connect-snippet').textContent).toContain('claude mcp add latelier-AGENT_NAME ');
+      expect(screen.getByTestId('connect-after-paste').textContent).toContain('claude mcp remove latelier-AGENT_NAME --scope user');
     });
 
     it('a new Agent shows the first Agent\'s name, and the first Agent keeps latelier', () => {

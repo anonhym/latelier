@@ -670,6 +670,7 @@ describe('agentAccess:* channels', () => {
       const state = await ok<AgentAccessState>(IPC_CHANNELS.agentAccessGetState, {});
       expect(state.agentSetups[first!.id]!.serverName).toBe('latelier');
       expect(state.agentSetups[second!.id]!.serverName).toBe('latelier-mac-mini');
+      expect(state.newAgentSetup.serverName).toBe('latelier-AGENT_NAME');
       expect(state.agentSetups[second!.id]!.templates['claude-code-cli']).toContain('claude mcp add latelier-mac-mini --scope user -e LATELIER_AGENT_TOKEN=YOUR_TOKEN');
       // Copying the second Agent's setup again keeps its name, and revoking the first never renames a copy already pasted for it.
       h.answers.push(COPY);
@@ -688,6 +689,8 @@ describe('agentAccess:* channels', () => {
       // The state and a fresh copy both keep the name the Agent was first given.
       const state = await ok<AgentAccessState>(IPC_CHANNELS.agentAccessGetState, {});
       expect(state.agentSetups[second!.id]!.serverName).toBe('latelier-mac-mini');
+      // latelier is free, so an Agent not yet created previews it; with it held, the preview names the derived slot.
+      expect(state.newAgentSetup.serverName).toBe('latelier');
       h.answers.push(COPY);
       await ok(IPC_CHANNELS.agentAccessCopySetup, { id: second!.id, client: 'claude-code-cli' });
       expect(h.clipboard.at(-1)).toContain('claude mcp add latelier-mac-mini --scope user');
