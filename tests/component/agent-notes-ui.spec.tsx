@@ -184,6 +184,26 @@ describe('the Unreviewed Notes dialog', () => {
     await waitFor(() => expect(m.set).toHaveBeenCalledWith({ owner: { familyId: 'f1' }, dbName: 'shop', collection: 'orders', field: 'status', text: 'Mine now.' }));
   });
 
+  it('Edit starts from the text shown now when the Agent replaced the Note after the dialog opened', async () => {
+    let current: Note[] = [unreviewedNote({ text: 'First text.' })];
+    installAtelierMock({
+      notes: { listUnreviewed: async () => ({ notes: current, unreadable: [] }), set: vi.fn(), delete: vi.fn(), review: vi.fn(), deleteUnreviewed: vi.fn() },
+      families: { list: async () => [{ id: 'f1', name: 'Production', memberIds: ['c1'] } as never] },
+      conn: { list: async () => [{ id: 'c1', name: 'Shop (prod)' } as never] },
+    });
+    render(<UnreviewedNotesDialog tokenId="t1" agent="laptop-claude" onClose={vi.fn()} />);
+    await load(current);
+    await screen.findByText('First text.');
+
+    current = [unreviewedNote({ text: 'Replaced by the Agent.' })];
+    await act(async () => {
+      await refreshUnreviewedNotes();
+    });
+    await screen.findByText('Replaced by the Agent.');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit: shop.orders.status' }));
+    expect((screen.getByRole('textbox', { name: 'Note on shop.orders.status' }) as HTMLTextAreaElement).value).toBe('Replaced by the Agent.');
+  });
+
   it('Edit warns when the value scan finds something, and Save anyway sends allowDetected', async () => {
     const set = vi
       .fn<(input: NotesSetInput) => Promise<Note>>()

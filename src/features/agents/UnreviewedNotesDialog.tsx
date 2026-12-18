@@ -164,7 +164,11 @@ function NoteRow({ note, owner }: { note: Note; owner: string }) {
             >
               Keep
             </Button>
-            <Button size="compact-xs" variant="subtle" color="gray" disabled={busy} aria-label={`Edit: ${notePath(note)}`} onClick={() => setEditing(true)}>
+            <Button size="compact-xs" variant="subtle" color="gray" disabled={busy} aria-label={`Edit: ${notePath(note)}`} onClick={() => {
+                // The Agent may have replaced the text since this row mounted: edit what is shown now.
+                setDraft(note.text);
+                setEditing(true);
+              }}>
               Edit
             </Button>
             <Button size="compact-xs" variant="subtle" color="red" disabled={busy} aria-label={`Delete: ${notePath(note)}`} onClick={() => void remove()}>
