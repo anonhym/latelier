@@ -131,6 +131,8 @@ export interface ConnectionRow {
   lastCall: string;
   /** The Read Log could not be read for it: the cell offers Retry. */
   lastCallFailed: boolean;
+  /** When an Agent last called it, as epoch ms; 0 when none is known. For sorting only. */
+  lastCallAt: number;
   /** An Agent has called this Connection: the Last Agent call cell opens its activity. */
   hasCall: boolean;
   /**
@@ -210,6 +212,7 @@ export function connectionRows(input: {
         usedNowBy: usedNowText(a, state.sessions, now),
         lastCall: lastCallText(a, now),
         lastCallFailed: a?.failed === true,
+        lastCallAt: a && !a.failed ? new Date(a.lastAt).getTime() || 0 : 0,
         hasCall: a !== undefined && !a.failed,
         showOpen: !open && c.status !== 'connecting',
       };
@@ -222,4 +225,37 @@ export function privilegePill(result: PrivilegeResult | undefined): { label: str
   if (result.kind === 'read-only') return { label: 'read-only', tone: 'ok' };
   if (result.kind === 'beyond-read') return { label: 'can write', tone: 'warn' };
   return { label: 'cannot verify', tone: 'warn' };
+}
+
+export type ConnectionSortKey = 'name' | 'status' | 'lastCall';
+export interface ConnectionSort {
+  key: ConnectionSortKey;
+  dir: 'asc' | 'desc';
+}
+
+/** Rows whose name contains the typed text, ignoring case and surrounding spaces. A blank query keeps every row. */
+export function filterConnectionRows<T extends Pick<ConnectionRow, 'name'>>(rows: readonly T[], query: string): T[] {
+  const q = query.trim().toLowerCase();
+  return q === '' ? [...rows] : rows.filter((r) => r.name.toLowerCase().includes(q));
+}
+
+/**
+ * Rows ordered by one column. With no sort the given order stands (shared first, then name). Ties fall back to the
+ * name so the order never jumps. Ascending is A to Z, open before closed, and most recent call first.
+ */
+export function sortConnectionRows<T extends Pick<ConnectionRow, 'name' | 'open' | 'lastCallAt'>>(rows: readonly T[], sort: ConnectionSort | null): T[] {
+  if (!sort) return [...rows];
+  const sign = sort.dir === 'asc' ? 1 : -1;
+  const by = (a: T, b: T): number => {
+    if (sort.key === 'name') return a.name.localeCompare(b.name);
+    if (sort.key === 'status') return Number(b.open) - Number(a.open);
+    return b.lastCallAt - a.lastCallAt;
+  };
+  return [...rows].sort((a, b) => sign * by(a, b) || a.name.localeCompare(b.name));
+}
+
+/** Clicking a header: first click sorts ascending, the next descending, the third returns to the default order. */
+export function nextSort(current: ConnectionSort | null, key: ConnectionSortKey): ConnectionSort | null {
+  if (!current || current.key !== key) return { key, dir: 'asc' };
+  return current.dir === 'asc' ? { key, dir: 'desc' } : null;
 }

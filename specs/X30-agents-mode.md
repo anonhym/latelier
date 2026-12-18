@@ -115,6 +115,8 @@ From top to bottom:
   - **Last Agent call**: a relative time, "refused · {relative}", or "never". When that Connection's Read Log could not be read it says "could not read" instead of "never", is no link, and carries **Retry**, which reads that Connection again. A call that arrives live replaces the failed read with itself;
   - an action: **Open** on any Connection that is not open and not connecting, shared or not. On an errored one it connects again. Opening an unshared Connection does not share it.
 
+  Above the table a **Filter connections** box narrows the rows to names containing the typed text (case-insensitive); with no match the table says "No connection matches". The **Connection**, **Status** and **Last Agent call** headers sort: first click ascending (A to Z, open first, most recent call first), second descending, third back to the default order above. **Open** is drawn as a tinted button so it reads as the way to open a closed Connection.
+
   A row with an open Connection request is tinted with the warning colour and names the Agent that asked. Under the table: "An Agent sees a Connection only while it is shared and open."
 - **All activity**: the whole Agent Read Log in this tab, as the session page's Activity (§5.2) with filters for Agent (revoked ones included, §19.6), Connection and outcome.
 

@@ -218,6 +218,33 @@ describe('Agents Home', () => {
       expect(screen.getByText('An Agent sees a Connection only while it is shared and open.')).toBeTruthy();
     });
 
+    it('filters the table by name, says so when nothing matches, and offers Open on a closed one', () => {
+      const { openConnection } = mount();
+      const ids = () => screen.getAllByTestId('agents-connection-row').map((r) => r.dataset.connectionId);
+      fireEvent.change(screen.getByRole('textbox', { name: 'Filter connections' }), { target: { value: ' SHOP ' } });
+      expect(ids()).toEqual(['c-shop']);
+      fireEvent.click(within(row('Shop (prod)')).getByRole('button', { name: 'Open Shop (prod)' }));
+      expect(openConnection).toHaveBeenCalledWith('c-shop');
+      fireEvent.change(screen.getByRole('textbox', { name: 'Filter connections' }), { target: { value: 'zzz' } });
+      expect(screen.queryAllByTestId('agents-connection-row')).toEqual([]);
+      expect(screen.getByText(/No connection matches/)).toBeTruthy();
+    });
+
+    it('sorts by a column header: ascending, descending, then back to the default order', () => {
+      mount();
+      const ids = () => screen.getAllByTestId('agents-connection-row').map((r) => r.dataset.connectionId);
+      const header = screen.getByRole('button', { name: 'Sort by Connection' });
+      fireEvent.click(header);
+      expect(ids()).toEqual(['c-arch', 'c-local', 'c-rep', 'c-shop']);
+      expect(screen.getByRole('columnheader', { name: /Connection/ }).getAttribute('aria-sort')).toBe('ascending');
+      fireEvent.click(header);
+      expect(ids()).toEqual(['c-shop', 'c-rep', 'c-local', 'c-arch']);
+      fireEvent.click(header);
+      expect(ids()).toEqual(['c-local', 'c-shop', 'c-arch', 'c-rep']);
+      fireEvent.click(screen.getByRole('button', { name: 'Sort by Status' }));
+      expect(ids().slice(0, 2).sort()).toEqual(['c-local', 'c-rep']);
+    });
+
     it("shows a shared Connection's privilege as a pill", () => {
       mount({ state: agentState({ privilege: { 'c-local': { kind: 'beyond-read', roles: ['readWrite'] } } }) });
       expect(within(row('Local dev')).getByText('can write')).toBeTruthy();

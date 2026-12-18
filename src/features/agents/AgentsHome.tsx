@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button, Switch, Tooltip, UnstyledButton, VisuallyHidden } from '@mantine/core';
+import { Button, Switch, TextInput, Tooltip, UnstyledButton, VisuallyHidden } from '@mantine/core';
 import { IconPlus } from '@tabler/icons-react';
 import { api, getErrorMessage } from '../../api/atelier';
 import { notify } from '../../theme/notifications';
@@ -8,7 +8,7 @@ import type { AgentAccessState, ConnectionSummary } from '@shared/types';
 import { AGENT_ACCESS_COPY, privilegeText } from '../agentAccess/agentAccessCopy';
 import { shareWithAgents, stopSharingWithAgents } from '../agentAccess/useShareWithAgents';
 import type { AgentsPage } from './agentsPage';
-import { connectionRows, homeStatusLine, privilegePill, setupSteps, showSetup, type ConnectionActivity, type ConnectionRow, type SetupStep, type StatusTone } from './homeModel';
+import { connectionRows, filterConnectionRows, homeStatusLine, nextSort, sortConnectionRows, type ConnectionSort, type ConnectionSortKey, privilegePill, setupSteps, showSetup, type ConnectionActivity, type ConnectionRow, type SetupStep, type StatusTone } from './homeModel';
 import { dismissRequests } from './dismissRequests';
 import type { QuerySeed } from './activityRow';
 import { laterItems, needsYouItems, type ProposalItem } from './needsYou';
@@ -116,6 +116,32 @@ function SetupChecklist({
   );
 }
 
+function SortHeader({
+  label,
+  sortKey,
+  sort,
+  onSort,
+}: {
+  label: string;
+  sortKey: ConnectionSortKey;
+  sort: ConnectionSort | null;
+  onSort: (key: ConnectionSortKey) => void;
+}) {
+  const active = sort?.key === sortKey ? sort.dir : null;
+  return (
+    <span role="columnheader" aria-sort={active === 'asc' ? 'ascending' : active === 'desc' ? 'descending' : 'none'}>
+      <UnstyledButton
+        onClick={() => onSort(sortKey)}
+        aria-label={`Sort by ${label}`}
+        style={{ font: 'inherit', color: active ? T.text : 'inherit', fontWeight: 'inherit' }}
+      >
+        {label}
+        {active ? (active === 'asc' ? ' ↑' : ' ↓') : ''}
+      </UnstyledButton>
+    </span>
+  );
+}
+
 function ConnectionTableRow({
   row,
   onShared,
@@ -216,7 +242,7 @@ function ConnectionTableRow({
       </span>
       <span role="cell" style={{ textAlign: 'right' }}>
         {row.showOpen && (
-          <Button size="compact-xs" variant="default" aria-label={`Open ${row.name}`} onClick={() => onOpen(row.id)}>
+          <Button size="compact-xs" variant="light" aria-label={`Open ${row.name}`} onClick={() => onOpen(row.id)}>
             Open
           </Button>
         )}
@@ -262,7 +288,10 @@ export function AgentsHome({
     anyShared: connections.some((c) => c.shareWithAgents),
     anySessionEver,
   });
-  const rows = connectionRows({ connections, state, activity, now });
+  const allRows = connectionRows({ connections, state, activity, now });
+  const [query, setQuery] = React.useState('');
+  const [sort, setSort] = React.useState<ConnectionSort | null>(null);
+  const rows = sortConnectionRows(filterConnectionRows(allRows, query), sort);
   const proposals = useOpenProposals().list;
   const noteProposals = useOpenNoteProposals().list;
   const unreviewedNotes = useUnreviewedNotes().list;
@@ -345,6 +374,16 @@ export function AgentsHome({
           <h2 id="agents-connections-heading" style={{ margin: 0, fontSize: T.fsMd, fontWeight: 600 }}>
             Connections Agents can reach
           </h2>
+          {allRows.length > 1 && (
+            <TextInput
+              size="xs"
+              aria-label="Filter connections"
+              placeholder="Filter connections"
+              value={query}
+              onChange={(e) => setQuery(e.currentTarget.value)}
+              style={{ marginLeft: 'auto', width: 220 }}
+            />
+          )}
         </div>
         <div role="table" aria-labelledby="agents-connections-heading">
           <div
@@ -361,15 +400,20 @@ export function AgentsHome({
               fontWeight: 500,
             }}
           >
-            <span role="columnheader">Connection</span>
+            <SortHeader label="Connection" sortKey="name" sort={sort} onSort={(k) => setSort((cur) => nextSort(cur, k))} />
             <span role="columnheader">Shared</span>
-            <span role="columnheader">Status</span>
+            <SortHeader label="Status" sortKey="status" sort={sort} onSort={(k) => setSort((cur) => nextSort(cur, k))} />
             <span role="columnheader">Used now by</span>
-            <span role="columnheader">Last Agent call</span>
+            <SortHeader label="Last Agent call" sortKey="lastCall" sort={sort} onSort={(k) => setSort((cur) => nextSort(cur, k))} />
             <span role="columnheader">
               <VisuallyHidden>Action</VisuallyHidden>
             </span>
           </div>
+          {rows.length === 0 && allRows.length > 0 && (
+            <div role="row" style={{ padding: '12px 16px', borderTop: `1px solid ${T.border}`, color: T.textGhost, fontSize: T.fsMd }}>
+              <span role="cell">No connection matches “{query.trim()}”.</span>
+            </div>
+          )}
           {rows.map((row) => (
             <ConnectionTableRow
               key={row.id}

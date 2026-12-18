@@ -4,6 +4,9 @@ import {
   USED_NOW_WINDOW_MS,
   agentsStatusText,
   connectionRows,
+  filterConnectionRows,
+  nextSort,
+  sortConnectionRows,
   foldActivity,
   homeStatusLine,
   markFailed,
@@ -461,5 +464,33 @@ describe('agentsStatusText', () => {
 
   it('reads for five seconds', () => {
     expect(READING_WINDOW_MS).toBe(5_000);
+  });
+});
+
+describe('filterConnectionRows, sortConnectionRows and nextSort', () => {
+  const r = (name: string, open: boolean, lastCallAt: number) => ({ name, open, lastCallAt });
+  const rows = [r('Beta', false, 0), r('alpha', true, 5), r('Gamma', true, 9)];
+
+  it('filters by name, ignoring case and outer spaces; blank keeps all', () => {
+    expect(filterConnectionRows(rows, '  AL ').map((x) => x.name)).toEqual(['alpha']);
+    expect(filterConnectionRows(rows, '   ')).toHaveLength(3);
+    expect(filterConnectionRows(rows, 'zzz')).toEqual([]);
+  });
+
+  it('sorts by name, open first, or most recent call first, and flips on desc', () => {
+    expect(sortConnectionRows(rows, { key: 'name', dir: 'asc' }).map((x) => x.name)).toEqual(['alpha', 'Beta', 'Gamma']);
+    expect(sortConnectionRows(rows, { key: 'name', dir: 'desc' }).map((x) => x.name)).toEqual(['Gamma', 'Beta', 'alpha']);
+    expect(sortConnectionRows(rows, { key: 'status', dir: 'asc' }).map((x) => x.name)).toEqual(['alpha', 'Gamma', 'Beta']);
+    expect(sortConnectionRows(rows, { key: 'lastCall', dir: 'asc' }).map((x) => x.name)).toEqual(['Gamma', 'alpha', 'Beta']);
+    expect(sortConnectionRows(rows, null).map((x) => x.name)).toEqual(['Beta', 'alpha', 'Gamma']);
+  });
+
+  it('cycles asc, desc, none and restarts on another column', () => {
+    const a = nextSort(null, 'name');
+    expect(a).toEqual({ key: 'name', dir: 'asc' });
+    const d = nextSort(a, 'name');
+    expect(d).toEqual({ key: 'name', dir: 'desc' });
+    expect(nextSort(d, 'name')).toBeNull();
+    expect(nextSort(d, 'status')).toEqual({ key: 'status', dir: 'asc' });
   });
 });
