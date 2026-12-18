@@ -73,7 +73,9 @@ describe('migration 028: Note Proposals and trusted Agents', () => {
 
   it('refuses a status outside the four, and an open Proposal with a decided_at or a closed one without', () => {
     const d = migrated();
+    // With and without decided_at, so the decided_at rule cannot be what refuses it.
     expect(() => proposal(d, { status: 'accepted' })).toThrow(/CHECK constraint failed/);
+    expect(() => proposal(d, { status: 'accepted', decided_at: '2026-12-02T00:00:00.000Z' })).toThrow(/CHECK constraint failed/);
     expect(() => proposal(d, { status: 'pending', decided_at: '2026-12-02T00:00:00.000Z' })).toThrow(/CHECK constraint failed/);
     expect(() => proposal(d, { status: 'later', decided_at: '2026-12-02T00:00:00.000Z' })).toThrow(/CHECK constraint failed/);
     expect(() => proposal(d, { status: 'decided', decided_at: null })).toThrow(/CHECK constraint failed/);
