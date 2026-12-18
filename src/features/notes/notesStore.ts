@@ -118,6 +118,8 @@ export function resetNotesStore(): void {
 
 export interface UseConnectionNotesResult {
   notes: readonly EffectiveNote[];
+  /** The first read has settled, with a list or with an error. */
+  loaded: boolean;
   loading: boolean;
   error: string | null;
   reload: () => Promise<void>;
@@ -137,5 +139,5 @@ export function useConnectionNotes(connectionId: string | null): UseConnectionNo
     () => (connectionId === null ? Promise.resolve() : refreshNotes(connectionId)),
     [connectionId],
   );
-  return { notes: snapshot.notes, loading: snapshot.loading, error: snapshot.error, reload };
+  return { notes: snapshot.notes, loaded: snapshot.loaded, loading: snapshot.loading, error: snapshot.error, reload };
 }

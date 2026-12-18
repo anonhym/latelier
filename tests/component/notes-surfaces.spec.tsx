@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 describe('Notes on the navigator', () => {
-  const mount = (notes: EffectiveNote[], set = vi.fn(async () => note({ dbName: 'shop', text: 'x' }))) => {
+  const mount = (notes: EffectiveNote[], set = vi.fn(async () => note({ dbName: 'shop', text: 'x' })), list: () => Promise<EffectiveNote[]> = async () => notes) => {
     installAtelierMock({
       meta: {
         listDatabases: async () => [{ name: 'shop', sizeOnDisk: 1, empty: false }],
@@ -47,7 +47,7 @@ describe('Notes on the navigator', () => {
           { name: 'logs', type: 'collection' as const, documentCount: 0, sizeBytes: 0, indexCount: 0, capped: true },
         ],
       },
-      notes: { list: async () => notes, set } as never,
+      notes: { list, set } as never,
     });
     render(
       <DbCollectionNavigator
@@ -144,6 +144,20 @@ describe('Notes on the navigator', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit note…' }));
 
     expect(await screen.findByRole('dialog', { name: 'Note on shop.orders' })).toBeTruthy();
+  });
+
+  it('holds the editor until the Notes are read, then opens it on the existing text', async () => {
+    let release!: (n: EffectiveNote[]) => void;
+    const slow = new Promise<EffectiveNote[]>((r) => (release = r));
+    mount([], undefined, () => slow);
+    await screen.findByTestId('nav-coll-shop-orders');
+    fireEvent.contextMenu(screen.getByTestId('nav-coll-shop-orders'));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit note…' }));
+    await screen.findByRole('dialog', { name: 'Note on shop.orders' });
+    expect(screen.queryByRole('textbox', { name: 'Note on shop.orders' })).toBeNull();
+
+    await act(async () => release([note({ dbName: 'shop', collection: 'orders', text: 'Existing text.' })]));
+    expect(((await screen.findByRole('textbox', { name: 'Note on shop.orders' })) as HTMLTextAreaElement).value).toBe('Existing text.');
   });
 });
 
