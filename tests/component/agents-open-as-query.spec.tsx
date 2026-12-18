@@ -20,16 +20,18 @@ async function openAsQuery(call: AgentCallRow) {
   const USERS = collectionTabFixture({ id: 't-users', dbName: 'shop', collection: 'users', position: 0, isActive: true });
   const ORDERS = collectionTabFixture({ id: 't-orders', dbName: 'shop', collection: 'orders', position: 1 });
   // As main does: the tab opened, or reused, is the active one from then on.
-  const openCollection = vi.fn(async (): Promise<CollectionTab> => {
+  const open = async (): Promise<CollectionTab> => {
     USERS.isActive = false;
     ORDERS.isActive = true;
     return ORDERS;
-  });
+  };
+  const openCollection = vi.fn(open);
+  const openAggregation = vi.fn(open);
   const ws = mountAgentsWorkspace({
     tabs: [USERS, ORDERS],
     state: agentState({ sessions: [liveSession({ id: 's1', tokenId: 't-a' })], tokens: [token('t-a', 'laptop-claude')] }),
     overrides: {
-      tabs: { openCollection, setActive: async (id: string) => ({ id }) },
+      tabs: { openCollection, openAggregation, setActive: async (id: string) => ({ id }) },
       agentAccess: { listCalls: async (q) => (q.before ? [] : [call]) },
     },
   });
@@ -39,8 +41,8 @@ async function openAsQuery(call: AgentCallRow) {
   fireEvent.click(row);
   const server = watchServerCalls(ws.api);
   fireEvent.click(within(row).getByRole('button', { name: 'Open as query' }));
-  await waitFor(() => expect(openCollection).toHaveBeenCalledWith(expect.objectContaining({ dbName: 'shop', collection: 'orders', reuseExisting: true })));
-  return { server, openCollection };
+  await waitFor(() => expect(openCollection.mock.calls.length + openAggregation.mock.calls.length).toBeGreaterThan(0));
+  return { server, openCollection, openAggregation };
 }
 
 describe('Open as query', () => {
@@ -53,9 +55,24 @@ describe('Open as query', () => {
     );
     await waitFor(() => expect((document.getElementById('query-bar-filter') as HTMLTextAreaElement | null)?.value).toBe('{"status":"shipped"}'));
     expect(screen.getByRole('tab', { name: /orders/, selected: true })).toBeTruthy();
+    // The strip tags it as an Agent's until the user's first Run.
+    expect(within(screen.getByRole('tab', { name: /orders/ })).getByTestId('tab-agent-tag')).toBeTruthy();
     // Long enough for an auto-run to have fired.
     await act(async () => new Promise((r) => setTimeout(r, 50)));
     expect(server.calls.filter((c) => c.startsWith('query.'))).toEqual([]);
+  });
+
+  it('opens a pipeline on the Aggregation view with the same Agent tag', async () => {
+    const { openCollection, openAggregation } = await openAsQuery(
+      callRow({
+        connectionId: 'c1',
+        tool: 'aggregate',
+        request: JSON.stringify({ connectionId: 'c1', database: 'shop', collection: 'orders', pipeline: [{ $match: { status: 'shipped' } }] }),
+      }),
+    );
+    expect(openCollection).not.toHaveBeenCalled();
+    expect(openAggregation).toHaveBeenCalledWith(expect.objectContaining({ dbName: 'shop', collection: 'orders' }));
+    await waitFor(() => expect(within(screen.getByRole('tab', { name: /orders/ })).getByTestId('tab-agent-tag')).toBeTruthy());
   });
 
   it('runs nothing for an empty filter either, which a fresh tab would run on landing', async () => {

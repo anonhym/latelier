@@ -30,6 +30,7 @@ import { useHints } from '../../hints/HintsContext';
 import { useWorkspacePanelPrefs } from './useWorkspacePanelPrefs';
 import { useConnectionDialogs } from './useConnectionDialogs';
 import type { NavigatorData } from './useNavigatorData';
+import { isViewCollection } from './isViewCollection';
 
 // Returns a fragment: AppShell places .Header/.Navbar/.Main by CSS grid on direct children, so a wrapper here would break layout.
 export interface ShellSectionProps {
@@ -267,7 +268,10 @@ export function ShellSection({
           }}
           onCloseMany={(ids, keepId) => void closeMany(ids, keepId)}
           onReveal={reveal}
-          agentsTab={agents.tab}
+          agentsTab={agents.tab ? { ...agents.tab, needsYou: agents.needsYou } : null}
+          isView={(t) =>
+            t.kind === 'collection' && isViewCollection(navigatorData.tree, t.connectionId, t.dbName, t.collection)
+          }
         />
       </AppShell.Header>
 

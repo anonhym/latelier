@@ -807,8 +807,13 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
         return;
       }
       const merged: AggregationTabState = { ...base, ...patch };
-      // A run's output is the app's write; anything else is a pipeline edit.
-      applyCollectionPatch(id, { aggregation: merged }, Object.keys(patch).some((k) => k !== 'lastRun'));
+      // A run's output and the Agent mark (set when an Agent seeds the pipeline,
+      // cleared by its first Run) are the app's writes; anything else is a pipeline edit.
+      applyCollectionPatch(
+        id,
+        { aggregation: merged },
+        Object.keys(patch).some((k) => k !== 'lastRun' && k !== 'agentSeeded'),
+      );
     },
     [applyCollectionPatch],
   );

@@ -10,10 +10,11 @@ import { WorkspacePage } from './pages';
 test.afterAll(stopAllMemoryServers);
 
 /**
- * X16 §13.1 / §13.7 — the group chip is drawn only while tabs of two or more
- * Connections are open: closing one Connection's last tab removes it.
+ * X16 §13.1 / §13.7 — every group of tabs has its Connection header, with one
+ * Connection or two: closing one Connection's last tab removes that group's
+ * header and leaves the other's.
  */
-test('the Connection group chip goes when only one Connection has tabs left', async () => {
+test('the Connection header stays for the one Connection left with tabs', async () => {
   const { host, port } = await startMemoryServer();
 
   await withApp(async (app) => {
@@ -45,17 +46,16 @@ test('the Connection group chip goes when only one Connection has tabs left', as
     await win.waitForLoadState('domcontentloaded');
 
     const strip = win.getByRole('tablist', { name: 'Open tabs' });
-    const chip = (name: string) =>
-      win.getByRole('group', { name }).getByRole('button', { name, exact: true });
+    const header = (name: string) => ws.connectionHeader(name);
     await expect(win.getByRole('tab', { name: /coll-b/ })).toBeVisible({ timeout: 10_000 });
     await expect(strip.getByRole('tab')).toHaveCount(2);
-    await expect(chip('Chip Alpha')).toBeVisible();
-    await expect(chip('Chip Beta')).toBeVisible();
+    await expect(header('Chip Alpha')).toBeVisible();
+    await expect(header('Chip Beta')).toBeVisible();
 
     await ws.closeTab('coll-a');
 
     await expect(strip.getByRole('tab')).toHaveCount(1);
-    await expect(chip('Chip Beta')).toHaveCount(0);
-    await expect(chip('Chip Alpha')).toHaveCount(0);
+    await expect(header('Chip Beta')).toBeVisible();
+    await expect(header('Chip Alpha')).toHaveCount(0);
   });
 });

@@ -282,13 +282,17 @@ A 320×26 button drawn as an input: a magnifier, the placeholder `Search collect
 
 Supersedes §7's "Tab Groups" and "No + button" bullets.
 
-- A tab is: a 3px left stripe in its Connection's colour, a kind icon (collection; Σ while the tab shows Aggregation; script; server), the label, the dirty dot, the read-only marker, close.
-- **Label.** The collection name. When two open tabs would show the same label, each shows `database.collection` instead. A tab's tooltip always gives `connection · database.collection`.
+- **Connection header.** Every group of tabs opens with a header, even with one Connection: a dot in the Connection's colour, its name, the read-only marker and the Family name where there is one, and a chevron. It is one button: a click, or `Enter` or `Space`, collapses and expands the group. It stays pinned at the left edge of its group while the group's tabs scroll under it. There is no environment tag: the name and the colour say which Connection it is.
+- **Group rule.** The group's colour is one 2px rule under the header and all of its tabs, not a stripe on each tab; the active tab carries the same colour as a 2px line on its top edge and sits on the page background. In the dark theme the strip lightens the colour by the `--atelier-conn-lift` token so that a deep colour still reads. The header and the tabs share one baseline.
+- A tab is: the kind icon where there is one (Σ while the tab shows Aggregation; the eye for a view; script; server; the unplugged glyph for a Dormant Connection), the label, the Agent tag, the read-only marker, close. **A plain collection has no icon.** Text is 13px at weight 500, 600 on the active tab, and a Dormant tab's text stays at 4.5:1 or more: it says "Dormant" with the glyph, not with opacity.
+- **State on the tab.** An amber dot stands in the close button while the tab holds unsaved pipeline changes; the × returns on hover and on focus, and the button keeps its name. An `Agent` tag marks a tab an Agent seeded with Open as query ([X30 §5.2](./X30-agents-mode.md)), find or pipeline, until the user's first Run in it.
+- **Label.** The collection name. When two open tabs of the *same Connection* would show the same label, each adds the database as a quiet suffix (`customers shop`) and its accessible name reads `database.collection`; the same name under two Connections is not a clash, the header answers there. A name is capped at 24 characters with the middle cut (`audit_events…oned_by_day`), and a tab at 200px (240px while active); the whole name stays in the tooltip and the accessible name. A tab's tooltip always gives `connection · database.collection`.
 - **Script tabs** are titled `Script 1`, `Script 2`, … at open: one more than the highest number among the open scripts still carrying a default title. The title is stored like any other, so it stays put when another script closes, and the user can still rename it.
-- **Group chip.** Shown only while tabs of two or more Connections are open ([X16 §13](./X16-multi-connection.md)). With one Connection the stripe carries the colour and the chip's 90px go back to the tabs.
-- **`+ ▾`** at the end of the strip (accessible name `New tab`): `Open collection… ⌘T`, `New script`, `New aggregation on {collection}` (disabled without a collection tab in front). It replaces the `+ Script` text button, which was the strip's only way to make a tab and offered one kind of three.
+- **Tab list.** At the right edge, beside `+ ▾`, a button names how many tabs are open (`9 tabs`) and opens every one of them grouped by Connection, the Agents tab last, the Focused Tab marked. It lists the tabs of a collapsed group and any the strip has scrolled out of sight; choosing one makes it the Focused Tab. It is drawn whenever a tab is open, not only on overflow.
+- **`+ ▾`** at the right edge of the strip (accessible name `New tab`): `Open collection… ⌘T`, `New script`, `New aggregation on {collection}` (disabled without a collection tab in front). It replaces the `+ Script` text button, which was the strip's only way to make a tab and offered one kind of three.
 - The tab menu gains `Reopen closed tab` (§14.8).
 - The close control has a tooltip, `Close tab ⌘W`.
+- **Keyboard.** The strip is one tab stop (roving `tabindex`): the Focused Tab, or the first tab while none is focused. `←` and `→` move focus to the neighbouring tab and wrap at the ends, `Home` and `End` jump to the first and last, the Agents tab included at the end. Focus moves without activating, so arrowing past a Dormant tab does not connect it; `Enter` or `Space` activates. A modified arrow (⌘⌥←/→) is not the strip's. A tab that becomes the Focused Tab scrolls into view, and when it sits in a collapsed group the group opens. The focused tab has a visible ring.
 
 ### 14.5 View header
 
@@ -373,9 +377,11 @@ A fourth tab kind, `server`, hosts a Connection's Overview, Monitor, Collections
 - With no saved Connection, the breadcrumb, tab strip, navigator and status bar are absent.
 - The search field opens the palette, by click and by ⌘K.
 - The title bar has no theme toggle.
-- Two open tabs on collections of the same name show `database.collection`; closing one returns the other to the bare name.
+- Two open tabs on collections of the same name in one Connection add the database as a suffix and read `database.collection` to a screen reader; closing one returns the other to the bare name. The same name under two Connections stays bare.
 - New script tabs are titled `Script 1`, `Script 2`; closing `Script 1` leaves `Script 2` named as it was.
-- The group chip is absent with one Connection's tabs open and present with two.
+- The Connection header is present with one Connection's tabs open, and with two; collapsing it hides the group's tabs, and a tab that becomes the Focused Tab opens its collapsed group.
+- Left, Right, Home and End move focus along the strip, wrapping, without activating; the strip is one tab stop.
+- The tab list names the tab count and lists every tab grouped by Connection, the Agents tab last.
 - `+ ▾` offers Open collection, New script and New aggregation; the last is disabled without a collection tab.
 - The view tabs read Documents, Aggregation, Schema & indexes; a tab stored with `activeView: 'structure'` opens on Schema & indexes.
 - The status bar shows the Connection. The result bar shows the last run with its duration and the pager, and `Running · {elapsed}` during a run.
@@ -387,7 +393,7 @@ A fourth tab kind, `server`, hosts a Connection's Overview, Monitor, Collections
 ### 14.14 Test cases
 
 - **Unit**: the tab label rule (bare name, `database.collection` on a clash, back again); the next script title; the closed-tab list (cap of ten, newest first, entries of a deleted Connection dropped); the breadcrumb model for each state (collection, script, server, no tab, no open Connection, none saved).
-- **Component**: breadcrumb segments and their dropdowns; the no-tab canvas; the group chip appearing with a second Connection; `+ ▾`; the view header labels and ⌥1–3 (ignored in a text field); the status bar's Connection, and the result bar's count, pager and running state; reopen from the menu, the key and the toast; the preview tab being replaced, and kept by an edit; ⌘B and ⌘⇧B, each inert under a dialog.
+- **Component**: breadcrumb segments and their dropdowns; the no-tab canvas; the Connection header for one Connection and two; the unsaved dot, the Agent tag, the database suffix, the middle cut, Dormant, the tab list and the arrow keys (`tab-strip`); `+ ▾`; the view header labels and ⌥1–3 (ignored in a text field); the status bar's Connection, and the result bar's count, pager and running state; reopen from the menu, the key and the toast; the preview tab being replaced, and kept by an edit; ⌘B and ⌘⇧B, each inert under a dialog.
 - **E2E**: connect, open two same-named collections from two databases and read both tab labels; browse three collections by single click and end with one tab; close a script tab and reopen it with its source; relaunch and find the Focused Tab run and the filter focused.
 
 ## 15. Amendment — Agents mode
