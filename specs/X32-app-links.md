@@ -81,7 +81,7 @@ Every id is the app's own lowercase UUID (`crypto.randomUUID()`). `<database>` a
 
 ## 4. Delivery in main
 
-- **Registration.** `app.setAsDefaultProtocolClient('latelier')` runs only when `app.isPackaged` is true and the app is not an e2e test instance. A dev build or a test run never takes the scheme over from the installed app. On macOS the packaged app's `Info.plist` declares the scheme (§5), so registration there is a formality.
+- **Registration.** `app.setAsDefaultProtocolClient('latelier')` runs only when `app.isPackaged` is true and the app is not an e2e test instance. A dev build or a test run never takes the scheme over from the installed app. On macOS the packaged app's `Info.plist` declares the scheme (§5), so registration there is a formality; on Windows it is what writes the protocol key.
 - **macOS.** `app.on('open-url')` is registered at the top of `electron/main.ts`, before `ready`, so the link that launches the app is not missed. It calls `event.preventDefault()`.
 - **Windows and Linux.** A cold start reads `linkFromArgv(process.argv)` once the app is ready. A running app gets the second launch's arguments in `second-instance`, which already brings the window forward, and reads `linkFromArgv` from them too. The second instance itself exits before the boot body, as before.
 - **The inbox.** `electron/links/appLinkInbox.ts` holds one pending link, parsed, the last one received. On a link it brings the window forward (restoring a minimised one). With no window, which macOS allows while the app keeps running, it opens one. Before the app is ready it only holds the link. It then pushes `app:open-link-event`, a ping that carries nothing.
@@ -90,7 +90,9 @@ Every id is the app's own lowercase UUID (`crypto.randomUUID()`). `<database>` a
 
 ## 5. Packaging
 
-`electron-builder.yml` has a top-level `protocols: [{ name: "L'Atelier link", schemes: ["latelier"] }]`. electron-builder writes it into the macOS `Info.plist` (`CFBundleURLTypes`), the Windows NSIS installer's registry keys, and the Linux `.desktop` file's `MimeType=x-scheme-handler/latelier`. The Linux build is an AppImage, which registers the `.desktop` file only once it is integrated into the desktop (by AppImageLauncher, or by hand). A plain AppImage that was never integrated does not receive links. This is the AppImage format's limit, not the app's.
+`electron-builder.yml` has a top-level `protocols: [{ name: "L'Atelier link", schemes: ["latelier"] }]`. electron-builder 26 writes it into the macOS `Info.plist` (`CFBundleURLTypes`) and into the Linux `.desktop` file as `MimeType=x-scheme-handler/latelier`. Its NSIS installer writes no protocol key (its schema calls `protocols` macOS-only), so on Windows the key under `HKEY_CURRENT_USER` is written by `setAsDefaultProtocolClient` (§4) the first time the installed app runs. Until then a link does not reach it.
+
+The Linux build is an AppImage, which registers its `.desktop` file only once it is integrated into the desktop (by AppImageLauncher, or by hand). A plain AppImage that was never integrated does not receive links. That is the AppImage format's limit, not the app's.
 
 ## 6. Landing
 
@@ -138,7 +140,7 @@ When a modern-era request declares `elicitation.url`, the open-Connection questi
 - A modern request that declares `elicitation.url` gets a URL-mode open-Connection question pointing at the Connection's link.
 - Human checklist, on a packaged build of each OS, each with the app closed (cold start) and with it running:
   - macOS: `open 'latelier://…'` from Terminal.
-  - Windows: `start latelier://…` from `cmd`.
+  - Windows: `start latelier://…` from `cmd`, after the installed app has run once.
   - Linux: `xdg-open 'latelier://…'`, from an AppImage integrated into the desktop.
   - Each of: a Connection link (closed and open Connection), a collection link (closed and open Connection), a Proposal link, a session link, a call link (recent, and one older than the first page), and a garbage link such as `latelier://nothing/here`.
   - Each time: the window comes forward, the right place shows, and no Connection was opened by the link.

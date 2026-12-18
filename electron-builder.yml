@@ -40,6 +40,15 @@ electronFuses:
   # replaces it; without one (a contributor's local unsigned build) it keeps
   # the app launchable on Apple Silicon.
   resetAdHocDarwinSignature: true
+# `latelier://` app links (X32 §5). electron-builder writes the scheme into the
+# macOS Info.plist (CFBundleURLTypes) and the Linux .desktop file
+# (MimeType=x-scheme-handler/latelier); an AppImage's .desktop file reaches the
+# desktop only once the AppImage is integrated. The NSIS installer writes no
+# protocol key: on Windows the app registers itself at launch
+# (setAsDefaultProtocolClient in main.ts).
+protocols:
+  - name: "L'Atelier link"
+    schemes: ["latelier"]
 # `--publish never` still writes app-update.yml and the latest*.yml feed; the
 # explicit block keeps both independent of repository auto-detection.
 publish:

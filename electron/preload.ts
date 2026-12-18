@@ -86,6 +86,12 @@ const api: IpcApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.appFlushRequestEvent, listener);
     },
     flushDone: () => call(IPC_CHANNELS.appFlushDone, {}),
+    onOpenLink: (cb) => {
+      const listener = () => cb();
+      ipcRenderer.on(IPC_CHANNELS.appOpenLinkEvent, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.appOpenLinkEvent, listener);
+    },
+    takePendingLink: () => call(IPC_CHANNELS.appTakePendingLink, {}),
     log: (input) => call(IPC_CHANNELS.appLog, input),
   },
 
