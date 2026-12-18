@@ -91,6 +91,12 @@ From top to bottom:
 
 ## 5. Pages
 
+### 5.0 Leaving a page and coming back
+
+- The Agents tab remembers how each of its pages was left, for as long as the app runs: All activity's filters, its open call and how far its list was scrolled; a session page's Outcome filter, open call and scroll; an Agent page's Sort by, folder, Hide empty sessions and Only with problems, and its scroll; every other page's scroll. It holds this in its own state, not in a stored tab's state, so a relaunch starts every page fresh.
+- Another tab coming forward, or another Agents page opening, does not reset any of it: coming back finds the same filters, the same call open and the list where it was. A page that is still reading its rows when it returns is put back as far as its rows reach; older rows are read as the list is put back, until its place is reached or the log runs out.
+- A link to All activity that names no filter (Home's **All activity**, the command palette's **Agents: All activity**) opens it with the filters it last had. A link that names one (a Reached pill, a Connection's last call on Home, a collection's activity) shows exactly what it names. Clearing the last filter on the page itself leaves it cleared.
+
 ### 5.1 Home
 
 > Amended on 2026-12-10 by §19.2, §19.6 and §19.8: refused and failed are told apart, All activity gains columns, filters and a virtualized table, and Last Agent call opens the activity behind it.
@@ -161,7 +167,7 @@ The gear in the Agents sidebar header opens it in the Agents tab:
 - **Agent Access**: the switch (X27 §3.1's main dialog to turn on; off is immediate) and one status line.
 - **Bridge**: installed or not, its path, and **Remove bridge** (refused while Agent Access is on, as today).
 - **Troubleshooting**, collapsed: the socket path and, on Windows, X27 §4.3's pipe caveat in plain words.
-- **What an Agent can do**: the tools in groups. Explore: list Connections, databases, collections and indexes, collection schema, collection stats, server info. Read: find, count, distinct values, aggregate. Check: explain. Relations: list and suggest references. Propose: a Reference Rule, and reading the status of a Proposal it filed. Then the limits from X27 §6.4 and §9.2 as a short table.
+- **What an Agent can do**: the tools in groups. Explore: list Connections, databases, collections and indexes, collection schema, collection stats, server info. Read: find, count, distinct values, aggregate. Check: explain. Relations: list and suggest references. Propose: a Reference Rule, and reading the status of a Proposal it filed. Then the limits from X27 §6.4 and §9.2 as a short table; the size card reads "64 KiB per answer by default, up to 1 MiB on request, cut cleanly and labelled".
 - **What an Agent never does**: write to a database, see a host, URI or credential, open a Connection, run `$out` or `$merge`, read `admin`, `local`, `config` or `system.*`.
 - **Prompts that work**: three examples ("Which collections in Local dev reference customers?", "How many orders failed yesterday on Local dev?", "Propose Reference Rules for shop.orders").
 
@@ -304,7 +310,7 @@ Settled for §19 on 2026-12-10, inside the approved layout, with no new canvas r
 - `agents-session-page.spec.tsx`: identity sources, the folder "not reported", live append, Refused only, Open as query rules, End and Revoke.
 - `agents-connect-panel.spec.tsx`: "copied" only after resolve, cancel leaves step 1, a second Copy calls `copy-setup` on the same token, "Connected" on the first session, no token in the DOM.
 - `history-agent-rows.spec.tsx`: merged rows, the chip, the filter, Load without run, Copy only on refused rows.
-- `agents-tab.spec.tsx`: one tab only, always last, never sent to `tabs:*`, counted last by ⌘1–⌘9; ⌘W closes it and leaves the mode; focused at quit, the last focused stored tab is restored.
+- `agents-tab.spec.tsx`: one tab only, always last, never sent to `tabs:*`, counted last by ⌘1–⌘9; ⌘W closes it and leaves the mode; focused at quit, the last focused stored tab is restored; All activity's filters and open call, a session's Outcome and an Agent page's Sort by and scroll come back after another tab was in front, and a cleared filter stays cleared (§5.0).
 
 **E2E**
 

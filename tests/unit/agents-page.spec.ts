@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
+  activityFiltersOf,
+  restoreActivityFilters,
+  viewKey,
+  withView,
   HOME_PAGE,
   agentsBreadcrumb,
   agentsPageCrumbs,
@@ -154,5 +158,60 @@ describe('needsYouOnScreen', () => {
     for (const page of [{ kind: 'connect' }, { kind: 'setup' }, { kind: 'activity' }, { kind: 'agent', tokenId: 't1' }, { kind: 'session', sessionId: 's1' }] as const) {
       expect(needsYouOnScreen(true, page)).toBe(false);
     }
+  });
+});
+
+describe('viewKey', () => {
+  it('names one entry per page, a session or an Agent by its id', () => {
+    expect(viewKey({ kind: 'home' })).toBe('home');
+    expect(viewKey({ kind: 'home', proposalId: 'p1' })).toBe('home');
+    expect(viewKey({ kind: 'activity', tokenId: 't1' })).toBe('activity');
+    expect(viewKey({ kind: 'session', sessionId: 's1' })).toBe('session:s1');
+    expect(viewKey({ kind: 'agent', tokenId: 't1' })).toBe('agent:t1');
+    expect(viewKey({ kind: 'connect' })).toBe('connect:');
+    expect(viewKey({ kind: 'connect', tokenId: 't1' })).toBe('connect:t1');
+    expect(viewKey({ kind: 'setup' })).toBe('setup');
+  });
+});
+
+describe('restoreActivityFilters', () => {
+  const saved = { tokenId: 't1', outcome: 'failed' } as const;
+
+  it('gives a bare link to All activity the filters it last had', () => {
+    expect(restoreActivityFilters({ kind: 'activity' }, saved)).toEqual({ kind: 'activity', tokenId: 't1', outcome: 'failed' });
+    expect(restoreActivityFilters({ kind: 'activity', tool: undefined }, saved)).toEqual({ kind: 'activity', tool: undefined, ...saved });
+  });
+
+  it('lets a link that names a filter win, and leaves every other page alone', () => {
+    const named = { kind: 'activity', sessionId: 's1' } as const;
+    expect(restoreActivityFilters(named, saved)).toBe(named);
+    expect(restoreActivityFilters(HOME_PAGE, saved)).toBe(HOME_PAGE);
+    const bare = { kind: 'activity' } as const;
+    expect(restoreActivityFilters(bare, undefined)).toBe(bare);
+  });
+});
+
+describe('activityFiltersOf', () => {
+  it('keeps only the filters that are set', () => {
+    expect(activityFiltersOf({ kind: 'activity', tokenId: 't1', tool: undefined, since: 'hour' })).toEqual({ tokenId: 't1', since: 'hour' });
+    expect(activityFiltersOf({ kind: 'activity' })).toEqual({});
+  });
+});
+
+describe('withView', () => {
+  it('sets fields on one page without touching the others, and returns the same map when nothing changed', () => {
+    const views = new Map([['home', { scrollTop: 5 }]]);
+    const next = withView(views, 'agent:t1', { sort: 'calls', sessionFilters: { hideEmpty: true, hasProblems: false, folder: '' } });
+    expect(next.get('home')).toEqual({ scrollTop: 5 });
+    expect(next.get('agent:t1')?.sort).toBe('calls');
+    expect(withView(next, 'agent:t1', { sort: 'calls', sessionFilters: { hideEmpty: true, hasProblems: false, folder: '' } })).toBe(next);
+    expect(views.has('agent:t1')).toBe(false);
+  });
+
+  it('drops a field set to undefined, and ignores dropping one that is not there', () => {
+    const views = new Map([['activity', { openRowId: 'k1', scrollTop: 9 }]]);
+    const next = withView(views, 'activity', { openRowId: undefined });
+    expect(next.get('activity')).toStrictEqual({ scrollTop: 9 });
+    expect(withView(next, 'activity', { openRowId: undefined })).toBe(next);
   });
 });

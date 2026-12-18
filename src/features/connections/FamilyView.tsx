@@ -37,7 +37,7 @@ function namesOf(ids: readonly string[] | undefined, connections: ConnectionSumm
 
 /**
  * The Family view: what a family shares and who departs from it. Members, the
- * shared Reference Rules and Row Summaries each with the members that override
+ * shared Reference Rules, Row Summaries and Notes each with the members that override
  * it, rename, and Delete family.
  */
 export function FamilyView({
@@ -96,6 +96,9 @@ export function FamilyView({
     namesOf(overrides?.rules.find((o) => o.ruleId === ruleId)?.connectionIds, connections);
   const summaryOverriders = (summaryId: string) =>
     namesOf(overrides?.rowSummaries.find((o) => o.summaryId === summaryId)?.connectionIds, connections);
+
+  const noteOverriders = (noteId: string) =>
+    namesOf(overrides?.notes.find((o) => o.noteId === noteId)?.connectionIds, connections);
 
   const heading = { fontSize: T.fsXs, color: T.textMuted, textTransform: 'uppercase', letterSpacing: '0.06em' } as const;
   const overriddenNote = (names: string[]) =>
@@ -205,6 +208,34 @@ export function FamilyView({
                     → {s.fields.join(', ')}
                   </Text>
                   {overriddenNote(summaryOverriders(s.id))}
+                </List.Item>
+              ))}
+            </List>
+          )}
+        </div>
+
+        <div>
+          <div style={heading}>Notes</div>
+          {settings === null ? (
+            <Text size="xs" c="dimmed">Loading…</Text>
+          ) : settings.notes.length === 0 ? (
+            <Text size="xs" c="dimmed" fs="italic">This family shares no notes.</Text>
+          ) : (
+            <List size="xs" withPadding aria-label="Notes">
+              {settings.notes.map((note) => (
+                <List.Item key={note.id}>
+                  <Text span size="xs" ff="monospace">
+                    {[note.dbName, note.collection, note.field].filter((part) => part !== '').join('.')}
+                  </Text>
+                  <Text span size="xs" c="dimmed">
+                    {' '}
+                    → {note.text}
+                  </Text>
+                  {noteOverriders(note.id).length > 0 && (
+                    <Text size="xs" c="dimmed">
+                      Overridden on {noteOverriders(note.id).join(', ')}
+                    </Text>
+                  )}
                 </List.Item>
               ))}
             </List>

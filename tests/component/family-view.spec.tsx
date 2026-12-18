@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '../helpers/render';
 import userEvent from '@testing-library/user-event';
 import { FamilyView } from '../../src/features/connections/FamilyView';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
-import type { ConnectionFamily, ConnectionSummary, FamilySettings, ReferenceRule } from '@shared/types';
+import type { ConnectionFamily, ConnectionSummary, FamilySettings, Note, ReferenceRule } from '@shared/types';
 
 afterEach(() => {
   uninstallAtelierMock();
@@ -48,11 +48,31 @@ const RULE: ReferenceRule = {
   updatedAt: '2026-04-24T00:00:00.000Z',
 };
 
+const NOTE: Note = {
+  id: 'n0',
+  owner: { familyId: 'fam-1' },
+  dbName: 'shop',
+  collection: 'orders',
+  field: '',
+  text: '',
+  hidden: false,
+  reviewed: true,
+  authorKind: 'user',
+  authorTokenId: null,
+  authorName: null,
+  createdAt: '2026-04-24T00:00:00.000Z',
+  updatedAt: '2026-04-24T00:00:00.000Z',
+};
+
 const SETTINGS: FamilySettings = {
   rules: [RULE, { ...RULE, id: 'r2', sourceField: 'sku', targetCollection: 'products' }],
   rowSummaries: [
     { id: 's1', owner: { familyId: 'fam-1' }, dbName: 'shop', collection: 'orders', fields: ['status', 'total'], updatedAt: '2026-04-24T00:00:00.000Z' },
     { id: 's2', owner: { familyId: 'fam-1' }, dbName: 'shop', collection: 'customers', fields: ['name'], updatedAt: '2026-04-24T00:00:00.000Z' },
+  ],
+  notes: [
+    { ...NOTE, id: 'n1', collection: '', text: 'The shop database.' },
+    { ...NOTE, id: 'n2', collection: 'orders', field: 'status', text: '<b>x</b> is the state' },
   ],
 };
 
@@ -75,6 +95,7 @@ describe('FamilyView', () => {
         overrides: async () => ({
           rules: [{ ruleId: 'r1', connectionIds: ['c2', 'c1'] }],
           rowSummaries: [{ summaryId: 's2', connectionIds: ['c1'] }],
+          notes: [{ noteId: 'n2', connectionIds: ['c2', 'c1'] }],
         }),
         rename,
         delete: del,
@@ -99,6 +120,31 @@ describe('FamilyView', () => {
     mount();
     const members = within(await screen.findByRole('list', { name: 'Members' }));
     expect(members.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Alpha', 'Zulu']);
+  });
+
+  it('lists the shared notes with their targets, as plain text, and the members that override each', async () => {
+    mount();
+    const notes = within(await screen.findByRole('list', { name: 'Notes' }));
+    const [database, field] = notes.getAllByRole('listitem');
+    expect(database!.textContent).toContain('shop');
+    expect(database!.textContent).toContain('The shop database.');
+    expect(database!.textContent).not.toContain('Overridden');
+    expect(field!.textContent).toContain('shop.orders.status');
+    expect(field!.textContent).toContain('Overridden on Alpha, Zulu');
+    // A Note's text is data: markup in it shows as the characters it is.
+    expect(field!.textContent).toContain('<b>x</b> is the state');
+    expect(field!.querySelector('b')).toBeNull();
+  });
+
+  it('says when the family shares no notes', async () => {
+    installAtelierMock({
+      families: {
+        settings: async () => ({ ...SETTINGS, notes: [] }),
+        overrides: async () => ({ rules: [], rowSummaries: [], notes: [] }),
+      } as never,
+    });
+    mount();
+    expect(await screen.findByText('This family shares no notes.')).toBeTruthy();
   });
 
   it('lists the shared rules and row summaries, each with the members that override it', async () => {
@@ -205,7 +251,7 @@ describe('FamilyView', () => {
   });
 
   it('says so when the family has no members or settings', async () => {
-    installAtelierMock({ families: { settings: async () => ({ rules: [], rowSummaries: [] }) } as never });
+    installAtelierMock({ families: { settings: async () => ({ rules: [], rowSummaries: [], notes: [] }) } as never });
     mount({ family: { ...FAMILY, memberIds: [] } });
     expect(await screen.findByText(/No members yet/)).toBeTruthy();
     expect(await screen.findByText(/A rule saved from a member/)).toBeTruthy();

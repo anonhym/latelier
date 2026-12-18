@@ -507,6 +507,23 @@ describe('NotesService over real SQLite', () => {
       expect(visibleNotes(svc.effective(A)).map((n) => n.text)).toEqual(['Shared wording.']);
     });
 
+    it('refuses an Override of a shared Note that cannot be opened, in words, and writes nothing', () => {
+      const familyId = families.create({ name: 'Shop', memberIds: [A] }).id;
+      const broken = unreadable(fam(familyId));
+      let refusal: unknown;
+      try {
+        svc.override({ connectionId: A, sharedNoteId: broken.id, patch: { text: 'Mine.' } });
+      } catch (err) {
+        refusal = err;
+      }
+      expect(refusal).toBeInstanceOf(ValidationError);
+      expect((refusal as Error).message).toMatch(/cannot be read, so it cannot be overridden/);
+      expect((refusal as Error).message).not.toMatch(/decrypt/);
+      expect(() => svc.override({ connectionId: A, sharedNoteId: broken.id, patch: { hidden: true } })).toThrow(ValidationError);
+      expect(tmp.db.prepare('SELECT COUNT(*) AS n FROM notes WHERE connection_id = ?').get(A)).toEqual({ n: 0 });
+      expect(events).toEqual([]);
+    });
+
     it('can be reset by id while it is still unreadable', () => {
       const familyId = families.create({ name: 'Shop', memberIds: [A] }).id;
       set(fam(familyId), 'Shared wording.');
@@ -679,6 +696,19 @@ describe('NotesService over real SQLite', () => {
       expect(svc.listUnreviewed()).toEqual([]);
       expect(() => svc.review('nope')).toThrow(NotFoundError);
     });
+
+    it('leaves an Unreviewed Note whose text cannot be opened unreviewed when review fails, and tells nobody', () => {
+      const agent = svc.write(conn(A), { dbName: 'shop', collection: 'orders', field: '' }, 'Agent text.', {
+        reviewed: false, authorKind: 'agent', authorTokenId: 'tok-1', authorName: 'Claude',
+      });
+      const donor = set(conn(A), 'Donor.', { collection: 'donors' });
+      tmp.db.prepare('UPDATE notes SET body = ? WHERE id = ?').run(raw(donor.id).body, agent.id);
+      events.length = 0;
+      expect(() => svc.review(agent.id)).toThrow(/could not be decrypted/);
+      // The failed review changed nothing: still Unreviewed, still the Agent's.
+      expect(raw(agent.id)).toMatchObject({ reviewed: 0, author_kind: 'agent', updated_at: agent.updatedAt });
+      expect(events).toEqual([]);
+    });
   });
 
   describe('Unreviewed Notes', () => {
@@ -814,6 +844,42 @@ describe('NotesService over real SQLite', () => {
 
     it('returns an empty list for a Connection that does not exist', () => {
       expect(svc.effective('nope')).toEqual([]);
+    });
+  });
+
+  describe('what a Family view reads', () => {
+    it('lists the Family\'s own Notes, settings and overrides naming each member that holds its own row', () => {
+      const familyId = families.create({ name: 'Shop', memberIds: [A, B, C] }).id;
+      const orders = set(fam(familyId), 'Shared orders.');
+      const users = set(fam(familyId), 'Shared users.', { collection: 'users' });
+      set(fam(familyId), 'Nobody overrides this.', { collection: 'carts' });
+      svc.override({ connectionId: A, sharedNoteId: orders.id, patch: { text: 'Alpha.' } });
+      svc.override({ connectionId: C, sharedNoteId: orders.id, patch: { hidden: true } });
+      svc.override({ connectionId: B, sharedNoteId: users.id, patch: { text: 'Bravo.' } });
+      set(conn(A), 'Local only.', { collection: 'elsewhere' });
+
+      expect(families.settings(familyId).notes.map((n) => n.text)).toEqual([
+        'Nobody overrides this.',
+        'Shared orders.',
+        'Shared users.',
+      ]);
+      const byNote = new Map(families.overrides(familyId).notes.map((o) => [o.noteId, o.connectionIds]));
+      expect(byNote.get(orders.id)).toEqual([A, C]);
+      expect(byNote.get(users.id)).toEqual([B]);
+      expect(byNote.size).toBe(2);
+    });
+
+    it('counts a member whose own row cannot be opened, and skips a shared Note that cannot', () => {
+      const familyId = families.create({ name: 'Shop', memberIds: [A] }).id;
+      const orders = set(fam(familyId), 'Shared orders.');
+      const mine = set(conn(A), 'Mine.');
+      const donor = set(conn(A), 'Donor.', { collection: 'donors' });
+      tmp.db.prepare('UPDATE notes SET body = ? WHERE id = ?').run(raw(donor.id).body, mine.id);
+      const brokenShared = set(fam(familyId), 'Broken.', { collection: 'users' });
+      tmp.db.prepare('UPDATE notes SET body = ? WHERE id = ?').run(raw(donor.id).body, brokenShared.id);
+      warn.mockClear();
+      expect(families.overrides(familyId).notes).toEqual([{ noteId: orders.id, connectionIds: [A] }]);
+      expect(families.settings(familyId).notes.map((n) => n.id)).toEqual([orders.id]);
     });
   });
 });

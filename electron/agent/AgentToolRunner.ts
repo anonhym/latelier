@@ -8,6 +8,7 @@ import {
   ACCESS_OFF_TOKEN_REVOKED_MESSAGE,
   AgentToolError,
   errorText,
+  invalidInput,
   NOT_OPEN_DECLINED_MESSAGE,
   NOT_OPEN_OPENING_MESSAGE,
   RECORD_FAILED_MESSAGE,
@@ -16,7 +17,7 @@ import {
   type AgentError,
   type AgentOutcome,
 } from './errorMap.ts';
-import { metaLine } from './envelope.ts';
+import { layoutResult, metaLine } from './envelope.ts';
 import { openConnectionMessage, type OpenConnectionAnswer } from './openConnectionPause.ts';
 import type { ZodDescribeContext } from './zodDescribe.ts';
 import type { AgentProposals, AgentReferenceRules, AgentTool, ToolOutcome } from './tools.ts';
@@ -147,7 +148,7 @@ export class AgentToolRunner {
       }
       this.deps.tokens.touchLastUsed(session.tokenId, new Date(now()).toISOString());
       const tool = this.byName.get(name);
-      if (!tool) throw new AgentToolError('INVALID_INPUT', `Unknown tool. The tools are: ${[...this.byName.keys()].join(', ')}.`);
+      if (!tool) throw invalidInput('name', 'no tool has this name', `The tools are: ${[...this.byName.keys()].join(', ')}`);
       zodContext = { input: rawArgs ?? {}, allowedKeys: inputKeys(tool.inputSchema) };
       const input = tool.inputSchema.parse(rawArgs ?? {});
       // Declined, cancelled or garbled: the user did not open it, so the gate is not run again.
@@ -254,7 +255,7 @@ export class AgentToolRunner {
       durationMs,
       estimate: outcome!.estimate,
     });
-    return { kind: 'result', result: { content: [{ type: 'text', text: `${text}\n${meta}` }] }, closeSession };
+    return { kind: 'result', result: { content: [{ type: 'text', text: layoutResult(meta, text) }] }, closeSession };
   }
 
   /** What a committed write announces. It cannot undo the write, so a failure is logged and the call still answers. */

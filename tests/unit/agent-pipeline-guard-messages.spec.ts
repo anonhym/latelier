@@ -96,35 +96,35 @@ describe('JS_NOT_ALLOWED names its operator', () => {
 describe('where in a pipeline an error is', () => {
   it('names the stage by its index at the top', () => {
     expect(messageOf(() => walkStages([stage('$match'), stage('$sort'), { $a: 1, $b: 2 }], noop))).toBe(
-      'pipeline[2]: Each pipeline stage must have exactly one operator.',
+      'pipeline[2]: does not have exactly one operator. A stage is an object with exactly one operator.',
     );
-    expect(messageOf(() => walkStages([stage('$match'), 'x'], noop))).toBe('pipeline[1]: Each pipeline stage must be an object.');
+    expect(messageOf(() => walkStages([stage('$match'), 'x'], noop))).toBe('pipeline[1]: is not an object. A stage is an object with exactly one operator.');
   });
 
   it('names a stage inside a $lookup pipeline', () => {
     const pipeline = [stage('$match'), stage('$lookup', { from: 'a', as: 'b', pipeline: [stage('$match'), {}] })];
     expect(messageOf(() => walkStages(pipeline, noop))).toBe(
-      'pipeline[1].$lookup.pipeline[1]: Each pipeline stage must have exactly one operator.',
+      'pipeline[1].$lookup.pipeline[1]: does not have exactly one operator. A stage is an object with exactly one operator.',
     );
   });
 
   it('names a stage inside a $unionWith pipeline', () => {
     expect(messageOf(() => walkStages([stage('$unionWith', { coll: 'a', pipeline: [7] })], noop))).toBe(
-      'pipeline[0].$unionWith.pipeline[0]: Each pipeline stage must be an object.',
+      'pipeline[0].$unionWith.pipeline[0]: is not an object. A stage is an object with exactly one operator.',
     );
   });
 
   it('names a stage inside a $facet branch by the branch key', () => {
     const pipeline = [stage('$facet', { first: [stage('$match')], second: [stage('$match'), stage('$match'), stage('$match'), {}] })];
-    expect(messageOf(() => walkStages(pipeline, noop))).toBe('pipeline[0].$facet.second[3]: Each pipeline stage must have exactly one operator.');
+    expect(messageOf(() => walkStages(pipeline, noop))).toBe('pipeline[0].$facet.second[3]: does not have exactly one operator. A stage is an object with exactly one operator.');
   });
 
   it('cuts a $facet key to 64 characters and hides one with an unsafe character', () => {
     expect(messageOf(() => walkStages([stage('$facet', { ['k'.repeat(100)]: [{}] })], noop))).toBe(
-      `pipeline[0].$facet.${'k'.repeat(64)}[0]: Each pipeline stage must have exactly one operator.`,
+      `pipeline[0].$facet.${'k'.repeat(64)}[0]: does not have exactly one operator. A stage is an object with exactly one operator.`,
     );
     expect(messageOf(() => walkStages([stage('$facet', { 'a\nforged': [{}] })], noop))).toBe(
-      'pipeline[0].$facet.(unprintable)[0]: Each pipeline stage must have exactly one operator.',
+      'pipeline[0].$facet.(unprintable)[0]: does not have exactly one operator. A stage is an object with exactly one operator.',
     );
   });
 
@@ -133,19 +133,19 @@ describe('where in a pipeline an error is', () => {
       { $facet: { a: [stage('$match'), { $lookup: { from: 'x', as: 'y', pipeline: [{ $facet: { b: [stage('$match'), 'x'] } }] } }] } },
     ];
     expect(messageOf(() => walkStages(pipeline, noop))).toBe(
-      'pipeline[0].$facet.a[1].$lookup.pipeline[0].$facet.b[1]: Each pipeline stage must be an object.',
+      'pipeline[0].$facet.a[1].$lookup.pipeline[0].$facet.b[1]: is not an object. A stage is an object with exactly one operator.',
     );
   });
 
   it('names a nested value that is not a pipeline, a malformed $facet and a pipeline nested too deeply', () => {
     expect(messageOf(() => walkStages([stage('$lookup', { pipeline: 'x' })], noop))).toBe(
-      'pipeline[0].$lookup.pipeline: A pipeline must be an array of stages.',
+      'pipeline[0].$lookup.pipeline: is not an array. A pipeline is an array of stages.',
     );
-    expect(messageOf(() => walkStages([stage('$match'), stage('$facet', [])], noop))).toBe('pipeline[1]: $facet takes an object of pipelines.');
+    expect(messageOf(() => walkStages([stage('$match'), stage('$facet', [])], noop))).toBe('pipeline[1]: has a $facet that is not an object of pipelines. A $facet takes an object whose values are pipelines.');
     const tooDeep = messageOf(() => walkStages(nestedFacets(MAX_PIPELINE_NESTING + 1, stage('$match')), noop));
     expect(tooDeep.startsWith('pipeline[0].$facet.branch[0]')).toBe(true);
-    expect(tooDeep.endsWith(': The pipeline is nested too deeply.')).toBe(true);
-    expect(messageOf(() => walkStages('x', noop))).toBe('pipeline: A pipeline must be an array of stages.');
+    expect(tooDeep.endsWith(': is nested too deeply. Pipelines nested at most 16 levels deep are accepted.')).toBe(true);
+    expect(messageOf(() => walkStages('x', noop))).toBe('pipeline: is not an array. A pipeline is an array of stages.');
   });
 
   it('hands the visitor the stage’s path', () => {

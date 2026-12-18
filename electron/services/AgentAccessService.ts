@@ -78,6 +78,8 @@ export interface AgentDialogs {
 }
 
 export interface AgentAccessDeps {
+  /** The app's version, reported to Agents as the MCP server's. */
+  appVersion: string;
   appState: Pick<AppStateService, 'get' | 'set' | 'subscribe'>;
   tokenRepo: AgentTokenRepo;
   readLogRepo: AgentReadLogRepo;
@@ -209,6 +211,7 @@ export class AgentAccessService {
     });
     this.server = new AgentServer({
       userData: deps.userData,
+      appVersion: deps.appVersion,
       runner,
       tools: AGENT_TOOLS,
       tokens: deps.tokenRepo,

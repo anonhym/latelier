@@ -36,8 +36,6 @@ export const READ_BUFFER_OVERFLOW_PREFIX = 'ReadBuffer exceeded maximum size';
 
 export { MAX_CLIENT_INFO_CHARS } from './openConnectionPause.ts';
 
-const SERVER_INFO = { name: 'latelier', version: '1' };
-
 /** The question has no fields: accepting is the answer. */
 const EMPTY_FORM = { type: 'object' as const, properties: {} };
 
@@ -57,6 +55,8 @@ export interface AgentSessionSnapshot {
 
 export interface AgentSessionDeps {
   socket: Socket;
+  /** The app's version, which `initialize` reports as the server's, so a client's log says which L'Atelier it talked to. */
+  appVersion: string;
   identity: AgentSessionIdentity;
   runner: AgentToolRunner;
   tools: readonly AgentTool[];
@@ -199,7 +199,7 @@ export class AgentSession {
 
   /** One instance per era the connection tries: a probe that falls back to `initialize` builds a second one. */
   private buildServer(era: ProtocolEra): Server {
-    const server = new Server(SERVER_INFO, {
+    const server = new Server({ name: 'latelier', version: this.deps.appVersion }, {
       capabilities: { tools: {} },
       instructions: SERVER_INSTRUCTIONS,
       // On a 2025 connection the SDK would turn a pause into a held server-to-client request; the app never pauses there, and this makes sure.

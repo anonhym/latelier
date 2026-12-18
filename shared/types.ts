@@ -1330,20 +1330,28 @@ export interface FamilyRowSummaryOverride {
   connectionIds: string[];
 }
 
+export interface FamilyNoteOverride {
+  noteId: string;
+  /** Members holding their own row for the Note's target, a hidden Override included. */
+  connectionIds: string[];
+}
+
 export interface FamilyOverrides {
   rules: FamilyRuleOverride[];
   rowSummaries: FamilyRowSummaryOverride[];
+  notes: FamilyNoteOverride[];
 }
 
-/** What a Family itself owns: the shared Reference Rules and Row Summaries, whoever overrides them. */
+/** What a Family itself owns: the shared Reference Rules, Row Summaries and Notes, whoever overrides them. */
 export interface FamilySettings {
   rules: ReferenceRule[];
   rowSummaries: RowSummary[];
+  notes: Note[];
 }
 
 // ─── Family Export (X24) ─────────────────────────────────────────────────────
 
-export type FamilyExportItemKind = 'rule' | 'rowSummary';
+export type FamilyExportItemKind = 'rule' | 'rowSummary' | 'note';
 
 /** One shared setting as the Apply flow shows it. `key` is its natural key and what a resolution is filed under. */
 export interface FamilyExportItem {
@@ -1363,11 +1371,11 @@ export interface FamilyExportInput {
 
 export type FamilyExportResult =
   | { saved: false }
-  | { saved: true; path: string; ruleCount: number; rowSummaryCount: number };
+  | { saved: true; path: string; ruleCount: number; rowSummaryCount: number; noteCount: number };
 
 export type FamilyReadExportResult =
   | { cancelled: true }
-  | { cancelled?: undefined; token: string; familyName: string; ruleCount: number; rowSummaryCount: number };
+  | { cancelled?: undefined; token: string; familyName: string; ruleCount: number; rowSummaryCount: number; noteCount: number };
 
 /** Where an Apply lands: any existing Family, or a new one made with this name. */
 export type FamilyApplyTarget = { familyId: string } | { newName: string };
@@ -1411,6 +1419,9 @@ export interface FamilyApplyResult {
   replaced: number;
   kept: number;
   unchanged: number;
+  /** Notes written by this Apply, and how many of those look like they hold a value (an email, an id). */
+  notesAdded: number;
+  notesFlagged: number;
   overriddenBy: FamilyApplyOverriddenBy[];
 }
 

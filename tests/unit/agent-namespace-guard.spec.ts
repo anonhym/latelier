@@ -78,7 +78,7 @@ describe('assertPipelineNamespaces', () => {
     ['a numeric $unionWith.coll', { $unionWith: { coll: 7 } }, '$unionWith.coll'],
   ])('refuses %s as input that is not a name, even for an allowed one, naming the field', (_what, stage, field) => {
     expect(codeOf(() => assertPipelineNamespaces([stage]))).toBe('INVALID_INPUT');
-    expect(() => assertPipelineNamespaces([stage])).toThrow(`${field} must be a collection name string`);
+    expect(() => assertPipelineNamespaces([stage])).toThrow(`${field}: is not a collection name string. A collection name string is accepted.`);
   });
 
   it('refuses a system collection as a namespace, not as input', () => {
@@ -88,9 +88,9 @@ describe('assertPipelineNamespaces', () => {
   });
 
   it('says where a stage that cannot be read sits', () => {
-    expect(() => assertPipelineNamespaces([{ $match: {} }, { $lookup: 'x' }])).toThrow('pipeline[1]: $lookup takes an object.');
+    expect(() => assertPipelineNamespaces([{ $match: {} }, { $lookup: 'x' }])).toThrow('pipeline[1]: has a $lookup that is not an object. $lookup takes an object.');
     expect(() => assertPipelineNamespaces([{ $facet: { a: [{ $unionWith: 5 }] } }])).toThrow(
-      'pipeline[0].$facet.a[0]: $unionWith takes a collection name or an object.',
+      'pipeline[0].$facet.a[0]: has a $unionWith that is neither a collection name nor an object. $unionWith takes a collection name or an object.',
     );
   });
 
@@ -123,9 +123,9 @@ describe('assertPipelineNamespaces', () => {
     for (const stage of [{ $lookup: 'x' }, { $lookup: null }, { $graphLookup: [] }, { $unionWith: 5 }, { $unionWith: null }, { $unionWith: [] }]) {
       expect(codeOf(() => assertPipelineNamespaces([stage]))).toBe('INVALID_INPUT');
     }
-    expect(() => assertPipelineNamespaces([{ $lookup: 'x' }])).toThrow('$lookup takes an object.');
-    expect(() => assertPipelineNamespaces([{ $graphLookup: 'x' }])).toThrow('$graphLookup takes an object.');
-    expect(() => assertPipelineNamespaces([{ $unionWith: 5 }])).toThrow('$unionWith takes a collection name or an object.');
+    expect(() => assertPipelineNamespaces([{ $lookup: 'x' }])).toThrow('has a $lookup that is not an object. $lookup takes an object.');
+    expect(() => assertPipelineNamespaces([{ $graphLookup: 'x' }])).toThrow('has a $graphLookup that is not an object. $graphLookup takes an object.');
+    expect(() => assertPipelineNamespaces([{ $unionWith: 5 }])).toThrow('has a $unionWith that is neither a collection name nor an object. $unionWith takes a collection name or an object.');
   });
 
   it('carries the fixed refusal message, with no name in it', () => {

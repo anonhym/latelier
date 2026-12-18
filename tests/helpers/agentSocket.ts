@@ -121,11 +121,11 @@ export interface ResultMeta {
 
 const META_LINE = /^Returned (\d+) items?\. truncated: (true|false)\. limits: (none|[a-z, ]+)\.(?: estimate: (true|false)\.)? (\d+) ms\.$/;
 
-/** The metadata line the app writes as the last line of a successful result, outside the untrusted-data envelope. */
+/** The metadata line the app writes as the first line of a successful result, above the note and the untrusted-data envelope. */
 export function metaOf(result: { content?: unknown }): ResultMeta {
-  const last = textOf(result).split('\n').at(-1) ?? '';
-  const m = META_LINE.exec(last);
-  if (!m) throw new Error(`no metadata line at the end of: ${last.slice(0, 200)}`);
+  const first = textOf(result).split('\n')[0] ?? '';
+  const m = META_LINE.exec(first);
+  if (!m) throw new Error(`no metadata line at the start of: ${first.slice(0, 200)}`);
   return {
     count: Number(m[1]),
     truncated: m[2] === 'true',

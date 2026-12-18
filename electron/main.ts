@@ -898,6 +898,7 @@ app.whenReady().then(() => {
     },
   });
   agentSvc = new AgentAccessService({
+    appVersion: app.getVersion(),
     appState,
     tokenRepo: new AgentTokenRepo(db),
     readLogRepo: agentReadLogRepo,
@@ -1070,6 +1071,7 @@ app.whenReady().then(() => {
       families: familyRepo,
       rules: refsRepo,
       summaries: rowSummaryRepo,
+      notes: notesSvc,
       log: log ?? undefined,
       dialogs: {
         savePath: async (defaultName, message) => {

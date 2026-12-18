@@ -18,6 +18,8 @@ import { hashToken, matchHash } from './token.ts';
 
 export interface AgentServerDeps {
   userData: string;
+  /** `app.getVersion()`: this layer never imports `electron`. */
+  appVersion: string;
   runner: AgentToolRunner;
   tools: readonly AgentTool[];
   tokens: {
@@ -217,6 +219,7 @@ export class AgentServer {
     const folder = outcome.folder === null ? null : cleanFolder(outcome.folder);
     const session = new AgentSession({
       socket,
+      appVersion: this.deps.appVersion,
       identity,
       runner: this.deps.runner,
       tools: this.deps.tools,

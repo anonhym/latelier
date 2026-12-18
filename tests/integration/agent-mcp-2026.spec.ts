@@ -132,14 +132,17 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       expect(modern.client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
       // X28 §4: the one tool that writes says so, in both eras; every other one reads only.
       expect(modernTools.find((t) => t.name === 'propose_reference_rule')!.annotations).toEqual({
+        title: 'Propose Reference Rule',
         readOnlyHint: false,
         destructiveHint: false,
         idempotentHint: true,
         openWorldHint: false,
       });
       for (const tool of modernTools.filter((t) => t.name !== 'propose_reference_rule')) {
-        expect(tool.annotations, tool.name).toEqual({ readOnlyHint: true, openWorldHint: false });
+        expect(tool.annotations, tool.name).toEqual({ title: tool.title, readOnlyHint: true, idempotentHint: true, openWorldHint: false });
       }
+      // The same title on the tool and in its annotations: a client reads whichever its protocol version has.
+      for (const tool of modernTools) expect(tool.title, tool.name).toMatch(/^[A-Z]/);
     });
 
     it('returns the same tool result in both eras', async () => {
@@ -490,10 +493,10 @@ describe('X29 pause on a real Connection', () => {
       ['server_info', { connectionId: f.connectionId }],
       ['collection_stats', on],
     ];
-    // The last line carries the duration, the envelope tag is random per call, explain output carries the server's own timings, and storage sizes move as the server checkpoints. None is the era's doing.
+    // The first line carries the duration, the envelope tag is random per call, explain output carries the server's own timings, and storage sizes move as the server checkpoints. None is the era's doing.
     const stable = (result: { content?: unknown; isError?: boolean }) => ({
       isError: result.isError === true,
-      text: textOf(result).split('\n').slice(0, -1).join('\n').replaceAll(/untrusted-data-[0-9a-f]{32}/g, 'untrusted-data-TAG').replace(/"(executionTimeMillis\w*|millis|works|advanced|needTime|saveState|restoreState)":\s*\d+/g, '"$1":0').replace(/"(storageSize|totalIndexSize)":\s*\d+/g, '"$1":0').replace(/"indexSizes":\{[^}]*\}/g, '"indexSizes":{}'),
+      text: textOf(result).split('\n').slice(1).join('\n').replaceAll(/untrusted-data-[0-9a-f]{32}/g, 'untrusted-data-TAG').replace(/"(executionTimeMillis\w*|millis|works|advanced|needTime|saveState|restoreState)":\s*\d+/g, '"$1":0').replace(/"(storageSize|totalIndexSize)":\s*\d+/g, '"$1":0').replace(/"indexSizes":\{[^}]*\}/g, '"indexSizes":{}'),
     });
     // Other integration files create and drop databases on the same server
     // between the two calls, so for the two tools that list databases keep

@@ -1,15 +1,16 @@
 // X30 §19.6, §19.8: All activity names the Agent and Connection of every row,
 // filters by Agent, Connection, tool, outcome, session and time, opens a row's
 // session, and is a virtualized grid a keyboard can use.
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '../helpers/render';
 import { connectionFixture, installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
+import { installScrollClamp, setScrollLimit } from '../helpers/scrollClamp';
 import { agentState, token } from '../helpers/agentsWorkspace';
 import { callRow } from '../helpers/agentProposalFixture';
 import type { ComponentProps } from 'react';
 import { AgentsTab } from '../../src/features/agents/AgentsTab';
 import { AllActivityPage } from '../../src/features/agents/AllActivityPage';
-import type { AgentsPage } from '../../src/features/agents/agentsPage';
+import type { AgentsPage, AgentsPageView } from '../../src/features/agents/agentsPage';
 import type { AgentCallFacets, AgentCallRow, AgentCallsQuery, AgentCallSummary, ConnectionSummary } from '@shared/types';
 
 afterEach(() => {
@@ -41,6 +42,8 @@ function mount(
     gate?: (q: AgentCallsQuery) => Promise<void> | undefined;
     /** The rows a read answers from, when they depend on the filter. */
     rowsFor?: (q: AgentCallsQuery) => AgentCallRow[];
+    view?: AgentsPageView;
+    onViewChange?: (patch: Partial<AgentsPageView>) => void;
   } = {},
 ) {
   const rows = opts.rows ?? [];
@@ -78,6 +81,8 @@ function mount(
       connections={opts.connections ?? [SHOP, CRM]}
       onNavigate={onNavigate}
       onOpenQuery={onOpenQuery}
+      view={opts.view}
+      onViewChange={opts.onViewChange}
     />
   );
   const view = render(element(opts.page ?? { kind: 'activity' }));
@@ -775,6 +780,9 @@ describe('All activity: the Agents tab around it', () => {
       state: agentState(),
       connections: [],
       onNavigate: () => {},
+      onRefine: () => {},
+      views: new Map(),
+      onViewChange: () => {},
       openConnection: () => {},
       connectDrafts: new Map(),
       onConnectAction: () => {},
@@ -854,5 +862,52 @@ describe('All activity: the filter row', () => {
     for (let i = 1; i < order.length; i++) {
       expect(order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
+  });
+});
+
+describe('All activity: put back where it was left, as older rows arrive (X30 §5.0)', () => {
+  let restoreDom: () => void;
+  beforeEach(() => {
+    restoreDom = installScrollClamp();
+    // The list is as tall as the rows it holds, ten pixels each.
+    setScrollLimit('activity-scroll', () => (Number(screen.queryByRole('grid')?.getAttribute('aria-rowcount') ?? 1) - 1) * 10);
+  });
+  afterEach(() => restoreDom());
+
+  const rowCount = () => screen.getByRole('grid').getAttribute('aria-rowcount');
+  const saved = { tableScrollTop: 1000 };
+
+  it('reads older rows until the saved offset is within the list', async () => {
+    mount({ rows: calls(120), view: saved });
+    await waitFor(() => expect(screen.getByTestId('activity-scroll').scrollTop).toBe(500));
+    expect(rowCount()).toBe('51');
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+    await waitFor(() => expect(screen.getByTestId('activity-scroll').scrollTop).toBe(1000));
+    expect(rowCount()).toBe('101');
+  });
+
+  it('stops when a read of older rows fails, and a live call then does not move the list', async () => {
+    const m = mount({ rows: calls(120), view: saved, gate: (q) => (q.before ? Promise.reject(new Error('older')) : undefined) });
+    await waitFor(() => expect(screen.getByTestId('activity-scroll').scrollTop).toBe(500));
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+    await screen.findByText('Could not load older calls.');
+    expect(screen.getByTestId('activity-scroll').scrollTop).toBe(500);
+    setScrollLimit('activity-scroll', 100000);
+    m.push(callRow({ id: 'live1', ts: new Date().toISOString() }));
+    await waitFor(() => expect(rowCount()).toBe('52'));
+    // A live call pushed above moves the list down by its row, as it does for any list that is scrolled.
+    expect(screen.getByTestId('activity-scroll').scrollTop).toBe(500 + 34);
+  });
+
+  it('stops at the first scroll the user makes', async () => {
+    const m = mount({ rows: calls(120), view: saved });
+    await waitFor(() => expect(screen.getByTestId('activity-scroll').scrollTop).toBe(500));
+    const list = screen.getByTestId('activity-scroll');
+    list.scrollTop = 200;
+    fireEvent.scroll(list);
+    setScrollLimit('activity-scroll', 100000);
+    m.push(callRow({ id: 'live2', ts: new Date().toISOString() }));
+    await waitFor(() => expect(rowCount()).toBe('52'));
+    expect(screen.getByTestId('activity-scroll').scrollTop).toBe(200 + 34);
   });
 });

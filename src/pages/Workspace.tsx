@@ -2031,6 +2031,9 @@ function WorkspaceInner() {
       onRetryState={retryAgentAccess}
       connections={connections}
       onNavigate={agentsTab.show}
+      onRefine={agentsTab.refine}
+      views={agentsTab.views}
+      onViewChange={agentsTab.setView}
       openConnection={openConnectionFromAgents}
       connectDrafts={agentsTab.connectDrafts}
       onConnectAction={agentsTab.connectAction}
