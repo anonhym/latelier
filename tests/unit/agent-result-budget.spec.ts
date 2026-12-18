@@ -1,6 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import { Decimal128, Long, ObjectId } from 'bson';
-import { MAX_RESPONSE_BYTES, describeResult, describeValues, takeWithinBudget } from '../../electron/agent/resultBudget';
+import {
+  DEFAULT_RESPONSE_BYTES,
+  MAX_OPT_IN_BYTES,
+  budgetBytes,
+  describeResult,
+  describeValues,
+  formatBudget,
+  takeWithinBudget,
+} from '../../electron/agent/resultBudget';
+
+const KIB_64 = 65_536;
 
 const doc = (n: number, pad = 0) => ({ _id: n, v: 'x'.repeat(pad) });
 const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
@@ -87,13 +97,12 @@ describe('takeWithinBudget', () => {
       expect(r.appliedLimits).toEqual(['bytes']);
     });
 
-    it('defaults to 1 MiB', async () => {
-      expect(MAX_RESPONSE_BYTES).toBe(1_048_576);
-      const big = (n: number) => ({ _id: n, v: 'x'.repeat(300_000) });
+    it('defaults to 64 KiB', async () => {
+      const big = (n: number) => ({ _id: n, v: 'x'.repeat(20_000) });
       const r = await takeWithinBudget([big(1), big(2), big(3), big(4)], { limit: 10 });
       expect(r.count).toBe(3);
       expect(r.appliedLimits).toEqual(['bytes']);
-      expect(r.bytes).toBeLessThanOrEqual(MAX_RESPONSE_BYTES);
+      expect(r.bytes).toBeLessThanOrEqual(DEFAULT_RESPONSE_BYTES);
     });
 
     it('closes an async source when the budget stops it', async () => {
@@ -223,93 +232,151 @@ describe('takeWithinBudget', () => {
   });
 });
 
+describe('the budget numbers', () => {
+  it('defaults to 64 KiB and lets a call ask for up to 1 MiB', () => {
+    expect(DEFAULT_RESPONSE_BYTES).toBe(KIB_64);
+    expect(MAX_OPT_IN_BYTES).toBe(1_048_576);
+  });
+
+  it('writes a budget in KiB below 1 MiB and in MiB at it', () => {
+    expect(formatBudget(KIB_64)).toBe('64 KiB');
+    expect(formatBudget(1_024)).toBe('1 KiB');
+    expect(formatBudget(1_048_575)).toBe('1023.9990234375 KiB');
+    expect(formatBudget(1_048_576)).toBe('1 MiB');
+    expect(formatBudget(2_097_152)).toBe('2 MiB');
+    expect(formatBudget(1_572_864)).toBe('1536 KiB');
+    // Zero is a multiple of a MiB but not a MiB.
+    expect(formatBudget(0)).toBe('0 KiB');
+  });
+
+  it('turns maxKiB into bytes, and a missing one into the default', () => {
+    expect(budgetBytes(undefined)).toBe(KIB_64);
+    expect(budgetBytes(64)).toBe(KIB_64);
+    expect(budgetBytes(1)).toBe(1_024);
+    expect(budgetBytes(1_024)).toBe(MAX_OPT_IN_BYTES);
+  });
+});
+
+describe('takeWithinBudget at the default budget', () => {
+  const kib = (n: number) => ({ _id: n, v: 'x'.repeat(1_000) });
+
+  it('stops a find-sized read at 64 KiB, however many documents the limit allows', async () => {
+    const r = await takeWithinBudget(Array.from({ length: 200 }, (_, n) => kib(n)), { limit: 200 });
+    expect(r.bytes).toBeLessThanOrEqual(KIB_64);
+    expect(r.count).toBeLessThan(200);
+    expect(r).toMatchObject({ truncated: true, appliedLimits: ['bytes'], stoppedAtSize: true });
+    expect(Buffer.byteLength(r.json)).toBe(r.bytes);
+  });
+
+  it('reads all of them when the call raises the budget to 1 MiB', async () => {
+    const r = await takeWithinBudget(Array.from({ length: 200 }, (_, n) => kib(n)), { limit: 200, maxBytes: MAX_OPT_IN_BYTES });
+    expect(r).toMatchObject({ count: 200, truncated: false, appliedLimits: [] });
+  });
+
+  it('replaces a single document over 64 KiB by a stub rather than hiding the ones after it', async () => {
+    const r = await takeWithinBudget([{ _id: 1, v: 'x'.repeat(70_000) }, { _id: 2 }], { limit: 5 });
+    expect(JSON.parse(r.json)).toEqual([{ _id: 1, _latelierOmitted: { bytes: size({ _id: 1, v: 'x'.repeat(70_000) }) } }, { _id: 2 }]);
+    expect(r).toMatchObject({ omitted: 1, appliedLimits: ['bytes'] });
+  });
+});
+
 describe('describeResult', () => {
-  it('states the count, singular and plural, when nothing was cut', () => {
-    expect(describeResult({ count: 1, appliedLimits: [] }, 50)).toBe('Returned 1 document.');
-    expect(describeResult({ count: 0, appliedLimits: [] }, 50)).toBe('Returned 0 documents.');
-    expect(describeResult({ count: 7, appliedLimits: [] }, 50)).toBe('Returned 7 documents.');
+  it('has nothing to say when nothing was cut: the Returned line carries the count', () => {
+    expect(describeResult({ count: 1, appliedLimits: [] }, 50, KIB_64)).toBeNull();
+    expect(describeResult({ count: 0, appliedLimits: [] }, 50, KIB_64)).toBeNull();
+    expect(describeResult({ count: 7, appliedLimits: [] }, 50, MAX_OPT_IN_BYTES)).toBeNull();
+  });
+
+  it('does not call a stub a stop when the result does not say which it was', () => {
+    const note = describeResult({ count: 3, appliedLimits: ['bytes'], omitted: 1 }, 50, KIB_64);
+    expect(note).toContain('1 document over 64 KiB was replaced by a stub (_latelierOmitted).');
+    expect(note).not.toContain('Stopped at');
   });
 
   it('names the limit that stopped it', () => {
-    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50)).toBe(
-      'Returned 50 documents; stopped at the limit of 50 documents, so more exist.',
+    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, KIB_64)).toBe('Stopped at the limit of 50 documents, so more exist.');
+  });
+
+  it('names the size limit, and says maxKiB raises it while it can still be raised', () => {
+    expect(describeResult({ count: 3, appliedLimits: ['bytes'] }, 50, KIB_64)).toBe(
+      'Stopped at the 64 KiB size limit. Pass maxKiB (at most 1024) to read more in one call.',
+    );
+    expect(describeResult({ count: 3, appliedLimits: ['bytes'] }, 50, 256 * 1024)).toBe(
+      'Stopped at the 256 KiB size limit. Pass maxKiB (at most 1024) to read more in one call.',
     );
   });
 
-  it('names the size limit', () => {
-    expect(describeResult({ count: 3, appliedLimits: ['bytes'] }, 50)).toBe('Returned 3 documents; stopped at the 1 MiB size limit.');
+  it('does not offer maxKiB at the most a call may ask for', () => {
+    expect(describeResult({ count: 3, appliedLimits: ['bytes'] }, 50, MAX_OPT_IN_BYTES)).toBe('Stopped at the 1 MiB size limit.');
   });
 
-  it('names both reasons', () => {
-    expect(describeResult({ count: 1, appliedLimits: ['limit', 'bytes'] }, 1)).toBe(
-      'Returned 1 document; stopped at the limit of 1 documents, so more exist and stopped at the 1 MiB size limit.',
+  it('names both reasons, each as a sentence', () => {
+    expect(describeResult({ count: 1, appliedLimits: ['limit', 'bytes'] }, 1, KIB_64)).toBe(
+      'Stopped at the limit of 1 documents, so more exist. Stopped at the 64 KiB size limit. Pass maxKiB (at most 1024) to read more in one call.',
     );
   });
 });
 
 describe('describeResult: the next page', () => {
-  const CUT = 'Returned 50 documents; stopped at the limit of 50 documents, so more exist.';
+  const CUT = 'Stopped at the limit of 50 documents, so more exist.';
 
   it('tells a find cut at its limit which skip comes next', () => {
-    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, { skip: 0 })).toBe(`${CUT} Call again with skip: 50 for the next page.`);
-    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, { skip: 120 })).toBe(`${CUT} Call again with skip: 170 for the next page.`);
+    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, KIB_64, { skip: 0 })).toBe(`${CUT} Call again with skip: 50 for the next page.`);
+    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, KIB_64, { skip: 120 })).toBe(`${CUT} Call again with skip: 170 for the next page.`);
   });
 
   it('still names a skip of exactly 10000, which the tool accepts', () => {
-    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, { skip: 9_950 })).toBe(`${CUT} Call again with skip: 10000 for the next page.`);
+    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, KIB_64, { skip: 9_950 })).toBe(`${CUT} Call again with skip: 10000 for the next page.`);
   });
 
   it('points past 10000 at an _id filter instead of a skip the tool would refuse', () => {
     const past = 'skip stops at 10000: sort on _id and filter on _id greater than the last _id returned for later pages.';
-    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, { skip: 9_951 })).toBe(`${CUT} ${past}`);
-    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, { skip: 10_000 })).toBe(`${CUT} ${past}`);
+    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, KIB_64, { skip: 9_951 })).toBe(`${CUT} ${past}`);
+    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, KIB_64, { skip: 10_000 })).toBe(`${CUT} ${past}`);
   });
 
   it('tells an aggregate cut at its limit how to page', () => {
-    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, 'aggregate')).toBe(
+    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, KIB_64, 'aggregate')).toBe(
       `${CUT} For the next page, add $skip, or a $match on _id greater than the last _id.`,
     );
   });
 
-  it('adds nothing when the cut was not the limit, or nothing was cut, or no page was asked about', () => {
-    expect(describeResult({ count: 3, appliedLimits: ['bytes'] }, 50, { skip: 0 })).toBe('Returned 3 documents; stopped at the 1 MiB size limit.');
-    expect(describeResult({ count: 3, appliedLimits: [] }, 50, { skip: 0 })).toBe('Returned 3 documents.');
-    expect(describeResult({ count: 3, appliedLimits: [] }, 50, 'aggregate')).toBe('Returned 3 documents.');
-    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50)).toBe(CUT);
+  it('adds no paging when the cut was not the limit, or nothing was cut, or no page was asked about', () => {
+    expect(describeResult({ count: 3, appliedLimits: ['bytes'] }, 50, MAX_OPT_IN_BYTES, { skip: 0 })).toBe('Stopped at the 1 MiB size limit.');
+    expect(describeResult({ count: 3, appliedLimits: [] }, 50, KIB_64, { skip: 0 })).toBeNull();
+    expect(describeResult({ count: 3, appliedLimits: [] }, 50, KIB_64, 'aggregate')).toBeNull();
+    expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, KIB_64)).toBe(CUT);
   });
 
-  it('says it once when the size limit hit as well as the limit', () => {
-    expect(describeResult({ count: 1, appliedLimits: ['limit', 'bytes'] }, 1, { skip: 4 })).toBe(
-      'Returned 1 document; stopped at the limit of 1 documents, so more exist and stopped at the 1 MiB size limit. Call again with skip: 5 for the next page.',
+  it('puts the page hint right after the limit it belongs to, before the size cut', () => {
+    expect(describeResult({ count: 1, appliedLimits: ['limit', 'bytes'] }, 1, MAX_OPT_IN_BYTES, { skip: 4 })).toBe(
+      'Stopped at the limit of 1 documents, so more exist. Call again with skip: 5 for the next page. Stopped at the 1 MiB size limit.',
     );
   });
 });
 
 describe('describeValues', () => {
-  it('counts distinct values, singular for one', () => {
-    expect(describeValues({ count: 0, appliedLimits: [] }, 100)).toBe('Returned 0 distinct values.');
-    expect(describeValues({ count: 1, appliedLimits: [] }, 100)).toBe('Returned 1 distinct value.');
-    expect(describeValues({ count: 7, appliedLimits: [] }, 100)).toBe('Returned 7 distinct values.');
+  it('has nothing to say when nothing was cut', () => {
+    expect(describeValues({ count: 0, appliedLimits: [] }, 100, KIB_64)).toBeNull();
+    expect(describeValues({ count: 7, appliedLimits: [] }, 100, KIB_64)).toBeNull();
   });
 
   it('says it stopped at the limit and that more exist', () => {
-    expect(describeValues({ count: 100, appliedLimits: ['limit'] }, 100)).toBe(
-      'Returned 100 distinct values; stopped at the limit of 100, so more exist.',
-    );
+    expect(describeValues({ count: 100, appliedLimits: ['limit'] }, 100, KIB_64)).toBe('Stopped at the limit of 100, so more exist.');
   });
 
-  it('says it stopped at the size limit', () => {
-    expect(describeValues({ count: 3, appliedLimits: ['bytes'] }, 100)).toBe('Returned 3 distinct values; stopped at the 1 MiB size limit.');
+  it('says it stopped at the size limit, with no maxKiB to offer: distinct has no opt-in', () => {
+    expect(describeValues({ count: 3, appliedLimits: ['bytes'] }, 100, KIB_64)).toBe('Stopped at the 64 KiB size limit.');
   });
 
   it('names both reasons when both applied', () => {
-    expect(describeValues({ count: 1, appliedLimits: ['limit', 'bytes'] }, 1)).toBe(
-      'Returned 1 distinct value; stopped at the limit of 1, so more exist and stopped at the 1 MiB size limit.',
+    expect(describeValues({ count: 1, appliedLimits: ['limit', 'bytes'] }, 1, KIB_64)).toBe(
+      'Stopped at the limit of 1, so more exist. Stopped at the 64 KiB size limit.',
     );
   });
 
   it('adds no next-page advice: a distinct list has no pages', () => {
-    expect(describeValues({ count: 5, appliedLimits: ['limit'] }, 5)).not.toMatch(/skip|next page/i);
+    expect(describeValues({ count: 5, appliedLimits: ['limit'] }, 5, KIB_64)).not.toMatch(/skip|next page/i);
   });
 });
 
@@ -338,31 +405,31 @@ describe('a value over the whole budget is replaced, not a stop', () => {
   });
 
   it('says a document was replaced, one or many, instead of stopped at the size limit', () => {
-    expect(describeResult({ count: 3, appliedLimits: ['bytes'], omitted: 1, stoppedAtSize: false }, 50)).toBe(
-      'Returned 3 documents; 1 document over 1 MiB was replaced by a stub (_latelierOmitted).',
+    expect(describeResult({ count: 3, appliedLimits: ['bytes'], omitted: 1, stoppedAtSize: false }, 50, KIB_64)).toBe(
+      '1 document over 64 KiB was replaced by a stub (_latelierOmitted). Pass maxKiB (at most 1024) to read more in one call.',
     );
-    expect(describeResult({ count: 3, appliedLimits: ['bytes'], omitted: 2, stoppedAtSize: false }, 50)).toBe(
-      'Returned 3 documents; 2 documents over 1 MiB were replaced by a stub (_latelierOmitted).',
+    expect(describeResult({ count: 3, appliedLimits: ['bytes'], omitted: 2, stoppedAtSize: false }, 50, MAX_OPT_IN_BYTES)).toBe(
+      '2 documents over 1 MiB were replaced by a stub (_latelierOmitted).',
     );
   });
 
   it('says a value was replaced, one or many', () => {
-    expect(describeValues({ count: 3, appliedLimits: ['bytes'], omitted: 1, stoppedAtSize: false }, 100)).toBe(
-      'Returned 3 distinct values; 1 value over 1 MiB was replaced by a stub (_latelierOmitted).',
+    expect(describeValues({ count: 3, appliedLimits: ['bytes'], omitted: 1, stoppedAtSize: false }, 100, KIB_64)).toBe(
+      '1 value over 64 KiB was replaced by a stub (_latelierOmitted).',
     );
-    expect(describeValues({ count: 3, appliedLimits: ['bytes'], omitted: 3, stoppedAtSize: false }, 100)).toBe(
-      'Returned 3 distinct values; 3 values over 1 MiB were replaced by a stub (_latelierOmitted).',
+    expect(describeValues({ count: 3, appliedLimits: ['bytes'], omitted: 3, stoppedAtSize: false }, 100, KIB_64)).toBe(
+      '3 values over 64 KiB were replaced by a stub (_latelierOmitted).',
     );
   });
 
   it('names both when an item was replaced and reading then stopped, and the limit too', () => {
-    expect(describeResult({ count: 2, appliedLimits: ['limit', 'bytes'], omitted: 1, stoppedAtSize: true }, 2)).toBe(
-      'Returned 2 documents; stopped at the limit of 2 documents, so more exist and stopped at the 1 MiB size limit and 1 document over 1 MiB was replaced by a stub (_latelierOmitted).',
+    expect(describeResult({ count: 2, appliedLimits: ['limit', 'bytes'], omitted: 1, stoppedAtSize: true }, 2, MAX_OPT_IN_BYTES)).toBe(
+      'Stopped at the limit of 2 documents, so more exist. Stopped at the 1 MiB size limit. 1 document over 1 MiB was replaced by a stub (_latelierOmitted).',
     );
   });
 
   it('keeps saying "stopped" for a result that carries only appliedLimits', () => {
-    expect(describeResult({ count: 3, appliedLimits: ['bytes'] }, 50)).toBe('Returned 3 documents; stopped at the 1 MiB size limit.');
-    expect(describeValues({ count: 3, appliedLimits: ['bytes'] }, 50)).toBe('Returned 3 distinct values; stopped at the 1 MiB size limit.');
+    expect(describeResult({ count: 3, appliedLimits: ['bytes'] }, 50, MAX_OPT_IN_BYTES)).toBe('Stopped at the 1 MiB size limit.');
+    expect(describeValues({ count: 3, appliedLimits: ['bytes'] }, 50, MAX_OPT_IN_BYTES)).toBe('Stopped at the 1 MiB size limit.');
   });
 });

@@ -1,4 +1,4 @@
-import { AgentToolError } from './errorMap.ts';
+import { AgentToolError, invalidInput } from './errorMap.ts';
 import { isRecord, walkStages } from './pipelineGuard.ts';
 
 /** X27 §7.4: databases no Agent may read. Compared case-insensitively, since a server may fold the case of a database name. */
@@ -31,7 +31,7 @@ export function assertTargetAllowed(database: string, collection?: string): void
  * `system.*` name is refused as a namespace. `label` names the field for the Agent.
  */
 function assertSourceName(source: unknown, label: string): void {
-  if (typeof source !== 'string') throw new AgentToolError('INVALID_INPUT', `${label} must be a collection name string`);
+  if (typeof source !== 'string') throw invalidInput(label, 'is not a collection name string', 'A collection name string is accepted');
   if (isDeniedCollection(source)) throw new AgentToolError('NAMESPACE_DENIED');
 }
 
@@ -43,11 +43,11 @@ function assertSourceName(source: unknown, label: string): void {
 export function assertPipelineNamespaces(pipeline: unknown): void {
   walkStages(pipeline, (op, body, path) => {
     if (op === '$lookup' || op === '$graphLookup') {
-      if (!isRecord(body)) throw new AgentToolError('INVALID_INPUT', `${path}: ${op} takes an object.`);
+      if (!isRecord(body)) throw invalidInput(path, `has a ${op} that is not an object`, `${op} takes an object`);
       if (Object.hasOwn(body, 'from')) assertSourceName(body.from, `${op}.from`);
     } else if (op === '$unionWith') {
       if (typeof body === 'string') assertSourceName(body, '$unionWith');
-      else if (!isRecord(body)) throw new AgentToolError('INVALID_INPUT', `${path}: $unionWith takes a collection name or an object.`);
+      else if (!isRecord(body)) throw invalidInput(path, 'has a $unionWith that is neither a collection name nor an object', '$unionWith takes a collection name or an object');
       else if (Object.hasOwn(body, 'coll')) assertSourceName(body.coll, '$unionWith.coll');
     }
   });

@@ -1,6 +1,7 @@
 import { BSON, MongoError, MongoNetworkError, MongoServerSelectionError, MongoTopologyClosedError } from 'mongodb';
 import { ZodError } from 'zod';
 import { isMaxTimeMSExpired } from '../mongo/errors.ts';
+import { invalidInputText } from './invalidInput.ts';
 import { hintFor, safeCodeName } from './serverHints.ts';
 import { describeZodIssues, type ZodDescribeContext } from './zodDescribe.ts';
 
@@ -44,7 +45,7 @@ const DEFAULT_MESSAGES: Record<AgentErrorCode, string> = {
   NAMESPACE_DENIED: 'The admin, local and config databases and system.* collections are never readable by Agents.',
   STAGE_NOT_ALLOWED: 'This pipeline stage is not allowed.',
   JS_NOT_ALLOWED: 'Server-side JavaScript operators are not allowed. Use $expr instead.',
-  INVALID_INPUT: 'The input is invalid.',
+  INVALID_INPUT: invalidInputText('input', 'is not valid', "The tool's inputSchema in tools/list says what is accepted"),
   BUSY: 'Too many Agent operations on this Connection: 2 run at once and up to 4 more wait. Try again shortly.',
   TIMEOUT:
     'Stopped after 10 s (maxTimeMS). Narrow the filter, add a limit, or call explain_find or explain_aggregate to check for a COLLSCAN; list_indexes shows the indexes a query can use.',
@@ -65,8 +66,11 @@ export const CONNECTION_STOPPED_MESSAGE = 'The Connection was closed or stopped 
 export const APP_STOPPED_MESSAGE = "L'Atelier is closing, so this call was stopped.";
 
 /** The database driver refused to encode what the Agent sent, such as a field name with a null byte. */
-export const UNENCODABLE_INPUT_MESSAGE =
-  'The input holds a name or value the database cannot store or query, such as a field name that contains a null byte.';
+export const UNENCODABLE_INPUT_MESSAGE = invalidInputText(
+  'input',
+  'holds a name or value the database cannot store or query, such as a field name that contains a null byte',
+  'Names and values the database can store are accepted',
+);
 
 /** A call whose Agent Read Log row could not be written returns no data (X27 §11.2). */
 export const RECORD_FAILED_MESSAGE =
@@ -111,6 +115,15 @@ export class AgentToolError extends Error {
   }
 }
 
+/**
+ * An INVALID_INPUT the app raises on purpose, worded the one way (X27 §9.4):
+ * `<input>: <problem>. <accepted>.` Every guard throws through this, so an
+ * Agent reads one shape whichever check refused it.
+ */
+export function invalidInput(input: string, problem: string, accepted: string, options?: ErrorOptions): AgentToolError {
+  return new AgentToolError('INVALID_INPUT', invalidInputText(input, problem, accepted), undefined, options);
+}
+
 export interface AgentError {
   code: AgentErrorCode;
   message: string;
@@ -145,7 +158,7 @@ export function toAgentError(err: unknown, zod: ZodDescribeContext = NO_INPUT): 
     return { code: err.code, message: err.message, serverCode: err.serverCode };
   }
   if (err instanceof ZodError) {
-    return { code: 'INVALID_INPUT', message: `${DEFAULT_MESSAGES.INVALID_INPUT} ${describeZodIssues(err, zod)}` };
+    return { code: 'INVALID_INPUT', message: describeZodIssues(err, zod) };
   }
   // The driver's encoder refused the Agent's own input, before anything reached the server.
   if (BSON.BSONError.isBSONError(err)) return { code: 'INVALID_INPUT', message: UNENCODABLE_INPUT_MESSAGE };

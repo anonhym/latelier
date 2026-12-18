@@ -14,7 +14,7 @@ import type {
 } from '@shared/types';
 import { readNeverList, withNeverPair } from '../../src/utils/referenceDiscovery.ts';
 import type { AgentSessionIdentity } from '../agent/AgentGate.ts';
-import { AgentToolError } from '../agent/errorMap.ts';
+import { AgentToolError, invalidInput } from '../agent/errorMap.ts';
 import { proposalPairKey, type ProposeInput } from '../agent/proposalInput.ts';
 import type { ProposalPlan } from '../agent/tools.ts';
 import {
@@ -177,7 +177,7 @@ export class AgentProposalService {
   statusFor(tokenId: string, proposalId: string): { status: AgentProposalStatus; savedFor: AgentProposalSavedFor | null } {
     const row = this.deps.repo.findById(proposalId);
     if (row === null || !this.deps.repo.backs(proposalId, tokenId)) {
-      throw new AgentToolError('INVALID_INPUT', 'No Proposal with this proposalId was filed by this Agent. Use the proposalId that propose_reference_rule returned.');
+      throw invalidInput('proposalId', 'is not a Proposal this Agent filed', 'The proposalId that propose_reference_rule returned is accepted');
     }
     const shown = this.refresh(row);
     return { status: shown.status, savedFor: shown.savedFor };

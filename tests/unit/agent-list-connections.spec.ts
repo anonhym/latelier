@@ -4,7 +4,7 @@ import { AGENT_TOOLS, type ToolContext } from '../../electron/agent/tools';
 import { AgentToolError } from '../../electron/agent/errorMap';
 import type { AgentGate, AgentSessionIdentity } from '../../electron/agent/AgentGate';
 import { LISTING_LIMIT } from '../../electron/agent/readOps';
-import { MAX_RESPONSE_BYTES } from '../../electron/agent/resultBudget';
+import { DEFAULT_RESPONSE_BYTES } from '../../electron/agent/resultBudget';
 import { envelopeBody } from '../helpers/agentFixture';
 
 /** No test here files or reads a Proposal: a call that reaches one is a bug in the test. */
@@ -70,9 +70,9 @@ describe('list_connections bounds', () => {
     expect(out.text).toContain('databasesTruncated');
   });
 
-  it('adds an app-written note after the envelope when no Connection is shared, and only then', async () => {
+  it('opens with an app-written note when no Connection is shared, and only then', async () => {
     const empty = await tool.run({}, context({ shared: [], databases: () => [] }));
-    expect(empty.text.split('\n').at(-1)).toBe("No Connection is shared with Agents yet. Ask the user to share one in L'Atelier (Agents page).");
+    expect(empty.text.split('\n')[0]).toBe("No Connection is shared with Agents yet. Ask the user to share one in L'Atelier (Agents page).");
     const some = await tool.run({}, context({ shared: [{ id: 'a', name: 'one' }], databases: () => ['d'] }));
     expect(some.text).not.toContain('No Connection is shared');
   });
@@ -87,15 +87,17 @@ describe('list_connections bounds', () => {
 
   it('stops at the size budget, keeps whole Connections only, and names the cut', async () => {
     const shared = Array.from({ length: 40 }, (_, i) => ({ id: `c${i}`, name: `conn-${i}` }));
-    const long = (id: string) => names(LISTING_LIMIT, `${id}-${'x'.repeat(40)}-`);
+    // Each Connection is a few KiB, so the 64 KiB budget is reached after a handful and none is a stub.
+    const long = (id: string) => names(100, `${id}-${'x'.repeat(40)}-`);
     const out = await tool.run({}, context({ shared, databases: long }));
-    expect(Buffer.byteLength(envelopeBody(out.text))).toBeLessThanOrEqual(MAX_RESPONSE_BYTES);
+    expect(Buffer.byteLength(envelopeBody(out.text))).toBeLessThanOrEqual(DEFAULT_RESPONSE_BYTES);
     const shown = parse(out.text).connections;
     expect(shown.length).toBeLessThan(40);
     expect(shown.length).toBe(out.count);
     expect(shown.map((c) => c.id)).toEqual(shared.slice(0, shown.length).map((c) => c.id));
     expect(out.appliedLimits).toEqual(['bytes']);
-    expect(out.text).toContain('MiB size limit');
+    expect(out.text).toContain(`stopped at the 64 KiB size limit after ${shown.length} of 40 Connections`);
+    expect(out.text.split('\n')[0]).toMatch(/^Incomplete: /);
   });
 
   it('is not pretty-printed', async () => {

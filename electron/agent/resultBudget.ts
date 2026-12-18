@@ -2,8 +2,30 @@ import { SystemError } from '../errors.ts';
 import { ejsonStringifyRelaxed } from '../mongo/ejson.ts';
 import { LIMITS } from './findOptions.ts';
 
-/** X27 §9.2: at most 1 MiB of serialised Relaxed EJSON per response. */
-export const MAX_RESPONSE_BYTES = 1_048_576;
+/**
+ * X27 §9.2: the serialised Relaxed EJSON of a response is at most this many
+ * bytes unless the call asks for more. Relaxed EJSON runs 3 to 4 bytes per
+ * token, so 64 KiB is 16,000 to 22,000 tokens: under the 25,000 a host such as
+ * Claude Code takes of one tool output, with room for the lines around it.
+ */
+export const DEFAULT_RESPONSE_BYTES = 65_536;
+
+/** The most a call may ask for (`maxKiB` on `find` and `aggregate`), and what a single-item answer such as a plan or a schema gets. */
+export const MAX_OPT_IN_BYTES = 1_048_576;
+
+const KIB = 1_024;
+const MIB = KIB * KIB;
+
+/** A byte budget as an Agent reads it: "64 KiB" below 1 MiB, "1 MiB" at it. */
+export function formatBudget(bytes: number): string {
+  if (bytes >= MIB && bytes % MIB === 0) return `${bytes / MIB} MiB`;
+  return `${bytes / KIB} KiB`;
+}
+
+/** The byte budget of a call: `maxKiB` when it gave one, else the default. */
+export function budgetBytes(maxKiB: number | undefined): number {
+  return maxKiB === undefined ? DEFAULT_RESPONSE_BYTES : maxKiB * KIB;
+}
 
 /** An `_id` longer than this is left out of an oversize stub, so the stub stays small whatever the document was. */
 const MAX_STUB_ID_BYTES = 1_024;
@@ -58,7 +80,7 @@ export async function takeWithinBudget(
   source: AsyncIterable<unknown> | Iterable<unknown>,
   options: BudgetOptions,
 ): Promise<BudgetResult> {
-  const maxBytes = options.maxBytes ?? MAX_RESPONSE_BYTES;
+  const maxBytes = options.maxBytes ?? DEFAULT_RESPONSE_BYTES;
   const pieces: string[] = [];
   // The brackets, then one comma between every two pieces.
   let bytes = 2;
@@ -111,13 +133,14 @@ export type SizedResult = Pick<BudgetResult, 'count' | 'appliedLimits'> & Partia
  * stub and reading goes on, so it is not "stopped at the size limit": the note
  * says which item was replaced.
  */
-function sizeReasons(result: SizedResult, noun: 'document' | 'value'): string[] {
+function sizeReasons(result: SizedResult, noun: 'document' | 'value', maxBytes: number): string[] {
   const omitted = result.omitted ?? 0;
   const stopped = result.stoppedAtSize ?? (result.appliedLimits.includes('bytes') && omitted === 0);
+  const budget = formatBudget(maxBytes);
   const reasons: string[] = [];
-  if (stopped) reasons.push(`stopped at the ${MAX_RESPONSE_BYTES / 1024 / 1024} MiB size limit`);
+  if (stopped) reasons.push(`Stopped at the ${budget} size limit.`);
   if (omitted > 0) {
-    reasons.push(`${omitted} ${noun}${omitted === 1 ? '' : 's'} over ${MAX_RESPONSE_BYTES / 1024 / 1024} MiB ${omitted === 1 ? 'was' : 'were'} replaced by a stub (_latelierOmitted)`);
+    reasons.push(`${omitted} ${noun}${omitted === 1 ? '' : 's'} over ${budget} ${omitted === 1 ? 'was' : 'were'} replaced by a stub (_latelierOmitted).`);
   }
   return reasons;
 }
@@ -135,32 +158,34 @@ function nextPageHint(next: NextPage, count: number): string {
 }
 
 /**
- * The sentence after the envelope: how many documents came back, and why it
- * stopped when it did. A result cut at its limit also says how to ask for the
- * next page (X27 §17.4); one cut by size alone does not.
+ * The note for a result of documents: why it stopped when it did, or null when
+ * nothing was cut (the `Returned` line says how many came back, X27 §9.3). A
+ * result cut at its limit also says how to ask for the next page (X27 §17.4);
+ * one cut by size says that `maxKiB` raises the budget while it is below the
+ * most a call may ask for.
  */
-export function describeResult(result: SizedResult, limit: number, next?: NextPage): string {
-  const noun = result.count === 1 ? 'document' : 'documents';
+export function describeResult(result: SizedResult, limit: number, maxBytes: number, next?: NextPage): string | null {
   const reasons: string[] = [];
   if (result.appliedLimits.includes('limit')) {
-    reasons.push(`stopped at the limit of ${limit} documents, so more exist`);
+    reasons.push(`Stopped at the limit of ${limit} documents, so more exist.`);
+    if (next !== undefined) reasons.push(nextPageHint(next, result.count));
   }
-  reasons.push(...sizeReasons(result, 'document'));
-  if (reasons.length === 0) return `Returned ${result.count} ${noun}.`;
-  const head = `Returned ${result.count} ${noun}; ${reasons.join(' and ')}.`;
-  return next !== undefined && result.appliedLimits.includes('limit') ? `${head} ${nextPageHint(next, result.count)}` : head;
+  const sizeCut = sizeReasons(result, 'document', maxBytes);
+  reasons.push(...sizeCut);
+  if (sizeCut.length > 0 && maxBytes < MAX_OPT_IN_BYTES) {
+    reasons.push(`Pass maxKiB (at most ${MAX_OPT_IN_BYTES / KIB}) to read more in one call.`);
+  }
+  return reasons.length === 0 ? null : reasons.join(' ');
 }
 
 /**
- * The sentence after the envelope for a list of distinct values: how many came
- * back, and why it stopped when it did. Callers hand over every value the
- * server sent, so a result cut at its limit means more exist.
+ * The note for a list of distinct values, or null when nothing was cut.
+ * Callers hand over every value the server sent, so a result cut at its limit
+ * means more exist.
  */
-export function describeValues(result: SizedResult, limit: number): string {
-  const noun = result.count === 1 ? 'distinct value' : 'distinct values';
+export function describeValues(result: SizedResult, limit: number, maxBytes: number): string | null {
   const reasons: string[] = [];
-  if (result.appliedLimits.includes('limit')) reasons.push(`stopped at the limit of ${limit}, so more exist`);
-  reasons.push(...sizeReasons(result, 'value'));
-  const head = `Returned ${result.count} ${noun}`;
-  return reasons.length === 0 ? `${head}.` : `${head}; ${reasons.join(' and ')}.`;
+  if (result.appliedLimits.includes('limit')) reasons.push(`Stopped at the limit of ${limit}, so more exist.`);
+  reasons.push(...sizeReasons(result, 'value', maxBytes));
+  return reasons.length === 0 ? null : reasons.join(' ');
 }
