@@ -56,6 +56,12 @@ describe('builderToStages (#156)', () => {
     expect(opsOf(tab(big))).toEqual([`$match ${big}`]);
   });
 
+  it('carries the explicit Skip between sort and limit, and omits a zero or blank one', () => {
+    expect(opsOf(tab('{}', { sort: '{"a":1}', skip: '100', limit: '10' }))).toEqual(['$sort {"a":1}', '$skip 100', '$limit 10']);
+    expect(opsOf(tab('{}', { skip: '0', limit: '10' }))).toEqual(['$limit 10']);
+    expect(opsOf(tab('{}', { skip: '', limit: '10' }))).toEqual(['$limit 10']);
+  });
+
   it("uses the user's limit, not the page's skip/limit", () => {
     expect(opsOf(tab('{}', { limit: '120' }, { page: 2, pageSize: 50 }))).toEqual(['$limit 120']);
     expect(opsOf(tab('{}', { limit: '0' }))).toEqual([]);
