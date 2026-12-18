@@ -62,7 +62,7 @@ export interface ColumnKeyDialogCopy {
  * away from Reset, which would wipe data over a condition that fixes itself.
  */
 export function columnKeyDialogCopy(encryptionAvailable: boolean, platform: NodeJS.Platform): ColumnKeyDialogCopy {
-  const what = 'It encrypts your saved queries, query history, value suggestions, audit log, open tabs and notes.';
+  const what = 'It encrypts your saved queries, query history, value suggestions, audit log, open tabs, notes, and what Agents read, proposed and ran.';
   const reset =
     'Reset protected data deletes all of those and creates a new key. Connections are kept; a saved password the keychain can no longer read will need re-entering.';
   if (!encryptionAvailable) {
