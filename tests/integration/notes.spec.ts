@@ -20,6 +20,8 @@ describe('NotesService over real SQLite', () => {
   let svc: NotesService;
   let families: FamilyService;
   let events: NotesChangedEvent[];
+  /** Whether each event fired while a SQLite transaction was still open. */
+  let emittedInTransaction: boolean[];
   let clock: number;
   const warn = vi.fn();
 
@@ -27,12 +29,16 @@ describe('NotesService over real SQLite', () => {
     tmp = createTempDb();
     for (const id of [A, B, C]) insertConnectionRow(tmp.db, id);
     events = [];
+    emittedInTransaction = [];
     clock = Date.parse('2026-12-17T10:00:00.000Z');
     warn.mockClear();
     repo = new NotesRepo(tmp.db, createTempCipher(), { warn });
     svc = new NotesService({
       repo,
-      emit: (e) => events.push(e),
+      emit: (e) => {
+        events.push(e);
+        emittedInTransaction.push(tmp.db.inTransaction);
+      },
       now: () => new Date((clock += 1000)),
     });
     families = new FamilyService(
@@ -61,6 +67,9 @@ describe('NotesService over real SQLite', () => {
       authorTokenId: n.authorTokenId,
       authorName: n.authorName,
     }));
+
+  const hiddenCount = (connectionId: string) =>
+    (tmp.db.prepare('SELECT COUNT(*) AS n FROM notes WHERE hidden = 1 AND connection_id = ?').get(connectionId) as { n: number }).n;
 
   const raw = (id: string) =>
     tmp.db.prepare('SELECT * FROM notes WHERE id = ?').get(id) as Record<string, unknown>;
@@ -193,6 +202,7 @@ describe('NotesService over real SQLite', () => {
     });
 
     it('shows a shared Note on every member, as shared', () => {
+      events.length = 0;
       set(fam(familyId), 'Shared wording.');
       for (const id of [A, B]) {
         expect(svc.effective(id).map((n) => [n.text, n.origin])).toEqual([['Shared wording.', 'shared']]);
@@ -306,7 +316,9 @@ describe('NotesService over real SQLite', () => {
       families.setMembership({ connectionIds: [A], familyId: null, keepAsLocal: true });
 
       expect(observed(A)).toEqual(beforeA);
-      expect(svc.effective(A).every((n) => n.origin === 'local' || n.hidden)).toBe(true);
+      // The hidden Override went with the membership: the Connection has no row there, as it read before.
+      expect(svc.effective(A).every((n) => n.origin === 'local')).toBe(true);
+      expect(hiddenCount(A)).toBe(0);
       expect(observed(B)).toEqual(beforeB);
       expect(svc.effective(B).every((n) => n.origin === 'shared')).toBe(true);
     });
@@ -365,6 +377,274 @@ describe('NotesService over real SQLite', () => {
       svc.override({ connectionId: A, sharedNoteId: shared.id, patch: { hidden: true } });
       expect(svc.copyFamilyToConnection(familyId, A)).toBe(1);
       expect(visibleNotes(svc.effective(A)).map((n) => n.text)).toEqual(['Shared users.']);
+    });
+  });
+
+  describe('a hidden Override does not outlive the shared Note it hides', () => {
+    let familyId: string;
+    let shared: { id: string };
+    beforeEach(() => {
+      familyId = families.create({ name: 'Shop', memberIds: [A, B] }).id;
+      shared = set(fam(familyId), 'Shared wording.');
+      svc.override({ connectionId: A, sharedNoteId: shared.id, patch: { hidden: true } });
+      events.length = 0;
+    });
+
+    const textsOn = (connectionId: string) => visibleNotes(svc.effective(connectionId)).map((n) => n.text);
+
+    it('is deleted with the shared Note, so a Note written there later shows on that Connection', () => {
+      expect(hiddenCount(A)).toBe(1);
+      svc.delete(shared.id);
+      expect(hiddenCount(A)).toBe(0);
+      expect(svc.effective(A)).toEqual([]);
+      expect(events).toContainEqual({ familyId });
+      expect(events).toContainEqual({ connectionId: A });
+
+      set(fam(familyId), 'Written later.');
+      expect(textsOn(A)).toEqual(['Written later.']);
+      expect(textsOn(B)).toEqual(['Written later.']);
+    });
+
+    it('leaves a text Override alone, which becomes a local Note when the shared one goes', () => {
+      svc.override({ connectionId: B, sharedNoteId: shared.id, patch: { text: 'B wording.' } });
+      svc.delete(shared.id);
+      expect(svc.effective(B).map((n) => [n.text, n.origin])).toEqual([['B wording.', 'local']]);
+    });
+
+    it('does not touch a hidden Override on the same target in another Family or outside one', () => {
+      const other = families.create({ name: 'Other', memberIds: [C] }).id;
+      const otherShared = set(fam(other), 'Other wording.');
+      svc.override({ connectionId: C, sharedNoteId: otherShared.id, patch: { hidden: true } });
+      svc.delete(shared.id);
+      expect(hiddenCount(C)).toBe(1);
+    });
+
+    it('is deleted with an Unreviewed shared Note that an Agent\'s Unreviewed Notes are deleted with', () => {
+      const agentShared = svc.write(fam(familyId), { dbName: 'shop', collection: 'users', field: '' }, 'Agent wording.', {
+        reviewed: false, authorKind: 'agent', authorTokenId: 'tok-1', authorName: 'Claude',
+      });
+      svc.override({ connectionId: B, sharedNoteId: agentShared.id, patch: { hidden: true } });
+      expect(hiddenCount(B)).toBe(1);
+      svc.deleteUnreviewed('tok-1');
+      expect(hiddenCount(B)).toBe(0);
+      // The first hidden Override sits under a Note nobody deleted.
+      expect(hiddenCount(A)).toBe(1);
+    });
+
+    it('is deleted when its Connection leaves the Family without keep, and does not hide a Note after it rejoins', () => {
+      families.setMembership({ connectionIds: [A], familyId: null });
+      expect(hiddenCount(A)).toBe(0);
+      expect(events).toContainEqual({ connectionId: A });
+      families.setMembership({ connectionIds: [A], familyId });
+      expect(textsOn(A)).toEqual(['Shared wording.']);
+    });
+
+    it('is deleted when its Connection leaves with keep, which then holds no Note there rather than a copy that is hidden', () => {
+      families.setMembership({ connectionIds: [A], familyId: null, keepAsLocal: true });
+      expect(hiddenCount(A)).toBe(0);
+      expect(svc.effective(A)).toEqual([]);
+      expect(textsOn(B)).toEqual(['Shared wording.']);
+    });
+
+    it('is deleted when its Connection moves to another Family, which shows its Note on that target', () => {
+      const other = families.create({ name: 'Other', memberIds: [C] }).id;
+      set(fam(other), 'Other wording.');
+      families.setMembership({ connectionIds: [A], familyId: other });
+      expect(hiddenCount(A)).toBe(0);
+      expect(textsOn(A)).toEqual(['Other wording.']);
+    });
+
+    it.each([true, false])('is deleted with its Family (keep %s), and a Family made later does not inherit the hide', (keep) => {
+      families.delete({ id: familyId, keepAsLocal: keep });
+      expect(hiddenCount(A)).toBe(0);
+      expect(textsOn(A)).toEqual([]);
+      expect(textsOn(B)).toEqual(keep ? ['Shared wording.'] : []);
+      const again = families.create({ name: 'Again', memberIds: [A] }).id;
+      set(fam(again), 'Again wording.');
+      expect(textsOn(A)).toEqual(['Again wording.']);
+    });
+  });
+
+  describe('a Note whose text cannot be opened', () => {
+    /** Moves another row's blob into this one, which no longer opens under its own id. */
+    function corrupt(id: string, donor: string): void {
+      tmp.db.prepare('UPDATE notes SET body = ? WHERE id = ?').run(raw(donor).body, id);
+    }
+    const unreadable = (owner: SettingOwner, over: { collection?: string; field?: string } = {}) => {
+      const broken = set(owner, 'Will not open.', over);
+      const donor = set(owner, 'Donor.', { collection: 'donors' });
+      corrupt(broken.id, donor.id);
+      svc.delete(donor.id);
+      warn.mockClear();
+      events.length = 0;
+      return broken;
+    };
+
+    it('is deleted by id without being opened, and its owner is told', () => {
+      const broken = unreadable(conn(A));
+      expect(() => repo.findByIdOrThrow(broken.id)).toThrow(/could not be decrypted/);
+      svc.delete(broken.id);
+      expect(raw(broken.id)).toBeUndefined();
+      expect(events).toEqual([{ connectionId: A }]);
+    });
+
+    it('is replaced by the user saving a Note on its target', () => {
+      const broken = unreadable(conn(A));
+      const saved = set(conn(A), 'Readable again.');
+      expect(saved.id).toBe(broken.id);
+      expect(svc.effective(A).map((n) => n.text)).toEqual(['Readable again.']);
+    });
+
+    it('is replaced by an Override of the shared Note it stands on, and can be reset by id', () => {
+      const familyId = families.create({ name: 'Shop', memberIds: [A] }).id;
+      const shared = set(fam(familyId), 'Shared wording.');
+      const broken = unreadable(conn(A));
+      svc.resetToShared(broken.id);
+      expect(raw(broken.id)).toBeUndefined();
+      expect(visibleNotes(svc.effective(A)).map((n) => n.text)).toEqual(['Shared wording.']);
+      expect(shared.id).toBeTruthy();
+    });
+
+    it('stays a Connection\'s own row when its Family is deleted with keep, and is not an error', () => {
+      const familyId = families.create({ name: 'Shop', memberIds: [A] }).id;
+      set(fam(familyId), 'Shared wording.');
+      const broken = unreadable(conn(A));
+      expect(() => families.delete({ id: familyId, keepAsLocal: true })).not.toThrow();
+      // The unreadable row wins as an Override would: the shared copy does not replace it.
+      expect(raw(broken.id)).toBeDefined();
+      expect(svc.effective(A)).toEqual([]);
+    });
+
+    it('is skipped and named in the log when it is a shared Note a Connection keeps', () => {
+      const familyId = families.create({ name: 'Shop', memberIds: [A] }).id;
+      const broken = unreadable(fam(familyId));
+      set(fam(familyId), 'Readable.', { collection: 'users' });
+      expect(() => families.setMembership({ connectionIds: [A], familyId: null, keepAsLocal: true })).not.toThrow();
+      expect(svc.effective(A).map((n) => n.text)).toEqual(['Readable.']);
+      expect(warn).toHaveBeenCalledWith('db', 'skipped an unreadable encrypted cell', {
+        table: 'notes',
+        column: 'body',
+        id: broken.id,
+      });
+    });
+
+    it('is deleted with the other Unreviewed Notes of its Agent, hidden Overrides under it included', () => {
+      const familyId = families.create({ name: 'Shop', memberIds: [A] }).id;
+      const agent = svc.write(fam(familyId), { dbName: 'shop', collection: 'orders', field: '' }, 'Agent text.', {
+        reviewed: false, authorKind: 'agent', authorTokenId: 'tok-9', authorName: 'Claude',
+      });
+      svc.override({ connectionId: A, sharedNoteId: agent.id, patch: { hidden: true } });
+      const donor = set(conn(B), 'Donor.');
+      corrupt(agent.id, donor.id);
+      expect(svc.deleteUnreviewed('tok-9')).toEqual({ deleted: 1 });
+      expect(hiddenCount(A)).toBe(0);
+    });
+  });
+
+  describe('events fire after the change has committed', () => {
+    it('tells nobody from inside a Family change, and then tells every Connection it moved', () => {
+      const familyId = families.create({ name: 'Shop', memberIds: [A, B] }).id;
+      set(fam(familyId), 'Shared wording.');
+      events.length = 0;
+      emittedInTransaction.length = 0;
+
+      families.setMembership({ connectionIds: [A], familyId: null, keepAsLocal: true });
+      expect(events).toEqual([{ connectionId: A }]);
+      families.delete({ id: familyId, keepAsLocal: true });
+      expect(events).toEqual([{ connectionId: A }, { connectionId: B }]);
+      families.create({ name: 'Again', memberIds: [A, C] });
+      expect(events.slice(2)).toEqual([{ connectionId: A }, { connectionId: C }]);
+      expect(emittedInTransaction.every((open) => !open)).toBe(true);
+    });
+
+    it('tells nobody when the Family change is rolled back', () => {
+      const familyId = families.create({ name: 'Shop', memberIds: [A] }).id;
+      set(fam(familyId), 'Shared wording.');
+      events.length = 0;
+      vi.spyOn(svc, 'write').mockImplementation(() => {
+        throw new Error('sealing failed');
+      });
+      expect(() => families.setMembership({ connectionIds: [A], familyId: null, keepAsLocal: true })).toThrow('sealing failed');
+      expect(() => families.delete({ id: familyId, keepAsLocal: true })).toThrow('sealing failed');
+      expect(events).toEqual([]);
+      vi.restoreAllMocks();
+    });
+  });
+
+  describe('a failed Notes copy rolls the whole Family change back', () => {
+    let familyId: string;
+    const count = (sql: string, ...params: string[]) => (tmp.db.prepare(sql).get(...params) as { n: number }).n;
+    const rules = (owner: 'connection_id' | 'family_id') =>
+      count(`SELECT COUNT(*) AS n FROM reference_rules WHERE ${owner} IS NOT NULL`);
+    const summaries = (owner: 'connection_id' | 'family_id') =>
+      count(`SELECT COUNT(*) AS n FROM row_summaries WHERE ${owner} IS NOT NULL`);
+    const notes = (owner: 'connection_id' | 'family_id') =>
+      count(`SELECT COUNT(*) AS n FROM notes WHERE ${owner} IS NOT NULL`);
+
+    /** Lets the first Connection's copy through and fails the next one's, so there is something to undo. */
+    function failOnSecondConnection(): void {
+      const real = svc.write.bind(svc);
+      const seen = new Set<string>();
+      vi.spyOn(svc, 'write').mockImplementation((owner, target, content, author) => {
+        if ('connectionId' in owner) {
+          seen.add(owner.connectionId);
+          if (seen.size > 1) throw new Error('sealing failed');
+        }
+        return real(owner, target, content, author);
+      });
+    }
+
+    beforeEach(() => {
+      familyId = families.create({ name: 'Shop', memberIds: [A, B] }).id;
+      tmp.db
+        .prepare(
+          `INSERT INTO reference_rules
+             (id, connection_id, family_id, source_db, source_collection, source_field,
+              target_db, target_collection, created_at, updated_at)
+           VALUES ('rule-1', NULL, ?, 'shop', 'orders', 'customer_id', 'shop', 'customers', 'x', 'x')`,
+        )
+        .run(familyId);
+      new RowSummaryRepo(tmp.db).upsert({
+        id: 'sum-1',
+        owner: fam(familyId),
+        dbName: 'shop',
+        collection: 'orders',
+        fields: ['total'],
+        updatedAt: 'x',
+      });
+      set(fam(familyId), 'Shared on orders.');
+      set(fam(familyId), 'Shared on users.', { collection: 'users' });
+      const toHide = svc.effective(A).find((n) => n.collection === 'users');
+      svc.override({ connectionId: A, sharedNoteId: toHide?.id ?? 'missing', patch: { hidden: true } });
+      svc.override({ connectionId: B, sharedNoteId: toHide?.id ?? 'missing', patch: { hidden: true } });
+      events.length = 0;
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    function expectUntouched(): void {
+      expect(families.list().find((f) => f.id === familyId)?.memberIds.slice().sort((a, b) => a.localeCompare(b))).toEqual([A, B]);
+      expect(rules('connection_id')).toBe(0);
+      expect(rules('family_id')).toBe(1);
+      expect(summaries('connection_id')).toBe(0);
+      expect(summaries('family_id')).toBe(1);
+      expect(notes('family_id')).toBe(2);
+      // Only the two hidden Overrides: no copy of a shared Note was left behind.
+      expect(notes('connection_id')).toBe(2);
+      expect(hiddenCount(A)).toBe(1);
+      expect(hiddenCount(B)).toBe(1);
+      expect(events).toEqual([]);
+    }
+
+    it('on leaving the Family with keep', () => {
+      failOnSecondConnection();
+      expect(() => families.setMembership({ connectionIds: [A, B], familyId: null, keepAsLocal: true })).toThrow('sealing failed');
+      expectUntouched();
+    });
+
+    it('on deleting the Family with keep', () => {
+      failOnSecondConnection();
+      expect(() => families.delete({ id: familyId, keepAsLocal: true })).toThrow('sealing failed');
+      expectUntouched();
     });
   });
 

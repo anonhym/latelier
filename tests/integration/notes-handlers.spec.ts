@@ -54,6 +54,8 @@ describe('notes channels via router', () => {
       new FamilyService(new FamilyRepo(tmp.db), new ReferenceRulesRepo(tmp.db), new RowSummaryRepo(tmp.db), svc),
     );
     familyId = (await call<{ id: string }>(IPC_CHANNELS.familiesCreate, { name: 'Shop', memberIds: [A, B] })).id;
+    // Joining a Family tells each member; the tests below look at what they do themselves.
+    events.length = 0;
   });
   afterEach(() => tmp.cleanup());
 

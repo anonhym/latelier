@@ -13,7 +13,7 @@ import type {
   SettingOwner,
 } from '@shared/types';
 import { NotFoundError, ValidationError } from '../errors.ts';
-import type { NoteAuthor, NotesRepo } from '../db/repositories/NotesRepo.ts';
+import type { NoteAuthor, NoteLocation, NotesRepo } from '../db/repositories/NotesRepo.ts';
 import { effectiveNotes, noteKey, visibleNotes } from './effectiveNotes.ts';
 import { noteTargetProblem, noteTextProblem, normalizeNoteText, scanNoteValues } from './noteText.ts';
 
@@ -103,9 +103,10 @@ export class NotesService {
     if (targetProblem !== null) throw new ValidationError(targetProblem, { field: 'target' });
     this.assertOwnerExists(owner);
     const stored = this.storedContent(owner, content);
-    const existing = this.repo.findByTarget(owner, target.dbName, target.collection, target.field);
+    // Found without opening the text: a row whose cell cannot be decrypted is replaced, not an error.
+    const existingId = this.repo.findIdByTarget(owner, target.dbName, target.collection, target.field);
     const now = this.now().toISOString();
-    if (existing) return this.repo.rewrite(existing.id, { content: stored, author, updatedAt: now });
+    if (existingId !== null) return this.repo.rewrite(existingId, { content: stored, author, updatedAt: now });
     return this.repo.insert({
       id: randomUUID(),
       owner,
@@ -168,22 +169,33 @@ export class NotesService {
 
   /** Delete a Connection's Override so the shared Note takes over again. */
   resetToShared(id: string): void {
-    const note = this.repo.findByIdOrThrow(id);
+    const note = this.locateOrThrow(id);
     if (!('connectionId' in note.owner)) {
       throw new ValidationError(`note ${id} is not owned by a connection`);
     }
     const familyId = this.repo.familyIdOfConnection(note.owner.connectionId);
     const shared =
-      familyId === null ? null : this.repo.findByTarget({ familyId }, note.dbName, note.collection, note.field);
-    if (!shared) throw new ValidationError(`note ${id} does not override a shared note`);
+      familyId === null ? null : this.repo.findIdByTarget({ familyId }, note.dbName, note.collection, note.field);
+    if (shared === null) throw new ValidationError(`note ${id} does not override a shared note`);
     this.repo.deleteById(id);
     this.emit(eventFor(note.owner));
   }
 
+  /**
+   * Deletes a Note, whether or not its text can be opened. Deleting a shared
+   * Note also deletes the hidden Overrides that hid it, in the same
+   * transaction: with nothing left to hide they would only be unlisted rows
+   * that hide whatever shared Note is written there next.
+   */
   delete(id: string): void {
-    const note = this.repo.findByIdOrThrow(id);
-    this.repo.deleteById(id);
+    const note = this.locateOrThrow(id);
+    const freed = this.repo.transaction(() => {
+      const connectionIds = this.dropHiddenOverridesUnder(note);
+      this.repo.deleteById(id);
+      return connectionIds;
+    });
     this.emit(eventFor(note.owner));
+    this.notifyConnections(freed);
   }
 
   /** The user keeps an Unreviewed Note: it stops being marked, and the Agent stays its author. */
@@ -198,9 +210,12 @@ export class NotesService {
     return this.repo.listUnreviewed(tokenId);
   }
 
-  /** Deletes every Unreviewed Note one Agent saved. */
+  /** Deletes every Unreviewed Note one Agent saved, and the hidden Overrides of any shared one among them. */
   deleteUnreviewed(tokenId: string): { deleted: number } {
-    const deleted = this.repo.deleteUnreviewedByToken(tokenId);
+    const deleted = this.repo.transaction(() => {
+      for (const note of this.repo.locateUnreviewedByToken(tokenId)) this.dropHiddenOverridesUnder(note);
+      return this.repo.deleteUnreviewedByToken(tokenId);
+    });
     // The rows can belong to many Connections and Families: an empty event says "list again".
     if (deleted > 0) this.emit({});
     return { deleted };
@@ -225,7 +240,7 @@ export class NotesService {
     this.repo.transaction(() => {
       for (const note of visibleNotes(this.effective(input.connectionId, input.dbName, input.from))) {
         const target = { dbName: input.dbName, collection: input.to, field: note.field };
-        if (this.repo.findByTarget(note.owner, target.dbName, target.collection, target.field) !== null) {
+        if (this.repo.findIdByTarget(note.owner, target.dbName, target.collection, target.field) !== null) {
           skipped += 1;
           continue;
         }
@@ -241,11 +256,15 @@ export class NotesService {
   /**
    * "Keep" on leaving or deleting a Family (X31 §4): give a Connection a local
    * copy of every shared Note it has no row for. A row it already has, hidden
-   * ones included, is an Override and wins. The copy is sealed afresh and keeps
-   * `reviewed` and the author. The caller holds the transaction.
+   * ones and ones whose text cannot be opened included, is an Override and
+   * wins. A shared Note whose text cannot be opened is skipped, and the listing
+   * logs it: a blob sealed under its own id cannot be given a new one without
+   * opening it. The copy is sealed afresh and keeps `reviewed` and the author.
+   * The caller holds the transaction and announces the change once it commits,
+   * through `notifyConnections`.
    */
   copyFamilyToConnection(familyId: string, connectionId: string): number {
-    const own = new Set(this.repo.listByOwner({ connectionId }).map(noteKey));
+    const own = new Set(this.repo.locateByOwner({ connectionId }).map(noteKey));
     let copied = 0;
     for (const shared of this.repo.listByOwner({ familyId })) {
       if (own.has(noteKey(shared))) continue;
@@ -257,8 +276,34 @@ export class NotesService {
       );
       copied += 1;
     }
-    if (copied > 0) this.emit({ connectionId });
     return copied;
+  }
+
+  /**
+   * A Connection leaves its Family: the hidden Overrides it held no longer hide
+   * anything, so they go. With "keep" the shared Note was copied as a local one
+   * first, unless this row stood in the way: the Connection then reads no Note
+   * there, as it did before. The caller holds the transaction.
+   */
+  dropHiddenOverrides(connectionId: string): number {
+    return this.repo.deleteHiddenByConnection(connectionId);
+  }
+
+  /** Tells the renderer these Connections' Notes changed. Called once a Family change has committed. */
+  notifyConnections(connectionIds: Iterable<string>): void {
+    for (const connectionId of new Set(connectionIds)) this.emit({ connectionId });
+  }
+
+  private locateOrThrow(id: string): NoteLocation {
+    const note = this.repo.locate(id);
+    if (!note) throw new NotFoundError(`note ${id} not found`);
+    return note;
+  }
+
+  /** The Connections whose hidden Override a shared Note's removal frees; none for a Connection's own Note. */
+  private dropHiddenOverridesUnder(note: NoteLocation): string[] {
+    if (!('familyId' in note.owner)) return [];
+    return this.repo.deleteHiddenOverridesOf(note.owner.familyId, note.dbName, note.collection, note.field);
   }
 
   /** Trimmed text that passed the shared checks and, unless the user chose to go on, the value scan. */

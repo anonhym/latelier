@@ -59,6 +59,15 @@ export interface NoteRewrite {
   updatedAt: string;
 }
 
+/** Where a Note sits: its owner and its target. Read without opening the text. */
+export interface NoteLocation {
+  id: string;
+  owner: SettingOwner;
+  dbName: string;
+  collection: string;
+  field: string;
+}
+
 export interface NotesFilter {
   /** Alone: the Database's Note and every Note under it. */
   dbName?: string;
@@ -195,6 +204,68 @@ export class NotesRepo {
     return row ? this.toNote(row) : null;
   }
 
+  /**
+   * The id of the owner's row for a target, without opening its text, so a row
+   * whose cell cannot be decrypted is still found, and can be replaced or deleted.
+   */
+  findIdByTarget(owner: SettingOwner, dbName: string, collection: string, field: string): string | null {
+    const row = this.db
+      .prepare(
+        `SELECT id FROM notes
+         WHERE connection_id IS @connection_id AND family_id IS @family_id
+           AND db_name = @db_name AND collection = @collection AND field_path = @field_path`,
+      )
+      .get({ ...ownerColumns(owner), db_name: dbName, collection, field_path: field }) as { id: string } | undefined;
+    return row?.id ?? null;
+  }
+
+  /** Where a row sits, without opening its text; `null` when there is no such row. */
+  locate(id: string): NoteLocation | null {
+    const row = this.db.prepare('SELECT * FROM notes WHERE id = ?').get(id) as NoteRow | undefined;
+    return row ? this.locationOf(row) : null;
+  }
+
+  /** Where every row of an owner sits, hidden and unreadable ones included. */
+  locateByOwner(owner: SettingOwner): NoteLocation[] {
+    const rows = this.db
+      .prepare('SELECT * FROM notes WHERE connection_id IS @connection_id AND family_id IS @family_id')
+      .all(ownerColumns(owner)) as NoteRow[];
+    return rows.map((row) => this.locationOf(row));
+  }
+
+  /** Where every Unreviewed Note of one Agent sits, without opening the text. */
+  locateUnreviewedByToken(tokenId: string): NoteLocation[] {
+    const rows = this.db
+      .prepare('SELECT * FROM notes WHERE reviewed = 0 AND author_token_id = ?')
+      .all(tokenId) as NoteRow[];
+    return rows.map((row) => this.locationOf(row));
+  }
+
+  /**
+   * Deletes the hidden Overrides that Connections of a Family hold on one
+   * target, and returns the Connections that held them. A hidden row only
+   * means something while a shared Note sits under it.
+   */
+  deleteHiddenOverridesOf(familyId: string, dbName: string, collection: string, field: string): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, connection_id FROM notes
+         WHERE hidden = 1 AND db_name = ? AND collection = ? AND field_path = ?
+           AND connection_id IN (SELECT id FROM connections WHERE family_id = ?)`,
+      )
+      .all(dbName, collection, field, familyId) as { id: string; connection_id: string }[];
+    const drop = this.db.prepare('DELETE FROM notes WHERE id = ?');
+    for (const row of rows) drop.run(row.id);
+    return rows.map((row) => row.connection_id);
+  }
+
+  /** Deletes every hidden Override of a Connection. Returns how many. */
+  deleteHiddenByConnection(connectionId: string): number {
+    return this.db
+      .prepare('DELETE FROM notes WHERE hidden = 1 AND connection_id = ?')
+      .run(connectionId).changes;
+  }
+
   /** An owner's Notes, text opened; a row that cannot be decrypted is skipped with a warning. */
   listByOwner(owner: SettingOwner, filter: NotesFilter = {}): Note[] {
     const where = ['connection_id IS @connection_id', 'family_id IS @family_id'];
@@ -257,6 +328,16 @@ export class NotesRepo {
       .prepare('SELECT family_id FROM connections WHERE id = ?')
       .get(connectionId) as { family_id: string | null } | undefined;
     return row?.family_id ?? null;
+  }
+
+  private locationOf(row: NoteRow): NoteLocation {
+    return {
+      id: row.id,
+      owner: columnsOwner(row, `note ${row.id}`),
+      dbName: row.db_name,
+      collection: row.collection,
+      field: row.field_path,
+    };
   }
 
   private openRows(rows: NoteRow[]): Note[] {

@@ -145,7 +145,7 @@ From the Family view, type-to-confirm with the Family name (ADR 0013). The dialo
 
 ### Notes
 
-Notes ([X31](./X31-catalog.md)) follow the same rule as Reference Rules: joining turns a local Note that has a shared counterpart into an Override, and leaving or deleting with the keep choice copies every shared Note the Connection has no row for, as a local Note that keeps its reviewed mark and author.
+Notes ([X31](./X31-catalog.md)) follow the same rule as Reference Rules: joining turns a local Note that has a shared counterpart into an Override, and leaving or deleting with the keep choice copies every shared Note the Connection has no row for, as a local Note that keeps its reviewed mark and author. A hidden Override goes with the membership, so a kept Connection ends with no Note where it had hidden the shared one. Joining and leaving tell each Connection moved, after the change has committed.
 
 ### Row Summary
 

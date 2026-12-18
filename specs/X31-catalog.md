@@ -90,7 +90,8 @@ One pure module validates Note text for every writer.
 
 - 1 to 500 characters after trimming. Plain text that may span lines.
 - No control, format (bidi or zero-width) or line or paragraph separator character except a line feed and a tab: X28 §4.1's rule for an Agent's reason, through the same helper.
-- **The value scan** reports each of: an email address; a 24-character hexadecimal run (an ObjectId); a UUID; a run of 9 or more digits. Each pattern is linear, with no nested quantifier.
+- **The value scan** reports each of: an email address; a 24-character hexadecimal run (an ObjectId); a UUID; a run of 9 or more digits. Each pattern is linear, with no nested quantifier. An email address is a candidate with one `@`, a dotted domain, and a letter in the domain's last label, so `react@18.2` passes. Candidates are the runs of letters, digits and `. _ % + - @`, so `a@b.com,c@d.com` is two.
+- **The scan's limit**: it looks for 9 or more digits in a row, so a card number or a social security number written with spaces or dashes (`4111 1111 1111 1111`, `123-45-6789`) passes. It is a guard against pasting data by accident, not a detector of every kind of personal data.
 - A database or collection name is as the server gives it. A field path is 1 to 255 characters in dotted segments that are non-empty, do not start with `$` and are not all digits, as X28 §4.1 has it.
 
 What a hit does depends on the writer:
@@ -110,9 +111,13 @@ Every Note read goes through one service method, `NotesService.effective(connect
 3. A Family row whose target matches a Connection row is replaced by it. The Connection row becomes `origin: 'override'` with `sharedNoteId`; the rest are `'shared'` or `'local'`.
 4. An Override with `hidden` removes the shared Note on that Connection and nothing else.
 
+A hidden Override means something only while a shared Note sits under it, so it goes when the shared Note does, in the same transaction: deleting the shared Note (and deleting an Agent's Unreviewed shared Notes), a Connection leaving its Family or moving to another, and deleting the Family. With "keep" the Connection ends up with no Note on that target, as it read before; it does not get a copy that is hidden.
+
 A shared Note matches by Database and Collection **name**. On a member whose server has no `shop.orders`, a shared `shop.orders` Note does nothing.
 
 Joining, leaving and deleting a Family treat Notes exactly as X23 §5 treats Reference Rules: an existing local Note with a shared counterpart becomes an Override; leaving or deleting with "keep" copies each shared Note the Connection has no Override for, as a local Note, keeping `reviewed` and the author.
+
+A Note whose text cannot be opened (its cell fails to decrypt) is skipped by every listing, with a log line that names its id and never its text. It can still be deleted by id, and saving a Note on its target replaces it. Keeping a Family's Notes skips a shared one that cannot be opened, because a sealed blob cannot take a new id without being opened, and a Connection's own row stands in the way of a copy as an Override does.
 
 A Note stays until the user deletes it. Nothing deletes a Note because its target was renamed, dropped or not seen in a sample.
 
