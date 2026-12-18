@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { Binary, BSONRegExp, Decimal128, Int32, Long, MaxKey, MinKey, ObjectId, Timestamp } from 'bson';
-import { createReadFixture, envelopeBody, type ReadFixture } from '../helpers/agentFixture';
+import { createReadFixture, envelopeBody, queuedOn, type ReadFixture } from '../helpers/agentFixture';
 import { metaOf, outsideEnvelope, textOf } from '../helpers/agentSocket';
 import { databasesInBoth } from '../helpers/mongo';
 import * as ejsonModule from '../../electron/mongo/ejson';
@@ -562,23 +562,25 @@ describe('Agent metadata tools', () => {
       }
     });
 
-    it('takes a concurrency slot: two parked listings and four waiting leave the seventh call BUSY', async () => {
+    it('takes a concurrency slot: two parked listings and sixteen waiting leave the nineteenth call BUSY', async () => {
       const fx = await createReadFixture();
       try {
         await fx.db.collection('orders').insertOne({ _id: 1 } as never);
         fx.m.hold.arm('after');
-        const six = [
-          ...Array.from({ length: 2 }, () => fx.call('list_collections', { connectionId: fx.connectionId, database: fx.dbName })),
-          fx.call('list_indexes', fx.on('orders')),
-          fx.call('explain_find', fx.on('orders')),
-          fx.call('list_databases', { connectionId: fx.connectionId }),
-          fx.call('collection_schema', fx.on('orders')),
+        const calls = [
+          () => fx.call('list_collections', { connectionId: fx.connectionId, database: fx.dbName }),
+          () => fx.call('list_indexes', fx.on('orders')),
+          () => fx.call('explain_find', fx.on('orders')),
+          () => fx.call('list_databases', { connectionId: fx.connectionId }),
+          () => fx.call('collection_schema', fx.on('orders')),
         ];
+        const eighteen = Array.from({ length: 18 }, (_, i) => calls[i % calls.length]!());
         await fx.m.hold.waitEntered(2);
-        const seventh = await fx.call('list_collections', { connectionId: fx.connectionId, database: fx.dbName });
-        expect(textOf(seventh)).toMatch(/^BUSY: /);
+        await vi.waitFor(() => expect(queuedOn(fx)).toBe(16));
+        const nineteenth = await fx.call('list_collections', { connectionId: fx.connectionId, database: fx.dbName });
+        expect(textOf(nineteenth)).toMatch(/^BUSY: /);
         fx.m.hold.release();
-        const replies = await Promise.all(six);
+        const replies = await Promise.all(eighteen);
         expect(replies.every((r) => r.isError === undefined)).toBe(true);
         expect(fx.rows().filter((x) => x.outcome === 'BUSY')).toHaveLength(1);
       } finally {

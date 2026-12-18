@@ -515,18 +515,17 @@ describe('Agent read tools', () => {
     it('maps a server error to DB_ERROR with its numeric code and none of its message', async () => {
       const r = await f.call('find', { ...f.on('orders'), filter: { n: { $badOperatorQuux: 'LEAK-CANARY' } } });
       expect(r.isError).toBe(true);
+      // The Agent sent `$badOperatorQuux` as a key, so it is named; its value and the server's message are not.
       expect(textOf(r)).toMatch(
-        /^DB_ERROR: The database rejected the operation\. \(server code 2 BadValue\) Hint: The server rejected the query's syntax: check operator names and value types\.$/,
+        /^DB_ERROR: The database rejected the operation\. \(server code 2 BadValue\) Unknown operator \$badOperatorQuux\. Hint: The server rejected the query's syntax: check operator names and value types\.$/,
       );
       expect(textOf(r)).not.toContain('LEAK-CANARY');
-      expect(textOf(r)).not.toContain('badOperator');
       expect(f.rows().at(-1)).toMatchObject({ tool: 'find', outcome: 'DB_ERROR' });
     });
 
     it('maps an aggregation error the same way', async () => {
       const r = await f.call('aggregate', { ...f.on('orders'), pipeline: [{ $group: { _id: '$x', v: { $badAccumulatorQuux: 1 } } }] });
-      expect(textOf(r)).toMatch(/^DB_ERROR: The database rejected the operation\. \(server code \d+( [A-Za-z0-9]+)?\)( Hint: .+)?$/);
-      expect(textOf(r)).not.toContain('badAccumulator');
+      expect(textOf(r)).toMatch(/^DB_ERROR: The database rejected the operation\. \(server code 15952( [A-Za-z0-9]+)?\) Unknown operator \$badAccumulatorQuux\.$/);
     });
   });
 

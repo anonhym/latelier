@@ -48,7 +48,8 @@ export const LIMITS: ReadonlyArray<{ value: string; caption: string }> = [
   { value: '50 / 200', caption: 'documents by default / at most' },
   { value: '64 KiB', caption: 'per answer by default (up to 1 MiB on request), cut cleanly and labelled' },
   { value: '10 s', caption: 'per operation' },
-  { value: '2 + 4', caption: 'running + waiting per Connection, then BUSY' },
+  // Pinned to electron/agent/agentLimits.ts by a unit test: the renderer cannot import it.
+  { value: '2 + 16', caption: 'running + waiting per Connection (15 s at most), then BUSY' },
 ];
 
 export const NEVER: readonly string[] = [

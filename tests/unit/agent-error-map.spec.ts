@@ -105,7 +105,6 @@ describe('toAgentError', () => {
 
   describe('UNREACHABLE', () => {
     it.each([
-      ['a server selection error', () => selectionError('x')],
       ['a network error', () => new MongoNetworkError('x')],
       ['a network timeout', () => new MongoNetworkTimeoutError('x')],
       ['a closed topology', () => new MongoTopologyClosedError()],
@@ -118,6 +117,14 @@ describe('toAgentError', () => {
       expect(errorText(mapped)).toBe(
         "UNREACHABLE: L'Atelier could not reach this Connection's server. Ask the user to check the Connection in L'Atelier.",
       );
+    });
+
+    it('says how long the agent client waited when the server could not be selected', () => {
+      const mapped = toAgentError(selectionError('x'));
+      expect(mapped).toEqual({
+        code: 'UNREACHABLE',
+        message: "L'Atelier could not reach this Connection's server within 5 s. Ask the user to check the Connection in L'Atelier.",
+      });
     });
 
     it('wins over a numeric code on a network error', () => {
@@ -188,6 +195,57 @@ describe('toAgentError', () => {
       const mapped = toAgentError(new MongoParseError('x'));
       expect(mapped).toEqual({ code: 'DB_ERROR', message: 'The database rejected the operation.' });
       expect(errorText(mapped)).toBe('DB_ERROR: The database rejected the operation.');
+    });
+
+    describe('a misspelt operator or stage the Agent itself sent', () => {
+      const SYNTAX_HINT = "Hint: The server rejected the query's syntax: check operator names and value types.";
+
+      it('names a misspelt operator before the hint', () => {
+        const mapped = toAgentError(serverError('unknown operator: $gte2', 2, 'BadValue'), undefined, { filter: { age: { $gte2: 3 } } });
+        expect(mapped.operator).toEqual({ token: '$gte2', kind: 'operator' });
+        expect(errorText(mapped)).toBe(`DB_ERROR: The database rejected the operation. (server code 2 BadValue) Unknown operator $gte2. ${SYNTAX_HINT}`);
+      });
+
+      it('names a misspelt stage before the hint', () => {
+        const mapped = toAgentError(serverError("Unrecognized pipeline stage name: '$macth'", 40324, 'Location40324'), undefined, { pipeline: [{ $macth: {} }] });
+        expect(errorText(mapped)).toBe(
+          'DB_ERROR: The database rejected the operation. (server code 40324 Location40324) Unknown stage $macth. Hint: This stage is unknown to this server version: $setWindowFields needs 5.0, $densify and $fill 5.1.',
+        );
+      });
+
+      it('names a misspelt expression operator on code 168', () => {
+        const mapped = toAgentError(serverError("Unrecognized expression '$multply'", 168, 'InvalidPipelineOperator'), undefined, {
+          pipeline: [{ $project: { a: { $multply: [1, 2] } } }],
+        });
+        expect(errorText(mapped)).toContain(' Unknown operator $multply. Hint: An operator is unknown to this server version.');
+      });
+
+      it('gives the generic text for a reply that names a token absent from the Agent input', () => {
+        const mapped = toAgentError(serverError('unknown operator: $secretOp', 2, 'BadValue'), undefined, { filter: { age: { $gte2: 3 } } });
+        expect(mapped.operator).toBeUndefined();
+        expect(errorText(mapped)).toBe(`DB_ERROR: The database rejected the operation. (server code 2 BadValue) ${SYNTAX_HINT}`);
+      });
+
+      it('gives the generic text for a reply that carries a field value', () => {
+        const mapped = toAgentError(serverError('unknown operator: ada@example.com has value $price', 2, 'BadValue'), undefined, { filter: { age: '$price' } });
+        expect(mapped.operator).toBeUndefined();
+        expect(errorText(mapped)).not.toContain('ada@example.com');
+        expect(errorText(mapped)).not.toContain('Unknown');
+      });
+
+      it('gives the generic text when no input was passed', () => {
+        expect(toAgentError(serverError('unknown operator: $gte2', 2)).operator).toBeUndefined();
+      });
+
+      it('names nothing on a code that is not about an unknown operator', () => {
+        const mapped = toAgentError(serverError('Sort exceeded memory limit; $gte2', 292), undefined, { filter: { $gte2: 1 } });
+        expect(mapped.operator).toBeUndefined();
+      });
+
+      it('leaves the server message out of the text even when it names a token', () => {
+        const mapped = toAgentError(serverError('unknown operator: $gte2 in payroll.salaries', 2), undefined, { filter: { $gte2: 1 } });
+        expect(errorText(mapped)).not.toContain('payroll');
+      });
     });
 
     it('ignores a code that is not an integer', () => {
@@ -326,7 +384,7 @@ describe('the default messages', () => {
   });
   it('states the concurrency limits on BUSY', () => {
     expect(defaultAgentMessage('BUSY')).toBe(
-      'Too many Agent operations on this Connection: 2 run at once and up to 4 more wait. Try again shortly.',
+      'Too many Agent operations on this Connection: 2 run at once and up to 16 more wait. Try again in a few seconds.',
     );
   });
   it('gives the two CANCELLED texts', () => {

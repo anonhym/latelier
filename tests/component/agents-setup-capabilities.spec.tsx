@@ -71,7 +71,8 @@ describe('Setup & capabilities', () => {
     expect(screen.getByText(/^Distinct values of one field/)).toBeTruthy();
     expect(screen.getByText('explain_find · explain_aggregate')).toBeTruthy();
     expect(screen.getByText('50 / 200')).toBeTruthy();
-    expect(screen.getByText('2 + 4')).toBeTruthy();
+    expect(screen.getByText('2 + 16')).toBeTruthy();
+    expect(screen.getByText('running + waiting per Connection (15 s at most), then BUSY')).toBeTruthy();
     // The size card names the default and what a call can raise it to, as the server instructions do.
     expect(screen.getByText('64 KiB')).toBeTruthy();
     expect(screen.getByText('per answer by default (up to 1 MiB on request), cut cleanly and labelled')).toBeTruthy();

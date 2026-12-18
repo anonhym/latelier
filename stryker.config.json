@@ -221,6 +221,7 @@
     "electron/agent/proposalInput.ts",
     "electron/agent/proposalLifecycle.ts",
     "electron/agent/serverInfo.ts",
-    "electron/agent/collectionStats.ts"
+    "electron/agent/collectionStats.ts",
+    "electron/agent/misspeltOperator.ts"
   ]
 }

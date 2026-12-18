@@ -1,7 +1,9 @@
 import { BSON, MongoError, MongoNetworkError, MongoServerSelectionError, MongoTopologyClosedError } from 'mongodb';
 import { ZodError } from 'zod';
 import { isMaxTimeMSExpired } from '../mongo/errors.ts';
+import { AGENT_OPEN_TIMEOUT_MS, MAX_QUEUE_WAIT_MS, MAX_RUNNING, MAX_WAITING } from './agentLimits.ts';
 import { invalidInputText } from './invalidInput.ts';
+import { misspeltSentence, misspeltToken, type Misspelt } from './misspeltOperator.ts';
 import { hintFor, safeCodeName } from './serverHints.ts';
 import { describeZodIssues, type ZodDescribeContext } from './zodDescribe.ts';
 
@@ -46,7 +48,7 @@ const DEFAULT_MESSAGES: Record<AgentErrorCode, string> = {
   STAGE_NOT_ALLOWED: 'This pipeline stage is not allowed.',
   JS_NOT_ALLOWED: 'Server-side JavaScript operators are not allowed. Use $expr instead.',
   INVALID_INPUT: invalidInputText('input', 'is not valid', "The tool's inputSchema in tools/list says what is accepted"),
-  BUSY: 'Too many Agent operations on this Connection: 2 run at once and up to 4 more wait. Try again shortly.',
+  BUSY: `Too many Agent operations on this Connection: ${MAX_RUNNING} run at once and up to ${MAX_WAITING} more wait. Try again in a few seconds.`,
   TIMEOUT:
     'Stopped after 10 s (maxTimeMS). Narrow the filter, add a limit, or call explain_find or explain_aggregate to check for a COLLSCAN; list_indexes shows the indexes a query can use.',
   CANCELLED: 'The client cancelled this call.',
@@ -58,6 +60,12 @@ const DEFAULT_MESSAGES: Record<AgentErrorCode, string> = {
   ALREADY_CONFIGURED: 'A Reference Rule already covers this source field.',
   PROPOSAL_LIMIT: 'This Agent already has 20 open Proposals. Wait until the user decides some of them.',
 };
+
+/** A call that waited its whole turn for a slot and was not run. */
+export const BUSY_WAITED_MESSAGE = `This call waited ${MAX_QUEUE_WAIT_MS / 1000} s for a free slot on this Connection and was not run. Try again in a few seconds, or send fewer calls at once.`;
+
+/** The server did not answer in time to select it: the agent client gives up after its own, shorter limit. */
+export const UNREACHABLE_SELECTION_MESSAGE = `L'Atelier could not reach this Connection's server within ${AGENT_OPEN_TIMEOUT_MS / 1000} s. Ask the user to check the Connection in L'Atelier.`;
 
 /** A call stopped because its Connection closed, dropped or stopped being shared while it ran (X27 §17.2). */
 export const CONNECTION_STOPPED_MESSAGE = 'The Connection was closed or stopped being shared while this call ran.';
@@ -131,6 +139,8 @@ export interface AgentError {
   serverCode?: number;
   /** The server's code name, only with a `serverCode` and only when it is a plain identifier. */
   codeName?: string;
+  /** The operator or stage the server called unknown, only when the Agent itself sent that exact token (X27 §17.2). */
+  operator?: Misspelt;
 }
 
 function isAbort(err: unknown): boolean {
@@ -143,17 +153,24 @@ function isUnreachable(err: unknown): boolean {
   return err instanceof MongoServerSelectionError || err instanceof MongoNetworkError || err instanceof MongoTopologyClosedError;
 }
 
+/** The text for an unreachable server: a selection timeout says how long the agent client waited. */
+export function unreachableMessage(err: unknown): string {
+  return err instanceof MongoServerSelectionError ? UNREACHABLE_SELECTION_MESSAGE : DEFAULT_MESSAGES.UNREACHABLE;
+}
+
 /** What an error raised with no schema to read describes nothing of its input. */
 const NO_INPUT: ZodDescribeContext = { input: undefined, allowedKeys: [] };
 
 /**
  * Maps anything thrown on the read path to a code and an app-written message.
- * The driver's own message is never read: it can echo field values,
+ * The driver's own message is forwarded nowhere: it can echo field values,
  * namespaces and hosts. A driver error keeps only its numeric code and a code
  * name that is a plain identifier; the hint is the app's, keyed by the number.
+ * The one thing read from the message is whether it names an unknown operator
+ * or stage that the Agent itself sent (`agentInput`), and then only that token.
  * An error that is neither the app's nor the driver's is a defect in L'Atelier.
  */
-export function toAgentError(err: unknown, zod: ZodDescribeContext = NO_INPUT): AgentError {
+export function toAgentError(err: unknown, zod: ZodDescribeContext = NO_INPUT, agentInput?: unknown): AgentError {
   if (err instanceof AgentToolError) {
     return { code: err.code, message: err.message, serverCode: err.serverCode };
   }
@@ -164,15 +181,17 @@ export function toAgentError(err: unknown, zod: ZodDescribeContext = NO_INPUT): 
   if (BSON.BSONError.isBSONError(err)) return { code: 'INVALID_INPUT', message: UNENCODABLE_INPUT_MESSAGE };
   if (isAbort(err)) return { code: 'CANCELLED', message: DEFAULT_MESSAGES.CANCELLED };
   if (isMaxTimeMSExpired(err)) return { code: 'TIMEOUT', message: DEFAULT_MESSAGES.TIMEOUT };
-  if (isUnreachable(err)) return { code: 'UNREACHABLE', message: DEFAULT_MESSAGES.UNREACHABLE };
+  if (isUnreachable(err)) return { code: 'UNREACHABLE', message: unreachableMessage(err) };
   if (err instanceof MongoError) {
     const serverCode = (err as { code?: unknown }).code;
     if (typeof serverCode === 'number' && Number.isInteger(serverCode)) {
+      const operator = misspeltToken(serverCode, String((err as { message?: unknown }).message ?? ''), agentInput);
       return {
         code: 'DB_ERROR',
         message: DEFAULT_MESSAGES.DB_ERROR,
         serverCode,
         codeName: safeCodeName((err as { codeName?: unknown }).codeName),
+        ...(operator === null ? {} : { operator }),
       };
     }
     return { code: 'DB_ERROR', message: DEFAULT_MESSAGES.DB_ERROR };
@@ -205,10 +224,14 @@ export function stackFrames(err: unknown, max = 8): string[] {
     .map((line) => line.trim());
 }
 
-/** The text of an error result: `<CODE>: <app message>`, plus the server code, its name and the app's hint on DB_ERROR. */
+/**
+ * The text of an error result: `<CODE>: <app message>`, plus the server code,
+ * its name, the Agent's own misspelt token and the app's hint on DB_ERROR.
+ */
 export function errorText(error: AgentError): string {
   if (error.serverCode === undefined) return `${error.code}: ${error.message}`;
   const name = error.codeName === undefined ? '' : ` ${error.codeName}`;
   const hint = hintFor(error.serverCode);
-  return `${error.code}: ${error.message} (server code ${error.serverCode}${name})${hint === null ? '' : ` Hint: ${hint}`}`;
+  const named = misspeltSentence(error.operator ?? null);
+  return `${error.code}: ${error.message} (server code ${error.serverCode}${name})${named === null ? '' : ` ${named}`}${hint === null ? '' : ` Hint: ${hint}`}`;
 }
