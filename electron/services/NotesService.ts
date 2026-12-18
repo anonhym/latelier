@@ -12,6 +12,7 @@ import type {
   NotesOverrideInput,
   NotesSetInput,
   SettingOwner,
+  UnreviewedNotesList,
 } from '@shared/types';
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../errors.ts';
 import type { NoteAuthor, NoteLocation, NotesRepo } from '../db/repositories/NotesRepo.ts';
@@ -207,9 +208,13 @@ export class NotesService {
     this.notifyConnections(freed);
   }
 
-  /** The user keeps an Unreviewed Note: it stops being marked, and the Agent stays its author. */
-  review(id: string): Note {
-    const note = this.repo.transaction(() => this.repo.markReviewed(id, this.now().toISOString()));
+  /**
+   * The user keeps an Unreviewed Note: it stops being marked, and the Agent
+   * stays its author. `seenUpdatedAt` is the version the user looked at; when
+   * the Agent replaced the text since, this is a CONFLICT and nothing is marked.
+   */
+  review(id: string, seenUpdatedAt: string): Note {
+    const note = this.repo.transaction(() => this.repo.markReviewed(id, seenUpdatedAt, this.now().toISOString()));
     this.emit(eventFor(note.owner));
     return note;
   }
@@ -277,6 +282,11 @@ export class NotesService {
   /** Owner-level rows, text opened: every Agent's, or one Agent's. */
   listUnreviewed(tokenId?: string): Note[] {
     return this.repo.listUnreviewed(tokenId);
+  }
+
+  /** The same listing with, per Agent, how many Unreviewed Notes cannot be opened. */
+  listUnreviewedReport(tokenId?: string): UnreviewedNotesList {
+    return this.repo.listUnreviewedReport(tokenId);
   }
 
   /**

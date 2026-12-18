@@ -1,5 +1,5 @@
 import type { Database } from 'better-sqlite3';
-import type { Note, NoteAuthorKind, SettingOwner } from '@shared/types';
+import type { Note, NoteAuthorKind, SettingOwner, UnreadableUnreviewed } from '@shared/types';
 import { ConflictError, NotFoundError } from '../../errors.ts';
 import type { Logger } from '../../log.ts';
 import type { ColumnCipher } from '../columnCipher.ts';
@@ -173,12 +173,22 @@ export class NotesRepo {
     return this.findByIdOrThrow(id);
   }
 
-  /** Marks a Note as seen by the user. The Agent stays its author. */
-  markReviewed(id: string, updatedAt: string): Note {
+  /**
+   * Marks a Note as seen by the user. The Agent stays its author. The mark goes
+   * on only when the row still carries the `updatedAt` the user was shown: an
+   * Agent that replaced its own Unreviewed Note meanwhile keeps the replacement
+   * unreviewed, because the user never saw that text.
+   */
+  markReviewed(id: string, seenUpdatedAt: string, updatedAt: string): Note {
     const info = this.db
-      .prepare('UPDATE notes SET reviewed = 1, updated_at = ? WHERE id = ?')
-      .run(updatedAt, id);
-    if (info.changes === 0) throw new NotFoundError(`note ${id} not found`);
+      .prepare('UPDATE notes SET reviewed = 1, updated_at = ? WHERE id = ? AND updated_at = ?')
+      .run(updatedAt, id, seenUpdatedAt);
+    if (info.changes === 0) {
+      if (this.db.prepare('SELECT 1 FROM notes WHERE id = ?').get(id) === undefined) {
+        throw new NotFoundError(`note ${id} not found`);
+      }
+      throw new ConflictError(`note ${id} changed since it was shown`, { reason: 'changed' });
+    }
     return this.findByIdOrThrow(id);
   }
 
@@ -286,6 +296,15 @@ export class NotesRepo {
 
   /** Every owner's Unreviewed Notes, or one Agent's. Oldest first. */
   listUnreviewed(tokenId?: string): Note[] {
+    return this.listUnreviewedReport(tokenId).notes;
+  }
+
+  /**
+   * The Unreviewed Notes whose text opens, and per Agent how many more are
+   * stored but cannot be opened. The user can delete those with the rest, so
+   * the count they confirm must include them.
+   */
+  listUnreviewedReport(tokenId?: string): { notes: Note[]; unreadable: UnreadableUnreviewed[] } {
     const rows = (
       tokenId === undefined
         ? this.db.prepare('SELECT * FROM notes WHERE reviewed = 0 ORDER BY updated_at, id').all()
@@ -293,7 +312,16 @@ export class NotesRepo {
             .prepare('SELECT * FROM notes WHERE reviewed = 0 AND author_token_id = ? ORDER BY updated_at, id')
             .all(tokenId)
     ) as NoteRow[];
-    return this.openRows(rows);
+    const notes = this.openRows(rows);
+    const opened = new Set(notes.map((n) => n.id));
+    const perToken = new Map<string, number>();
+    for (const row of rows) {
+      if (opened.has(row.id) || row.author_token_id === null) continue;
+      perToken.set(row.author_token_id, (perToken.get(row.author_token_id) ?? 0) + 1);
+    }
+    const unreadable = [...perToken].map(([token, count]) => ({ tokenId: token, count }));
+    unreadable.sort((a, b) => a.tokenId.localeCompare(b.tokenId));
+    return { notes, unreadable };
   }
 
   countUnreviewedByToken(tokenId: string): number {

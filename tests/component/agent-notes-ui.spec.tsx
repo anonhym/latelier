@@ -39,12 +39,12 @@ async function load(notes: Note[]) {
 }
 
 describe('the Agent page, Notes', () => {
-  function mountAgent(t = TOKEN, notes: Note[] = []) {
+  function mountAgent(t = TOKEN, notes: Note[] = [], unreadable: { tokenId: string; count: number }[] = []) {
     const setNoteTrust = vi.fn(async ({ allow }: { allow: boolean }) => ({ saveNotesUnreviewed: allow }));
     const deleteUnreviewed = vi.fn<(input: { tokenId: string; count: number }) => Promise<{ deleted: number }>>(async () => ({ deleted: notes.length }));
     installAtelierMock({
       agentAccess: { setNoteTrust, listSessions: async () => [] },
-      notes: { listUnreviewed: async () => notes, deleteUnreviewed },
+      notes: { listUnreviewed: async () => ({ notes, unreadable }), deleteUnreviewed },
     });
     render(<AgentPage page={{ kind: 'agent', tokenId: 't1' }} state={agentState({ tokens: [t] })} onNavigate={vi.fn()} />);
     return { setNoteTrust, deleteUnreviewed };
@@ -95,6 +95,16 @@ describe('the Agent page, Notes', () => {
     expect(screen.getByTestId('agent-unreviewed-count').textContent).toBe('2 unreviewed notes');
   });
 
+  it('counts the notes that cannot be opened too, and Delete unreviewed Notes confirms that total', async () => {
+    const notes = [unreviewedNote()];
+    const m = mountAgent(TOKEN, notes, [{ tokenId: 't1', count: 2 }, { tokenId: 't2', count: 9 }]);
+    await load(notes);
+    expect(screen.getByTestId('agent-unreviewed-count').textContent).toBe('3 unreviewed notes');
+    fireEvent.click(screen.getByRole('button', { name: 'Delete unreviewed Notes (3)…' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(m.deleteUnreviewed).toHaveBeenCalledWith({ tokenId: 't1', count: 3 }));
+  });
+
   it('Delete unreviewed Notes asks first and deletes only that Agent\'s notes after the confirm', async () => {
     const notes = [unreviewedNote(), unreviewedNote({ id: 'n2' })];
     const m = mountAgent(TOKEN, notes);
@@ -132,13 +142,22 @@ describe('the Agent page, Notes', () => {
 });
 
 describe('the Unreviewed Notes dialog', () => {
-  async function mountDialog(notes: Note[], over: { set?: (input: NotesSetInput) => Promise<Note> } = {}) {
+  async function mountDialog(
+    notes: Note[],
+    over: { set?: (input: NotesSetInput) => Promise<Note>; unreadable?: number; review?: () => Promise<Note> } = {},
+  ) {
     const set = vi.fn(over.set ?? (async () => unreviewedNote({ reviewed: true })));
     const remove = vi.fn(async () => undefined);
-    const keep = vi.fn(async () => unreviewedNote({ reviewed: true }));
+    const keep = vi.fn(over.review ?? (async () => unreviewedNote({ reviewed: true })));
     const deleteUnreviewed = vi.fn(async () => ({ deleted: notes.length }));
     installAtelierMock({
-      notes: { listUnreviewed: async () => notes, set, delete: remove, review: keep, deleteUnreviewed },
+      notes: {
+        listUnreviewed: async () => ({ notes, unreadable: over.unreadable ? [{ tokenId: 't1', count: over.unreadable }] : [] }),
+        set,
+        delete: remove,
+        review: keep,
+        deleteUnreviewed,
+      },
       families: { list: async () => [{ id: 'f1', name: 'Production', memberIds: ['c1'] } as never] },
       conn: { list: async () => [{ id: 'c1', name: 'Shop (prod)' } as never] },
     });
@@ -197,6 +216,34 @@ describe('the Unreviewed Notes dialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete: shop.orders.total' }));
     await waitFor(() => expect(m.remove).toHaveBeenCalledWith({ id: 'n2' }));
+  });
+
+  it('Keep sends the version the user was shown', async () => {
+    const m = await mountDialog([unreviewedNote({ updatedAt: '2026-11-27T10:05:00.000Z' })]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep: shop.orders.status' }));
+    await waitFor(() => expect(m.keep).toHaveBeenCalledWith({ id: 'n1', updatedAt: '2026-11-27T10:05:00.000Z' }));
+  });
+
+  it('says the note changed when Keep is refused with CONFLICT, and lists again', async () => {
+    const m = await mountDialog([unreviewedNote()], { review: async () => Promise.reject({ code: 'CONFLICT', message: 'changed' }) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep: shop.orders.status' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('This note changed while you were looking at it. Check it again.');
+    expect(m.keep).toHaveBeenCalledTimes(1);
+  });
+
+  it('says how many notes cannot be opened, keeps Delete all on for them, and confirms readable plus unreadable', async () => {
+    const m = await mountDialog([unreviewedNote()], { unreadable: 2 });
+    expect((await screen.findByTestId('unreadable-unreviewed')).textContent).toBe('2 notes cannot be opened. They are deleted too.');
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete unreviewed Notes (3)…' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Delete 3 notes laptop-claude saved without review?' })).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(m.deleteUnreviewed).toHaveBeenCalledWith({ tokenId: 't1', count: 3 }));
+  });
+
+  it('keeps Delete all enabled when only unreadable notes are left', async () => {
+    await mountDialog([], { unreadable: 1 });
+    expect((await screen.findByTestId('unreadable-unreviewed')).textContent).toBe('1 note cannot be opened. It is deleted too.');
+    expect((screen.getByRole('button', { name: 'Delete unreviewed Notes (1)…' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText('No unreviewed notes.')).toBeNull();
   });
 
   it('Delete all is reachable from here, behind its confirm', async () => {

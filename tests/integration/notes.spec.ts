@@ -691,10 +691,28 @@ describe('NotesService over real SQLite', () => {
       const note = svc.write(conn(A), { dbName: 'shop', collection: 'orders', field: '' }, 'Agent text.', {
         reviewed: false, authorKind: 'agent', authorTokenId: 'tok-1', authorName: 'Claude',
       });
-      const kept = svc.review(note.id);
+      const kept = svc.review(note.id, note.updatedAt);
       expect(kept).toMatchObject({ reviewed: true, authorKind: 'agent', authorTokenId: 'tok-1', authorName: 'Claude', text: 'Agent text.' });
       expect(svc.listUnreviewed()).toEqual([]);
-      expect(() => svc.review('nope')).toThrow(NotFoundError);
+      expect(() => svc.review('nope', note.updatedAt)).toThrow(NotFoundError);
+    });
+
+    it('refuses Keep with CONFLICT when the Agent replaced its Unreviewed Note after the user was shown it, and marks nothing', () => {
+      const target = { dbName: 'shop', collection: 'orders', field: '' };
+      const agent = { reviewed: false, authorKind: 'agent' as const, authorTokenId: 'tok-1', authorName: 'Claude' };
+      const shown = svc.write(conn(A), target, 'Text the user read.', agent);
+      const replaced = svc.write(conn(A), target, 'Different text, never seen.', agent);
+      expect(replaced.id).toBe(shown.id);
+      expect(replaced.updatedAt).not.toBe(shown.updatedAt);
+      events.length = 0;
+
+      expect(() => svc.review(shown.id, shown.updatedAt)).toThrow(expect.objectContaining({ code: 'CONFLICT', details: { reason: 'changed' } }));
+      expect(raw(shown.id)).toMatchObject({ reviewed: 0, updated_at: replaced.updatedAt });
+      expect(svc.listUnreviewed().map((n) => n.text)).toEqual(['Different text, never seen.']);
+      expect(events).toEqual([]);
+
+      // Keeping what the user is now shown works.
+      expect(svc.review(shown.id, replaced.updatedAt)).toMatchObject({ reviewed: true, text: 'Different text, never seen.' });
     });
 
     it('leaves an Unreviewed Note whose text cannot be opened unreviewed when review fails, and tells nobody', () => {
@@ -704,7 +722,7 @@ describe('NotesService over real SQLite', () => {
       const donor = set(conn(A), 'Donor.', { collection: 'donors' });
       tmp.db.prepare('UPDATE notes SET body = ? WHERE id = ?').run(raw(donor.id).body, agent.id);
       events.length = 0;
-      expect(() => svc.review(agent.id)).toThrow(/could not be decrypted/);
+      expect(() => svc.review(agent.id, agent.updatedAt)).toThrow(/could not be decrypted/);
       // The failed review changed nothing: still Unreviewed, still the Agent's.
       expect(raw(agent.id)).toMatchObject({ reviewed: 0, author_kind: 'agent', updated_at: agent.updatedAt });
       expect(events).toEqual([]);
@@ -726,7 +744,7 @@ describe('NotesService over real SQLite', () => {
       agentWrite(fam(familyId), 'tok-1', 'users');
       agentWrite(conn(B), 'tok-2', 'orders');
       const reviewedByAgent = agentWrite(conn(C), 'tok-1', 'orders');
-      svc.review(reviewedByAgent.id);
+      svc.review(reviewedByAgent.id, reviewedByAgent.updatedAt);
       set(conn(A), 'The user\'s own.', { collection: 'items' });
 
       expect(svc.listUnreviewed().map((n) => n.authorTokenId).sort((a, b) => (a ?? '').localeCompare(b ?? ''))).toEqual(['tok-1', 'tok-1', 'tok-2']);
@@ -757,6 +775,28 @@ describe('NotesService over real SQLite', () => {
       expect(() => svc.deleteUnreviewed('tok-1', 3)).toThrow(expect.objectContaining({ code: 'CONFLICT' }));
       expect(svc.listUnreviewed('tok-1')).toHaveLength(2);
       expect(events).toEqual([]);
+    });
+
+    it('lists how many of an Agent\'s Unreviewed Notes cannot be opened, and Delete all removes them with the rest', () => {
+      agentWrite(conn(A), 'tok-1', 'orders');
+      const broken = agentWrite(conn(A), 'tok-1', 'users');
+      const brokenOther = agentWrite(conn(B), 'tok-2', 'users');
+      const donor = set(conn(A), 'Donor.', { collection: 'donors' });
+      for (const id of [broken.id, brokenOther.id]) tmp.db.prepare('UPDATE notes SET body = ? WHERE id = ?').run(raw(donor.id).body, id);
+
+      const report = svc.listUnreviewedReport();
+      expect(report.notes.map((n) => n.text)).toEqual(['Text for orders.']);
+      expect(report.unreadable).toEqual([{ tokenId: 'tok-1', count: 1 }, { tokenId: 'tok-2', count: 1 }]);
+      expect(svc.listUnreviewedReport('tok-1').unreadable).toEqual([{ tokenId: 'tok-1', count: 1 }]);
+
+      // The user confirms readable + unreadable: 2.
+      expect(svc.deleteUnreviewed('tok-1', 2)).toEqual({ deleted: 2 });
+      expect(raw(broken.id)).toBeUndefined();
+      expect(svc.listUnreviewedReport('tok-1')).toEqual({ notes: [], unreadable: [] });
+      // Readable alone (1) is not the total any more: the confirmed count must match what is stored.
+      expect(() => svc.deleteUnreviewed('tok-2', 0)).toThrow(expect.objectContaining({ code: 'CONFLICT' }));
+      expect(raw(brokenOther.id)).toBeDefined();
+      expect(svc.deleteUnreviewed('tok-2', 1)).toEqual({ deleted: 1 });
     });
 
     it('survives its Agent: no token table is consulted, so a Note written by a token that no longer exists stays', () => {

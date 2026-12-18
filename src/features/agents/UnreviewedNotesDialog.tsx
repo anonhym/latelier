@@ -2,15 +2,15 @@ import React from 'react';
 import { Alert, Button, Group, Modal, Stack, Textarea } from '@mantine/core';
 import { NOTE_MAX_CHARS } from '@shared/defaults';
 import type { ConnectionFamily, ConnectionSummary, Note, NoteValueKind } from '@shared/types';
-import { api, getErrorMessage } from '../../api/atelier';
+import { api, getErrorMessage, isIpcError } from '../../api/atelier';
 import { useDialogFocusReturn } from '../../hooks/useDialogFocusReturn';
 import { themeVars } from '../../theme/themeVars';
 import { confirmDestructive } from '../../utils/confirm';
 import { logFailure } from '../../utils/rendererLog';
-import { confirmDeleteSharedTitle, valueWarning } from '../notes/noteCopy';
+import { confirmDeleteSharedTitle, NOTE_CHANGED, valueWarning } from '../notes/noteCopy';
 import { detectedKinds } from '../notes/noteErrors';
 import { deleteUnreviewedLabel, notesCount, noteProposalTarget } from './noteProposalView';
-import { refreshUnreviewedNotes, useUnreviewedNotes } from './unreviewedNotesStore';
+import { refreshUnreviewedNotes, unreviewedTotal, useUnreviewedNotes } from './unreviewedNotesStore';
 import { useDeleteUnreviewed } from './useDeleteUnreviewed';
 
 const T = themeVars;
@@ -45,7 +45,7 @@ function NoteRow({ note, owner }: { note: Note; owner: string }) {
       await work();
       return true;
     } catch (err) {
-      setError(getErrorMessage(err, failure));
+      setError(isIpcError(err) && err.code === 'CONFLICT' ? NOTE_CHANGED : getErrorMessage(err, failure));
       return false;
     } finally {
       setBusy(false);
@@ -160,7 +160,7 @@ function NoteRow({ note, owner }: { note: Note; owner: string }) {
               variant="default"
               disabled={busy}
               aria-label={`Keep: ${notePath(note)}`}
-              onClick={() => void act(() => api.notes.review({ id: note.id }), 'The note could not be kept')}
+              onClick={() => void act(() => api.notes.review({ id: note.id, updatedAt: note.updatedAt }), 'The note could not be kept')}
             >
               Keep
             </Button>
@@ -191,10 +191,12 @@ function NoteRow({ note, owner }: { note: Note; owner: string }) {
  */
 export function UnreviewedNotesDialog({ tokenId, agent, onClose }: { tokenId: string; agent: string; onClose: () => void }) {
   const close = useDialogFocusReturn(onClose);
-  const all = useUnreviewedNotes().list;
-  const notes = all.filter((n) => n.authorTokenId === tokenId);
+  const unreviewed = useUnreviewedNotes();
+  const notes = unreviewed.list.filter((n) => n.authorTokenId === tokenId);
+  const unreadable = unreviewed.unreadable.get(tokenId) ?? 0;
+  const total = unreviewedTotal(unreviewed, tokenId);
   const [names, setNames] = React.useState<{ families: ConnectionFamily[]; connections: ConnectionSummary[] }>({ families: [], connections: [] });
-  const deleteAll = useDeleteUnreviewed(tokenId, agent, notes.length);
+  const deleteAll = useDeleteUnreviewed(tokenId, agent, total);
 
   React.useEffect(() => {
     let live = true;
@@ -216,7 +218,7 @@ export function UnreviewedNotesDialog({ tokenId, agent, onClose }: { tokenId: st
       data-testid="unreviewed-notes-dialog"
       title={
         <span style={{ overflowWrap: 'anywhere' }}>
-          <b>{agent}</b> saved {notesCount(notes.length)} you have not reviewed
+          <b>{agent}</b> saved {notesCount(total)} you have not reviewed
         </span>
       }
       onClick={(e) => e.stopPropagation()}
@@ -228,7 +230,7 @@ export function UnreviewedNotesDialog({ tokenId, agent, onClose }: { tokenId: st
         <div style={{ fontSize: T.fsSm, color: T.textMuted }}>
           These are in effect now. Keep removes the mark, Edit makes the note yours, Delete removes it.
         </div>
-        {notes.length === 0 ? (
+        {total === 0 ? (
           <div style={{ fontSize: T.fsSm, color: T.textMuted }}>No unreviewed notes.</div>
         ) : (
           <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: themeVars.gapMd }}>
@@ -237,15 +239,20 @@ export function UnreviewedNotesDialog({ tokenId, agent, onClose }: { tokenId: st
             ))}
           </ul>
         )}
+        {unreadable > 0 && (
+          <div data-testid="unreadable-unreviewed" style={{ fontSize: T.fsSm, color: T.textMuted }}>
+            {unreadable} {unreadable === 1 ? 'note cannot' : 'notes cannot'} be opened. {unreadable === 1 ? 'It is' : 'They are'} deleted too.
+          </div>
+        )}
         <Group justify="space-between" gap="xs">
           <Button
             size="xs"
             variant="outline"
             color="red"
-            disabled={notes.length === 0 || deleteAll.busy}
+            disabled={total === 0 || deleteAll.busy}
             onClick={() => void deleteAll.run()}
           >
-            {deleteUnreviewedLabel(notes.length)}
+            {deleteUnreviewedLabel(total)}
           </Button>
           <Button size="xs" variant="default" onClick={close}>
             Close

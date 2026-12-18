@@ -394,6 +394,22 @@ describe('Structure — badges and the actions of each origin', () => {
     expect(within(id).queryByRole('button', { name: /Change for the whole family/ })).toBeNull();
   });
 
+  it('Keep refused because the Agent replaced the Note shows the new text still Unreviewed, with a notice', async () => {
+    const note = { ...fieldRow('amount', { familyId: FAMILY.id }, 'First wording.'), reviewed: false, authorKind: 'agent' as const, authorTokenId: 't1', authorName: 'laptop-claude' };
+    const b = makeBackend({ family: true, rows: [note] });
+    b.review.mockImplementationOnce(async () => {
+      // The Agent replaced its own Note after the list was read; main marks nothing.
+      note.text = 'Second wording.';
+      note.updatedAt = '2026-12-18T10:00:00.000Z';
+      throw { code: 'CONFLICT', message: 'changed', details: { reason: 'changed' } };
+    });
+    render(<Stateful />);
+    await userEvent.click(await within(row('amount')).findByRole('button', { name: 'Keep: amount' }));
+    expect((await within(row('amount')).findByRole('alert')).textContent).toBe('This note changed while you were looking at it. Check it again.');
+    expect(within(row('amount')).getByText('Second wording.')).toBeTruthy();
+    expect(within(row('amount')).getByTestId('note-unreviewed')).toBeTruthy();
+  });
+
   it('marks an Agent\'s Unreviewed Note with its author, and Keep clears the mark but not the Note', async () => {
     const note = { ...fieldRow('amount', { familyId: FAMILY.id }, 'Saved by the Agent.'), reviewed: false, authorKind: 'agent' as const, authorTokenId: 't1', authorName: 'laptop-claude' };
     const b = makeBackend({ family: true, rows: [note, fieldRow('_id', { connectionId: CONN }, 'Mine.')] });
@@ -408,7 +424,7 @@ describe('Structure — badges and the actions of each origin', () => {
 
     await userEvent.click(within(amount).getByRole('button', { name: 'Keep: amount' }));
     await waitFor(() => expect(within(row('amount')).queryByTestId('note-unreviewed')).toBeNull());
-    expect(b.review).toHaveBeenCalledWith({ id: note.id });
+    expect(b.review).toHaveBeenCalledWith({ id: note.id, updatedAt: note.updatedAt });
     expect(within(row('amount')).getByText('Saved by the Agent.')).toBeTruthy();
     expect(within(row('amount')).queryByRole('button', { name: 'Keep: amount' })).toBeNull();
   });

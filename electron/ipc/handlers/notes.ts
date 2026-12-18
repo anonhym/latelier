@@ -42,6 +42,8 @@ const OverrideInputSchema = z.strictObject({
 });
 
 const IdInputSchema = z.strictObject({ id: NonEmpty });
+// `updatedAt` is the version the user was shown; main marks the Note only when it is still that one.
+const ReviewInputSchema = z.strictObject({ id: NonEmpty, updatedAt: NonEmpty });
 const ListUnreviewedInputSchema = z.strictObject({ tokenId: NonEmpty.optional() });
 // `count` is the number the user confirmed: main deletes only when the Agent still has exactly that many.
 const DeleteUnreviewedInputSchema = z.strictObject({ tokenId: NonEmpty, count: z.number().int().min(0) });
@@ -69,12 +71,12 @@ export function registerNotesChannels(router: Router, svc: NotesService): void {
     return undefined;
   });
 
-  router.register(IPC_CHANNELS.notesReview, zodValidator(IdInputSchema), ({ id }) => svc.review(id));
+  router.register(IPC_CHANNELS.notesReview, zodValidator(ReviewInputSchema), ({ id, updatedAt }) => svc.review(id, updatedAt));
 
   router.register(
     IPC_CHANNELS.notesListUnreviewed,
     zodValidator(ListUnreviewedInputSchema),
-    ({ tokenId }) => svc.listUnreviewed(tokenId),
+    ({ tokenId }) => svc.listUnreviewedReport(tokenId),
   );
 
   router.register(

@@ -12,7 +12,7 @@ import { ago, clock, dayAndClock, dayWord, ranFor } from './agentsTime';
 import { ClearSessionsDialog } from './ClearSessionsDialog';
 import { deleteUnreviewedLabel } from './noteProposalView';
 import { UnreviewedNotesDialog } from './UnreviewedNotesDialog';
-import { useUnreviewedNotes } from './unreviewedNotesStore';
+import { unreviewedTotal, useUnreviewedNotes } from './unreviewedNotesStore';
 import { useDeleteUnreviewed } from './useDeleteUnreviewed';
 import { callCountParts, overlayLive, sessionsHeader } from './sessionList';
 import { useAgentSessions } from './useAgentSessions';
@@ -81,7 +81,7 @@ export function AgentPage({
   const [reviewingNotes, setReviewingNotes] = React.useState(false);
   const [trusting, setTrusting] = React.useState(false);
   // The shared list moves with each Keep and Delete; the count the state carries is the fallback until it is read.
-  const unreviewedCount = unreviewed.loaded ? unreviewed.list.filter((n) => n.authorTokenId === page.tokenId).length : (token?.unreviewedNoteCount ?? 0);
+  const unreviewedCount = unreviewed.loaded ? unreviewedTotal(unreviewed, page.tokenId) : (token?.unreviewedNoteCount ?? 0);
   const deleteUnreviewed = useDeleteUnreviewed(page.tokenId, token?.name ?? 'This Agent', unreviewedCount);
   // Turning it on asks in main's own dialog; a cancelled dialog leaves it off.
   const setTrust = (allow: boolean) => {
