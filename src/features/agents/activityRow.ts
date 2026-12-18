@@ -120,7 +120,8 @@ function cutText(row: Pick<AgentCallSummary, 'docCount' | 'tool' | 'appliedLimit
  * The result column: `50 documents · 38 ms`, `50 documents · cut at the limit (50)`,
  * `12 documents · cut at the size limit`, `refused · not open`, `failed · timed out`, or
  * `asked you to open Shop` for a paused call's asking round (X29 §5). A `count`
- * is always one count: the number it holds is the answer, not rows read.
+ * is always one count: the number it holds is the answer, not rows read. A
+ * `show_query` reads nothing: what it did is file a Query request (X30 §20).
  */
 export function resultText(
   row: Pick<AgentCallSummary, 'outcome' | 'docCount' | 'durationMs' | 'truncated' | 'bytes' | 'connectionName' | 'tool' | 'appliedLimits'>,
@@ -128,6 +129,7 @@ export function resultText(
   if (row.outcome === 'INPUT_REQUIRED') return `asked you to open ${row.connectionName ?? 'the Connection'}`;
   const kind = outcomeKind(row.outcome);
   if (kind === 'refused' || kind === 'failed') return `${kind} · ${outcomeWords(row.outcome)}`;
+  if (row.tool === 'show_query') return `filed a query request · ${row.durationMs} ms`;
   const noun = RESULT_NOUNS[row.tool] ?? ITEM_NOUN;
   const counted = row.tool === 'count' ? '1 count' : `${row.docCount} ${row.docCount === 1 ? noun.one : noun.many}`;
   if (row.truncated) return `${counted} · ${cutText(row)}`;

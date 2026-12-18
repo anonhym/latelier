@@ -483,6 +483,7 @@ An Agent that wants the user to look at a query could only paste it in its chat.
 - **Open** opens the query in a tab filled as Open as query fills one (§5.2): a find in its collection's tab through the saved-query load, marked Agent-seeded, never run; a pipeline in its collection's tab on the Aggregation view, which never runs by itself. The request leaves Needs you. A closed Connection is no obstacle to the request; the tab opens as Open as query opens one on it.
 - **Decline** removes the request at once, with no app confirm: it costs the Agent nothing but this query in this session. The same query from the same session is then refused `QUERY_DECLINED` until the session ends.
 - There is no Not now in the list: an open request already waits there. A session page lists its own session's Query requests (§5.2).
+- Activity and History show a `show_query` row as "filed a query request · {ms} ms": it read nothing, so it counts no documents.
 - If the request has gone by the time the user clicks (its session ended, its Connection was unshared), the click says "This query is no longer waiting." in a notification and does nothing else.
 
 ### 20.3 Toasts
