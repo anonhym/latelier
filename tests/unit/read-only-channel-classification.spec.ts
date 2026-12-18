@@ -136,6 +136,8 @@ const NON_MONGO_CHANNELS = new Set<string>([
   IPC_CHANNELS.agentAccessRenameToken,
   IPC_CHANNELS.agentAccessSetNoteTrust,
   IPC_CHANNELS.agentAccessDismissRequest,
+  IPC_CHANNELS.agentAccessOpenQueryRequest,
+  IPC_CHANNELS.agentAccessDeclineQueryRequest,
   IPC_CHANNELS.agentAccessRevokeToken,
   IPC_CHANNELS.agentAccessRemoveBridge,
   IPC_CHANNELS.agentAccessInstallBridge,
