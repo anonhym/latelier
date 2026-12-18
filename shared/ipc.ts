@@ -385,6 +385,10 @@ export interface IpcApi {
     revokeToken: (input: { id: string }) => Promise<{ ok: true }>;
     /** Deletes the per-user copy of the Agent Bridge. Refused while Agent Access is on. */
     removeBridge: () => Promise<{ removed: boolean }>;
+    /** Copies the bundled bridge to the per-user path again (Setup's Retry) and answers with the state, which says why if it could not. */
+    installBridge: () => Promise<AgentAccessState>;
+    /** Main pushes this when the user clicked an OS notification: show Agents Home. Returns the unsubscribe. */
+    onFocusNeedsYou: (cb: () => void) => () => void;
     /** Main pushes the state on every change; returns the unsubscribe. */
     onState: (cb: (state: AgentAccessState) => void) => () => void;
     /**
@@ -836,8 +840,10 @@ export const IPC_CHANNELS = {
   agentAccessSetShared:       'agentAccess:set-shared',
   agentAccessRevokeToken:     'agentAccess:revoke-token',
   agentAccessRemoveBridge:    'agentAccess:remove-bridge',
+  agentAccessInstallBridge:   'agentAccess:install-bridge',
   agentAccessStateEvent:      'agentAccess:state-event',
   agentAccessCallEvent:       'agentAccess:call-event',
+  agentAccessFocusNeedsYouEvent: 'agentAccess:focus-needs-you-event',
   agentAccessListCalls:       'agentAccess:list-calls',
   agentAccessListCallFacets:  'agentAccess:list-call-facets',
   agentAccessListSessions:    'agentAccess:list-sessions',
@@ -1109,6 +1115,7 @@ interface AdaptedSig {
   'agentAccess:set-shared':       { in: ApiArg<'agentAccess', 'setShared'>; out: ApiOut<'agentAccess', 'setShared'> };
   'agentAccess:revoke-token':     { in: ApiArg<'agentAccess', 'revokeToken'>; out: ApiOut<'agentAccess', 'revokeToken'> };
   'agentAccess:remove-bridge':    { in: EmptyObject; out: ApiOut<'agentAccess', 'removeBridge'> };
+  'agentAccess:install-bridge':   { in: EmptyObject; out: ApiOut<'agentAccess', 'installBridge'> };
   'agentAccess:list-calls':       { in: ApiArg<'agentAccess', 'listCalls'>; out: ApiOut<'agentAccess', 'listCalls'> };
   'agentAccess:list-call-facets': { in: EmptyObject; out: ApiOut<'agentAccess', 'listCallFacets'> };
   'agentAccess:list-sessions':    { in: ApiArg<'agentAccess', 'listSessions'>; out: ApiOut<'agentAccess', 'listSessions'> };

@@ -1359,6 +1359,41 @@ describe('agentAccess:* channels', () => {
       await ok(IPC_CHANNELS.agentAccessRemoveBridge, {});
       expect(h.bridge.copies).toBe(1);
     });
+
+    it('reports why the copy failed, and nothing once it is installed', async () => {
+      h.bridge.failWith = 'the disk is full';
+      await turnOn();
+      const failed = await ok<AgentAccessState>(IPC_CHANNELS.agentAccessGetState, {});
+      expect(failed).toMatchObject({ bridgeInstalled: false, bridgeError: 'the disk is full' });
+      expect(h.states.at(-1)).toMatchObject({ bridgeInstalled: false, bridgeError: 'the disk is full' });
+    });
+
+    it('re-runs the copy on Retry and answers with the new state', async () => {
+      h.bridge.failWith = 'the disk is full';
+      await turnOn();
+      expect(h.bridge.copies).toBe(1);
+      h.bridge.failWith = null;
+
+      const state = await ok<AgentAccessState>(IPC_CHANNELS.agentAccessInstallBridge, {});
+
+      expect(h.bridge.copies).toBe(2);
+      expect(state).toMatchObject({ bridgeInstalled: true, bridgeError: null });
+      expect(h.states.at(-1)).toMatchObject({ bridgeInstalled: true, bridgeError: null });
+    });
+
+    it('keeps the reason when Retry fails again', async () => {
+      h.bridge.failWith = 'the system refused to write it (permission denied)';
+      await turnOn();
+      const again = await ok<AgentAccessState>(IPC_CHANNELS.agentAccessInstallBridge, {});
+      expect(again).toMatchObject({ bridgeInstalled: false, bridgeError: 'the system refused to write it (permission denied)' });
+    });
+
+    it('shows no reason while an older copy is still installed, even if the last copy failed', async () => {
+      await turnOn();
+      h.bridge.failWith = 'the copy failed';
+      const state = await ok<AgentAccessState>(IPC_CHANNELS.agentAccessInstallBridge, {});
+      expect(state).toMatchObject({ bridgeInstalled: true, bridgeError: null });
+    });
   });
 
   describe('state pushed to the renderer', () => {

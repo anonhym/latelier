@@ -2154,6 +2154,11 @@ export interface AgentAccessState {
   sessions: AgentSessionInfo[];
   tokens: AgentTokenInfo[];
   bridgeInstalled: boolean;
+  /**
+   * Why the bridge copy is missing, as a short phrase from main's fixed list (X30 §7); null when it is installed,
+   * and before main has tried. Never a path or an OS message.
+   */
+  bridgeError: string | null;
   bridgePath: string;
   /** The `claude mcp add` command for this bridge, with a placeholder where the token goes. Never holds a token. */
   claudeCodeCommand: string;

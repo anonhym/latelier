@@ -370,7 +370,7 @@ describe('AgentReadLogRepo.listCalls', () => {
 
   it('reads the reason on a summary read too, which leaves out the sealed cells', () => {
     repo.insert(entry({ truncated: true, appliedLimits: ['bytes'] }));
-    const [row] = repo.listCalls({ fields: 'summary', limit: 10 });
+    const [row] = repo.listCalls({ outcome: 'all', fields: 'summary', limit: 10 });
     expect(row).toMatchObject({ appliedLimits: ['bytes'], request: null, errorMessage: null });
   });
 

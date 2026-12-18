@@ -532,6 +532,7 @@ export class AgentAccessService {
     }
     // An Agent not yet created takes latelier while it is free; otherwise its name comes from the name typed, which main does not know yet.
     const newServerName = [...this.serverNames().values()].includes(MCP_SERVER_NAME) ? `${MCP_SERVER_NAME}-${NEW_AGENT_SLUG}` : MCP_SERVER_NAME;
+    const bridgeInstalled = this.deps.bridge.isInstalled();
     const privilege: Record<string, PrivilegeResult> = {};
     for (const [id, result] of this.privilegeByConnection) {
       if (shared.has(id)) privilege[id] = result;
@@ -544,7 +545,8 @@ export class AgentAccessService {
       sessionCount: sessions.length,
       sessions,
       tokens: this.listTokens(),
-      bridgeInstalled: this.deps.bridge.isInstalled(),
+      bridgeInstalled,
+      bridgeError: bridgeInstalled ? null : this.deps.bridge.failureReason(),
       bridgePath: this.deps.bridge.installedPath,
       claudeCodeCommand: claudeCodeCommandTemplate(this.deps.bridge.installedPath, this.deps.platform),
       snippetTemplates: snippetTemplates(this.deps.bridge.installedPath, this.deps.platform),
@@ -777,6 +779,13 @@ export class AgentAccessService {
     const removed = this.deps.bridge.remove();
     this.emitState();
     return { removed };
+  }
+
+  /** Copies the bundled bridge again, as Setup's Retry asks, and answers with the state so the page shows the new reason or none. Allowed while Agent Access is on: the copy goes in through a rename. */
+  installBridgeNow(): AgentAccessState {
+    this.installBridge();
+    this.emitState();
+    return this.getState();
   }
 
   /** A new copy replaces the one pending: only the latest text main wrote is ever cleared. */

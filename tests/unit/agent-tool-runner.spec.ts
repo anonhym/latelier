@@ -801,9 +801,9 @@ describe('AgentToolRunner footer count', () => {
   });
 
   it.each([
-    [['limit'], 'limit'],
-    [['bytes'], 'bytes'],
-    [['limit', 'bytes'], 'both'],
+    [['limit']],
+    [['bytes']],
+    [['limit', 'bytes']],
   ] as const)('puts the limits a cut result hit (%j) on its row', async (limits) => {
     const { rows, call } = runWith({ count: 50, truncated: true, appliedLimits: [...limits] });
     await call();

@@ -130,6 +130,34 @@ describe('BridgeInstaller', () => {
     expect(log.warn.mock.calls[0]![2]).toMatchObject({ errCode: 'EPERM' });
   });
 
+  it('has no failure reason before any copy, after a good one, and after one that found the copy current', () => {
+    expect(installer.failureReason()).toBeNull();
+    writeSource('bridge v1');
+    installer.ensureCopy();
+    expect(installer.failureReason()).toBeNull();
+    installer.ensureCopy();
+    expect(installer.failureReason()).toBeNull();
+  });
+
+  it('says the bundle is missing when there is nothing to copy, and forgets it once a copy lands', () => {
+    installer.ensureCopy();
+    expect(installer.failureReason()).toBe("this build of L'Atelier does not include it");
+    writeSource('bridge v1');
+    installer.ensureCopy();
+    expect(installer.failureReason()).toBeNull();
+  });
+
+  it('says why the OS refused the copy, by its code, without the OS message or a path', () => {
+    writeSource('bridge v1');
+    vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+      throw Object.assign(new Error(`ENOSPC: no space left on device, rename '${installed}'`), { code: 'ENOSPC' });
+    });
+    installer.ensureCopy();
+    vi.restoreAllMocks();
+    expect(installer.failureReason()).toBe('the disk is full');
+    expect(installer.failureReason()).not.toContain(dir);
+  });
+
   it('removes the copy and says whether it was there', () => {
     writeSource('bridge v1');
     installer.ensureCopy();
