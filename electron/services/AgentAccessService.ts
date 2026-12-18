@@ -294,6 +294,8 @@ export class AgentAccessService {
     this.requestSweep = null;
     // First, so the quit teardown aborts every in-flight Agent read before anything else closes.
     this.gate.revokeAll();
+    // Also now: a call that arrives from here on is refused, and an access-off stop still running is cut to the quit budgets.
+    this.server.beginQuit();
     this.enqueue(() => this.server.stop('app-quit'));
     await this.chain;
     await this.gate.close();

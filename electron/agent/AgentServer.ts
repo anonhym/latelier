@@ -50,14 +50,24 @@ export const APP_QUIT_GRACE_MS = 500;
 /** After every socket was destroyed, how long the listener's own close may still take. */
 const FINAL_CLOSE_MS = 500;
 
-async function raceTimeout(done: Promise<void>, ms: number): Promise<'closed' | 'expired'> {
-  let timer: NodeJS.Timeout | undefined;
+/** The app is quitting: a wait that has a quit budget uses it from this moment if that ends sooner. */
+export interface QuitCut {
+  signal: Promise<void>;
+}
+
+async function raceTimeout(done: Promise<void>, ms: number, quit?: { cut: QuitCut; ms: number }): Promise<'closed' | 'expired'> {
+  const timers: NodeJS.Timeout[] = [];
   const expired = new Promise<'expired'>((resolve) => {
-    timer = setTimeout(() => resolve('expired'), ms);
-    timer.unref();
+    const arm = (after: number): void => {
+      const timer = setTimeout(() => resolve('expired'), after);
+      timer.unref();
+      timers.push(timer);
+    };
+    arm(ms);
+    if (quit) void quit.cut.signal.then(() => arm(quit.ms));
   });
   const outcome = await Promise.race([done.then(() => 'closed' as const), expired]);
-  clearTimeout(timer);
+  for (const timer of timers) clearTimeout(timer);
   return outcome;
 }
 
@@ -81,6 +91,10 @@ export class AgentServer {
   /** Every accepted socket until it closes, whether or not its session is still tracked. */
   private sockets = new Set<net.Socket>();
   private onSessionsChanged: ((event: AgentSessionEvent) => void) | null = null;
+  /** The app is quitting: no new call starts, and a stop already running is cut to the quit budgets. */
+  private quitting = false;
+  private cutStop: () => void = () => undefined;
+  private readonly quitCut: QuitCut = { signal: new Promise<void>((resolve) => (this.cutStop = resolve)) };
 
   constructor(deps: AgentServerDeps) {
     this.deps = deps;
@@ -96,6 +110,17 @@ export class AgentServer {
     let count = 0;
     for (const session of this.sessions) if (session.isActive) count += 1;
     return count;
+  }
+
+  /**
+   * Called the instant the app starts to quit. From here every call is refused
+   * unread (it still has its Read Log row), and a stop that is already running
+   * for Agent Access going off waits only the quit budgets from now on.
+   */
+  beginQuit(): void {
+    this.quitting = true;
+    for (const session of this.sessions) session.refuseNewCalls();
+    this.cutStop();
   }
 
   /** Called when a session is counted (its row written) and when a counted session closes. */
@@ -155,7 +180,11 @@ export class AgentServer {
         return false;
       }
       // The probe failed for a reason of its own (permissions, say): not "someone is listening".
-      if (probed !== 'free') throw Object.assign(new Error('could not probe the Agent socket'), { code: probed.errCode });
+      if (probed !== 'free') {
+        // Only an answered socket keeps the endpoint file: it names the other copy's server. A probe that failed on its own leaves a name nothing is known to serve.
+        fs.rmSync(endpointPath, { force: true });
+        throw Object.assign(new Error('could not probe the Agent socket'), { code: probed.errCode });
+      }
     }
 
     // A file left by a run that crashed names an endpoint nothing serves. On Windows another local process could create that pipe name and be handed the token by a bridge that read the file, so it goes before anything listens, not when the new name is written.
@@ -204,10 +233,13 @@ export class AgentServer {
     const sessions = [...this.sessions];
     const quitting = reason === 'app-quit';
     const budget = quitting ? APP_QUIT_DRAIN_MS : ACCESS_OFF_DRAIN_MS;
-    await Promise.all(sessions.map((session) => session.drain(budget, quitting)));
+    await Promise.all(
+      sessions.map((session) => session.drain(budget, quitting, { signal: this.quitCut.signal, budgetMs: APP_QUIT_DRAIN_MS })),
+    );
     for (const session of sessions) session.close(reason);
     if (listenerClosed) {
-      if ((await raceTimeout(listenerClosed, quitting ? APP_QUIT_GRACE_MS : CLOSE_GRACE_MS)) === 'expired') {
+      const grace = quitting ? APP_QUIT_GRACE_MS : CLOSE_GRACE_MS;
+      if ((await raceTimeout(listenerClosed, grace, { cut: this.quitCut, ms: APP_QUIT_GRACE_MS })) === 'expired') {
         this.deps.log.warn('agent', 'Agent sockets did not close in time; destroyed');
         // A session closed earlier is no longer tracked, but its socket may still be open.
         for (const session of sessions) session.destroy(reason);
@@ -292,6 +324,7 @@ export class AgentServer {
     });
     // Counted in presence only once it is active: a client's discovery probe opens and closes a session of its own.
     this.sessions.add(session);
+    if (this.quitting) session.refuseNewCalls();
     try {
       await session.start();
     } catch (err) {

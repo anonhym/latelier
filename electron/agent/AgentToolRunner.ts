@@ -7,6 +7,7 @@ import {
   ACCESS_OFF_SWITCHED_OFF_MESSAGE,
   ACCESS_OFF_TOKEN_REVOKED_MESSAGE,
   AgentToolError,
+  APP_STOPPED_MESSAGE,
   errorText,
   invalidInput,
   NOT_OPEN_DECLINED_MESSAGE,
@@ -291,6 +292,51 @@ export class AgentToolRunner {
       estimate: outcome!.estimate,
     });
     return { kind: 'result', result: { content: [{ type: 'text', text: layoutResult(meta, text) }] }, closeSession };
+  }
+
+  /**
+   * A call the app stopped before it started, because the app is closing: the
+   * Agent gets CANCELLED and the call still has its row (X27 §11.1, one row per
+   * call, refusals included). No tool runs and no token is touched. A row that
+   * cannot be written is logged and the Agent still gets the same answer, since
+   * nothing was read for it.
+   */
+  refuseAppStopped(session: AgentSessionIdentity, name: string, rawArgs: unknown): AgentCallResult {
+    const now = this.deps.now ?? Date.now;
+    const failure = toAgentError(new AgentToolError('CANCELLED', APP_STOPPED_MESSAGE));
+    const text = errorText(failure);
+    const summary: Omit<AgentCallSummary, 'id'> = {
+      sessionId: session.sessionId,
+      ts: new Date(now()).toISOString(),
+      tokenId: session.tokenId,
+      tokenName: session.tokenName,
+      clientName: session.clientName,
+      clientVersion: session.clientVersion,
+      ...this.target(rawArgs),
+      tool: name.slice(0, MAX_LOGGED_TOOL),
+      docCount: 0,
+      bytes: Buffer.byteLength(text),
+      durationMs: 0,
+      outcome: 'CANCELLED',
+      serverCode: null,
+      codeName: null,
+      truncated: false,
+      appliedLimits: null,
+    };
+    let id: string | null = null;
+    try {
+      id = this.deps.readLog.insert({
+        ...summary,
+        outcome: failure.code,
+        requestJson: requestJsonOf(rawArgs),
+        errorMessage: text,
+        resultSummary: null,
+      });
+    } catch (err) {
+      this.deps.log.error('agent', 'could not record a call refused at quit', { errName: err instanceof Error ? err.name : typeof err });
+    }
+    if (id !== null) this.deps.onRowWritten?.({ id, ...summary }, { answered: false });
+    return { isError: true, content: [{ type: 'text', text }] };
   }
 
   /**
