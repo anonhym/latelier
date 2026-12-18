@@ -30,6 +30,10 @@ const STEP_TITLES: Record<Step, string> = {
 const STEPS: Step[] = ['open', 'target', 'conflicts', 'summary'];
 
 function itemLabel(item: FamilyExportItem): string {
+  if (item.kind === 'note') {
+    const target = [item.dbName, item.collection, item.field].filter((part) => part !== undefined && part !== '');
+    return `${target.join('.')} (note)`;
+  }
   const where = `${item.dbName}.${item.collection}`;
   return item.kind === 'rule' ? `${where}.${item.field}` : `${where} (row summary)`;
 }
@@ -166,7 +170,7 @@ export function ApplyFamilyExportDialog({ families, connections, initialFamilyId
         {step === 'open' && (
           <Stack gap="xs">
             <Text size="xs" c="dimmed" lh={1.5}>
-              A family export carries shared reference rules and row summaries only. Applying adds to a family
+              A family export carries shared reference rules, row summaries and notes only. Applying adds to a family
               and never deletes anything from it.
             </Text>
             <Group>
@@ -180,7 +184,7 @@ export function ApplyFamilyExportDialog({ families, connections, initialFamilyId
         {step === 'target' && file && (
           <Stack gap="xs">
             <Text size="xs">
-              <b>{file.familyName}</b>: {plural(file.ruleCount, 'reference rule')} and {plural(file.rowSummaryCount, 'row summary')}.
+              <b>{file.familyName}</b>: {plural(file.ruleCount, 'reference rule')}, {plural(file.rowSummaryCount, 'row summary')} and {plural(file.noteCount, 'note')}.
             </Text>
             <NativeSelect
               label="Apply to"
@@ -274,6 +278,13 @@ export function ApplyFamilyExportDialog({ families, connections, initialFamilyId
             <Text size="xs" role="status">
               {plural(result.added, 'setting')} added, {result.replaced} replaced, {result.kept} kept, {result.unchanged} unchanged.
             </Text>
+            {result.notesFlagged > 0 && (
+              <Text size="xs" role="status">
+                {plural(result.notesFlagged, 'applied note')} {result.notesFlagged === 1 ? 'looks' : 'look'} like{' '}
+                {result.notesFlagged === 1 ? 'it contains' : 'they contain'} a value such as an email or id. Review{' '}
+                {result.notesFlagged === 1 ? 'it' : 'them'} in Structure.
+              </Text>
+            )}
             {result.overriddenBy.length > 0 && (
               <div>
                 <Text size="xs" c="dimmed" lh={1.5}>

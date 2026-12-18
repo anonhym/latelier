@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { FamilySettings, ReferenceRule, RowSummary } from '@shared/types';
+import type { FamilySettings, Note, ReferenceRule, RowSummary } from '@shared/types';
 import { ValidationError } from '../../electron/errors';
 import {
   FAMILY_EXPORT_FORMAT,
@@ -39,8 +39,8 @@ const summary = (over: Partial<RowSummary> = {}): RowSummary => ({
   ...over,
 });
 
-const written = (settings: FamilySettings, familyName = 'Client deployments') =>
-  writeFamilyExport({ familyName, settings, now: NOW });
+const written = (settings: Omit<FamilySettings, 'notes'> & { notes?: Note[] }, familyName = 'Client deployments') =>
+  writeFamilyExport({ familyName, settings: { ...settings, notes: settings.notes ?? [] }, now: NOW });
 
 const valid = () => JSON.parse(written({ rules: [rule()], rowSummaries: [summary()] })) as Record<string, unknown>;
 
@@ -59,7 +59,7 @@ describe('writeFamilyExport', () => {
     const file = valid();
     expect(file).toEqual({
       format: 'latelier-family-export',
-      version: 1,
+      version: 2,
       exportedAt: '2026-11-18T12:00:00.000Z',
       familyName: 'Client deployments',
       referenceRules: [
@@ -76,6 +76,7 @@ describe('writeFamilyExport', () => {
         },
       ],
       rowSummaries: [{ dbName: 'shop', collection: 'orders', fields: ['status', 'total'] }],
+      notes: [],
     });
   });
 
@@ -152,7 +153,7 @@ describe('parseFamilyExport', () => {
   });
 
   it('refuses a newer version by saying to update, and an unknown one by saying so', () => {
-    expect(refusal(JSON.stringify({ ...valid(), version: 2 }))).toMatch(/newer version/);
+    expect(refusal(JSON.stringify({ ...valid(), version: 3 }))).toMatch(/newer version/);
     expect(refusal(JSON.stringify({ ...valid(), version: 0 }))).toMatch(/version .* doesn't know/);
     expect(refusal(JSON.stringify({ ...valid(), version: '1' }))).toMatch(/version .* doesn't know/);
     expect(refusal(JSON.stringify({ ...valid(), version: '2' }))).toMatch(/version .* doesn't know/);
@@ -244,6 +245,126 @@ describe('parseFamilyExport', () => {
   it('does not let a __proto__ key through as a field', () => {
     const text = '{"format":"latelier-family-export","version":1,"exportedAt":"t","familyName":"A","referenceRules":[],"rowSummaries":[],"__proto__":{"x":1}}';
     expect(refusal(text)).toMatch(/damaged/);
+  });
+});
+
+const note = (over: Partial<Note> = {}): Note => ({
+  id: 'n1',
+  owner: { familyId: 'f1' },
+  dbName: 'shop',
+  collection: 'orders',
+  field: '',
+  text: 'Orders placed by customers.',
+  hidden: false,
+  reviewed: true,
+  authorKind: 'user',
+  authorTokenId: null,
+  authorName: null,
+  createdAt: 'c',
+  updatedAt: 'u',
+  ...over,
+});
+
+describe('Notes in a Family Export', () => {
+  const withNotes = (...notes: Note[]) => written({ rules: [], rowSummaries: [], notes });
+  const parsedNotes = (text: string) => parseFamilyExport(text).notes;
+
+  it('writes only reviewed, shared Notes, without ids or authors, omitting an empty collection or field', () => {
+    const text = withNotes(
+      note({ id: 'a', collection: '', text: 'The shop database.' }),
+      note({ id: 'b', field: 'status', text: 'Where the order is.', authorKind: 'agent', authorTokenId: 't', authorName: 'Claude' }),
+      note({ id: 'c', collection: 'unseen', reviewed: false, authorKind: 'agent', authorTokenId: 't', authorName: 'Claude' }),
+      note({ id: 'd', collection: 'hidden', hidden: true, text: '' }),
+    );
+    expect((JSON.parse(text) as { notes: unknown[] }).notes).toEqual([
+      { dbName: 'shop', text: 'The shop database.' },
+      { dbName: 'shop', collection: 'orders', field: 'status', text: 'Where the order is.' },
+    ]);
+    expect(text).not.toMatch(/Claude|unseen|authorKind|reviewed|"id"/);
+  });
+
+  it('orders Notes by target so the same Notes write the same bytes', () => {
+    const a = note({ collection: 'b' });
+    const b = note({ collection: 'a' });
+    expect(withNotes(a, b)).toBe(withNotes(b, a));
+    expect(parsedNotes(withNotes(a, b)).map((n) => n.collection)).toEqual(['a', 'b']);
+  });
+
+  it('reads back what it wrote', () => {
+    const notes = parsedNotes(withNotes(note({ field: 'status', text: 'Where the order is.' }), note({ collection: '' })));
+    expect(notes).toEqual([
+      { dbName: 'shop', text: 'Orders placed by customers.' },
+      { dbName: 'shop', collection: 'orders', field: 'status', text: 'Where the order is.' },
+    ]);
+  });
+
+  it('keeps the text a Note holds as plain text, line breaks included', () => {
+    const text = '<b>x</b>\nsecond line';
+    expect(parsedNotes(withNotes(note({ text }))).map((n) => n.text)).toEqual([text]);
+  });
+
+  it('trims a Note\'s text, as the editor stores it', () => {
+    const f = valid();
+    f.notes = [{ dbName: 'shop', text: '  padded  ' }];
+    expect(parsedNotes(JSON.stringify(f))[0]!.text).toBe('padded');
+  });
+
+  it('reads a version 1 file, which has no Notes, and still refuses a Note in it', () => {
+    const v1: Record<string, unknown> = { ...valid(), version: 1 };
+    delete v1.notes;
+    const file = parseFamilyExport(JSON.stringify(v1));
+    expect(file.version).toBe(1);
+    expect(file.notes).toEqual([]);
+    expect(file.referenceRules).toHaveLength(1);
+    expect(refusal(JSON.stringify({ ...v1, notes: [] }))).toMatch(/damaged/);
+  });
+
+  it('refuses a version 2 file with no notes list', () => {
+    const f = valid();
+    delete f.notes;
+    expect(refusal(JSON.stringify(f))).toMatch(/damaged at notes/);
+  });
+
+  it('refuses the whole file for one invalid Note, naming the problem and not the text', () => {
+    const f = valid();
+    f.notes = [{ dbName: 'shop', text: 'fine' }, { dbName: 'shop', collection: 'orders', text: 'x'.repeat(501) }];
+    expect(refusal(JSON.stringify(f))).toBe('This Family Export is damaged in its notes: a note takes 1 to 500 characters.');
+    f.notes = [{ dbName: 'shop', text: '   ' }];
+    expect(refusal(JSON.stringify(f))).toMatch(/a note takes 1 to 500/);
+    f.notes = [{ dbName: 'shop', text: 'bell\u0007' }];
+    expect(refusal(JSON.stringify(f))).toMatch(/control, format or separator/);
+  });
+
+  it('refuses a Note on a target no Note can sit on', () => {
+    const f = valid();
+    for (const bad of [
+      { dbName: 'shop', field: 'status', text: 'a field needs a collection' },
+      { dbName: 'shop', collection: 'orders', field: '$where', text: 'x' },
+      { dbName: 'shop', collection: 'orders', field: 'a..b', text: 'x' },
+      { dbName: '', text: 'x' },
+    ]) {
+      f.notes = [bad];
+      expect(refusal(JSON.stringify(f))).toMatch(/^This Family Export is damaged in its notes: /);
+    }
+  });
+
+  it('refuses a Note with an unknown field or a wrong type, and a repeated target', () => {
+    const f = valid();
+    f.notes = [{ dbName: 'shop', text: 'x', author: 'me' }];
+    expect(refusal(JSON.stringify(f))).toMatch(/damaged at notes\.0/);
+    f.notes = [{ dbName: 'shop', text: 5 }];
+    expect(refusal(JSON.stringify(f))).toMatch(/damaged at notes\.0\.text/);
+    f.notes = [
+      { dbName: 'shop', collection: 'orders', text: 'one' },
+      { dbName: 'shop', collection: 'orders', field: '', text: 'two' },
+    ];
+    expect(refusal(JSON.stringify(f))).toMatch(/the same note appears twice/);
+  });
+
+  it('refuses more Notes than a file may hold', () => {
+    const f = valid();
+    f.notes = Array.from({ length: 5001 }, (_, i) => ({ dbName: 'shop', collection: `c${i}`, text: 'x' }));
+    expect(refusal(JSON.stringify(f))).toMatch(/damaged at notes/);
   });
 });
 

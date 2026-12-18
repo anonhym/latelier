@@ -156,6 +156,7 @@ describe('families / rowSummary / refs channels via router', () => {
       expect(await call<FamilyOverrides>(IPC_CHANNELS.familiesOverrides, { id: f.id })).toEqual({
         rules: [{ ruleId: shared.id, connectionIds: [B] }],
         rowSummaries: [],
+        notes: [],
       });
     });
   });

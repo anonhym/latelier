@@ -1,16 +1,21 @@
 import { describe, it, expect } from 'vitest';
 import type { FamilyApplyChoice } from '@shared/types';
 import {
+  UNREADABLE_NOTE_DETAIL,
   decideApply,
+  describeNote,
   describeRule,
   describeSummary,
+  noteItemKey,
   planApply,
   ruleItemKey,
+  sameNote,
   sameRule,
   sameSummary,
   summaryItemKey,
 } from '../../electron/services/familyApplyPlan';
-import type { FamilyExportRowSummary, FamilyExportRule } from '../../electron/services/familyExportFormat';
+import type { ApplyTargetNote } from '../../electron/services/familyApplyPlan';
+import type { FamilyExportNote, FamilyExportRowSummary, FamilyExportRule } from '../../electron/services/familyExportFormat';
 
 const rule = (over: Partial<FamilyExportRule> = {}): FamilyExportRule => ({
   sourceDb: 'shop',
@@ -29,7 +34,13 @@ const summary = (over: Partial<FamilyExportRowSummary> = {}): FamilyExportRowSum
   fields: ['status'],
   ...over,
 });
-const none = { rules: [], rowSummaries: [] };
+const note = (over: Partial<FamilyExportNote> = {}): FamilyExportNote => ({
+  dbName: 'shop',
+  collection: 'orders',
+  text: 'Orders placed by customers.',
+  ...over,
+});
+const none = { rules: [], rowSummaries: [], notes: [] };
 const choices = (entries: [string, FamilyApplyChoice][]) => new Map(entries);
 
 describe('item keys', () => {
@@ -101,7 +112,7 @@ describe('sameRule / sameSummary', () => {
 
 describe('planApply', () => {
   it('adds everything to an empty target', () => {
-    const plan = planApply({ rules: [rule()], rowSummaries: [summary()] }, none);
+    const plan = planApply({ rules: [rule()], rowSummaries: [summary()], notes: [] }, none);
     expect(plan.added.map((i) => i.kind).sort()).toEqual(['rowSummary', 'rule']);
     expect(plan.unchanged).toEqual([]);
     expect(plan.conflicts).toEqual([]);
@@ -111,10 +122,12 @@ describe('planApply', () => {
     const file = {
       rules: [rule({ sourceField: 'new' }), rule({ sourceField: 'same' }), rule({ sourceField: 'diff', targetCollection: 'incoming' })],
       rowSummaries: [summary({ collection: 'new' }), summary({ collection: 'same' }), summary({ collection: 'diff', fields: ['in'] })],
+      notes: [],
     };
     const target = {
       rules: [rule({ sourceField: 'same' }), rule({ sourceField: 'diff', targetCollection: 'current' }), rule({ sourceField: 'only-here' })],
       rowSummaries: [summary({ collection: 'same' }), summary({ collection: 'diff', fields: ['cur'] }), summary({ collection: 'only-here' })],
+      notes: [],
     };
     const plan = planApply(file, target);
     expect(plan.added.map((i) => i.key)).toEqual([ruleItemKey(rule({ sourceField: 'new' })), summaryItemKey(summary({ collection: 'new' }))].sort((a, b) => a.localeCompare(b)));
@@ -135,6 +148,7 @@ describe('planApply', () => {
     const file = {
       rules: fields.map((f) => rule({ sourceField: f })),
       rowSummaries: fields.map((c) => summary({ collection: c })),
+      notes: fields.map((c) => note({ collection: c })),
     };
     const sorted = (keys: string[]) => [...keys].sort((a, b) => a.localeCompare(b));
     const added = planApply(file, none).added.map((i) => i.key);
@@ -144,14 +158,15 @@ describe('planApply', () => {
     const changed = {
       rules: fields.map((f) => rule({ sourceField: f, targetCollection: 'other' })),
       rowSummaries: fields.map((c) => summary({ collection: c, fields: ['q'] })),
+      notes: fields.map((c) => note({ collection: c, text: 'other' })),
     };
     const conflicts = planApply(file, changed).conflicts.map((c) => c.key);
-    expect(conflicts).toHaveLength(6);
+    expect(conflicts).toHaveLength(9);
     expect(conflicts).toEqual(sorted(conflicts));
   });
 
   it('is an all-unchanged plan for a target that already holds the file', () => {
-    const items = { rules: [rule()], rowSummaries: [summary()] };
+    const items = { rules: [rule()], rowSummaries: [summary()], notes: [] };
     const plan = planApply(items, items);
     expect(plan.added).toEqual([]);
     expect(plan.conflicts).toEqual([]);
@@ -163,10 +178,12 @@ describe('decideApply', () => {
   const file = {
     rules: [rule({ sourceField: 'new' }), rule({ sourceField: 'same' }), rule({ sourceField: 'diff', targetCollection: 'incoming' })],
     rowSummaries: [summary({ collection: 'new' }), summary({ collection: 'same' }), summary({ collection: 'diff', fields: ['in'] })],
+    notes: [],
   };
   const target = {
     rules: [rule({ sourceField: 'same' }), rule({ sourceField: 'diff', targetCollection: 'current' })],
     rowSummaries: [summary({ collection: 'same' }), summary({ collection: 'diff', fields: ['cur'] })],
+    notes: [],
   };
   const ruleDiff = ruleItemKey(rule({ sourceField: 'diff' }));
   const summaryDiff = summaryItemKey(summary({ collection: 'diff' }));
@@ -209,7 +226,93 @@ describe('decideApply', () => {
   });
 
   it('ignores a choice for a key that is not a conflict', () => {
-    const d = decideApply({ rules: [rule()], rowSummaries: [] }, none, choices([['rule:other', 'take']]));
+    const d = decideApply({ rules: [rule()], rowSummaries: [], notes: [] }, none, choices([['rule:other', 'take']]));
     expect(d.added).toBe(1);
+  });
+});
+
+describe('Notes in an Apply', () => {
+  const only = (notes: ApplyTargetNote[]) => ({ rules: [], rowSummaries: [], notes });
+
+  it('keys a Note by what it describes, apart from rules and Row Summaries', () => {
+    expect(noteItemKey(note())).toMatch(/^note:/);
+    expect(noteItemKey(note({ text: 'other words' }))).toBe(noteItemKey(note()));
+    expect(noteItemKey(note({ field: 'status' }))).not.toBe(noteItemKey(note()));
+    // An absent level and an empty one name the same target.
+    expect(noteItemKey(note({ field: '' }))).toBe(noteItemKey(note()));
+    expect(noteItemKey(note({ collection: undefined }))).toBe(noteItemKey(note({ collection: '' })));
+  });
+
+  it('describes a Note by its text, as the plain detail', () => {
+    expect(describeNote(note({ text: '<b>x</b>' }))).toEqual({
+      key: noteItemKey(note()),
+      kind: 'note',
+      dbName: 'shop',
+      collection: 'orders',
+      detail: '<b>x</b>',
+    });
+    expect(describeNote(note({ field: 'status' })).field).toBe('status');
+    expect(describeNote(note({ collection: undefined })).collection).toBe('');
+  });
+
+  it('calls two Notes the same when their text is', () => {
+    expect(sameNote(note(), note())).toBe(true);
+    expect(sameNote(note(), note({ text: 'Different.' }))).toBe(false);
+  });
+
+  it('adds a Note the target lacks, counts an equal one, and asks about a different one', () => {
+    const file = only([note({ collection: 'new' }), note({ collection: 'same' }), note({ collection: 'diff', text: 'Incoming.' })]);
+    const target = only([note({ collection: 'same' }), note({ collection: 'diff', text: 'Current.' }), note({ collection: 'only-here' })]);
+    const plan = planApply(file, target);
+    expect(plan.added.map((i) => [i.kind, i.collection])).toEqual([['note', 'new']]);
+    expect(plan.unchanged.map((i) => i.collection)).toEqual(['same']);
+    expect(plan.conflicts).toHaveLength(1);
+    expect(plan.conflicts[0]!.current.detail).toBe('Current.');
+    expect(plan.conflicts[0]!.incoming.detail).toBe('Incoming.');
+  });
+
+  it('asks about a target Note that cannot be read, naming it so, and never calls it unchanged', () => {
+    const file = only([note({ text: 'Incoming.' }), note({ collection: 'same', text: 'Same.' })]);
+    const target = only([
+      { ...note({ text: '' }), unreadable: true },
+      { ...note({ collection: 'same', text: '' }), unreadable: true },
+    ]);
+    const plan = planApply(file, target);
+    expect(plan.added).toEqual([]);
+    expect(plan.unchanged).toEqual([]);
+    expect(plan.conflicts.map((c) => c.current.detail)).toEqual([UNREADABLE_NOTE_DETAIL, UNREADABLE_NOTE_DETAIL]);
+    expect(describeNote({ ...note(), unreadable: true }).detail).toBe(UNREADABLE_NOTE_DETAIL);
+    const key = noteItemKey(note());
+    const take = decideApply(only([note()]), only([{ ...note(), unreadable: true }]), choices([[key, 'take']]));
+    expect(take.replaceNotes).toHaveLength(1);
+    const keep = decideApply(only([note()]), only([{ ...note(), unreadable: true }]), choices([[key, 'keep']]));
+    expect(keep.replaceNotes).toEqual([]);
+  });
+
+  it('writes an Unreviewed target Note again when the file says the same, so it becomes reviewed', () => {
+    const target = only([{ ...note(), unreviewed: true }]);
+    const plan = planApply(only([note()]), target);
+    expect(plan.unchanged).toEqual([]);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.added.map((i) => i.kind)).toEqual(['note']);
+    expect(decideApply(only([note()]), target, new Map()).addNotes).toHaveLength(1);
+    expect(sameNote({ ...note(), unreviewed: true }, note())).toBe(false);
+    // A different text is still a conflict, and a reviewed equal one still unchanged.
+    expect(planApply(only([note({ text: 'Other.' })]), target).conflicts).toHaveLength(1);
+    expect(planApply(only([note()]), only([note()])).unchanged).toHaveLength(1);
+  });
+
+  it('writes the Note a conflict takes, keeps the one it keeps, and deletes nothing', () => {
+    const file = only([note({ collection: 'new' }), note({ collection: 'diff', text: 'Incoming.' })]);
+    const target = only([note({ collection: 'diff', text: 'Current.' }), note({ collection: 'only-here' })]);
+    const key = noteItemKey(note({ collection: 'diff' }));
+    const take = decideApply(file, target, choices([[key, 'take']]));
+    expect(take.addNotes.map((n) => n.collection)).toEqual(['new']);
+    expect(take.replaceNotes.map((n) => n.text)).toEqual(['Incoming.']);
+    expect({ added: take.added, replaced: take.replaced, kept: take.kept }).toEqual({ added: 1, replaced: 1, kept: 0 });
+    const keep = decideApply(file, target, choices([[key, 'keep']]));
+    expect(keep.replaceNotes).toEqual([]);
+    expect({ replaced: keep.replaced, kept: keep.kept }).toEqual({ replaced: 0, kept: 1 });
+    expect(() => decideApply(file, target, new Map())).toThrow(`no choice was given for the conflict ${key}`);
   });
 });

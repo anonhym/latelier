@@ -390,6 +390,7 @@ describe('FamilyService and RowSummaryService', () => {
       expect(families.overrides(f.id)).toEqual({
         rules: [{ ruleId: r1.id, connectionIds: ['c-a', 'c-b'] }],
         rowSummaries: [{ summaryId: s.id, connectionIds: ['c-c'] }],
+        notes: [],
       });
     });
   });
