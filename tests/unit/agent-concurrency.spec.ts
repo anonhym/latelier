@@ -194,6 +194,22 @@ describe('Semaphore', () => {
     expect(getEventListeners(aborted.signal, 'abort')).toHaveLength(0);
   });
 
+  it('counts the calls that wait, and not those that run or left', async () => {
+    const s = new Semaphore(1, 3);
+    expect(s.waiting).toBe(0);
+    const release = await s.acquire(live());
+    expect(s.waiting).toBe(0);
+    const ctrl = new AbortController();
+    track(s.acquire(live()));
+    const left = s.acquire(ctrl.signal);
+    expect(s.waiting).toBe(2);
+    ctrl.abort();
+    await expect(left).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(s.waiting).toBe(1);
+    release();
+    expect(s.waiting).toBe(0);
+  });
+
   it('is not idle while a waiter is queued, even when nothing runs', () => {
     const s = new Semaphore(0, 1);
     const waiter = s.acquire(live());

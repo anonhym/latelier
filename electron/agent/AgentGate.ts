@@ -182,20 +182,22 @@ export class AgentGate {
     this.inFlight.add(entry);
     const signal = AbortSignal.any([mcpSignal, entry.ctrl.signal]);
     const assertStill = () => this.assertStill(connectionId, session, signal, entry);
-    const limit = this.limitFor(connectionId);
+    // Taken only once the client is open, in the same tick as the `acquire`: a semaphore fetched earlier sits idle while the open is pending, and another call's release would delete it and hand later calls a second one.
+    let limit: Semaphore | null = null;
     let releaseSlot: (() => void) | null = null;
     const release = () => {
       const free = releaseSlot;
       releaseSlot = null;
       free?.();
       this.inFlight.delete(entry);
-      if (limit.idle && this.limits.get(connectionId) === limit) this.limits.delete(connectionId);
+      if (limit?.idle && this.limits.get(connectionId) === limit) this.limits.delete(connectionId);
     };
     try {
       // The client first, then the slot: opening is bounded by its own short timeout and shared by every call, so a slow server cannot make a call hold a slot through server selection.
       const client = await untilAborted(this.clientFor(connectionId), signal);
       // A gate that closed during the open refuses the call here, before it queues.
       assertStill();
+      limit = this.limitFor(connectionId);
       releaseSlot = await limit.acquire(signal);
       // And again after the wait: a revocation that landed while this call queued closed the client, and the catch below closes any that a late open re-created.
       assertStill();

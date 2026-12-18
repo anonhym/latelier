@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { MongoClient } from 'mongodb';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
-import { createReadFixture, envelopeBody, type ReadFixture } from '../helpers/agentFixture';
+import { createReadFixture, envelopeBody, queuedOn, type ReadFixture } from '../helpers/agentFixture';
 import { metaOf, outsideEnvelope, textOf } from '../helpers/agentSocket';
 import { uriToHostPort } from '../helpers/mongo';
 import { startMongoMemoryServer } from '../helpers/startMongoMemoryServer';
@@ -526,8 +526,7 @@ describe('Agent tools: distinct, server_info and collection_stats', () => {
       ];
       const eighteen = Array.from({ length: 18 }, (_, i) => calls[i % calls.length]!());
       await f.m.hold.waitEntered(2);
-      // The socket reads the messages in order and each reaches the gate within a few ticks.
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await vi.waitFor(() => expect(queuedOn(f)).toBe(16));
       const nineteenth = await f.call('server_info', { connectionId: f.connectionId });
       expect(textOf(nineteenth)).toMatch(/^BUSY: /);
       f.m.hold.release();

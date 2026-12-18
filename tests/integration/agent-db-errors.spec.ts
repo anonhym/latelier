@@ -80,7 +80,7 @@ describe('Agent read tools: errors that come from the server', () => {
     expect(textOf(proj)).toMatch(/\(server code 31325 \w+\) Unknown operator \$foo\.$/);
   });
 
-  it('gives the generic text when the operator is a string value, not an object key', async () => {
+  it('names the operator the server rejects, and never a `$` string the Agent sent only as a value', async () => {
     // The server names $multply; `$macth` is only a string the Agent sent, and is never taken from the reply or the input.
     const r = await f.call('aggregate', { ...f.on('orders'), pipeline: [{ $project: { m: { $multply: ['$n', 2] }, p: '$macth' } }] });
     expect(textOf(r)).toContain('Unknown operator $multply.');

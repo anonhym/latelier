@@ -106,3 +106,9 @@ export function docsIn(result: ToolResult): Array<Record<string, unknown>> {
 }
 
 export { envelopeBody };
+
+/** How many calls wait for a slot on the fixture's Connection. The service's gate is private, so this reads it through a cast. */
+export function queuedOn(fx: ReadFixture): number {
+  const gate = (fx.h.svc as unknown as { gate: { limits: Map<string, { waiting: number }> } }).gate;
+  return gate.limits.get(fx.connectionId)?.waiting ?? 0;
+}

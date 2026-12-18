@@ -62,6 +62,11 @@ export class Semaphore {
     });
   }
 
+  /** How many calls wait for a slot right now. */
+  get waiting(): number {
+    return this.queue.length;
+  }
+
   /** True when nothing runs and nothing waits, so the owner can forget this semaphore. */
   get idle(): boolean {
     return this.running === 0 && this.queue.length === 0;

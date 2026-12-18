@@ -7,7 +7,7 @@ import { toAgentError } from '../../electron/agent/errorMap';
 import * as ejsonModule from '../../electron/mongo/ejson';
 import { AGENT_ACCESS_KEY } from '../../electron/ipc/prefKeys';
 import { hashToken } from '../../electron/agent/token';
-import { createReadFixture, type FixtureOptions, type ReadFixture } from '../helpers/agentFixture';
+import { createReadFixture, queuedOn, type FixtureOptions, type ReadFixture } from '../helpers/agentFixture';
 import { textOf } from '../helpers/agentSocket';
 
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -493,6 +493,18 @@ describe('AgentGate with a real pool', () => {
       expect(user?.serverSelectionTimeoutMS).not.toBe(5000);
     });
 
+    it('keeps a lower open limit the user set on the Connection', async () => {
+      await setup();
+      const repo = (f.m.pool as unknown as { repo: { findById: (id: string) => { advanced: Record<string, unknown> } | null } }).repo;
+      const real = repo.findById.bind(repo);
+      vi.spyOn(repo, 'findById').mockImplementation((id) => {
+        const conn = real(id);
+        return conn && id === f.connectionId ? { ...conn, advanced: { ...conn.advanced, serverSelectionTimeoutMs: 2000, connectTimeoutMs: 9000 } } : conn;
+      });
+      (await gate.acquire(f.connectionId, identity(), live())).release();
+      expect(f.m.factoryCalls.find((o) => o.maxPoolSize === 2)).toMatchObject({ serverSelectionTimeoutMS: 2000, connectTimeoutMS: 5000 });
+    });
+
     it('fails a call UNREACHABLE after the 5 s limit when the server never answers, naming it, and holds no slot afterwards', async () => {
       await setup();
       const id = await silentConnection();
@@ -604,13 +616,50 @@ describe('AgentGate with a real pool', () => {
       expect(await Promise.all(outcomes)).toEqual(Array.from({ length: 20 }, () => 'UNREACHABLE'));
     });
 
+    it('keeps one cap when a call leaves while others still wait on the open, and more arrive', async () => {
+      await setup();
+      const real = f.m.pool.openAgentClient.bind(f.m.pool);
+      let finish!: () => void;
+      vi.spyOn(f.m.pool, 'openAgentClient').mockImplementationOnce(
+        (id) =>
+          new Promise((resolve, reject) => {
+            finish = () => void real(id).then(resolve, reject);
+          }),
+      );
+      const leaving = new AbortController();
+      const first = refusal(gate.acquire(f.connectionId, identity(), leaving.signal));
+      const earlier = Array.from({ length: 3 }, () => gate.acquire(f.connectionId, identity(), live()));
+      await flush();
+      leaving.abort();
+      expect(await first).toBe('CANCELLED');
+      const later = Array.from({ length: 3 }, () => gate.acquire(f.connectionId, identity(), live()));
+      await flush();
+      finish();
+      const all = [...earlier, ...later];
+      const leases: Array<{ release: () => void }> = [];
+      for (const p of all) void p.then((lease) => leases.push(lease));
+      await vi.waitFor(() => expect(leases).toHaveLength(2));
+      await flush();
+      // Two run and four wait on the one semaphore: the call that left did not make the others look idle.
+      expect(leases).toHaveLength(2);
+      let peak = leases.length;
+      while (leases.length > 0) {
+        const lease = leases.shift()!;
+        lease.release();
+        await flush();
+        peak = Math.max(peak, leases.length);
+      }
+      expect(peak).toBeLessThanOrEqual(2);
+    });
+
     it('holds no slot while the client is still opening', async () => {
       await setup();
       vi.spyOn(f.m.pool, 'openAgentClient').mockImplementation(() => new Promise(() => undefined));
       const callers = Array.from({ length: 3 }, () => refusal(gate.acquire(f.connectionId, identity(), live())));
       await flush();
-      const limits = (gate as unknown as { limits: Map<string, { idle: boolean }> }).limits;
-      expect(limits.get(f.connectionId)?.idle).toBe(true);
+      // No semaphore exists yet, so nothing can be running or queued on one.
+      const limits = (gate as unknown as { limits: Map<string, unknown> }).limits;
+      expect(limits.has(f.connectionId)).toBe(false);
       gate.revokeConnection(f.connectionId);
       expect(await Promise.all(callers)).toEqual(['CANCELLED', 'CANCELLED', 'CANCELLED']);
     });
@@ -859,8 +908,7 @@ describe('revocation mid-query, through the socket', () => {
     f.m.hold.arm('after');
     const eighteen = Array.from({ length: 18 }, () => f.call('find', f.on('orders')));
     await f.m.hold.waitEntered(2);
-    // Every message of the eighteen is handled before this one: the socket reads them in order, and each reaches the gate within a few ticks.
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await vi.waitFor(() => expect(queuedOn(f)).toBe(16));
     const nineteenth = await f.call('find', f.on('orders'));
     expect(textOf(nineteenth)).toBe(
       'BUSY: Too many Agent operations on this Connection: 2 run at once and up to 16 more wait. Try again in a few seconds.',

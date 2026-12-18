@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { Binary, BSONRegExp, Decimal128, Int32, Long, MaxKey, MinKey, ObjectId, Timestamp } from 'bson';
-import { createReadFixture, envelopeBody, type ReadFixture } from '../helpers/agentFixture';
+import { createReadFixture, envelopeBody, queuedOn, type ReadFixture } from '../helpers/agentFixture';
 import { metaOf, outsideEnvelope, textOf } from '../helpers/agentSocket';
 import { databasesInBoth } from '../helpers/mongo';
 import * as ejsonModule from '../../electron/mongo/ejson';
@@ -576,8 +576,7 @@ describe('Agent metadata tools', () => {
         ];
         const eighteen = Array.from({ length: 18 }, (_, i) => calls[i % calls.length]!());
         await fx.m.hold.waitEntered(2);
-        // The socket reads the messages in order and each reaches the gate within a few ticks.
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        await vi.waitFor(() => expect(queuedOn(fx)).toBe(16));
         const nineteenth = await fx.call('list_collections', { connectionId: fx.connectionId, database: fx.dbName });
         expect(textOf(nineteenth)).toMatch(/^BUSY: /);
         fx.m.hold.release();

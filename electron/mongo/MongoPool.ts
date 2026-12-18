@@ -450,9 +450,13 @@ export class MongoPool extends EventEmitter {
    * the driver's 30 s default; X27 §6.4 promises an Agent far less.
    */
   async openAgentClient(id: string, signal?: AbortSignal): Promise<MongoClient> {
+    // A lower limit the user set on the Connection is kept: the agent open never waits more than 5 s, and never longer than the user chose.
+    const conn = this.repo.findById(id);
+    const own = conn ? buildOptions(conn) : {};
+    const limit = (value: number | undefined) => Math.min(value ?? AGENT_OPEN_TIMEOUT_MS, AGENT_OPEN_TIMEOUT_MS);
     return this.openOwnClient(id, 2, 'agent client', signal, {
-      serverSelectionTimeoutMS: AGENT_OPEN_TIMEOUT_MS,
-      connectTimeoutMS: AGENT_OPEN_TIMEOUT_MS,
+      serverSelectionTimeoutMS: limit(own.serverSelectionTimeoutMS),
+      connectTimeoutMS: limit(own.connectTimeoutMS),
     });
   }
 
