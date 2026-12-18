@@ -62,7 +62,14 @@ describe('migration 027: why an Agent Read Log row was cut', () => {
     runMigrations(d, all);
 
     const after = d.prepare('SELECT * FROM agent_read_log ORDER BY id').all() as Array<Record<string, unknown>>;
-    expect(after.map(({ applied_limits, ...rest }) => [rest, applied_limits])).toEqual(before.map((row) => [row, null]));
+    // Every column the row had keeps its value; every column added since, this one's and any later migration's, reads null.
+    const oldColumns = Object.keys(before[0]!);
+    expect(after.map((row) => Object.fromEntries(oldColumns.map((k) => [k, row[k]])))).toEqual(before);
+    for (const row of after) {
+      const added = Object.keys(row).filter((k) => !oldColumns.includes(k));
+      expect(added).toContain('applied_limits');
+      for (const k of added) expect(row[k], k).toBeNull();
+    }
     const repo = new AgentReadLogRepo(d, createTempCipher());
     expect(repo.listCalls({ outcome: 'all', limit: 10 }).map((r) => [r.id, r.truncated, r.appliedLimits])).toEqual([
       ['old-whole', false, null],

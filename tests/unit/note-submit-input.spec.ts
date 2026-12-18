@@ -11,7 +11,8 @@ const input = (over: Partial<SubmitNotesInput> = {}): SubmitNotesInput => ({
   ...over,
 });
 const dbOnly = (over: Partial<SubmitNotesInput> = {}): SubmitNotesInput => {
-  const { collection: _omit, ...rest } = input(over);
+  const rest = input(over);
+  delete rest.collection;
   return rest;
 };
 
