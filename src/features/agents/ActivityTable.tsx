@@ -179,6 +179,7 @@ export function ActivityTable({
   initialScrollTop,
   onViewChange,
   seekCallId,
+  seekNonce,
 }: {
   filter: ActivityFilter;
   onOpenQuery: (seed: QuerySeed) => void;
@@ -195,6 +196,8 @@ export function ActivityTable({
   onViewChange?: (patch: { openRowId?: string; tableScrollTop?: number }) => void;
   /** A call a link named (X32 §6): opened, and brought into view once it is among the loaded rows. */
   seekCallId?: string;
+  /** A fresh value for each landing of the same link: the call opens again after the user closed it. */
+  seekNonce?: number;
 }) {
   const { rows, pending, loading, exhausted, failed, olderFailed, loadOlder } = useActivityRows(filter);
   const [openId, setOpenId] = React.useState<string | null>(seekCallId ?? initialOpenRowId ?? null);
@@ -268,20 +271,20 @@ export function ActivityTable({
   const seekIndex = seekCallId === undefined ? -1 : rowIndexOf(rows, seekCallId);
   const sought = React.useRef(false);
   // A link that lands while this table is already showing is a new ask: it opens its call and is sought afresh.
-  const [lastSeek, setLastSeek] = React.useState(seekCallId);
-  if (seekCallId !== lastSeek) {
-    setLastSeek(seekCallId);
+  const [lastSeek, setLastSeek] = React.useState({ callId: seekCallId, nonce: seekNonce });
+  if (seekCallId !== lastSeek.callId || seekNonce !== lastSeek.nonce) {
+    setLastSeek({ callId: seekCallId, nonce: seekNonce });
     if (seekCallId !== undefined) setOpenId(seekCallId);
   }
   React.useEffect(() => {
     sought.current = false;
-  }, [seekCallId]);
+  }, [seekCallId, seekNonce]);
   React.useEffect(() => {
     if (sought.current || seekIndex < 0) return;
     sought.current = true;
     roving.setActiveIndex(seekIndex);
     listRef.current?.scrollToRow({ index: seekIndex, align: 'center' });
-  }, [seekIndex, roving, listRef]);
+  }, [seekIndex, seekNonce, roving, listRef]);
   const seekMissing = seekCallId !== undefined && seekIndex < 0 && !loading && !failed;
 
   const handleKeyDown = (e: React.KeyboardEvent) => {

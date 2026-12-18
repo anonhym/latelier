@@ -117,8 +117,8 @@ describe('notes channels via router', () => {
     expect(events).toEqual([]);
   });
 
-  it('drops authorship keys on notes:set: the saved Note is the user\'s and reviewed', async () => {
-    const note = await call<Note>(IPC_CHANNELS.notesSet, {
+  it('refuses authorship keys on notes:set: a Note the user saves cannot claim an Agent author', async () => {
+    const error = await fail(IPC_CHANNELS.notesSet, {
       owner: { connectionId: A },
       dbName: 'shop',
       collection: 'orders',
@@ -129,8 +129,19 @@ describe('notes channels via router', () => {
       authorName: 'Claude',
       saveNotesUnreviewed: true,
     });
-    expect(note).toMatchObject({ reviewed: true, authorKind: 'user', authorTokenId: null, authorName: null });
-    expect(await call<Note[]>(IPC_CHANNELS.notesListUnreviewed, {})).toEqual([]);
+    expect(error.code).toBe('VALIDATION');
+    expect(await call<Note[]>(IPC_CHANNELS.notesList, { connectionId: A })).toEqual([]);
+    expect(events).toEqual([]);
+  });
+
+  it('refuses an unknown key on notes:list and on the destructive notes:deleteUnreviewed', async () => {
+    const { svc } = createNotes(tmp.db, () => undefined);
+    svc.write({ connectionId: A }, { dbName: 'shop', collection: 'orders', field: '' }, 'Agent text.', {
+      reviewed: false, authorKind: 'agent', authorTokenId: 'tok-1', authorName: 'Claude',
+    });
+    expect((await fail(IPC_CHANNELS.notesList, { connectionId: A, extra: true })).code).toBe('VALIDATION');
+    expect((await fail(IPC_CHANNELS.notesDeleteUnreviewed, { tokenId: 'tok-1', count: 1, extra: true })).code).toBe('VALIDATION');
+    expect(await call<Note[]>(IPC_CHANNELS.notesListUnreviewed, { tokenId: 'tok-1' })).toHaveLength(1);
   });
 
   it('answers NOT_FOUND for an owner that does not exist', async () => {

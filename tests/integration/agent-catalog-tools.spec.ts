@@ -419,25 +419,31 @@ describe('Agent Catalog tools (X31 §5.1 to §5.3)', () => {
       }
     });
 
-    it('never examines the collection to sample it: a random cursor, not a scan, on a collection of 20,000', async () => {
-      const big = f.db.collection('big20k');
-      for (let from = 0; from < 20_000; from += 5_000) {
-        await big.insertMany(Array.from({ length: 5_000 }, (_, i) => ({ _id: from + i, n: from + i, tag: `t${i % 7}` })) as never);
+    // $sample takes the random-cursor path only below 5% of the collection, so 4,001 documents is the
+    // smallest size at which a sample of 200 still must not read the collection.
+    it.each([
+      ['big20k', 20_000, 20],
+      ['edge4001', 4_001, 200],
+    ])('never examines the collection to sample it: a random cursor, not a scan, on %s (%i documents, sample %i)', async (name, size, sampleSize) => {
+      const big = f.db.collection(name);
+      for (let from = 0; from < size; from += 5_000) {
+        const n = Math.min(5_000, size - from);
+        await big.insertMany(Array.from({ length: n }, (_, i) => ({ _id: from + i, n: from + i, tag: `t${i % 7}` })) as never);
       }
       await f.db.command({ profile: 2 });
       try {
-        const r = await call({ collection: 'big20k', sampleSize: 20 });
-        expect(body<DescribedCollection>(r).sample.sampled).toBe(20);
+        const r = await call({ collection: name, sampleSize });
+        expect(body<DescribedCollection>(r).sample.sampled).toBe(sampleSize);
       } finally {
         await f.db.command({ profile: 0 });
       }
       const profile = await f.db
         .collection('system.profile')
-        .find({ ns: `${f.dbName}.big20k`, 'command.pipeline.0.$sample': { $exists: true } })
+        .find({ ns: `${f.dbName}.${name}`, 'command.pipeline.0.$sample': { $exists: true } })
         .toArray();
       expect(profile.length).toBeGreaterThan(0);
       for (const entry of profile) {
-        expect(entry.docsExamined ?? 0, JSON.stringify(entry.planSummary)).toBeLessThanOrEqual(20);
+        expect(entry.docsExamined ?? 0, JSON.stringify(entry.planSummary)).toBeLessThanOrEqual(sampleSize);
         expect(String(entry.planSummary ?? '')).not.toContain('COLLSCAN');
       }
     });

@@ -42,7 +42,10 @@ const CLOSED: AgentsTabState = { open: false, focused: false, page: HOME_PAGE, c
 
 export function useAgentsTab(): AgentsTabApi {
   const [state, setState] = React.useState<AgentsTabState>(CLOSED);
-  const show = React.useCallback((page?: AgentsPage) => {
+  const landings = React.useRef(0);
+  const show = React.useCallback((requested?: AgentsPage) => {
+    // Each landing of a call link is stamped, so the same link twice still reads as a new ask.
+    const page = requested?.kind === 'activity' && requested.callId !== undefined ? { ...requested, seekNonce: ++landings.current } : requested;
     setState((s) => {
       // Reconnecting an Agent starts its panel over: an earlier copy's ticks would read as this one's.
       let drafts = s.connectDrafts;

@@ -32,6 +32,22 @@ describe('FindInputSchema skip bound (#2.12)', () => {
   });
 });
 
+describe('ExportInputSchema skip bound', () => {
+  const base = { connectionId: 'c1', dbName: 'db', collection: 'coll', filter: '{}', format: 'json' as const };
+  const exportWith = (skip: unknown) => ExportInputSchema.safeParse({ ...base, skip }).success;
+
+  it('accepts a whole skip from 0 up to the 10M bound', () => {
+    expect(exportWith(0)).toBe(true);
+    expect(exportWith(10_000_000)).toBe(true);
+  });
+
+  it('refuses a negative, fractional or over-bound skip', () => {
+    expect(exportWith(-1)).toBe(false);
+    expect(exportWith(1.5)).toBe(false);
+    expect(exportWith(10_000_001)).toBe(false);
+  });
+});
+
 // W14 §9 — zod strips keys it does not name, so a schema missing an option
 // would drop it silently and count/explain/export would describe a different
 // set of documents than the find on screen.
