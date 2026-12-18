@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isTabNavKey, movedTab, tabStopId } from '../../src/pages/Workspace/tabStripKeys';
+import { isTabNavKey, movedTab, scrollCorrection, tabStopId } from '../../src/pages/Workspace/tabStripKeys';
 
 const key = (k: string, mods: Partial<Record<'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey', boolean>> = {}) => ({
   key: k,
@@ -80,5 +80,37 @@ describe('tabStopId', () => {
 
   it('is null with no tab', () => {
     expect(tabStopId([], null, null)).toBeNull();
+  });
+});
+
+describe('scrollCorrection', () => {
+  const view = { left: 0, right: 500 };
+
+  it('is zero for a tab clear of both pinned edges', () => {
+    expect(scrollCorrection({ left: 150, right: 250 }, view, 100, 80)).toBe(0);
+    expect(scrollCorrection({ left: 100, right: 420 }, view, 100, 80)).toBe(0);
+  });
+
+  it('scrolls left by what a pinned header covers of the tab', () => {
+    expect(scrollCorrection({ left: 60, right: 160 }, view, 100, 80)).toBe(-40);
+  });
+
+  it('scrolls right by what the pinned right edge covers', () => {
+    expect(scrollCorrection({ left: 300, right: 450 }, view, 100, 80)).toBe(30);
+  });
+
+  it('follows the measured inset: a longer header moves the margin', () => {
+    expect(scrollCorrection({ left: 150, right: 250 }, view, 100, 80)).toBe(0);
+    expect(scrollCorrection({ left: 150, right: 250 }, view, 220, 80)).toBe(-70);
+  });
+
+  it('keeps the left edge of a tab wider than the gap', () => {
+    // 100..420 of gap against a 500-wide tab: right edge is 300 over, left needs 0.
+    expect(scrollCorrection({ left: 100, right: 600 }, view, 100, 80)).toBe(0);
+    expect(scrollCorrection({ left: 150, right: 700 }, view, 100, 80)).toBe(50);
+  });
+
+  it('honours a view that is not at the origin', () => {
+    expect(scrollCorrection({ left: 1040, right: 1100 }, { left: 1000, right: 1500 }, 100, 80)).toBe(-60);
   });
 });

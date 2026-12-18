@@ -51,3 +51,22 @@ export function tabStopId(
   if (focusedId !== null && order.includes(focusedId)) return focusedId;
   return order[0] ?? null;
 }
+
+/**
+ * How far the strip must scroll (negative: left) so a tab sits clear of what is
+ * pinned over it: `leftInset` px at the left of the view and `rightInset` at the
+ * right. Zero when it already does. A tab too wide for the gap keeps its left
+ * edge visible.
+ */
+export function scrollCorrection(
+  tab: { left: number; right: number },
+  view: { left: number; right: number },
+  leftInset: number,
+  rightInset: number,
+): number {
+  const from = view.left + leftInset;
+  const to = view.right - rightInset;
+  if (tab.left < from) return tab.left - from;
+  if (tab.right > to) return Math.min(tab.right - to, tab.left - from);
+  return 0;
+}

@@ -19,7 +19,28 @@ import { TAB_LABEL_MAX_CHARS, middleEllipsis } from './tabEllipsis';
 import { tabBareName, tabDbSuffix } from './tabClash';
 import { tabAgentSeeded, tabUnsaved } from './tabMarks';
 import { AGENTS_TAB_ID, stripOrder } from '../../features/agents/tabOrder';
-import { isTabNavKey, movedTab, tabStopId, type TabNavKey } from './tabStripKeys';
+import { isTabNavKey, movedTab, scrollCorrection, tabStopId, type TabNavKey } from './tabStripKeys';
+
+/**
+ * Scrolls `tab` into view, then clear of what is pinned over the strip: its own
+ * group's header on the left (the header stays at the group's left edge while
+ * the tabs scroll under it) and the `+ ▾` and tab list on the right. Their
+ * widths are measured, so a long Connection name moves the margin with it.
+ */
+function revealTab(strip: HTMLElement | null, tab: HTMLElement | null): void {
+  if (!strip || !tab) return;
+  tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const header = tab.closest('[role="group"]')?.querySelector<HTMLElement>(':scope > button');
+  const edge = strip.querySelector<HTMLElement>('[data-strip-edge="right"]');
+  const view = strip.getBoundingClientRect();
+  const at = tab.getBoundingClientRect();
+  strip.scrollLeft += scrollCorrection(
+    { left: at.left, right: at.right },
+    { left: view.left, right: view.right },
+    header?.offsetWidth ?? 0,
+    edge?.offsetWidth ?? 0,
+  );
+}
 
 /** The attribute a tab is found by when focus moves to it; the Agents tab's id holds a NUL, which a selector cannot carry. */
 const tabKeyOf = (id: string): string => (id === AGENTS_TAB_ID ? 'agents' : id);
@@ -121,7 +142,6 @@ function AgentsStripTab({ label, needsYou = 0, focused, onActivate, onClose, tab
         // Neutral on purpose: a grey rule and no Connection colour, so the tab
         // can never be taken for a Connection's group (X30 §4).
         borderBottom: `2px solid ${T.borderMed}`,
-        scrollMarginRight: 160,
         boxShadow: focused ? `inset 0 2px 0 ${T.textMuted}` : undefined,
         background: focused ? T.bg : 'transparent',
         color: T.text,
@@ -149,7 +169,7 @@ function AgentsStripTab({ label, needsYou = 0, focused, onActivate, onClose, tab
               boxSizing: 'border-box',
               textAlign: 'center',
               background: T.warn,
-              color: '#fff',
+              color: T.onWarn,
             }}
           >
             {needsYou}
@@ -162,6 +182,9 @@ function AgentsStripTab({ label, needsYou = 0, focused, onActivate, onClose, tab
           variant="subtle"
           color="gray"
           size="xs"
+          // Not a tab stop: the strip is one (roving tabindex). Keyboard users
+          // close with ⌘W or the tab's context menu (Shift+F10).
+          tabIndex={-1}
           onClick={(e) => {
             e.stopPropagation();
             onClose();
@@ -451,14 +474,16 @@ export function TabStrip({
 
   const moveFocus = (fromId: string, key: TabNavKey) => {
     const to = movedTab(order, fromId, key);
-    if (to !== null) findTabEl(stripRef.current, to)?.focus();
+    const el = to === null ? null : findTabEl(stripRef.current, to);
+    el?.focus();
+    revealTab(stripRef.current, el);
   };
 
   // A tab that becomes the Focused Tab (⌘1–9, the palette, a new tab) is
   // brought into view: the strip scrolls and the tab may be off-screen.
   React.useEffect(() => {
     if (focusedKey === null) return;
-    findTabEl(stripRef.current, focusedKey)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    revealTab(stripRef.current, findTabEl(stripRef.current, focusedKey));
   }, [focusedKey]);
 
   return (
@@ -681,10 +706,6 @@ export function TabStrip({
                     minWidth: 0,
                     boxSizing: 'border-box',
                     maxWidth: active ? 240 : 200,
-                    // The scrolled-into-view tab must land clear of the pinned header
-                    // on the left and of the pinned `+ ▾` and tab list on the right.
-                    scrollMarginLeft: 160,
-                    scrollMarginRight: 160,
                     // The active tab sits on the content background.
                     background: active ? T.bg : 'transparent',
                     // Dormant says so with its icon and a colour that still
@@ -729,6 +750,9 @@ export function TabStrip({
                     variant="subtle"
                     color="gray"
                     size="xs"
+                    // Not a tab stop: the strip is one (roving tabindex). Keyboard
+                    // users close with ⌘W or the tab's context menu (Shift+F10).
+                    tabIndex={-1}
                     onClick={(e) => {
                       e.stopPropagation();
                       onClose(tab.id);
@@ -775,6 +799,7 @@ export function TabStrip({
       )}
       {/* The strip's right edge: `+ ▾` and the tab list. Pinned there while the tabs scroll. */}
       <div
+        data-strip-edge="right"
         style={{
           marginLeft: 'auto',
           position: 'sticky',

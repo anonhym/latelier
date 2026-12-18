@@ -26,6 +26,7 @@ export interface ThemeVars {
   accentBorder: string;
   greenDot: string;
   warn: string;
+  onWarn: string;
   red: string;
   greenSoft: string;
   greenText: string;
@@ -71,6 +72,7 @@ export const themeVars: ThemeVars = {
   accentBorder: 'var(--atelier-accent-border)',
   greenDot: 'var(--atelier-green-dot)',
   warn: 'var(--atelier-warn)',
+  onWarn: 'var(--atelier-on-warn)',
   red: 'var(--atelier-red)',
   greenSoft: 'var(--atelier-green-soft)',
   greenText: 'var(--atelier-green-text)',

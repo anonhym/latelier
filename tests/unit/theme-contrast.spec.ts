@@ -99,6 +99,12 @@ describe('theme token contrast (WCAG AA, worst-case surface)', () => {
       });
     }
 
+    it(`${themeName}: text on a solid warn fill (--atelier-on-warn) clears 4.5:1`, () => {
+      const onWarn = parseColor(readVar(theme.block, '--atelier-on-warn'));
+      const warn = parseColor(readVar(theme.block, '--atelier-warn'));
+      expect(contrastRatio(onWarn, warn)).toBeGreaterThanOrEqual(4.5);
+    });
+
     it(`${themeName}: muted alpha is higher than ghost alpha`, () => {
       const mutedAlpha = parseColor(readVar(theme.block, TOKENS.muted.varName)).a;
       const ghostAlpha = parseColor(readVar(theme.block, TOKENS.ghost.varName)).a;

@@ -74,6 +74,16 @@ const tabByKey = (key: string) => document.querySelector<HTMLElement>(`[data-tab
 const agents = { label: 'Agents · Home', focused: false, onActivate: () => {}, onClose: () => {} };
 
 describe('TabStrip keyboard', () => {
+  it('keeps the tabs\u2019 close buttons out of the tab order, so the strip is one stop', () => {
+    mount({ agentsTab: agents });
+    const closes = screen.getAllByRole('button', { name: /^Close / });
+    expect(closes).toHaveLength(4);
+    for (const c of closes) expect(c.tabIndex).toBe(-1);
+    // Shift+F10 on a tab still reaches Close tab.
+    fireEvent.keyDown(tabByKey('a'), { key: 'F10', shiftKey: true });
+    expect(screen.getByRole('menuitem', { name: 'Close tab' })).toBeTruthy();
+  });
+
   it('makes exactly one tab a tab stop: the Focused Tab', () => {
     mount();
     expect(screen.getAllByRole('tab').filter((t) => t.tabIndex === 0).map((t) => t.dataset.tabKey)).toEqual(['a']);
@@ -153,6 +163,41 @@ describe('TabStrip keyboard', () => {
 });
 
 describe('TabStrip follows the Focused Tab', () => {
+  it('scrolls a tab clear of its group\u2019s pinned header and of the pinned right edge, by their measured widths', () => {
+    const { rerender } = mount();
+    const strip = screen.getByRole('tablist', { name: 'Open tabs' });
+    let scrollLeft = 200;
+    Object.defineProperty(strip, 'scrollLeft', { configurable: true, get: () => scrollLeft, set: (v: number) => { scrollLeft = v; } });
+    const rect = (left: number, right: number) => () =>
+      ({ left, right, top: 0, bottom: 0, width: right - left, height: 0, x: left, y: 0, toJSON: () => ({}) }) as DOMRect;
+    strip.getBoundingClientRect = rect(0, 500);
+    const edge = strip.querySelector<HTMLElement>('[data-strip-edge="right"]')!;
+    Object.defineProperty(edge, 'offsetWidth', { configurable: true, value: 90 });
+    const header = screen.getByRole('button', { name: 'Staging' });
+    const setHeaderWidth = (w: number) => Object.defineProperty(header, 'offsetWidth', { configurable: true, value: w });
+
+    // Under a 140px header: 60 -> scroll left by 80.
+    tabByKey('x').getBoundingClientRect = rect(60, 160);
+    setHeaderWidth(140);
+    rerender(<Strip activeId="x" />);
+    expect(scrollLeft).toBe(120);
+
+    // A longer Connection name moves the margin with it.
+    setHeaderWidth(260);
+    rerender(<Strip activeId="a" />);
+    scrollLeft = 200;
+    rerender(<Strip activeId="x" />);
+    expect(scrollLeft).toBe(0);
+
+    // Under the pinned right edge: right at 480 against a 410 limit.
+    tabByKey('x').getBoundingClientRect = rect(300, 480);
+    setHeaderWidth(100);
+    rerender(<Strip activeId="a" />);
+    scrollLeft = 200;
+    rerender(<Strip activeId="x" />);
+    expect(scrollLeft).toBe(270);
+  });
+
   it('scrolls a newly Focused Tab into view', () => {
     const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
     const { rerender } = mount();
@@ -300,7 +345,7 @@ describe('TabStrip tab content', () => {
     expect(onClose).toHaveBeenCalledWith('a');
   });
 
-  it('tags a query an Agent seeded, until the first Run clears it', () => {
+  it('draws the Agent tag while the tab state carries the mark, and drops it once the state no longer does', () => {
     const seeded = coll('a', 'c1', 'alpha', 0, {
       state: { ...collectionTabFixture().state, agentSeeded: true },
     } as never);

@@ -66,6 +66,10 @@
   /* Status — dot + scalar */
   --atelier-green-dot:      #16a34a;
   --atelier-warn:           #c2410c;
+  /* Text on a solid `--atelier-warn` fill (a count badge): white on the light
+     orange-red, near-black on the dark theme's lighter orange; 4.5:1 in both,
+     held by tests/unit/theme-contrast.spec.ts. */
+  --atelier-on-warn:        #ffffff;
   --atelier-red:            #dc2626;
   /* Status — pill backgrounds / text / borders */
   --atelier-green-soft:     rgba(22,163,74,0.10);
@@ -117,6 +121,7 @@
   /* Status — dot + scalar */
   --atelier-green-dot:      #4ade80;
   --atelier-warn:           #fb923c;
+  --atelier-on-warn:        #0b0e10;
   --atelier-red:            #f87171;
   /* Status — pill backgrounds / text / borders */
   --atelier-green-soft:     rgba(74,222,128,0.14);
