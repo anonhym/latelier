@@ -1,5 +1,6 @@
 import React, { type ReactNode } from 'react';
 import { Button } from '@mantine/core';
+import { ScrollRestore } from './scrollRestore';
 import { themeVars } from '../../theme/themeVars';
 import type { AgentAccessState, ConnectionSummary } from '@shared/types';
 import type { QuerySeed } from './activityRow';
@@ -14,6 +15,9 @@ import { SessionPage } from './SessionPage';
 import { SetupCapabilities } from './SetupCapabilities';
 
 const T = themeVars;
+
+/** How long a page's content may take to arrive before its scroll is no longer restored. */
+const RESTORE_WINDOW_MS = 3000;
 
 /**
  * The body of the one Agents tab (X30 §4–§7): routes its page.
@@ -142,22 +146,33 @@ export function AgentsTab({
   const panel = React.useRef<HTMLDivElement>(null);
   const ready = state !== null;
   const savedTop = view?.scrollTop ?? 0;
-  // A page that scrolls the panel is put back where it was left. The scroll is recorded as the page is left (the
+  const savedRef = React.useRef(savedTop);
+  React.useLayoutEffect(() => {
+    savedRef.current = savedTop;
+  });
+  // A page that scrolls the panel is put back where it was left. Its content often arrives later (an Agent's
+  // sessions are read after it mounts), so the restore tries again as the content's height changes, until
+  // it gets there, a few seconds pass, or the user scrolls. The scroll is recorded as the page is left (the
   // tab unmounts when another tab comes forward, which runs this too), not on every wheel tick.
   React.useLayoutEffect(() => {
     const el = panel.current;
     if (!el || fills || !ready) return;
-    el.scrollTop = savedTop;
-    let top = savedTop;
-    const track = () => {
-      top = el.scrollTop;
-    };
+    // A page with nothing saved starts at the top, not where the page before it was scrolled to.
+    el.scrollTop = 0;
+    const restore = new ScrollRestore(savedRef.current);
+    restore.attempt(el);
+    const track = () => restore.onScroll(el);
     el.addEventListener('scroll', track);
+    const grown = new ResizeObserver(() => restore.attempt(el));
+    if (el.firstElementChild) grown.observe(el.firstElementChild);
+    const giveUp = setTimeout(() => restore.attempt(el, { settled: true }), RESTORE_WINDOW_MS);
     return () => {
+      clearTimeout(giveUp);
+      grown.disconnect();
       el.removeEventListener('scroll', track);
-      onViewChange(key, { scrollTop: top });
+      onViewChange(key, { scrollTop: restore.position });
     };
-  }, [key, fills, ready, onViewChange, savedTop]);
+  }, [key, fills, ready, onViewChange]);
   return (
     <div
       ref={panel}

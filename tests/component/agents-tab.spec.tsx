@@ -1,12 +1,13 @@
 // The one Agents tab (X30 §4, W01 §15): renderer-only, never sent to tabs:*,
 // always last, counted last by ⌘1–⌘9 and ⌘⌥←/→, closed by ⌘W without
 // leaving the mode, and it never moves the stored tabs' focus.
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '../helpers/render';
 import { collectionTabFixture, uninstallAtelierMock } from '../helpers/atelierMock';
 import { agentState, liveSession, mountAgentsWorkspace, token } from '../helpers/agentsWorkspace';
 import { installAtelierMock } from '../helpers/atelierMock';
 import { render } from '../helpers/render';
+import { contentResized, installScrollClamp, setScrollLimit } from '../helpers/scrollClamp';
 import { callRow } from '../helpers/agentProposalFixture';
 import { AgentsTab } from '../../src/features/agents/AgentsTab';
 import { useAgentAccessRead } from '../../src/features/agentAccess/useAgentAccessState';
@@ -431,5 +432,58 @@ describe('the Agents pages keep how they were left (X30 §5)', () => {
     await screen.findByTestId('agents-page-agent');
     expect((screen.getByLabelText('Sort by') as HTMLSelectElement).value).toBe('calls');
     expect(screen.getByTestId('agents-tab-panel').scrollTop).toBe(140);
+  });
+});
+
+describe('a page whose content arrives after it mounts is scrolled back as it grows (X30 §5.0)', () => {
+  let restoreDom: () => void;
+  beforeEach(() => {
+    restoreDom = installScrollClamp();
+  });
+  afterEach(() => restoreDom());
+
+  async function mountOnAgentPage() {
+    mountAgentsWorkspace({ tabs: TABS, state: agentState({ tokens: [token('t-a', 'laptop-claude')] }) });
+    await within(await strip()).findByRole('tab', { name: /users/ });
+    fireEvent.click(await agentsSegment());
+    fireEvent.click(await screen.findByTestId('agents-sidebar-agent'));
+    await screen.findByTestId('agents-page-agent');
+    setScrollLimit('agents-tab-panel', 500);
+    const panel = () => screen.getByTestId('agents-tab-panel');
+    panel().scrollTop = 250;
+    fireEvent.scroll(panel());
+    fireEvent.click(screen.getByTestId('agents-sidebar-home'));
+    await screen.findByTestId('agents-home');
+    // The Agent's sessions are not read yet when the page comes back: the panel is still short.
+    setScrollLimit('agents-tab-panel', 0);
+    fireEvent.click(screen.getByTestId('agents-sidebar-agent'));
+    await screen.findByTestId('agents-page-agent');
+    expect(panel().scrollTop).toBe(0);
+    return panel;
+  }
+
+  it('tries again when the content grows, until the saved offset is reached', async () => {
+    const panel = await mountOnAgentPage();
+    setScrollLimit('agents-tab-panel', 120);
+    contentResized(panel().firstElementChild);
+    expect(panel().scrollTop).toBe(120);
+    setScrollLimit('agents-tab-panel', 500);
+    contentResized(panel().firstElementChild);
+    expect(panel().scrollTop).toBe(250);
+    // Reached: later growth does not move it again.
+    panel().scrollTop = 30;
+    fireEvent.scroll(panel());
+    contentResized(panel().firstElementChild);
+    expect(panel().scrollTop).toBe(30);
+  });
+
+  it('stops at the first scroll the user makes', async () => {
+    const panel = await mountOnAgentPage();
+    setScrollLimit('agents-tab-panel', 100);
+    panel().scrollTop = 40;
+    fireEvent.scroll(panel());
+    setScrollLimit('agents-tab-panel', 500);
+    contentResized(panel().firstElementChild);
+    expect(panel().scrollTop).toBe(40);
   });
 });

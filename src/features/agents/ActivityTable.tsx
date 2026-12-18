@@ -3,6 +3,7 @@ import { Button } from '@mantine/core';
 import { List, useDynamicRowHeight, useListRef, type RowComponentProps } from 'react-window';
 import { themeVars } from '../../theme/themeVars';
 import { useRovingFocus } from '../../hooks/useRovingFocus';
+import { ScrollRestore } from './scrollRestore';
 import { useLatest } from '../../commands/useLatest';
 import type { AgentCallRow } from '@shared/types';
 import { ActivityDetail } from './ActivityDetail';
@@ -237,25 +238,26 @@ export function ActivityTable({
     holdScrollOffset(listRef.current?.element ?? null, added * ROW_HEIGHT);
   }, [rows, listRef]);
 
-  // The list is put back where it was left once it has rows to scroll. Older rows are read as the end comes
-  // into view, so a position deeper than the first page is reached by trying again as rows arrive.
-  const leftAt = React.useRef(initialScrollTop ?? 0);
-  const restore = React.useRef(initialScrollTop !== undefined && initialScrollTop > 0);
-  React.useLayoutEffect(() => {
-    const scroller = listRef.current?.element;
-    if (!restore.current || !scroller || rows.length === 0) return;
-    const reached = scrollListTo(scroller, leftAt.current);
-    if (exhausted || reached) restore.current = false;
-  });
+  // The list is put back where it was left as rows arrive: older rows are read as the end comes into view,
+  // so a position deeper than the first page is reached by trying again until it is, the log runs out, a
+  // read of older rows fails, or the user scrolls.
+  const [restorer] = React.useState(() => new ScrollRestore(initialScrollTop ?? 0));
+  // The list's own element is handed to `listRef` only after the list's first render, which this component
+  // is not told of; the grid's rowgroup is that element, and is in the DOM by the time this effect runs.
+  const grid = React.useRef<HTMLDivElement>(null);
+  const restoreScroll = React.useCallback(() => {
+    const scroller = grid.current?.querySelector<HTMLElement>('[role="rowgroup"]');
+    if (scroller && rows.length > 0) restorer.attempt(scroller, { settled: exhausted, failed: olderFailed });
+  }, [rows.length, exhausted, olderFailed, restorer]);
+  React.useLayoutEffect(restoreScroll);
   // A different filter is a different list, which starts at the top.
   const lastFilter = React.useRef(filterKey);
   React.useEffect(() => {
     if (lastFilter.current === filterKey) return;
     lastFilter.current = filterKey;
-    restore.current = false;
-    leftAt.current = 0;
-  }, [filterKey]);
-  React.useEffect(() => () => viewChange.current?.({ tableScrollTop: leftAt.current }), [viewChange]);
+    restorer.reset();
+  }, [filterKey, restorer]);
+  React.useEffect(() => () => viewChange.current?.({ tableScrollTop: restorer.position }), [viewChange, restorer]);
 
   const toggle = React.useCallback((id: string) => setOpenId((cur) => (cur === id ? null : id)), []);
 
@@ -305,6 +307,7 @@ export function ActivityTable({
   return (
     <div data-testid="activity-table" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', ...(fill ? { flex: 1, minHeight: 0 } : {}) }}>
       <div
+        ref={grid}
         role="grid"
         aria-label="Agent calls"
         aria-rowcount={rows.length + 1}
@@ -356,9 +359,7 @@ export function ActivityTable({
             rowKey={rowKey}
             overscanCount={4}
             onRowsRendered={onRowsRendered}
-            onScroll={(e) => {
-              if (!restore.current) leftAt.current = e.currentTarget.scrollTop;
-            }}
+            onScroll={(e) => restorer.onScroll(e.currentTarget)}
             style={fill ? { flex: 1, minHeight: 0 } : { height: selfSizedHeight(rows.length, (i) => rowHeight.getRowHeight(i) ?? ROW_HEIGHT) }}
           />
         )}
@@ -377,12 +378,6 @@ export function ActivityTable({
       )}
     </div>
   );
-}
-
-/** Scrolls a list to `top`; whether it got there (a list shorter than that stops short). */
-function scrollListTo(scroller: HTMLElement, top: number): boolean {
-  scroller.scrollTop = top;
-  return scroller.scrollTop >= top;
 }
 
 /** Moves a scrolled list down by `by` pixels so what was in view stays; a list at the top keeps showing the newest rows. */
