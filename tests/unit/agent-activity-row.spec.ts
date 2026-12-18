@@ -159,6 +159,9 @@ describe('result text', () => {
       PROPOSAL_DECLINED: 'pair declined',
       ALREADY_CONFIGURED: 'already configured',
       PROPOSAL_LIMIT: 'too many open Proposals',
+      NOTE_HAS_VALUE: 'Note holds a value',
+      QUERY_DECLINED: 'query declined',
+      QUERY_LIMIT: 'too many queries waiting',
     };
     for (const [code, text] of Object.entries(words)) expect(outcomeWords(code)).toBe(text);
     expect(outcomeWords('SOMETHING_NEW')).toBe('SOMETHING_NEW');

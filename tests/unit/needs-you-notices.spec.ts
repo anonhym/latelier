@@ -97,8 +97,10 @@ describe('notificationsFor', () => {
   it('words a Query request by its Agent and namespace, and stands alone without one', () => {
     const query: NeedsYouEntry = { key: 'query:q1', kind: 'query', agent: 'laptop-claude', connectionName: '', namespace: 'shop.orders' };
     const bare: NeedsYouEntry = { key: 'query:q2', kind: 'query', agent: 'laptop-claude', connectionName: '', namespace: '\u0007' };
-    expect(notificationsFor(new Set(), [query, bare], false, true).map((n) => n.body)).toEqual([
+    const none: NeedsYouEntry = { key: 'query:q3', kind: 'query', agent: 'laptop-claude', connectionName: '' };
+    expect(notificationsFor(new Set(), [query, bare, none], false, true).map((n) => n.body)).toEqual([
       'laptop-claude wants to show you a query on shop.orders',
+      'laptop-claude wants to show you a query on a collection',
       'laptop-claude wants to show you a query on a collection',
     ]);
   });

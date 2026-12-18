@@ -167,11 +167,10 @@ function cardFor(key: string, item: NeedsYouItem): SingleCard {
   return { kind: 'request', key, item };
 }
 
-/** The one Agent every card came from, or null when they came from several. */
+/** The one Agent every card came from, or null when they came from several. A fold always holds at least one card. */
 function onlyAgent(singles: ReadonlyArray<{ item: { agent: string } }>): string | null {
   const agents = new Set(singles.map((c) => c.item.agent));
-  const [only] = [...agents];
-  return agents.size === 1 && only !== undefined ? only : null;
+  return agents.size === 1 ? singles[0]!.item.agent : null;
 }
 
 /** The folded request card's title. */
