@@ -357,6 +357,7 @@ describe.skipIf(!present)('Agent Bridge against the Agent server', () => {
     expect(h.svc.sessionCount).toBe(0);
     expect(h.tmp.db.prepare('select count(*) as n from agent_sessions').get()).toEqual({ n: 0 });
     expect(h.tmp.db.prepare('select count(*) as n from agent_read_log').get()).toEqual({ n: 0 });
+    expect(h.tmp.db.prepare('select last_used_at from agent_tokens').all()).toEqual([{ last_used_at: null }]);
   });
 
   it('--doctor with a revoked token says so and exits 4', async () => {
