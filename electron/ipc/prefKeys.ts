@@ -21,6 +21,12 @@ export const PLAINTEXT_FALLBACK_KEY = 'secrets.allowPlaintextFallback';
  */
 export const AGENT_ACCESS_KEY = 'agentAccess.enabled';
 
+/**
+ * Each Agent's MCP server name, `{ [tokenId]: name }`, fixed at its first
+ * copy (X27 §16.8). Main-only, like the switch above.
+ */
+export const AGENT_SERVER_NAMES_KEY = 'agentAccess.serverNames';
+
 const finite = z.number().finite();
 
 const SET_SCHEMAS = new Map<string, z.ZodType>([

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Button } from '@mantine/core';
 import { themeVars } from '../../theme/themeVars';
 import type { AgentAccessState, ConnectionSummary } from '@shared/types';
 import type { QuerySeed } from './activityRow';
@@ -20,17 +21,23 @@ const T = themeVars;
 export function AgentsTab({
   page,
   state,
+  stateFailed = false,
+  onRetryState,
   connections,
   onNavigate,
   openConnection,
   connectDrafts,
   onConnectAction,
   activity,
+  onRetryActivity,
   onOpenQuery,
 }: {
   page: AgentsPage;
   /** Null until the first read of Agent Access lands. */
   state: AgentAccessState | null;
+  /** The first read of Agent Access failed: say so, with Retry, instead of Loading… forever. */
+  stateFailed?: boolean;
+  onRetryState?: () => void;
   connections: ConnectionSummary[];
   onNavigate: (page: AgentsPage) => void;
   openConnection: (id: string) => void;
@@ -38,11 +45,22 @@ export function AgentsTab({
   connectDrafts: ConnectDrafts;
   onConnectAction: (tokenId: string | undefined, action: ConnectPanelAction) => void;
   activity: ReadonlyMap<string, ConnectionActivity>;
+  /** Reads one Connection's recent calls again after a failed read. */
+  onRetryActivity: (connectionId: string) => void;
   /** Open as query: fills a tab with an Agent's query and never runs it. */
   onOpenQuery: (seed: QuerySeed) => void;
 }) {
   let body: ReactNode;
-  if (!state) {
+  if (!state && stateFailed) {
+    body = (
+      <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapSm, fontSize: T.fsMd, color: T.redText }}>
+        <span>Could not read Agent Access state.</span>
+        <Button size="compact-xs" variant="default" onClick={onRetryState}>
+          Retry
+        </Button>
+      </div>
+    );
+  } else if (!state) {
     body = <div style={{ color: T.textMuted, fontSize: T.fsMd }}>Loading…</div>;
   } else {
     switch (page.kind) {
@@ -54,6 +72,7 @@ export function AgentsTab({
             state={state}
             connections={connections}
             activity={activity}
+            onRetryActivity={onRetryActivity}
             onNavigate={onNavigate}
             openConnection={openConnection}
             reviewProposalId={page.proposalId ?? null}

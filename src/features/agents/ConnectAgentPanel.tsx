@@ -11,6 +11,7 @@ import { clock } from './agentsTime';
 import {
   AGENT_NAME_MAX,
   canCopy,
+  copyBlockedReason,
   clipboardClearAt,
   connectDraft,
   copyRequest,
@@ -19,7 +20,7 @@ import {
   type ConnectDrafts,
   type ConnectPanelAction,
 } from './connectPanel';
-import { PASTE_WHERE, TOKEN_PLACEHOLDER } from './connectCopy';
+import { afterPasteLines, pasteWhere, TOKEN_PLACEHOLDER } from './connectCopy';
 import { announceCopied, clientLabel } from './useAgentTokenActions';
 
 const T = themeVars;
@@ -179,7 +180,13 @@ export function ConnectAgentPanel({
   const label = clientLabel(panel.client);
   const copied = copyStepDone(panel);
   // Copying again ends the Agent's live sessions, so any session after a copy here is a new one.
-  const session = panel.copiedAt ? firstSessionOf(state.sessions, panel.tokenId) : null;
+  const session = panel.copiedAt ? firstSessionOf(state.sessions, panel.tokenId, panel.copiedAt) : null;
+  const blocked = copyBlockedReason(state);
+  // A bound Agent's setup names its own server; a new one shows what its first copy would write.
+  const setup = (panel.tokenId ? state.agentSetups[panel.tokenId] : undefined) ?? state.newAgentSetup;
+  const serverName = setup.serverName;
+  const snippet = setup.templates[panel.client];
+  const afterPaste = afterPasteLines(panel.client, serverName, state.bridgePath);
 
   const copy = async () => {
     const req = copyRequest(panel);
@@ -198,6 +205,18 @@ export function ConnectAgentPanel({
     }
   };
 
+  // Revoked while its panel was open: there is nothing left to reconnect.
+  if (panel.reconnect && !token) {
+    return (
+      <div data-testid="connect-agent-missing" style={{ display: 'flex', flexDirection: 'column', gap: themeVars.gapMd, alignItems: 'flex-start' }}>
+        <div style={{ fontSize: T.fsMd, color: T.textMuted }}>This Agent no longer exists: it was revoked.</div>
+        <Button size="xs" variant="default" onClick={() => onNavigate({ kind: 'home' })}>
+          Back to Agents
+        </Button>
+      </div>
+    );
+  }
+
   return (
     <div data-testid="connect-agent-panel" style={{ display: 'flex', flexDirection: 'column', gap: themeVars.gapLg, maxWidth: 760 }}>
       <UnstyledButton
@@ -210,10 +229,12 @@ export function ConnectAgentPanel({
 
       <div>
         <h1 style={{ margin: 0, fontSize: T.fsLg, fontWeight: 600, overflowWrap: 'anywhere' }}>
-          {name ? `Connect “${name}”` : 'Connect an Agent'}
+          {panel.reconnect ? `Reconnect ${name}` : name ? `Connect “${name}”` : 'Connect an Agent'}
         </h1>
         <p style={{ margin: '4px 0 0', fontSize: T.fsSm, color: T.textMuted }}>
-          Name this Agent and pick the client it runs in. Each Agent has its own token.
+          {panel.reconnect
+            ? 'Copy a new setup, paste it into the client, and ask it something. Its old token stops working.'
+            : 'Name this Agent and pick the client it runs in. Each Agent has its own token.'}
         </p>
       </div>
 
@@ -232,7 +253,11 @@ export function ConnectAgentPanel({
       </div>
 
       <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: themeVars.gapLg }}>
-        <Step n={1} done={copied} title="Copy the setup">
+        <Step
+          n={1}
+          done={copied}
+          title={panel.reconnect ? 'Copy the setup again (this replaces the old token; its live sessions end)' : 'Copy the setup'}
+        >
           {copied && panel.copiedAt ? (
             <div
               role="status"
@@ -259,20 +284,32 @@ export function ConnectAgentPanel({
             size="xs"
             variant={copied ? 'default' : 'filled'}
             style={{ alignSelf: 'flex-start' }}
-            disabled={!canCopy(panel)}
+            disabled={!canCopy(panel) || blocked !== null}
             loading={panel.copying}
             onClick={() => void copy()}
           >
             {panel.tokenId ? 'Copy setup again…' : `Copy ${label} setup…`}
           </Button>
+          {blocked && (
+            <div data-testid="connect-copy-blocked" style={{ fontSize: T.fsSm, color: T.redText }}>
+              {blocked}
+            </div>
+          )}
         </Step>
 
         <Step n={2} done={copied && !!session} title={`Paste it into ${label}`}>
-          <div style={{ fontSize: T.fsSm, color: T.textMuted }}>{PASTE_WHERE[panel.client]}</div>
-          <SnippetBlock text={state.snippetTemplates[panel.client]} />
+          <div style={{ fontSize: T.fsSm, color: T.textMuted }}>{pasteWhere(panel.client, serverName)}</div>
+          <SnippetBlock text={snippet} />
           <div style={{ fontSize: T.fsXs, color: T.textGhost }}>
             What you pasted has your real token where this shows {TOKEN_PLACEHOLDER}.
           </div>
+          {afterPaste.length > 0 && (
+            <ul data-testid="connect-after-paste" style={{ margin: 0, paddingLeft: 18, fontSize: T.fsSm, color: T.textMuted }}>
+              {afterPaste.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )}
         </Step>
 
         <Step n={3} done={!!session} title={`Ask ${label} something`}>
@@ -333,7 +370,9 @@ export function ConnectAgentPanel({
             >
               <Loader size={14} />
               <span>
-                <span style={{ fontWeight: 600 }}>Waiting for {label} to connect with this token…</span>
+                <span style={{ fontWeight: 600 }}>
+                  {panel.reconnect ? `Waiting for ${name} to reconnect…` : `Waiting for ${label} to connect with this token…`}
+                </span>
                 <br />
                 <span style={{ color: T.textMuted }}>Restart {label} if it was already open. This turns green on the first connection.</span>
               </span>

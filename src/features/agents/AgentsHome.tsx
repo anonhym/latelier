@@ -117,12 +117,14 @@ function ConnectionTableRow({
   onShared,
   onOpen,
   onActivity,
+  onRetryActivity,
 }: {
   row: ConnectionRow;
   onShared: (row: ConnectionRow, shared: boolean) => void;
   onOpen: (id: string) => void;
   /** Opens All activity for this Connection. */
   onActivity: (id: string) => void;
+  onRetryActivity: (id: string) => void;
 }) {
   const asked = row.askedBy.length > 0;
   const pill = privilegePill(row.privilege);
@@ -196,6 +198,17 @@ function ConnectionTableRow({
         ) : (
           row.lastCall
         )}
+        {row.lastCallFailed && (
+          <Button
+            size="compact-xs"
+            variant="default"
+            aria-label={`Could not read the last call of ${row.name}: retry`}
+            style={{ marginLeft: 6 }}
+            onClick={() => onRetryActivity(row.id)}
+          >
+            Retry
+          </Button>
+        )}
       </span>
       <span role="cell" style={{ textAlign: 'right' }}>
         {row.showOpen && (
@@ -216,6 +229,7 @@ export function AgentsHome({
   state,
   connections,
   activity,
+  onRetryActivity,
   onNavigate,
   openConnection,
   reviewProposalId = null,
@@ -224,6 +238,8 @@ export function AgentsHome({
   connections: ConnectionSummary[];
   /** Last Agent call and recent callers per Connection, kept above the tab for the run. */
   activity: ReadonlyMap<string, ConnectionActivity>;
+  /** Reads a Connection's recent calls again after a failed read. */
+  onRetryActivity: (connectionId: string) => void;
   onNavigate: (page: AgentsPage) => void;
   openConnection: (id: string) => void;
   /** A Proposal to open for review on arrival. */
@@ -343,6 +359,7 @@ export function AgentsHome({
               onShared={(r, shared) => void (shared ? shareWithAgents(r.id) : stopSharingWithAgents(r.id))}
               onOpen={openConnection}
               onActivity={(connectionId) => onNavigate({ kind: 'activity', connectionId })}
+              onRetryActivity={onRetryActivity}
             />
           ))}
         </div>

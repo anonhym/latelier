@@ -188,15 +188,15 @@ test('Needs you in Databases mode: a request toast connects, and Proposals are d
       await drawer.getByRole('button', { name: 'Close reference drawer' }).click();
       await expect(drawer).toHaveCount(0);
 
-      // The next one takes the strip; Never for this pair asks the app confirm first.
+      // The next one takes the strip; Decline asks the app confirm first.
       await expect(strip).toHaveAttribute('data-proposal-id', sellerProposal);
-      await strip.getByRole('button', { name: 'Never for this pair' }).click();
-      const confirm = win.getByRole('dialog', { name: 'Never for this pair?' });
+      await strip.getByRole('button', { name: 'Decline' }).click();
+      const confirm = win.getByRole('dialog', { name: 'Decline this Proposal?' });
       await confirm.getByRole('button', { name: 'Cancel' }).click();
       await expect(confirm).toHaveCount(0);
       expect(textOf(await client.callTool({ name: 'get_proposal', arguments: { proposalId: sellerProposal } }))).toContain('"status":"pending"');
-      await strip.getByRole('button', { name: 'Never for this pair' }).click();
-      await confirm.getByRole('button', { name: 'Never for this pair' }).click();
+      await strip.getByRole('button', { name: 'Decline' }).click();
+      await confirm.getByRole('button', { name: 'Decline' }).click();
       await expect
         .poll(async () => textOf(await client.callTool({ name: 'get_proposal', arguments: { proposalId: sellerProposal } })).split('\n')[0])
         .toContain('"status":"declined"');

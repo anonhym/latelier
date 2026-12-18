@@ -2010,14 +2010,21 @@ export interface AgentCallsQuery {
 }
 
 /**
- * What `agentAccess:list-call-facets` answers (X27 §17.7): every Connection and
- * tool in the Agent Read Log, so a filter can offer a Connection deleted since.
+ * What `agentAccess:list-call-facets` answers (X27 §17.7): every Connection,
+ * tool and Agent in the Agent Read Log, so a filter can offer a Connection
+ * deleted since and an Agent revoked since.
  */
 export interface AgentCallFacets {
   /** At most 500, each with the name on its newest row: null when that row held none. Untrusted text. */
   connections: Array<{ id: string; name: string | null }>;
   /** At most 64. Untrusted text. */
   tools: string[];
+  /**
+   * At most 500: every Agent with a call in the log, newest first, with the name on its newest row.
+   * `revoked` is true when no Agent Token has that id any more, so a revoked Agent's calls can still be isolated.
+   * Untrusted text.
+   */
+  agents: Array<{ id: string; name: string | null; revoked: boolean }>;
 }
 
 /** How `agentAccess:list-sessions` orders: all descending, `id` descending breaking ties (X27 §17.7). */
@@ -2123,6 +2130,17 @@ export interface AgentAccessState {
   claudeCodeCommand: string;
   /** Each client's setup with `YOUR_TOKEN` where the token goes. Never holds a token. */
   snippetTemplates: Record<SnippetClient, string>;
+  /**
+   * Per Agent, the MCP server name its setup registers (`latelier` for the
+   * oldest, `latelier-<slug>` for the others) and its setup with the
+   * placeholder. Never holds a token.
+   */
+  agentSetups: Record<string, { serverName: string; templates: Record<SnippetClient, string> }>;
+  /**
+   * The setup of an Agent not yet created: `latelier` while no live Agent holds
+   * it, else `latelier-AGENT_NAME`, standing for the name derived from the name typed.
+   */
+  newAgentSetup: { serverName: string; templates: Record<SnippetClient, string> };
   platformCaveat: 'windows-pipe' | null;
   /** Last privilege result per Connection id, this app run only; display only, never consulted before sharing. */
   privilege: Record<string, PrivilegeResult>;

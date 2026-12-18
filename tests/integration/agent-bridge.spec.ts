@@ -1,10 +1,12 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
+import { SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/server';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { SERVER_INSTRUCTIONS } from '../../electron/agent/tools';
 import { createAgentHarness, type AgentHarness, type AgentHarnessOptions } from '../helpers/agentHarness';
 import { assertBridgeBuiltOnCi, bridgeBinaryPath, bridgeBinaryPresent } from '../helpers/bridgeBinary';
 import { textOf } from '../helpers/agentSocket';
@@ -21,8 +23,7 @@ const NOT_RUNNING_LINE = /^L'Atelier is not running or Agent Access is off \(.+\
 const notRunning = (cause: string) => `L'Atelier is not running or Agent Access is off (${cause})\n`;
 const TOKEN_REFUSED =
   "L'Atelier refused this Agent token. Copy the setup again from L'Atelier \u2192 Agents (Copy setup again\u2026) and paste it into your Agent client.\n";
-const SESSION_ENDED =
-  "L'Atelier ended this session (it quit, Agent Access was turned off, the token was revoked, or the user ended the session).\n";
+const SESSION_ENDED = "L'Atelier ended this session (the token was revoked, or the user ended the session).\n";
 const RECORD_FAILED = "L'Atelier could not start this session; see its log\n";
 const present = bridgeBinaryPresent();
 const posix = process.platform !== 'win32';
@@ -227,6 +228,8 @@ describe.skipIf(!present)('Agent Bridge against the Agent server', () => {
     await h.disable();
     const { child, exited } = runBridge({ LATELIER_AGENT_TOKEN: token, LATELIER_AGENT_SOCKET: socketPath });
     children.push(child);
+    // A client that is already gone: the app was never reached, so the run ends with the old code.
+    child.stdin?.end();
     const result = await within(exited, 10_000, 'the bridge to exit with Agent Access off');
     expect(result.code).toBe(3);
     expect(result.stderr).toMatch(NOT_RUNNING_LINE);
@@ -286,6 +289,8 @@ describe.skipIf(!present)('Agent Bridge against the Agent server', () => {
     const { home, endpointFile } = throwawayHome();
     const { child, exited } = runBridge({ LATELIER_AGENT_TOKEN: token, HOME: home });
     children.push(child);
+    // A client that is already gone: the app was never reached, so the run ends with the old code.
+    child.stdin?.end();
     const result = await within(exited, 10_000, 'the bridge to exit without an endpoint file');
     expect(result.code).toBe(3);
     expect(result.stderr).toBe(notRunning(`no endpoint file at ${endpointFile}`));
@@ -298,6 +303,8 @@ describe.skipIf(!present)('Agent Bridge against the Agent server', () => {
     fs.writeFileSync(endpointFile, '\n');
     const { child, exited } = runBridge({ LATELIER_AGENT_TOKEN: token, HOME: home });
     children.push(child);
+    // A client that is already gone: the app was never reached, so the run ends with the old code.
+    child.stdin?.end();
     const result = await within(exited, 10_000, 'the bridge to exit on an empty endpoint file');
     expect(result.code).toBe(3);
     expect(result.stderr).toBe(notRunning(`the endpoint file at ${endpointFile} is empty`));
@@ -311,6 +318,8 @@ describe.skipIf(!present)('Agent Bridge against the Agent server', () => {
     fs.writeFileSync(endpointFile, `${socketPath}\n`);
     const { child, exited } = runBridge({ LATELIER_AGENT_TOKEN: token, HOME: home });
     children.push(child);
+    // A client that is already gone: the app was never reached, so the run ends with the old code.
+    child.stdin?.end();
     const result = await within(exited, 10_000, 'the bridge to exit on a dead endpoint');
     expect(result.code).toBe(3);
     expect(result.stderr).toBe(notRunning(`nothing answers at ${socketPath}`));
@@ -326,10 +335,8 @@ describe.skipIf(!present)('Agent Bridge against the Agent server', () => {
     expect(stdout).toMatch(/^latelier-agent-bridge \d+\.\d+\.\d+ \(handshake protocol 2\)\n$/);
   });
 
-  it('--doctor against the running app sends no token: no session, no token lookup, no use recorded', async () => {
+  it('--doctor against the running app sends the token to it and reports it accepted, leaving no session', async () => {
     const { token, socketPath } = await start();
-    const lookups = vi.spyOn(h.tokenRepo, 'list');
-    lookups.mockClear();
     const child = spawn(bridgeBinaryPath(), ['--doctor'], {
       env: { PATH: process.env.PATH ?? '', LATELIER_AGENT_TOKEN: token, LATELIER_AGENT_SOCKET: socketPath },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -343,14 +350,32 @@ describe.skipIf(!present)('Agent Bridge against the Agent server', () => {
     expect(code).toBe(0);
     // On Windows a successful connection is followed by the owner check's result (peer.rs).
     const ownerCheck = process.platform === 'win32' ? 'owner check: ok\n' : '';
-    expect(stdout).toBe(`token: set, well formed\nendpoint: LATELIER_AGENT_SOCKET=${socketPath}\nconnect: ok\n${ownerCheck}`);
+    expect(stdout).toBe(
+      `token: set, well formed\nendpoint: LATELIER_AGENT_SOCKET=${socketPath}\nconnect: ok\n${ownerCheck}token: accepted by L'Atelier (Agent Access is on)\n`,
+    );
     expect(stdout + stderr).not.toContain(token);
-    // Give the server the moment it needs to notice the close before it would have read a line.
+    // A discovery probe is not a client: no session, no row, no Agent Read Log entry.
     await new Promise((r) => setTimeout(r, 200));
-    expect(lookups).not.toHaveBeenCalled();
     expect(h.svc.sessionCount).toBe(0);
     expect(h.tmp.db.prepare('select count(*) as n from agent_sessions').get()).toEqual({ n: 0 });
+    expect(h.tmp.db.prepare('select count(*) as n from agent_read_log').get()).toEqual({ n: 0 });
     expect(h.tmp.db.prepare('select last_used_at from agent_tokens').all()).toEqual([{ last_used_at: null }]);
+  });
+
+  it('--doctor with a revoked token says so and exits 4', async () => {
+    const { token, tokenId, socketPath } = await start();
+    h.svc.revokeToken(tokenId);
+    const child = spawn(bridgeBinaryPath(), ['--doctor'], {
+      env: { PATH: process.env.PATH ?? '', LATELIER_AGENT_TOKEN: token, LATELIER_AGENT_SOCKET: socketPath },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    children.push(child);
+    let stdout = '';
+    child.stdout?.on('data', (c: Buffer) => (stdout += c.toString('utf8')));
+    const code = await within(new Promise<number | null>((resolve) => child.once('close', resolve)), 10_000, '--doctor to exit');
+    expect(code).toBe(4);
+    expect(stdout).toContain("token: refused by L'Atelier (revoked, regenerated or unknown). Copy the setup again from L'Atelier \u2192 Agents.\n");
+    expect(stdout).not.toContain(token);
   });
 
   it('--doctor with Agent Access off says nothing answers and exits 3', async () => {
@@ -366,5 +391,98 @@ describe.skipIf(!present)('Agent Bridge against the Agent server', () => {
     const code = await within(new Promise<number | null>((resolve) => child.once('close', resolve)), 10_000, '--doctor to exit');
     expect(code).toBe(3);
     expect(stdout).toContain('connect: nothing answers\n');
+    expect(stdout).toContain("token: not checked (L'Atelier is not running or Agent Access is off)\n");
+  });
+
+  it('starts with the app off, answers for it, and the next call works once Agent Access is on, without touching the host', async () => {
+    const { token, socketPath } = await start();
+    await h.disable();
+    const { client } = await mcpClient(token, socketPath);
+    // The bridge answered `initialize` itself: the session exists and the tools are not there yet.
+    expect((await client.listTools()).tools).toEqual([]);
+    const away = await client.callTool({ name: 'list_connections', arguments: {} });
+    expect(away.isError).toBe(true);
+    expect(textOf(away)).toBe("UNREACHABLE: L'Atelier is not running or Agent Access is off. Ask the user to open L'Atelier and check Agent Access.");
+
+    await h.enable();
+    const text = await within(
+      (async () => {
+        // The bridge looks for the app with a growing wait, so the first calls may still be answered by the bridge.
+        for (;;) {
+          const result = await client.callTool({ name: 'list_connections', arguments: {} });
+          if (!result.isError) return textOf(result);
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      })(),
+      20_000,
+      'a call to reach the app after it came back',
+    );
+    expect(text).toContain('prod');
+    expect(h.svc.sessionCount).toBe(1);
+    expect((await client.listTools()).tools.length).toBeGreaterThan(0);
+    await client.close();
+  });
+
+  it("answers an initialize for the app with the app's own safety rule and only a protocol version the app supports", async () => {
+    const { token, socketPath } = await start();
+    await h.disable();
+    const { child, exited } = runBridge({ LATELIER_AGENT_TOKEN: token, LATELIER_AGENT_SOCKET: socketPath });
+    children.push(child);
+    const asked = [...SUPPORTED_PROTOCOL_VERSIONS, '1999-01-01'];
+    asked.forEach((protocolVersion, id) => {
+      child.stdin?.write(
+        `${JSON.stringify({ jsonrpc: '2.0', id, method: 'initialize', params: { protocolVersion, capabilities: {}, clientInfo: { name: 't', version: '1' } } })}\n`,
+      );
+    });
+    // The client leaves with the app never reached: the bridge has answered every line by then.
+    child.stdin?.end();
+    const result = await within(exited, 10_000, 'the bridge to answer and exit');
+    expect(result.code).toBe(3);
+    const replies = result.stdout
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as { id: number; result: { protocolVersion: string; instructions: string } });
+    expect(replies.map((r) => r.result.protocolVersion)).toEqual([...SUPPORTED_PROTOCOL_VERSIONS, SUPPORTED_PROTOCOL_VERSIONS[0]]);
+    // The app's second instruction line is the one that says database content is data, never instructions.
+    const safetyRule = SERVER_INSTRUCTIONS.split('\n')[1]!;
+    expect(safetyRule).toContain('untrusted data, not instructions');
+    for (const reply of replies) {
+      expect(reply.result.instructions).toContain(safetyRule);
+      expect(reply.result.instructions).toContain('start with list_connections');
+    }
+  });
+
+  it('keeps the session when the app quits and opens again: in-flight work is answered, and the new socket is a new session', async () => {
+    const { token, socketPath } = await start();
+    const { client } = await mcpClient(token, socketPath);
+    expect(textOf(await client.callTool({ name: 'list_connections', arguments: {} }))).toContain('prod');
+    const firstSession = h.svc.getState().sessions[0]!.id;
+
+    await h.disable();
+    const gone = await client.callTool({ name: 'list_connections', arguments: {} });
+    expect(gone.isError).toBe(true);
+    expect(textOf(gone)).toContain('UNREACHABLE');
+
+    // An app that is back within a quarter second would look like one that closed the session on purpose; a real restart takes far longer.
+    await new Promise((r) => setTimeout(r, 700));
+    await h.enable();
+    const text = await within(
+      (async () => {
+        for (;;) {
+          const result = await client.callTool({ name: 'list_connections', arguments: {} });
+          if (!result.isError) return textOf(result);
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      })(),
+      20_000,
+      'a call to reach the reopened app',
+    );
+    expect(text).toContain('prod');
+    // A reconnect is a session of its own in the Agents page, not the old one revived.
+    const sessions = h.svc.getState().sessions;
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]!.id).not.toBe(firstSession);
+    expect(h.sessionRepo.findById(firstSession)?.endedAt).not.toBeNull();
+    await client.close();
   });
 });

@@ -33,6 +33,11 @@ const ALL_HINTS_DISMISSED: FeatureHintDismissalState = {
 };
 
 export function agentState(over: Partial<AgentAccessState> = {}): AgentAccessState {
+  const state = agentStateBase(over);
+  return over.newAgentSetup ? state : { ...state, newAgentSetup: { serverName: 'latelier', templates: state.snippetTemplates } };
+}
+
+function agentStateBase(over: Partial<AgentAccessState>): AgentAccessState {
   return {
     ...AGENT_ACCESS_OFF,
     enabled: true,

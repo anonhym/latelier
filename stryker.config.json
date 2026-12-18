@@ -17,6 +17,7 @@
     "src/features/agents/agentsPage.ts",
     "src/features/agents/agentsTime.ts",
     "src/features/agents/connectPanel.ts",
+    "src/features/agents/connectCopy.ts",
     "src/features/agents/homeModel.ts",
     "src/features/agents/needsYou.ts",
     "src/features/agents/agentToasts.ts",

@@ -20,7 +20,7 @@ import type {
   PrivilegeResult,
   SnippetClient,
 } from '@shared/types';
-import { AGENT_ACCESS_KEY } from '../ipc/prefKeys.ts';
+import { AGENT_ACCESS_KEY, AGENT_SERVER_NAMES_KEY } from '../ipc/prefKeys.ts';
 import type { Logger } from '../log.ts';
 import { ConflictError, NotFoundError, SystemError, ValidationError } from '../errors.ts';
 import { classifyMongoOpError } from '../mongo/errors.ts';
@@ -38,7 +38,7 @@ import {
 } from '../agent/dialogCopy.ts';
 import type { BridgeHandle } from '../agent/bridgeInstall.ts';
 import { failedVerdict, privilegeVerdict } from '../agent/privilegeVerdict.ts';
-import { claudeCodeCommandTemplate, configSnippet, snippetLabel, snippetTemplates } from '../agent/snippets.ts';
+import { assignServerNames, MCP_SERVER_NAME, NEW_AGENT_SLUG, claudeCodeCommandTemplate, configSnippet, snippetLabel, snippetTemplates } from '../agent/snippets.ts';
 import { ConnectionRequests } from '../agent/connectionRequests.ts';
 import { AgentGate, type AgentPool } from '../agent/AgentGate.ts';
 import { AgentServer, type AgentSessionEvent } from '../agent/AgentServer.ts';
@@ -437,6 +437,25 @@ export class AgentAccessService {
     return this.deps.tokenRepo.list().map((row) => toInfo(row, counts.get(row.id)));
   }
 
+  private storedServerNames(): Record<string, string> {
+    return this.deps.appState.get<Record<string, string>>(AGENT_SERVER_NAMES_KEY) ?? {};
+  }
+
+  /** The MCP server name each Agent's setup registers: the stored one, or the one its first copy would give it. */
+  private serverNames(): Map<string, string> {
+    const agents = this.deps.tokenRepo.list().map((r) => ({ id: r.id, name: r.name, createdAt: r.created_at }));
+    return assignServerNames(agents, this.storedServerNames());
+  }
+
+  /** The Agent's name for its server, stored now so it never changes after this copy. */
+  private commitServerName(id: string): string {
+    const name = this.serverNames().get(id);
+    if (!name) throw new NotFoundError(`agent token ${id} not found`);
+    const stored = this.storedServerNames();
+    if (stored[id] !== name) this.deps.appState.set(AGENT_SERVER_NAMES_KEY, { ...stored, [id]: name });
+    return name;
+  }
+
   private sessionCounts(): Map<string, SessionCounts> {
     // Only what the lists show: an open row the server does not hold is left out of them, so out of the counts too.
     this.tokenCounts ??= this.deps.sessionRepo.countsByToken(this.server.liveSessions().map((s) => s.id));
@@ -470,6 +489,12 @@ export class AgentAccessService {
 
   revokeToken(id: string): void {
     if (!this.deps.tokenRepo.deleteById(id)) throw new NotFoundError(`agent token ${id} not found`);
+    const stored = this.storedServerNames();
+    if (Object.hasOwn(stored, id)) {
+      const rest = { ...stored };
+      delete rest[id];
+      this.deps.appState.set(AGENT_SERVER_NAMES_KEY, rest);
+    }
     this.gate.revokeToken(id);
     this.server.closeSessionsForToken(id);
   }
@@ -491,6 +516,12 @@ export class AgentAccessService {
     this.requests.expire();
     const sessions = this.liveSessions();
     const shared = new Set(this.deps.connRepo.listShared().map((c) => c.id));
+    const agentSetups: AgentAccessState['agentSetups'] = {};
+    for (const [id, serverName] of this.serverNames()) {
+      agentSetups[id] = { serverName, templates: snippetTemplates(this.deps.bridge.installedPath, this.deps.platform, serverName) };
+    }
+    // An Agent not yet created takes latelier while it is free; otherwise its name comes from the name typed, which main does not know yet.
+    const newServerName = [...this.serverNames().values()].includes(MCP_SERVER_NAME) ? `${MCP_SERVER_NAME}-${NEW_AGENT_SLUG}` : MCP_SERVER_NAME;
     const privilege: Record<string, PrivilegeResult> = {};
     for (const [id, result] of this.privilegeByConnection) {
       if (shared.has(id)) privilege[id] = result;
@@ -506,6 +537,11 @@ export class AgentAccessService {
       bridgePath: this.deps.bridge.installedPath,
       claudeCodeCommand: claudeCodeCommandTemplate(this.deps.bridge.installedPath, this.deps.platform),
       snippetTemplates: snippetTemplates(this.deps.bridge.installedPath, this.deps.platform),
+      agentSetups,
+      newAgentSetup: {
+        serverName: newServerName,
+        templates: snippetTemplates(this.deps.bridge.installedPath, this.deps.platform, newServerName),
+      },
       connectionRequests: this.requests.list(),
       platformCaveat: this.deps.platform === 'win32' ? 'windows-pipe' : null,
       privilege,
@@ -651,7 +687,7 @@ export class AgentAccessService {
     // The app may have begun quitting while the question was open: nothing is created after that.
     if (answer.response !== COPY_CONFIRMED || this.stopped) return { cancelled: true };
     const { info, token } = this.addToken(name);
-    const text = configSnippet(client, this.deps.bridge.installedPath, token, this.deps.platform);
+    const text = configSnippet(client, this.deps.bridge.installedPath, token, this.deps.platform, this.commitServerName(info.id));
     try {
       await this.deps.dialogs.writeClipboard(text);
     } catch (err) {
@@ -679,7 +715,7 @@ export class AgentAccessService {
     if (answer.response !== COPY_CONFIRMED || this.stopped) return { cancelled: true };
     const { info, token } = this.regenerateToken(id);
     this.emitState();
-    const text = configSnippet(client, this.deps.bridge.installedPath, token, this.deps.platform);
+    const text = configSnippet(client, this.deps.bridge.installedPath, token, this.deps.platform, this.commitServerName(info.id));
     try {
       await this.deps.dialogs.writeClipboard(text);
     } catch (err) {

@@ -2,7 +2,7 @@ import React from 'react';
 import { api } from '../../api/atelier';
 import { logFailure } from '../../utils/rendererLog';
 import type { AgentCallSummary } from '@shared/types';
-import { USED_NOW_WINDOW_MS, foldActivity, type ConnectionActivity } from './homeModel';
+import { USED_NOW_WINDOW_MS, foldActivity, markFailed, markRead, type ConnectionActivity } from './homeModel';
 import { compareCodeUnits } from '../../utils/codeUnitOrder';
 
 const PAGE = 50;
@@ -34,29 +34,42 @@ export async function readRecentCalls(connectionId: string, now: number): Promis
  * the renderer from `list-calls` and kept current by `call-event`. Held above
  * the Agents tab for the run: each Connection's log is read once, the first
  * time `active` is true with it listed, and new calls are folded in as they
- * come, so Home never re-reads on mount.
+ * come, so Home never re-reads on mount. A read that fails is kept as a
+ * failed record, so Home says "could not read" rather than "never", and
+ * `retry` reads that Connection again.
  */
-export function useConnectionActivity(connectionIds: readonly string[], active: boolean): ReadonlyMap<string, ConnectionActivity> {
+export function useConnectionActivity(
+  connectionIds: readonly string[],
+  active: boolean,
+): { activity: ReadonlyMap<string, ConnectionActivity>; retry: (connectionId: string) => void } {
   const [activity, setActivity] = React.useState<ReadonlyMap<string, ConnectionActivity>>(new Map());
   const read = React.useRef(new Set<string>());
   const idsKey = [...connectionIds].sort(compareCodeUnits).join('\u0000');
+
+  // Connections whose read is out: a Retry pressed twice is one read, and the failed record stays until the read answers.
+  const inFlight = React.useRef(new Set<string>());
+  const readOne = React.useCallback((id: string, now: number) => {
+    if (inFlight.current.has(id)) return;
+    inFlight.current.add(id);
+    read.current.add(id);
+    readRecentCalls(id, now)
+      .then(
+        (rows) => setActivity((prev) => foldActivity(rows, markRead(prev, id))),
+        (err: unknown) => {
+          logFailure('reading recent Agent calls', err);
+          setActivity((prev) => markFailed(prev, id));
+        },
+      )
+      .finally(() => inFlight.current.delete(id));
+  }, []);
 
   React.useEffect(() => {
     if (!active) return;
     const now = Date.now();
     for (const id of idsKey === '' ? [] : idsKey.split('\u0000')) {
-      if (read.current.has(id)) continue;
-      read.current.add(id);
-      readRecentCalls(id, now).then(
-        (rows) => setActivity((prev) => foldActivity(rows, prev)),
-        (err: unknown) => {
-          // Read again the next time the list or the tab changes.
-          read.current.delete(id);
-          logFailure('reading recent Agent calls', err);
-        },
-      );
+      if (!read.current.has(id)) readOne(id, now);
     }
-  }, [idsKey, active]);
+  }, [idsKey, active, readOne]);
 
   React.useEffect(() => {
     if (!active) return undefined;
@@ -68,5 +81,6 @@ export function useConnectionActivity(connectionIds: readonly string[], active: 
     }
   }, [active]);
 
-  return activity;
+  const retry = React.useCallback((id: string) => readOne(id, Date.now()), [readOne]);
+  return { activity, retry };
 }

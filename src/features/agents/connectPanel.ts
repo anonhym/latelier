@@ -1,4 +1,4 @@
-import type { AgentCopyResult, AgentSessionInfo, SnippetClient } from '@shared/types';
+import type { AgentAccessState, AgentCopyResult, AgentSessionInfo, SnippetClient } from '@shared/types';
 import { compareCodeUnits } from '../../utils/codeUnitOrder';
 
 /** Agent names are 1 to 64 characters, as `agent_tokens.name`. */
@@ -18,6 +18,8 @@ export interface ConnectPanelState {
   client: SnippetClient;
   copying: boolean;
   tokenId: string | null;
+  /** An existing Agent's panel, opened to reconnect it: its wording says so (X30 §6). */
+  reconnect: boolean;
   /** When main's clipboard write returned, and for which client. */
   copiedAt: string | null;
   copiedClient: SnippetClient | null;
@@ -31,7 +33,7 @@ export type ConnectPanelAction =
   | { type: 'copyFailed' };
 
 export function initialConnectPanel(client: SnippetClient, tokenId: string | null = null): ConnectPanelState {
-  return { name: '', client, copying: false, tokenId, copiedAt: null, copiedClient: null };
+  return { name: '', client, copying: false, tokenId, reconnect: tokenId !== null, copiedAt: null, copiedClient: null };
 }
 
 export function connectPanelReducer(state: ConnectPanelState, action: ConnectPanelAction): ConnectPanelState {
@@ -68,6 +70,16 @@ export function canCopy(state: ConnectPanelState): boolean {
   return !state.copying && nameValid(state);
 }
 
+/**
+ * Why Copy cannot be pressed: a setup copied while Agent Access is off or the
+ * bridge is missing would wait for a first call that cannot arrive (X30 §6).
+ */
+export function copyBlockedReason(state: Pick<AgentAccessState, 'enabled' | 'bridgeInstalled'>): string | null {
+  if (!state.enabled) return 'Agent Access is off';
+  if (!state.bridgeInstalled) return 'The Agent Bridge is not installed';
+  return null;
+}
+
 /** What pressing Copy asks of main: a new Agent the first time, its setup again after. */
 export function copyRequest(
   state: ConnectPanelState,
@@ -88,12 +100,19 @@ export function clipboardClearAt(copiedAt: string): string {
   return new Date(new Date(copiedAt).getTime() + CLIPBOARD_CLEAR_MS).toISOString();
 }
 
-/** The first session with this token: the one that turns step 4 green. */
+/**
+ * The first session with this token since the setup was copied: the one that
+ * turns the last step green. Copying again ends the Agent's live sessions, so
+ * an older one never counts as the reconnect.
+ */
 export function firstSessionOf(
   sessions: ReadonlyArray<AgentSessionInfo>,
   tokenId: string | null,
+  copiedAt: string,
 ): AgentSessionInfo | null {
-  const mine = sessions.filter((s) => s.tokenId === tokenId).sort((a, b) => compareCodeUnits(a.startedAt, b.startedAt));
+  const mine = sessions
+    .filter((s) => s.tokenId === tokenId && compareCodeUnits(s.startedAt, copiedAt) >= 0)
+    .sort((a, b) => compareCodeUnits(a.startedAt, b.startedAt));
   return mine[0] ?? null;
 }
 

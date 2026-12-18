@@ -660,6 +660,24 @@ describe('the session page', () => {
     expect(m.onNavigate).not.toHaveBeenCalled();
   });
 
+  it('enables Next session when a newer session of the Agent starts while the page is open', async () => {
+    let newerId: string | null = null;
+    const getSession = vi.fn(async () => ({ session: storedRow(), olderId: null, newerId }));
+    installAtelierMock({ agentAccess: { getSession } });
+    const view = (state: AgentAccessState) => (
+      <SessionPage page={{ kind: 'session', sessionId: 's1', tokenId: 't1' }} state={state} openConnection={() => {}} onOpenQuery={() => {}} onNavigate={() => {}} />
+    );
+    const before = agentState({ tokens: [token('t1', 'laptop-claude')] });
+    const { rerender } = render(view(before));
+    await screen.findByTestId('session-identity');
+    expect((screen.getByRole('button', { name: 'Next session' }) as HTMLButtonElement).disabled).toBe(true);
+    // The newer session starts: the state gains it and the read now knows its id.
+    newerId = 's2';
+    rerender(view(agentState({ tokens: [token('t1', 'laptop-claude')], sessions: [{ ...LIVE, id: 's2' }] })));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Next session' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(getSession).toHaveBeenCalledTimes(2);
+  });
+
   it('says it could not load the session on a failed read, and Retry reads it again', async () => {
     let fail = true;
     const getSession = vi.fn(async () => {
