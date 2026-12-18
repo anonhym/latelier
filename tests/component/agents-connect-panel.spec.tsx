@@ -3,7 +3,7 @@
 // session, and never a token in the DOM.
 import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '../helpers/render';
+import { act, fireEvent, render, screen, waitFor, within } from '../helpers/render';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { agentState, liveSession, token } from '../helpers/agentsWorkspace';
 import { ConnectAgentPanel } from '../../src/features/agents/ConnectAgentPanel';
@@ -29,10 +29,11 @@ function deferred<T>() {
  * The panel as the Agents tab draws it: its state lives in `useAgentsTab`,
  * above the panel, and `shown` false stands for any page or tab in front of it.
  */
-function Tab({ state, tokenId, shown, onNavigate }: { state: AgentAccessState; tokenId?: string; shown: boolean; onNavigate: (p: AgentsPage) => void }) {
+function Tab({ state, tokenId, shown, onNavigate, nonce = 0 }: { state: AgentAccessState; tokenId?: string; shown: boolean; onNavigate: (p: AgentsPage) => void; nonce?: number }) {
   const tab = useAgentsTab();
   const { show } = tab;
-  React.useEffect(() => show(tokenId ? { kind: 'connect', tokenId } : { kind: 'connect' }), [show, tokenId]);
+  // `nonce` stands for choosing the page again from a menu: `show` runs once more with the same page.
+  React.useEffect(() => show(tokenId ? { kind: 'connect', tokenId } : { kind: 'connect' }), [show, tokenId, nonce]);
   if (!shown || !tab.open || tab.page.kind !== 'connect') return null;
   return <ConnectAgentPanel state={state} tokenId={tab.page.tokenId} drafts={tab.connectDrafts} onAction={tab.connectAction} onNavigate={onNavigate} />;
 }
@@ -44,6 +45,7 @@ function mount(state: AgentAccessState = agentState(), tokenId?: string) {
   installAtelierMock({ agentAccess: { connectClient, copySetup } });
   const onNavigate = vi.fn();
   let current = state;
+  let opened = 0;
   const view = render(<Tab state={state} tokenId={tokenId} shown onNavigate={onNavigate} />);
   return {
     connect,
@@ -54,6 +56,7 @@ function mount(state: AgentAccessState = agentState(), tokenId?: string) {
       current = next;
       view.rerender(<Tab state={next} tokenId={tokenId} shown onNavigate={onNavigate} />);
     },
+    reopen: () => view.rerender(<Tab state={current} tokenId={tokenId} shown onNavigate={onNavigate} nonce={++opened} />),
     setShown: (shown: boolean) => view.rerender(<Tab state={current} tokenId={tokenId} shown={shown} onNavigate={onNavigate} />),
   };
 }
@@ -259,11 +262,10 @@ describe('the Connect an Agent panel', () => {
       fireEvent.click(copyButton());
       await screen.findByTestId('connect-copied');
       expect(m.copySetup).toHaveBeenCalledTimes(1);
-      cleanup();
-      uninstallAtelierMock();
-      const again = mount(agentState({ tokens: [OLD] }), 't-old');
+      m.reopen();
       expect(screen.queryByTestId('connect-copied')).toBeNull();
-      expect(again.copySetup).not.toHaveBeenCalled();
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Reconnect desktop');
+      expect(m.copySetup).toHaveBeenCalledTimes(1);
     });
   });
 
