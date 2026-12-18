@@ -177,7 +177,7 @@ export class AgentProposalService {
   statusFor(tokenId: string, proposalId: string): { status: AgentProposalStatus; savedFor: AgentProposalSavedFor | null } {
     const row = this.deps.repo.findById(proposalId);
     if (row === null || !this.deps.repo.backs(proposalId, tokenId)) {
-      throw invalidInput('proposalId', 'is not a Proposal this Agent filed', 'The proposalId that propose_reference_rule returned is accepted');
+      throw invalidInput('proposalId', 'is not a Proposal this Agent filed', 'The proposalId that propose_reference_rule or submit_notes returned is accepted');
     }
     const shown = this.refresh(row);
     return { status: shown.status, savedFor: shown.savedFor };
