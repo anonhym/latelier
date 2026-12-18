@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   AgentNoteLineStatus,
   AgentNoteProposal,
+  AgentNoteProposalLine,
   AgentNoteProposalDecideInput,
   AgentNoteProposalDecideResult,
   AgentNoteProposalEvent,
@@ -18,12 +19,17 @@ import {
   isOpen,
   limitReached,
   lineIsObsolete,
+  linesLimitReached,
+  MAX_LINES_PER_NOTE_PROPOSAL,
   MAX_OPEN_NOTE_PROPOSALS_PER_TOKEN,
   needsNewProposal,
   nextStatus,
   OPEN_NOTE_STATUSES,
   submitItemAction,
+  suggestProposalSavedFor,
+  suggestSavedFor,
   sweepEvent,
+  touchTime,
 } from '../agent/noteProposalLifecycle.ts';
 import type { AgentNoteProposals, NoteSubmitPlan, SubmitNotesRequest } from '../agent/tools.ts';
 import type { AgentNoteProposalRepo, NewNoteProposal, StoredNoteProposal } from '../db/repositories/AgentNoteProposalRepo.ts';
@@ -39,6 +45,9 @@ export type NoteProposalAuthor = Pick<AgentSessionIdentity, 'sessionId' | 'token
 /** The cap's refusal names Note Proposals: X28's are counted apart and have their own. */
 export const NOTE_PROPOSAL_LIMIT_MESSAGE = `This Agent already has ${MAX_OPEN_NOTE_PROPOSALS_PER_TOKEN} open Note Proposals. Add to one of them (the same database or collection), or wait until the user decides some.`;
 
+/** A Proposal is one Database or Collection; its lines are capped so a looping Agent cannot grow it without end. */
+export const NOTE_PROPOSAL_LINES_MESSAGE = `This Note Proposal already holds ${MAX_LINES_PER_NOTE_PROPOSAL} lines, the most one can hold. Submit new text for fields it already has, or wait until the user decides it.`;
+
 const MOVE_VERB = { later: 'set aside', reopen: 'reopened' } as const;
 
 export interface AgentNoteProposalDeps {
@@ -46,7 +55,7 @@ export interface AgentNoteProposalDeps {
   /** The one reader and writer of Notes: `effective` for what a Connection reads, `write` for every row. */
   notes: Pick<NotesService, 'effective' | 'write' | 'notifyFamily' | 'notifyConnections'>;
   /** Read without opening any text: which Family a Connection is in, which rows a target holds, how many Unreviewed Notes an Agent has. */
-  notesRepo: Pick<NotesRepo, 'familyIdOfConnection' | 'findIdByTarget' | 'countUnreviewedByToken'>;
+  notesRepo: Pick<NotesRepo, 'familyIdOfConnection' | 'findIdByTarget' | 'countUnreviewedByToken' | 'listByOwner'>;
   /** "Save Notes without asking" is read from the token row at call time. */
   tokenRepo: Pick<AgentTokenRepo, 'findById'>;
   connections: { findById(id: string): { id: string; name: string } | null };
@@ -96,7 +105,8 @@ export class AgentNoteProposalService implements AgentNoteProposals {
    */
   submit(author: NoteProposalAuthor, input: SubmitNotesRequest): NoteSubmitPlan {
     // Expiry is lazy: a Proposal past its 30 days must not count toward the cap or take new lines.
-    this.sweep();
+    // Only this Agent's: the cap and the open Proposal it adds to are its own, and a call must not pay for every Agent's.
+    this.sweep(author.tokenId);
     const connection = this.deps.connections.findById(input.connectionId);
     // The gate passed it a moment ago; a Connection deleted since reads as not shared, as the gate would say.
     if (connection === null) throw new AgentToolError('NOT_SHARED');
@@ -145,6 +155,9 @@ export class AgentNoteProposalService implements AgentNoteProposals {
     }
 
     const open = lines.length === 0 ? null : this.deps.repo.findOpen(author.tokenId, connectionId, database, collection);
+    const held = open === null ? [] : this.deps.repo.lineFields(open.id);
+    const added = lines.filter((line) => !held.includes(line.field)).length;
+    if (linesLimitReached(held.length, added)) throw new AgentToolError('PROPOSAL_LIMIT', NOTE_PROPOSAL_LINES_MESSAGE);
     let created: NewNoteProposal | null = null;
     if (needsNewProposal({ hasOpenForTarget: open !== null, anyLine: lines.length > 0 })) {
       if (limitReached(this.deps.repo.countOpen(author.tokenId))) throw new AgentToolError('PROPOSAL_LIMIT', NOTE_PROPOSAL_LIMIT_MESSAGE);
@@ -166,7 +179,8 @@ export class AgentNoteProposalService implements AgentNoteProposals {
     const proposal = created ?? open;
     if (saves.length === 0 && proposal === null) return { results, proposalId: null };
 
-    const touchedAt = this.nowIso();
+    // Strictly after the last touch: a decide names the updatedAt the user saw, so a change must always move it.
+    const touchedAt = open === null ? this.nowIso() : touchTime(this.nowMs(), open.updatedAt);
     return {
       results,
       proposalId: proposal === null ? null : proposal.id,
@@ -211,21 +225,28 @@ export class AgentNoteProposalService implements AgentNoteProposals {
     this.sweep();
     return this.deps.repo.list(query).map((row) => {
       const visible = this.visibleNotes(row);
-      return {
-        ...row,
-        familyId: this.deps.notesRepo.familyIdOfConnection(row.connectionId),
-        lines: this.deps.repo.lines(row.id).map((line) => {
-          const current = visible.get(noteKey({ dbName: row.dbName, collection: row.collection, field: line.field }));
-          return {
-            id: line.id,
-            field: line.field,
-            text: line.text,
-            status: line.status,
-            noteId: line.noteId,
-            current: current === undefined ? null : { text: current.text, origin: current.origin, reviewed: current.reviewed },
-          };
-        }),
-      };
+      const familyId = this.deps.notesRepo.familyIdOfConnection(row.connectionId);
+      const filter = row.collection === '' ? { dbName: row.dbName } : { dbName: row.dbName, collection: row.collection };
+      const familyNotes = new Map(familyId === null ? [] : this.deps.notesRepo.listByOwner({ familyId }, filter).map((n) => [noteKey(n), n]));
+      const lines = this.deps.repo.lines(row.id).map((line): AgentNoteProposalLine => {
+        const target = { dbName: row.dbName, collection: row.collection, field: line.field };
+        const current = visible.get(noteKey(target));
+        // Any row, readable or not, hidden or not: the Connection keeps showing its own over the Family's.
+        const connectionHoldsRow = this.deps.notesRepo.findIdByTarget({ connectionId: row.connectionId }, row.dbName, row.collection, line.field) !== null;
+        const family = connectionHoldsRow ? familyNotes.get(noteKey(target)) : undefined;
+        return {
+          id: line.id,
+          field: line.field,
+          text: line.text,
+          status: line.status,
+          noteId: line.noteId,
+          current: current === undefined ? null : { text: current.text, origin: current.origin, reviewed: current.reviewed },
+          familyCurrent: family === undefined ? null : { text: family.text, reviewed: family.reviewed },
+          suggestedSavedFor: suggestSavedFor({ inFamily: familyId !== null, connectionHoldsRow }),
+        };
+      });
+      const pending = lines.filter((l) => l.status === 'pending').map((l) => l.suggestedSavedFor);
+      return { ...row, familyId, suggestedSavedFor: suggestProposalSavedFor(familyId !== null, pending), lines };
     });
   }
 
@@ -234,7 +255,10 @@ export class AgentNoteProposalService implements AgentNoteProposals {
    * as a Note for `savedFor`, reviewed, with the Agent as author, and every
    * other pending line is declined. The only path that writes a Note from a
    * Proposal. The text was scanned when it was submitted, so it is not
-   * scanned again. One transaction: no Note without its accepted line.
+   * scanned again. One transaction: no Note without its accepted line. The
+   * user decided on what they were shown: a Proposal whose `updatedAt` moved
+   * since (the Agent replaced a line's text) answers CONFLICT and writes
+   * nothing, so no text is saved that the user never saw.
    */
   decide(input: AgentNoteProposalDecideInput): AgentNoteProposalDecideResult {
     const row = this.refresh(this.found(input.id));
@@ -245,16 +269,20 @@ export class AgentNoteProposalService implements AgentNoteProposals {
       if (familyId === null) throw new ValidationError(`connection ${row.connectionId} is in no Family`);
       owner = { familyId };
     }
-    const lines = this.deps.repo.lines(row.id);
-    const known = new Set(lines.map((l) => l.field));
-    if (input.acceptFields.some((field) => !known.has(field))) {
-      throw new ValidationError(`acceptFields names a field that is not a line of Note Proposal ${row.id}`, { field: 'acceptFields' });
-    }
     const ticked = new Set(input.acceptFields);
     const author = agentAuthor(row.tokenId, row.tokenName, true);
     let accepted = 0;
     let declined = 0;
     this.deps.repo.transaction(() => {
+      // Compared and read inside the transaction, so the lines saved are the lines this updatedAt names.
+      if (this.deps.repo.findById(row.id)?.updatedAt !== input.updatedAt) {
+        throw new ConflictError(`Note Proposal ${row.id} changed since it was shown; list it again before saving`);
+      }
+      const lines = this.deps.repo.lines(row.id);
+      const known = new Set(lines.map((l) => l.field));
+      if (input.acceptFields.some((field) => !known.has(field))) {
+        throw new ValidationError(`acceptFields names a field that is not a line of Note Proposal ${row.id}`, { field: 'acceptFields' });
+      }
       for (const line of lines) {
         if (line.status !== 'pending') continue;
         // A line whose text cannot be opened has nothing to save: it is declined like an unticked one.
@@ -288,9 +316,9 @@ export class AgentNoteProposalService implements AgentNoteProposals {
     return { ok: true };
   }
 
-  /** Expires the Proposals that should be and marks the lines that became obsolete (X31 §5.5). */
-  sweep(): void {
-    for (const row of this.deps.repo.listOpen()) this.refresh(row);
+  /** Expires the Proposals that should be and marks the lines that became obsolete (X31 §5.5): every Agent's, or one's. */
+  sweep(tokenId?: string): void {
+    for (const row of this.deps.repo.listOpen(tokenId)) this.refresh(row);
   }
 
   private found(id: string): StoredNoteProposal {

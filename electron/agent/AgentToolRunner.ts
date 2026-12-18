@@ -31,8 +31,8 @@ export interface AgentCallResult {
 export interface AgentToolRunnerDeps {
   gate: AgentGate;
   tools: readonly AgentTool[];
-  /** `transaction`, when given, holds a tool's own write and its row together. */
-  readLog: { insert(entry: AgentReadLogEntry): string; transaction?<T>(fn: () => T): T };
+  /** `transaction` holds a tool's own write and its row together. */
+  readLog: { insert(entry: AgentReadLogEntry): string; transaction<T>(fn: () => T): T };
   tokens: { touchLastUsed(id: string, at: string): void };
   connections: { findById(id: string): { id: string; name: string } | null };
   log: Pick<Logger, 'warn' | 'error'> & Partial<Pick<Logger, 'debug'>>;
@@ -247,14 +247,17 @@ export class AgentToolRunner {
       });
     };
     try {
-      rowId = commit !== undefined && this.deps.readLog.transaction ? this.deps.readLog.transaction(write) : write();
+      rowId = commit !== undefined ? this.deps.readLog.transaction(write) : write();
     } catch (err) {
       // Fail closed: a read the user cannot see afterwards does not happen.
       this.deps.log.error('agent', 'could not write the Agent Read Log row', {
         errName: err instanceof Error ? err.name : typeof err,
       });
       const refused = toAgentError(new AgentToolError('INTERNAL', RECORD_FAILED_MESSAGE));
-      return { kind: 'result', result: { isError: true, content: [{ type: 'text', text: errorText(refused) }] }, closeSession };
+      const refusedText = errorText(refused);
+      // A write that rolled back still happened as a call: it is recorded on its own, as what the Agent got.
+      if (commit !== undefined) this.recordRolledBack(summary, rawArgs, refusedText, ask.answer !== 'none');
+      return { kind: 'result', result: { isError: true, content: [{ type: 'text', text: refusedText }] }, closeSession };
     }
     // `answered`: this is a paused call's retry, carrying the user's answer, not a call of its own.
     this.deps.onRowWritten?.({ id: rowId, ...summary }, { answered: ask.answer !== 'none' });
@@ -273,6 +276,33 @@ export class AgentToolRunner {
       estimate: outcome!.estimate,
     });
     return { kind: 'result', result: { content: [{ type: 'text', text: layoutResult(meta, text) }] }, closeSession };
+  }
+
+  /**
+   * The row for a writing call whose transaction rolled back: outcome
+   * INTERNAL, nothing counted, no result summary, in an insert of its own.
+   * When the log itself is what failed this fails too, and the call stays
+   * refused with nothing recorded, as any call whose row cannot be written.
+   */
+  private recordRolledBack(summary: Omit<AgentCallSummary, 'id'>, rawArgs: unknown, text: string, answered: boolean): void {
+    const row: Omit<AgentCallSummary, 'id'> = {
+      ...summary,
+      outcome: 'INTERNAL',
+      docCount: 0,
+      bytes: Buffer.byteLength(text),
+      truncated: false,
+      appliedLimits: null,
+      serverCode: null,
+      codeName: null,
+    };
+    let id: string;
+    try {
+      id = this.deps.readLog.insert({ ...row, outcome: 'INTERNAL', requestJson: requestJsonOf(rawArgs), errorMessage: text, resultSummary: null });
+    } catch (err) {
+      this.deps.log.error('agent', 'could not record a rolled-back call either', { errName: err instanceof Error ? err.name : typeof err });
+      return;
+    }
+    this.deps.onRowWritten?.({ id, ...row }, { answered });
   }
 
   /** What a committed write announces. It cannot undo the write, so a failure is logged and the call still answers. */

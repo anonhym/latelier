@@ -11,7 +11,7 @@ import { hasUnsafeChars } from '../agent/safeText.ts';
 export const MAX_NOTE_CHARS = NOTE_MAX_CHARS;
 
 /** The longest database, collection or field path a Note target names. */
-const MAX_TARGET_NAME = 255;
+export const MAX_TARGET_NAME = 255;
 
 /** A Note is plain text over lines: a line feed and a tab are its only control characters. */
 const LAYOUT = /[\n\t]/g;
@@ -30,7 +30,31 @@ const LETTER = /\p{L}/u;
 
 const OBJECT_ID_RUN = /[0-9a-f]{24}/i;
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
-const DIGIT_RUN = /[0-9]{9}/;
+/** Nine digits of any script in a row: Arabic-Indic or Devanagari digits spell a number as well as ASCII ones. */
+const DIGIT_RUN = /\p{Nd}{9}/u;
+const ANY_DIGIT = /\p{Nd}/gu;
+
+/**
+ * What renders as nothing, or as a blank that is not whitespace: format
+ * characters (zero-width spaces and joiners, bidi controls, the soft hyphen),
+ * the Hangul fillers and the Braille blank. Removed before the scan, so none
+ * of them can split a value into pieces that each pass.
+ */
+const INVISIBLE = /[\p{Cf}\u115F\u1160\u3164\uFFA0\u2800]/gu;
+/** Combining marks, which can sit between two digits without showing a gap. */
+const MARKS = /\p{M}/gu;
+/** The ideographic full stop reads as a dot in an address; NFKC leaves it as it is. */
+const IDEOGRAPHIC_STOP = /\u3002/gu;
+
+/**
+ * The text as the scan reads it: compatibility forms folded (NFKC turns a
+ * fullwidth digit or `＠` and the one-dot leader `․` into their ASCII
+ * selves), then invisible characters and combining marks removed. Each step
+ * is one pass with one character class: linear.
+ */
+function scanView(text: string): string {
+  return text.normalize('NFKC').replace(INVISIBLE, '').replace(MARKS, '').replace(IDEOGRAPHIC_STOP, '.');
+}
 
 export function normalizeNoteText(raw: string): string {
   return raw.trim();
@@ -68,14 +92,18 @@ function looksLikeEmail(token: string): boolean {
  * email, objectId, uuid, digits. An ObjectId is any run of 24 or more hex
  * digits, which also catches longer hashes: the safer side of a filter. Every
  * pattern is linear. Enum values and codes pass: the scan does not try to
- * tell a value from a word.
+ * tell a value from a word. It reads `scanView(text)`, so look-alike and
+ * invisible characters do not hide a value; for the hex patterns a digit of
+ * any script counts as one.
  */
 export function scanNoteValues(text: string): NoteValueKind[] {
+  const view = scanView(text);
+  const hex = view.replace(ANY_DIGIT, '0');
   const kinds: NoteValueKind[] = [];
-  if (text.split(EMAIL_SEPARATORS).some(looksLikeEmail)) kinds.push('email');
-  if (OBJECT_ID_RUN.test(text)) kinds.push('objectId');
-  if (UUID.test(text)) kinds.push('uuid');
-  if (DIGIT_RUN.test(text)) kinds.push('digits');
+  if (view.split(EMAIL_SEPARATORS).some(looksLikeEmail)) kinds.push('email');
+  if (OBJECT_ID_RUN.test(hex)) kinds.push('objectId');
+  if (UUID.test(hex)) kinds.push('uuid');
+  if (DIGIT_RUN.test(view)) kinds.push('digits');
   return kinds;
 }
 

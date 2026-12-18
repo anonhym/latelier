@@ -2316,6 +2316,16 @@ export interface AgentNoteProposalLine {
   noteId: string | null;
   /** The effective Note on this Connection now, for "Now" beside "Proposed"; null when there is none. Hidden Notes read as null. */
   current: { text: string; origin: SettingOrigin; reviewed: boolean } | null;
+  /**
+   * The Family's own Note on this target, shown beside `current` when they
+   * differ: set only when the Connection holds its own row for the target
+   * (its own Note, an Override, or a hidden Note) and the Family holds a
+   * readable Note there. Saving for the Family replaces this text, not
+   * `current`. null otherwise.
+   */
+  familyCurrent: { text: string; reviewed: boolean } | null;
+  /** Who this line is best saved for: `connection` when the Connection is in no Family or holds its own row for the target. */
+  suggestedSavedFor: AgentProposalSavedFor;
 }
 
 /**
@@ -2339,8 +2349,10 @@ export interface AgentNoteProposal {
   updatedAt: string;
   decidedAt: string | null;
   expiresAt: string;
-  /** The Connection's Family id now, for the "save for the Family" default; null when it is in none. */
+  /** The Connection's Family id now; null when it is in none. */
   familyId: string | null;
+  /** The default for Save ticked: `family` only when the Connection is in a Family and every pending line suggests it. */
+  suggestedSavedFor: AgentProposalSavedFor;
   lines: AgentNoteProposalLine[];
 }
 
@@ -2354,6 +2366,8 @@ export interface AgentNoteProposalsQuery {
 /** Save ticked: the lines whose field is in `acceptFields` are saved for `savedFor`, every other pending line is declined. */
 export interface AgentNoteProposalDecideInput {
   id: string;
+  /** The Proposal's `updatedAt` as the user was shown it: a decide on a Proposal changed since answers CONFLICT and writes nothing. */
+  updatedAt: string;
   acceptFields: string[];
   savedFor: AgentProposalSavedFor;
 }

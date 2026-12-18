@@ -6,13 +6,18 @@ import {
   isOpen,
   limitReached,
   lineIsObsolete,
+  linesLimitReached,
+  MAX_LINES_PER_NOTE_PROPOSAL,
   MAX_OPEN_NOTE_PROPOSALS_PER_TOKEN,
   needsNewProposal,
   nextStatus,
   NOTE_PROPOSAL_TTL_DAYS,
   OPEN_NOTE_STATUSES,
   submitItemAction,
+  suggestProposalSavedFor,
+  suggestSavedFor,
   sweepEvent,
+  touchTime,
   type NoteProposalEvent,
 } from '../../electron/agent/noteProposalLifecycle';
 
@@ -120,5 +125,49 @@ describe('a Note Proposal lifecycle (X31 §5.5)', () => {
       expect(needsNewProposal({ hasOpenForTarget: false, anyLine: false })).toBe(false);
       expect(needsNewProposal({ hasOpenForTarget: true, anyLine: false })).toBe(false);
     });
+  });
+});
+
+describe('a Note Proposal\u2019s lines (X31 §5.4)', () => {
+  it('holds at most 200 lines: reaching 200 passes, one past it does not', () => {
+    expect(MAX_LINES_PER_NOTE_PROPOSAL).toBe(200);
+    expect(linesLimitReached(0, 50)).toBe(false);
+    expect(linesLimitReached(150, 50)).toBe(false);
+    expect(linesLimitReached(199, 1)).toBe(false);
+    expect(linesLimitReached(200, 1)).toBe(true);
+    expect(linesLimitReached(151, 50)).toBe(true);
+  });
+
+  it('counts only lines added: new text for held fields never reaches the cap', () => {
+    expect(linesLimitReached(200, 0)).toBe(false);
+  });
+});
+
+describe('touching an open Proposal', () => {
+  const at = Date.parse('2026-12-01T10:00:00.000Z');
+  it('stamps now when the clock moved past the last touch', () => {
+    expect(touchTime(at + 5000, '2026-12-01T10:00:00.000Z')).toBe('2026-12-01T10:00:05.000Z');
+  });
+
+  it('stamps one millisecond past the last touch when the clock has not moved, or went back', () => {
+    expect(touchTime(at, '2026-12-01T10:00:00.000Z')).toBe('2026-12-01T10:00:00.001Z');
+    expect(touchTime(at - 60_000, '2026-12-01T10:00:00.000Z')).toBe('2026-12-01T10:00:00.001Z');
+  });
+});
+
+describe('who a line is best saved for', () => {
+  it('is the Family only for a Connection in one that holds no row of its own for the target', () => {
+    expect(suggestSavedFor({ inFamily: true, connectionHoldsRow: false })).toBe('family');
+    expect(suggestSavedFor({ inFamily: true, connectionHoldsRow: true })).toBe('connection');
+    expect(suggestSavedFor({ inFamily: false, connectionHoldsRow: false })).toBe('connection');
+    expect(suggestSavedFor({ inFamily: false, connectionHoldsRow: true })).toBe('connection');
+  });
+
+  it('is the Family for a Proposal only when it is in one and every pending line suggests it', () => {
+    expect(suggestProposalSavedFor(true, ['family', 'family'])).toBe('family');
+    expect(suggestProposalSavedFor(true, ['family', 'connection'])).toBe('connection');
+    expect(suggestProposalSavedFor(true, [])).toBe('family');
+    expect(suggestProposalSavedFor(false, [])).toBe('connection');
+    expect(suggestProposalSavedFor(false, ['family'])).toBe('connection');
   });
 });

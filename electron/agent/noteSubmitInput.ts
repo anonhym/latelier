@@ -93,25 +93,53 @@ const KIND_PHRASE: Record<NoteValueKind, string> = {
   digits: 'a long number',
 };
 
+interface ScannedPiece {
+  argument: string;
+  text: string;
+  kinds: NoteValueKind[];
+}
+
+function phrase(kinds: readonly NoteValueKind[]): string {
+  return kinds.map((k) => KIND_PHRASE[k]).join(' and ');
+}
+
 /**
  * Check 4, the value scan, over every piece of text the Agent submitted: the
  * database and collection names, each field path and each Note. A name or a
  * path is stored and shown like the Note itself, and other Agents read it
- * back, so a value hidden there is refused like one in the text. Refused with
- * NOTE_HAS_VALUE naming each argument that holds a value and the kinds found;
- * no submitted text is quoted, since any of it may be the value. Nothing is
- * written when any item is refused.
+ * back, so a value hidden there is refused like one in the text. Two joins
+ * are scanned as well, since a value can be cut in two: each note's names as
+ * one dotted path (`db.collection.field`), and its field path run straight
+ * into its text (a space would end every pattern, so the pieces are not
+ * spaced). A join reports only the kinds none of its pieces showed. Refused
+ * with NOTE_HAS_VALUE naming each argument that holds a value and the kinds
+ * found; no submitted text is quoted, since any of it may be the value.
+ * Nothing is written when any item is refused.
  */
 export function assertNoValues(target: { database: string; collection: string }, notes: readonly CheckedNote[]): void {
-  // An absent collection or field is '', in which the scan finds nothing.
-  const pieces: Array<[string, string]> = [['database', target.database], ['collection', target.collection]];
-  for (const note of notes) {
-    pieces.push([`notes[${note.index}].field`, note.field], [`notes[${note.index}].text`, note.text]);
-  }
   const hits: string[] = [];
-  for (const [argument, text] of pieces) {
+  const scan = (argument: string, text: string): ScannedPiece => {
     const kinds = scanNoteValues(text);
-    if (kinds.length > 0) hits.push(`${argument}: ${kinds.map((k) => KIND_PHRASE[k]).join(' and ')}`);
+    if (kinds.length > 0) hits.push(`${argument}: ${phrase(kinds)}`);
+    return { argument, text, kinds };
+  };
+  // Each join is scanned once per call: check 3 lets only one note sit on the bare names, and each field join is its note's.
+  const scanJoin = (pieces: readonly ScannedPiece[], separator: string): void => {
+    // A lone piece joins to itself and shows nothing its own scan did not.
+    const present = pieces.filter((p) => p.text !== '');
+    const argument = present.map((p) => p.argument).join(' + ');
+    const seen = new Set(present.flatMap((p) => p.kinds));
+    const fresh = scanNoteValues(present.map((p) => p.text).join(separator)).filter((k) => !seen.has(k));
+    if (fresh.length > 0) hits.push(`${argument}: ${phrase(fresh)}`);
+  };
+  // An absent collection or field is '', in which the scan finds nothing.
+  const database = scan('database', target.database);
+  const collection = scan('collection', target.collection);
+  for (const note of notes) {
+    const field = scan(`notes[${note.index}].field`, note.field);
+    const text = scan(`notes[${note.index}].text`, note.text);
+    scanJoin([database, collection, field], '.');
+    scanJoin([field, text], '');
   }
   if (hits.length === 0) return;
   throw new AgentToolError(
