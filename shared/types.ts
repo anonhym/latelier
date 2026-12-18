@@ -435,6 +435,12 @@ export interface BuilderState {
   hint?: string;
   maxTimeMS?: string;
   readPreference?: string;
+  /**
+   * Where the first page starts, as the Skip field holds it (blank = 0).
+   * Optional and additive like the options above. The pager's page times
+   * the page size is added to it.
+   */
+  skip?: string;
 }
 
 // ─── Query runner types (W03) ────────────────────────────────────────────────
@@ -519,6 +525,8 @@ export interface QueryExportInput extends FindMatchOptions {
   projection?: string;
   /** Builder's own `limit`, if set — capped server-side at the export hard cap. */
   limit?: number;
+  /** Builder's own Skip, if set: the export starts where the table does, and `limit` counts from there. */
+  skip?: number;
   format: 'json' | 'jsonl' | 'csv';
   relaxed?: boolean;
   /** Required when `format === 'csv'` — the Fields control's visible columns. */

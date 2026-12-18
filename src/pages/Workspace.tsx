@@ -69,6 +69,7 @@ import { useHints } from '../hints/HintsContext';
 import { FeatureHint } from '../hints/FeatureHint';
 import { useAgentAccessRead } from '../features/agentAccess/useAgentAccessState';
 import { useSidebarMode, type SidebarMode } from '../features/agents/useSidebarMode';
+import type { CollectionTarget } from '../features/agents/collectionLinks';
 import { useAgentsTab } from '../features/agents/useAgentsTab';
 import { useNow } from '../features/agents/useNow';
 import { agentsBreadcrumb, agentsTabLabel, HOME_PAGE, needsYouOnScreen, type AgentsPage } from '../features/agents/agentsPage';
@@ -80,6 +81,8 @@ import { AgentsTab } from '../features/agents/AgentsTab';
 import { AgentToastStack } from '../features/agents/AgentToastStack';
 import { useStoredTabsFront } from '../features/agents/useStoredTabsFront';
 import { useConnectionActivity } from '../features/agents/useConnectionActivity';
+import { useAgentReading } from '../features/agents/useAgentReading';
+import { agentsStatusText } from '../features/agents/homeModel';
 import { useOpenProposals, useProposalSync } from '../features/agents/proposalStore';
 import { findSeedPayload, type QuerySeed } from '../features/agents/activityRow';
 import { consumeLaunchRestore, isLaunchRestoreConsumed, readLaunchTabCount, settleRestoreHint } from '../hints/launchRestore';
@@ -366,6 +369,8 @@ function WorkspaceInner() {
   if (agentsTab.open && !agentsSeen) setAgentsSeen(true);
   const connectionIds = React.useMemo(() => connections.map((c) => c.id), [connections]);
   const { activity: connectionActivity, retry: retryConnectionActivity } = useConnectionActivity(connectionIds, agentsSeen);
+  // The status bar's "reading": any call in the last few seconds, from the live push alone.
+  const agentReading = useAgentReading();
   // X28: the open Proposals, read once here for every surface that shows one.
   useProposalSync();
   const openProposals = useOpenProposals();
@@ -410,6 +415,7 @@ function WorkspaceInner() {
       compiled.limit,
       activeCollection.state.page,
       activeCollection.state.pageSize,
+      compiled.skip,
     );
     return queryRunKey({
       connectionId: activeCollection.connectionId,
@@ -1856,6 +1862,15 @@ function WorkspaceInner() {
     },
     [tabsRef, setPendingSavedTick],
   );
+  // An Agent surface's "Open collection": the collection's tab, reused when it has one, never run.
+  const openAgentCollection = React.useCallback(
+    (target: CollectionTarget) => {
+      tabsRef.current
+        .openCollection({ connectionId: target.connectionId, dbName: target.database, collection: target.collection, reuseExisting: true })
+        .catch((e: unknown) => notify.error(getErrorMessage(e, String(e)), { title: 'Could not open the collection' }));
+    },
+    [tabsRef],
+  );
   // Rename… opens the collection's Saved list with the entry in its rename
   // input. A Connection that is not connected shows its Connect pane instead.
   const renameSaved = React.useCallback(
@@ -2040,6 +2055,7 @@ function WorkspaceInner() {
       activity={connectionActivity}
       onRetryActivity={retryConnectionActivity}
       onOpenQuery={(seed) => void openAgentQuery(seed)}
+      onOpenCollection={openAgentCollection}
     />
   ) : null;
 
@@ -2147,7 +2163,10 @@ function WorkspaceInner() {
           on the welcome canvas: with nothing saved there is nothing to state. */}
       {connections.length > 0 && (
         <AppShell.Footer aria-label="Status bar">
-          <StatusBar connection={focusedConnection} />
+          <StatusBar
+            connection={focusedConnection}
+            agents={{ text: agentsStatusText(agentAccess?.sessions ?? [], agentReading), onOpen: () => showAgentsPage(HOME_PAGE) }}
+          />
         </AppShell.Footer>
       )}
 

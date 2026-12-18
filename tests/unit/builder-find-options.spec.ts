@@ -160,3 +160,26 @@ describe('maxTimeMSWarning', () => {
     expect(maxTimeMSWarning('30001')).not.toBeNull();
   });
 });
+
+// X30 §5.2: the Skip option, where the first page starts.
+describe('the Skip option', () => {
+  it('compiles to 0 when blank, and to its number otherwise', () => {
+    expect(compileFindOptions(b()).skip).toBe(0);
+    expect(compileFindOptions(b({ skip: '  ' })).skip).toBe(0);
+    expect(compileFindOptions(b({ skip: '0' })).skip).toBe(0);
+    expect(compileFindOptions(b({ skip: ' 250 ' })).skip).toBe(250);
+    expect(compileFindOptions(b({ skip: '007' })).skip).toBe(7);
+  });
+
+  it('sends no skip that would not run, and names why', () => {
+    const message = 'Skip must be a whole number, 0 or more.';
+    for (const skip of ['-1', '1.5', '5xyz', 'abc', '1e3', '9'.repeat(20)]) {
+      expect([skip, compileFindOptions(b({ skip })).skip]).toEqual([skip, 0]);
+      expect([skip, findOptionProblems(b({ skip })).skip]).toEqual([skip, message]);
+    }
+    expect(findOptionProblems(b({ skip: '' }))).toEqual({});
+    expect(findOptionProblems(b({ skip: '0' }))).toEqual({});
+    expect(findOptionProblems(b({ skip: '40' }))).toEqual({});
+    expect(optionsProblem(b({ skip: 'x' }))).toBe(message);
+  });
+});

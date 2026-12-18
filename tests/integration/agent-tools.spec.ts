@@ -506,7 +506,7 @@ describe('Agent read tools', () => {
 
     it('names the tools when asked for one that does not exist', async () => {
       const text = textOf(await f.call('findd', base()));
-      expect(text).toMatch(/^INVALID_INPUT: name: no tool has this name\. The tools are: list_connections, list_databases, /);
+      expect(text).toMatch(/^INVALID_INPUT: name: no tool has this name\. The tools are: list_connections, describe_database, describe_collection, search_catalog, list_databases, /);
       expect(text).toContain(', find, count, aggregate, ');
     });
   });

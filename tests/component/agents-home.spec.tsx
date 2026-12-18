@@ -132,6 +132,40 @@ describe('Agents Home', () => {
     expect(screen.getByTestId('agents-status-line').textContent).toBe('Agent Access is on · 2 live sessions from 2 Agents');
   });
 
+  describe('the Agent Access switch', () => {
+    it('is in the header with the same label as Setup, and turning it off asks nothing', async () => {
+      const disable = vi.fn(async () => ({ enabled: false as const }));
+      const requestEnable = vi.fn(async () => ({ enabled: true }));
+      mount({ agentAccess: { disable, requestEnable } });
+      const header = screen.getByTestId('agents-home-access');
+      const sw = within(header).getByRole('switch', { name: 'Agent Access' }) as HTMLInputElement;
+      expect(sw.checked).toBe(true);
+      fireEvent.click(sw);
+      await waitFor(() => expect(disable).toHaveBeenCalledTimes(1));
+      expect(requestEnable).not.toHaveBeenCalled();
+      // No confirmation of ours: the only dialog is main's, and it is not asked for here.
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('toggles from a click on its visible label', async () => {
+      const disable = vi.fn(async () => ({ enabled: false as const }));
+      mount({ agentAccess: { disable, requestEnable: vi.fn(async () => ({ enabled: true })) } });
+      fireEvent.click(within(screen.getByTestId('agents-home-access')).getByText('Agent Access'));
+      await waitFor(() => expect(disable).toHaveBeenCalledTimes(1));
+    });
+
+    it('turns on through the existing enable path, which main confirms', async () => {
+      const disable = vi.fn(async () => ({ enabled: false as const }));
+      const requestEnable = vi.fn(async () => ({ enabled: true }));
+      mount({ state: agentState({ enabled: false }), agentAccess: { disable, requestEnable } });
+      const sw = within(screen.getByTestId('agents-home-access')).getByRole('switch', { name: 'Agent Access' }) as HTMLInputElement;
+      expect(sw.checked).toBe(false);
+      fireEvent.click(sw);
+      await waitFor(() => expect(requestEnable).toHaveBeenCalledTimes(1));
+      expect(disable).not.toHaveBeenCalled();
+    });
+  });
+
   describe('the setup checklist', () => {
     it('ticks each step from real state, and its buttons act', async () => {
       const requestEnable = vi.fn(async () => ({ enabled: true }));
@@ -208,7 +242,31 @@ describe('Agents Home', () => {
       expect(row('Local dev').dataset.requested).toBeUndefined();
       fireEvent.click(within(shop).getByRole('button', { name: 'Open Shop (prod)' }));
       expect(openConnection).toHaveBeenCalledWith('c-shop');
-      expect(within(row('Archive 2023')).queryByRole('button', { name: /^Open/ })).toBeNull();
+      // Open is on every closed Connection, not an open one.
+      expect(within(row('Archive 2023')).getByRole('button', { name: 'Open Archive 2023' })).toBeTruthy();
+      expect(within(row('Local dev')).queryByRole('button', { name: /^Open/ })).toBeNull();
+    });
+
+    it('opens a closed, unshared Connection from its row without sharing it', async () => {
+      const setShared = vi.fn(async ({ shared }: { shared: boolean }) => ({ shared }));
+      const { openConnection } = mount({ agentAccess: { setShared } });
+      fireEvent.click(within(row('Archive 2023')).getByRole('button', { name: 'Open Archive 2023' }));
+      expect(openConnection).toHaveBeenCalledWith('c-arch');
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      expect(setShared).not.toHaveBeenCalled();
+    });
+
+    it('says Connecting… and Error from the Connection status, with Open again only on the failed one', () => {
+      mount({
+        connections: [
+          connectionFixture({ id: 'c-slow', name: 'Slow one', status: 'connecting', shareWithAgents: true }),
+          connectionFixture({ id: 'c-bad', name: 'Broken one', status: 'error', shareWithAgents: false }),
+        ],
+      });
+      expect(within(row('Slow one')).getByText('Connecting…')).toBeTruthy();
+      expect(within(row('Slow one')).queryByRole('button', { name: /^Open/ })).toBeNull();
+      expect(within(row('Broken one')).getByText('Error')).toBeTruthy();
+      expect(within(row('Broken one')).getByRole('button', { name: 'Open Broken one' })).toBeTruthy();
     });
 
     it('derives Used now by and Last Agent call from the log, and follows new calls', async () => {

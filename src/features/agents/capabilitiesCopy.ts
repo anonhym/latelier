@@ -4,6 +4,9 @@ export const TOOL_GROUPS: ReadonlyArray<{ title: string; tools: ReadonlyArray<{ 
     title: 'Explore',
     tools: [
       { names: ['list_connections'], desc: 'Shared Connections by name — never a host or URI. Closed ones show as unavailable.' },
+      { names: ['describe_database'], desc: 'A database in one call: each collection with its Note, estimated count and references. Samples nothing.' },
+      { names: ['describe_collection'], desc: 'Everything about a collection in one call: its Note, fields, references, indexes and sizes.' },
+      { names: ['search_catalog'], desc: 'Finds a database, collection or field by name, Note or reference. Reads no documents.' },
       { names: ['list_databases'], desc: 'Databases, minus admin, local and config.' },
       { names: ['list_collections'], desc: 'Collections and views, minus system.*' },
       { names: ['list_indexes'], desc: 'Index names, keys and options.' },

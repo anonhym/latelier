@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { detectCandidateFieldsFromDocs, matchCandidates } from '../services/referenceCandidates.ts';
 import { wrap } from './envelope.ts';
 import { AgentToolError } from './errorMap.ts';
+import { agentRuleView, ruleVisible } from './catalogView.ts';
 import { connectionIdField } from './findOptions.ts';
 import { assertTargetAllowed, cutName, filterCollections, isDeniedCollection, isDeniedDatabase } from './namespaceGuard.ts';
 import { checked, closeQuietly, LISTING_LIMIT, listingNote, MAX_SAMPLE_BYTES, readOptions, withLease } from './readOps.ts';
@@ -53,22 +54,8 @@ export async function runListReferences(input: ListReferencesInput, ctx: ToolCon
     .effective(input.connectionId)
     .filter((r) => input.database === undefined || r.sourceDb === input.database)
     .filter((r) => input.collection === undefined || r.sourceCollection === input.collection)
-    .filter(
-      (r) =>
-        !isDeniedDatabase(r.sourceDb) &&
-        !isDeniedCollection(r.sourceCollection) &&
-        !isDeniedDatabase(r.targetDb) &&
-        !isDeniedCollection(r.targetCollection),
-    )
-    .map((r) => ({
-      sourceDb: cutName(r.sourceDb),
-      sourceCollection: cutName(r.sourceCollection),
-      sourceField: cutName(r.sourceField),
-      targetDb: cutName(r.targetDb),
-      targetCollection: cutName(r.targetCollection),
-      targetField: cutName(r.targetField),
-      enabled: r.enabled,
-    }));
+    .filter(ruleVisible)
+    .map(agentRuleView);
   const result = await takeWithinBudget(rules, { limit: LISTING_LIMIT });
   return {
     text: wrap(result.json, { truncationNote: listingNote(result.appliedLimits) ?? undefined }),

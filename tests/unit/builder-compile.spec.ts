@@ -6,6 +6,7 @@ import {
   classifySort,
   cycleSortField,
   effectivePageLimit,
+  reachableCount,
   findProblem,
   filterProblem,
   isDefaultQueryState,
@@ -65,6 +66,7 @@ describe('resultQueryKey', () => {
     ['sort', { sort: '{"a":1}' }],
     ['projection', { projectionRaw: '{"a":1}' }],
     ['limit', { limit: '10' }],
+    ['skip', { skip: '10' }],
     ['collation', { collation: '{"locale":"en"}' }],
     ['hint', { hint: 'a_1' }],
     ['read preference', { readPreference: 'secondary' }],
@@ -74,6 +76,14 @@ describe('resultQueryKey', () => {
 
   it('changes with the filter', () => {
     expect(resultQueryKey({ ...base, queryRaw: '{"a":2}' })).not.toBe(resultQueryKey(base));
+  });
+
+  it('keeps a key stored before the Skip option existed: an unset or zero skip adds nothing', () => {
+    expect(withBuilder({ skip: '' })).toBe(resultQueryKey(base));
+    expect(withBuilder({ skip: '0' })).toBe(resultQueryKey(base));
+    // A skip that cannot run applies as none.
+    expect(withBuilder({ skip: 'abc' })).toBe(resultQueryKey(base));
+    expect(JSON.parse(withBuilder({ skip: '30' })!)).toHaveLength(8);
   });
 
   it('is null for a filter that cannot run', () => {
@@ -511,9 +521,27 @@ describe('effectivePageLimit', () => {
     expect(effectivePageLimit(120, 2, 50)).toEqual({ skip: 100, limit: 20 });
   });
 
+  it('starts the first page at the Skip option, and keeps the cap to the pages alone', () => {
+    expect(effectivePageLimit(null, 0, 50, 30)).toEqual({ skip: 30, limit: 50 });
+    expect(effectivePageLimit(null, 2, 50, 30)).toEqual({ skip: 130, limit: 50 });
+    // limit 120 from skip 30: 50 / 50 / 20, however far in the skip is.
+    expect(effectivePageLimit(120, 0, 50, 30)).toEqual({ skip: 30, limit: 50 });
+    expect(effectivePageLimit(120, 2, 50, 30)).toEqual({ skip: 130, limit: 20 });
+    expect(effectivePageLimit(120, 3, 50, 30)).toEqual({ skip: 180, limit: 0 });
+  });
+
   it('returns limit=0 when the page starts past the cap', () => {
     expect(effectivePageLimit(10, 1, 50)).toEqual({ skip: 50, limit: 0 });
     expect(effectivePageLimit(120, 3, 50)).toEqual({ skip: 150, limit: 0 });
+  });
+});
+
+describe('reachableCount', () => {
+  it('is the matches left once the skip has passed some, never below 0', () => {
+    expect(reachableCount(100, 0)).toBe(100);
+    expect(reachableCount(100, 30)).toBe(70);
+    expect(reachableCount(100, 100)).toBe(0);
+    expect(reachableCount(20, 30)).toBe(0);
   });
 });
 
@@ -1083,6 +1111,12 @@ describe('isDefaultQueryState', () => {
   it('treats whitespace-only raw JSON as still default', () => {
     const state = makeTabState({ queryRaw: '  ' });
     expect(isDefaultQueryState(state)).toBe(true);
+  });
+
+  it('is false when a skip is set, so a restored Agent query never runs by itself', () => {
+    const state = makeTabState({ builder: { ...makeTabState().builder, skip: '50' } });
+    expect(isDefaultQueryState(state)).toBe(false);
+    expect(isDefaultQueryState(makeTabState({ builder: { ...makeTabState().builder, skip: ' ' } }))).toBe(true);
   });
 
   it('is false when a sort is set — regression guard', () => {

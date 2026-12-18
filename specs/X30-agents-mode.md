@@ -102,16 +102,16 @@ From top to bottom:
 
 > Amended on 2026-12-10 by §19.2, §19.6 and §19.8: refused and failed are told apart, All activity gains columns, filters and a virtualized table, and Last Agent call opens the activity behind it.
 
-- **Header**: "Agents", one status line ("Agent Access is on · 3 live sessions from 2 Agents", "Agent Access is off", "Bridge not installed"), and **All activity** and **+ Connect an Agent**.
+- **Header**: "Agents", one status line ("Agent Access is on · 3 live sessions from 2 Agents", "Agent Access is off", "Bridge not installed"), the **Agent Access** switch (the one of Setup & capabilities, same label, which is also its visible `<label>`, so a click on the words flips it: on goes through X27 §3.1's main dialog, off is immediate and asks nothing), and **All activity** and **+ Connect an Agent**.
 - **Setup.** While Agent Access is off, or no Connection is shared, or no session has ever been recorded, a checklist comes first: **Turn on Agent Access** (X27 §3.1's main dialog), **Share a Connection** (scrolls to the table below), **Connect an Agent** (§6). Each step is ticked from real state; the last ticks when the first session is recorded. It shows whenever one of the three is not true, so turning Agent Access off later brings it back with the other steps already ticked.
 - **Needs you** (§8): every open request from every session, newest first, with Not now collapsed below.
 - **Connections Agents can reach**: every saved Connection, shared ones first, then by name with `localeCompare`. Columns:
   - the Connection, with its status dot and the last privilege result as a pill: read-only, can write or cannot verify (X27 §3.3);
   - **Shared**, a switch. Turning it on calls `agentAccess:set-shared`, so main's dialog and privilege check run as today. Turning it off is immediate;
-  - **Status**: "Open · reachable", "Not open", "Open · not shared" or "Closed · not shared";
+  - **Status**: "Connecting…" while a connect is in flight and "Error" after a failed one, whatever the sharing; otherwise "Open · reachable", "Not open", "Open · not shared" or "Closed · not shared";
   - **Used now by**: the live sessions that called it in the last five minutes;
   - **Last Agent call**: a relative time, "refused · {relative}", or "never". When that Connection's Read Log could not be read it says "could not read" instead of "never", is no link, and carries **Retry**, which reads that Connection again. A call that arrives live replaces the failed read with itself;
-  - an action: **Open** on a shared Connection that is not open.
+  - an action: **Open** on any Connection that is not open and not connecting, shared or not. On an errored one it connects again. Opening an unshared Connection does not share it.
 
   A row with an open Connection request is tinted with the warning colour and names the Agent that asked. Under the table: "An Agent sees a Connection only while it is shared and open."
 - **All activity**: the whole Agent Read Log in this tab, as the session page's Activity (§5.2) with filters for Agent (revoked ones included, §19.6), Connection and outcome.
@@ -131,7 +131,8 @@ From top to bottom:
 - **Needs you** for this session.
 - **Activity**: `agentAccess:list-calls` for the session, newest first, appended live from `agentAccess:call-event`. Columns: time, tool, target, result (`50 documents · 38 ms`, `refused · not open`, `50 documents · cut at the limit (50)`, and `asked you to open {Connection}` for an `INPUT_REQUIRED` asking round, [X29 §5](./X29-agent-access-mcp-2026.md)). A refused row has the warning tint. **Refused only** filters; paging loads older rows on scroll. A row opens a detail panel:
   - the request as sent, as JSON text, with the limits applied and the outcome;
-  - **Open as query** on an `ok` row of `find`, `count` or `aggregate` whose request was not cut at 16 KiB. It opens a collection tab with the filter, sort, projection and limit (a count's filter only), or the pipeline, in place; the Agent's `skip` is not carried, since a tab's skip is its page times its page size. It **does not run it**: it would run with the user's permissions, so the user reads it and presses Run. A find or count marks the tab Agent-seeded in its stored state (`agentSeeded`), and an Agent-seeded query never runs automatically: not on landing, not when its Connection connects later, and not after a relaunch as the tab restored in front (W01 §14.10). The user's first Run in that tab clears the mark, and the tab restores as any other from then on. A pipeline opens on the Aggregation view, which never runs by itself;
+  - **Open as query** on an `ok` row of `find`, `count` or `aggregate` whose request was not cut at 16 KiB. It opens a collection tab with the filter, sort, projection, limit and skip (a count's filter only), or the pipeline, in place. The skip fills the tab's Skip field (W15 §4.4), 1 to the 10,000 X27 allows; an Agent that sent none, or 0, leaves it blank. It **does not run it**: it would run with the user's permissions, so the user reads it and presses Run. A find or count marks the tab Agent-seeded in its stored state (`agentSeeded`), and an Agent-seeded query never runs automatically: not on landing, not when its Connection connects later, and not after a relaunch as the tab restored in front (W01 §14.10). The user's first Run in that tab clears the mark, and the tab restores as any other from then on. A pipeline opens on the Aggregation view, which never runs by itself;
+  - **Open collection** on every row that names a database and a collection, whatever its tool or outcome. It opens that collection's tab, or brings its tab forward, without running anything. While the Connection is not open it stays in place (reachable by keyboard) with the title "Open the Connection first" and does nothing;
   - **Copy** on every row. A refused or cut request gets Copy only, because a document can steer an Agent into asking for `$out` or `$merge`, and that must never be one click from running.
 - An ended session's page shows the same sections, read-only.
 
@@ -169,7 +170,7 @@ The gear in the Agents sidebar header opens it in the Agents tab:
 - **Notifications**: a switch under the Agent Access switch, "Notify me when an Agent needs me and L'Atelier is in the background", off by default (§8.1). Settings draws the same switch with the Agent Access one.
 - **Bridge**: installed or not, its path, and **Remove bridge** (refused while Agent Access is on, as today). When the copy is missing the line reads "The Agent Bridge is not installed: {reason}.", the reason being one short phrase from a fixed list in main ("this build of L'Atelier does not include it", "the disk is full", "the system refused to write it (permission denied)", "its folder is read-only", "the existing file is in use", "the copy failed"), never a path or the system's own message; before main has tried, the line has no reason. A **Retry** button next to it asks main to copy the bridge again and the state that comes back shows the new reason, or the bridge installed.
 - **Troubleshooting**, collapsed: the socket path and, on Windows, X27 §4.3's pipe caveat in plain words.
-- **What an Agent can do**: the tools in groups. Explore: list Connections, databases, collections and indexes, collection schema, collection stats, server info. Read: find, count, distinct values, aggregate. Check: explain. Relations: list and suggest references. Propose: a Reference Rule, and reading the status of a Proposal it filed. Then the limits from X27 §6.4 and §9.2 as a short table; the size card reads "64 KiB per answer by default, up to 1 MiB on request, cut cleanly and labelled", and the queue card reads "2 + 16 running + waiting per Connection (15 s at most), then BUSY", the numbers of X27 §6.4.
+- **What an Agent can do**: the tools in groups. Explore: list Connections, databases, collections and indexes, collection schema, collection stats, server info, and the three Catalog reads of X31 §5: describe a database, describe a collection, search the catalog. Read: find, count, distinct values, aggregate. Check: explain. Relations: list and suggest references. Propose: a Reference Rule, and reading the status of a Proposal it filed. Then the limits from X27 §6.4 and §9.2 as a short table; the size card reads "64 KiB per answer by default, up to 1 MiB on request, cut cleanly and labelled", and the queue card reads "2 + 16 running + waiting per Connection (15 s at most), then BUSY", the numbers of X27 §6.4.
 - **What an Agent never does**: write to a database, see a host, URI or credential, open a Connection, run `$out` or `$merge`, read `admin`, `local`, `config` or `system.*`.
 - **Prompts that work**: three examples ("Which collections in Local dev reference customers?", "How many orders failed yesterday on Local dev?", "Propose Reference Rules for shop.orders").
 
@@ -213,7 +214,7 @@ Agent calls on a collection appear in its Saved | History popover ([W10 §6](./W
 
 - A segmented filter, **All · Mine · Agents**, defaulting to All.
 - Agent rows come from `agentAccess:list-calls` filtered to the tab's Connection, database and collection: finds and counts in the Documents history. The Aggregation tab has no history yet, so Agent aggregations are not shown there; that waits for an Aggregation history, a separate piece of work. They merge with the user's rows by time. Nothing is written to `recent_queries` (X27 §6.3).
-- Each Agent row carries a chip, "Agent · {client name}", and its tooltip names the Agent and session.
+- Each Agent row carries a chip, "Agent · {client name}", and its tooltip names the Agent and session. A row whose call has a session also carries a **Session** link, which closes the History and shows that session's page in the Agents tab; a call with no session has none.
 - Agent rows offer **Load**, which fills the editor without running, never "Run here". Load marks the tab Agent-seeded as Open as query does (§5.2), so the loaded query never runs automatically, on a later connect or after a relaunch, until the user runs it. Refused and cut rows offer Copy only, for the reason in §5.2.
 - The footer links to the session pages: "All Agent activity on {collection}" opens All activity filtered to it.
 
@@ -235,9 +236,15 @@ Agent calls on a collection appear in its Saved | History popover ([W10 §6](./W
 
 ### 10.2 What moves out of Databases mode
 
-- **The status-bar Agents control** (X27 §12.2) is removed. The status bar holds the Connection only ([W01 §14.6](./W01-workspace-shell.md)). The switch's badge replaces its count.
+- **The status-bar Agents control** (X27 §12.2) is removed, and its Share and Agent Access switch with it. The status bar holds the Connection, and one read-only line about Agents (§10.3). The switch's badge replaces its count.
 - **Share actions**: the navigator root's context menu keeps **Share with Agents…** and **Stop sharing with Agents**, the one in-context place. The Switcher, Connections table and Server Tab entries are removed. Home's table is where sharing is managed.
 - **The shared marker** moves before the Connection's name on the navigator root and the Tab Group header, so the row's hover buttons no longer cover it. It uses the plug icon everywhere (the navigator's Share action used a link icon). Its tooltip gives the last privilege result. The Switcher's rows and the Connections table show it too.
+
+### 10.3 The status bar's Agent item
+
+- Beside the Connection, in the status bar's text style: "{n} Agent connected" or "{n} Agents connected", n being the Agents (tokens) with a live session, and " · reading" while any Agent call landed in the last 5 seconds. "Reading" comes from the live call push alone: the bar reads no log, so it costs nothing before the Agents tab has opened.
+- Absent while no Agent has a live session, whether Agent Access is on or off. With Agent Access on and no session there is nothing to count, so it says nothing.
+- It is a button: a click or Enter shows Home in the Agents tab, in Agents mode. It carries no switch; the Agent Access switch is Home's (§5.1).
 
 ## 11. Settings → Agent Access
 
@@ -325,7 +332,7 @@ Settled on 2026-12-17: for requests outside the window, **the icon badge comes f
 - `agents-home.spec.tsx`: the checklist ticking, the Connections table rows and states, the switch calling `set-shared`, the request tint and its Open.
 - `agents-session-page.spec.tsx`: identity sources, the folder "not reported", live append, Refused only, Open as query rules, End and Revoke.
 - `agents-connect-panel.spec.tsx`: "copied" only after resolve, cancel leaves step 1, a second Copy calls `copy-setup` on the same token, "Connected" on the first session, no token in the DOM.
-- `history-agent-rows.spec.tsx`: merged rows, the chip, the filter, Load without run, Copy only on refused rows.
+- `history-agent-rows.spec.tsx`: merged rows, the chip, the filter, Load without run, Copy only on refused rows, the Session link.
 - `agents-tab.spec.tsx`: one tab only, always last, never sent to `tabs:*`, counted last by ⌘1–⌘9; ⌘W closes it and leaves the mode; focused at quit, the last focused stored tab is restored; All activity's filters and open call, a session's Outcome and an Agent page's Sort by and scroll come back after another tab was in front, and a cleared filter stays cleared (§5.0).
 
 **E2E**

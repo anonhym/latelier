@@ -1,4 +1,4 @@
-import { Badge } from '@mantine/core';
+import { Badge, UnstyledButton } from '@mantine/core';
 import { themeVars } from '../../theme/themeVars';
 import type { ConnectionSummary } from '@shared/types';
 import { STATUS_PRESENTATION } from '../../features/connections/connectionStatus';
@@ -8,9 +8,17 @@ import { UpdateStatusPill } from '../../features/updates/UpdateStatusPill';
  * The 24px band along the bottom of the window (W01 §14.6): the Focused Tab's
  * Connection on the left and, on the right, the update pill (X22 §4). The
  * result count and pager are the result bar's. Agents live in the sidebar's
- * Agents mode (X30 §10.2), not here.
+ * Agents mode (X30 §10.2); the bar only says that some are connected, and
+ * whether one is reading now (X30 §10.3).
  */
-export function StatusBar({ connection }: { connection: ConnectionSummary | null }) {
+export function StatusBar({
+  connection,
+  agents,
+}: {
+  connection: ConnectionSummary | null;
+  /** The Agent item: its words and what pressing it does. Absent or null text draws nothing. */
+  agents?: { text: string | null; onOpen: () => void };
+}) {
   const T = themeVars;
   return (
     <div
@@ -30,6 +38,16 @@ export function StatusBar({ connection }: { connection: ConnectionSummary | null
       }}
     >
       {connection && <ConnectionStatus connection={connection} />}
+      {agents?.text && (
+        <UnstyledButton
+          data-testid="status-agents"
+          title="Open Agents"
+          onClick={agents.onOpen}
+          style={{ font: 'inherit', color: 'inherit', whiteSpace: 'nowrap', textDecoration: 'underline', textUnderlineOffset: 2 }}
+        >
+          {agents.text}
+        </UnstyledButton>
+      )}
       <UpdateStatusPill />
     </div>
   );

@@ -128,7 +128,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       expect(modern.client.getNegotiatedProtocolVersion()).toBe(MODERN);
       expect(legacy.client.getNegotiatedProtocolVersion()).not.toBe(MODERN);
       const modernTools = (await modern.client.listTools()).tools;
-      expect(modernTools).toHaveLength(17);
+      expect(modernTools).toHaveLength(20);
       expect(modernTools).toEqual((await legacy.client.listTools()).tools);
       expect(modern.client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
       // X28 §4: the one tool that writes says so, in both eras; every other one reads only.
@@ -194,7 +194,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       s.write(oversized());
       expect(await ended).toBe('');
       expect(s.destroyed || s.readableEnded).toBe(true);
-      expect((await other.client.listTools()).tools).toHaveLength(17);
+      expect((await other.client.listTools()).tools).toHaveLength(20);
     });
 
     it.each([
@@ -207,7 +207,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       await a.client.listTools();
       a.socket.write(oversized());
       await a.closed;
-      expect((await other.client.listTools()).tools).toHaveLength(17);
+      expect((await other.client.listTools()).tools).toHaveLength(20);
       expect(h.log.warn).toHaveBeenCalledWith('agent', 'Agent session closed: a message exceeded 1 MiB', { session: expect.any(String) });
       expect(h.log.warn).not.toHaveBeenCalledWith('agent', 'session transport error', expect.anything());
     });
@@ -494,6 +494,9 @@ describe('X29 pause on a real Connection', () => {
     const on = f.on('orders');
     const calls: Array<[string, Record<string, unknown>]> = [
       ['list_connections', {}],
+      ['describe_database', { connectionId: f.connectionId, database: f.dbName }],
+      ['describe_collection', on],
+      ['search_catalog', { connectionId: f.connectionId, query: 'orders', database: f.dbName }],
       ['list_databases', { connectionId: f.connectionId }],
       ['list_collections', { connectionId: f.connectionId, database: f.dbName }],
       ['list_indexes', on],
@@ -530,7 +533,7 @@ describe('X29 pause on a real Connection', () => {
       return { ...listed, connections: listed.connections.map((c) => ({ ...c, databases: c.databases?.filter((db) => keep.has(db)) ?? null })) };
     };
     try {
-      expect(calls).toHaveLength(16);
+      expect(calls).toHaveLength(19);
       for (const [name, args] of calls) {
         const legacyRaw = await f.call(name, args);
         const currentRaw = await modern.client.callTool({ name, arguments: args });

@@ -1,6 +1,9 @@
 import type { EffectiveNote } from '@shared/types';
 import { ORIGIN_BADGE } from '../references/originBadge';
 import { NOTE_ORIGIN_HINT } from './noteCopy';
+import { normalizeSamplePath } from '../../utils/notePath';
+
+export { normalizeSamplePath, samplePathMatches } from '../../utils/notePath';
 
 /**
  * Reading the effective Notes of one Connection (X31 §4). Pure, so every
@@ -44,22 +47,6 @@ export function fieldNotes(
   return notes
     .filter((n) => n.dbName === dbName && n.collection === collection && n.field !== '' && (includeHidden || !n.hidden))
     .sort((a, b) => a.field.localeCompare(b.field));
-}
-
-/**
- * A sampled path as a Note names it. A sample may mark an array level with
- * `[]` (`items[].sku`, `items.[].sku`); a Note's path names no array level.
- */
-export function normalizeSamplePath(sampledPath: string): string {
-  return sampledPath
-    .split('.')
-    .map((segment) => segment.replaceAll('[]', ''))
-    .filter((segment) => segment !== '')
-    .join('.');
-}
-
-export function samplePathMatches(notePath: string, sampledPath: string): boolean {
-  return notePath === normalizeSamplePath(sampledPath);
 }
 
 /** The Notes whose field no sampled path names: kept and listed, never removed. */

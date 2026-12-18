@@ -27,12 +27,18 @@ async function openAsQuery(call: AgentCallRow) {
   };
   const openCollection = vi.fn(open);
   const openAggregation = vi.fn(open);
+  const find = vi.fn<(input: { skip: number; limit: number }) => Promise<{ documents: never[]; durationMs: number; hasMore: boolean }>>(async () => ({
+    documents: [],
+    durationMs: 1,
+    hasMore: false,
+  }));
   const ws = mountAgentsWorkspace({
     tabs: [USERS, ORDERS],
     state: agentState({ sessions: [liveSession({ id: 's1', tokenId: 't-a' })], tokens: [token('t-a', 'laptop-claude')] }),
     overrides: {
       tabs: { openCollection, openAggregation, setActive: async (id: string) => ({ id }) },
       agentAccess: { listCalls: async (q) => (q.before ? [] : [call]) },
+      query: { find } as never,
     },
   });
   await screen.findByRole('tab', { name: /users/ });
@@ -40,9 +46,11 @@ async function openAsQuery(call: AgentCallRow) {
   const row = await screen.findByTestId('activity-row');
   fireEvent.click(row);
   const server = watchServerCalls(ws.api);
+  // The tab in front when the page opened ran its own default query; only what follows is the open's.
+  find.mockClear();
   fireEvent.click(within(row).getByRole('button', { name: 'Open as query' }));
   await waitFor(() => expect(openCollection.mock.calls.length + openAggregation.mock.calls.length).toBeGreaterThan(0));
-  return { server, openCollection, openAggregation };
+  return { server, openCollection, openAggregation, find };
 }
 
 describe('Open as query', () => {
@@ -60,6 +68,30 @@ describe('Open as query', () => {
     // Long enough for an auto-run to have fired.
     await act(async () => new Promise((r) => setTimeout(r, 50)));
     expect(server.calls.filter((c) => c.startsWith('query.'))).toEqual([]);
+  });
+
+  it('carries the skip the Agent sent, and runs from it only when the user presses Run', async () => {
+    const { find } = await openAsQuery(
+      callRow({
+        connectionId: 'c1',
+        request: JSON.stringify({ connectionId: 'c1', database: 'shop', collection: 'orders', filter: { status: 'shipped' }, limit: 20, skip: 40 }),
+      }),
+    );
+    // The Skip pill is set, so it sits in the row; the pager adds its pages to it.
+    expect(await screen.findByRole('button', { name: 'Skip: 40' })).toBeTruthy();
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(find).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('query-run-btn'));
+    await waitFor(() => expect(find).toHaveBeenCalledTimes(1));
+    expect(find.mock.calls[0]![0]).toMatchObject({ skip: 40, limit: 20 });
+  });
+
+  it('leaves the tab\'s skip at none when the Agent sent none', async () => {
+    await openAsQuery(
+      callRow({ connectionId: 'c1', request: JSON.stringify({ connectionId: 'c1', database: 'shop', collection: 'orders', filter: { a: 1 } }) }),
+    );
+    await waitFor(() => expect((document.getElementById('query-bar-filter') as HTMLTextAreaElement | null)?.value).toBe('{"a":1}'));
+    expect(screen.queryByRole('button', { name: /^Skip: / })).toBeNull();
   });
 
   it('opens a pipeline on the Aggregation view with the same Agent tag', async () => {

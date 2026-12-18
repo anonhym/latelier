@@ -12,6 +12,8 @@ import { AgentProposalRepo } from '../../electron/db/repositories/AgentProposalR
 import { AgentProposalService } from '../../electron/services/AgentProposalService';
 import { AgentTokenRepo } from '../../electron/db/repositories/AgentTokenRepo';
 import { ConnectionRepo, inputToRow } from '../../electron/db/repositories/ConnectionRepo';
+import { NotesRepo } from '../../electron/db/repositories/NotesRepo';
+import { NotesService } from '../../electron/services/NotesService';
 import { ReferenceRulesRepo } from '../../electron/db/repositories/ReferenceRulesRepo';
 import { ReferenceRulesService } from '../../electron/services/ReferenceRulesService';
 import type { MongoPool } from '../../electron/mongo/MongoPool';
@@ -130,6 +132,9 @@ export interface AgentHarness {
   /** The real Reference Rules the relation tools read, on the harness database. */
   refs: ReferenceRulesService;
   /** The real Proposals the X28 tools file, on the harness database. */
+  /** The real Notes the Catalog tools read, on the harness database. */
+  notes: NotesService;
+  notesRepo: NotesRepo;
   proposals: AgentProposalService;
   proposalRepo: AgentProposalRepo;
   /** Every Proposal event the service pushed to the renderer. */
@@ -197,6 +202,8 @@ export function createAgentHarness(options: AgentHarnessOptions = {}): AgentHarn
   // `effective` reads only SQLite: the pool is never reached, so none is given.
   const rulesRepo = new ReferenceRulesRepo(tmp.db);
   const refs = new ReferenceRulesService(rulesRepo, null as unknown as MongoPool);
+  const notesRepo = new NotesRepo(tmp.db, cipher, log);
+  const notesSvc = new NotesService({ repo: notesRepo, emit: () => undefined });
   const proposalRepo = new AgentProposalRepo(tmp.db, cipher, log);
   const proposalEvents: AgentProposalEvent[] = [];
   const proposals = new AgentProposalService({
@@ -247,6 +254,7 @@ export function createAgentHarness(options: AgentHarnessOptions = {}): AgentHarn
       },
     },
     refs,
+    notes: notesSvc,
     proposals,
     ...(options.now ? { now: options.now } : {}),
     emit: (state) => void states.push(state),
@@ -275,6 +283,8 @@ export function createAgentHarness(options: AgentHarnessOptions = {}): AgentHarn
     clipboardHold: null,
     dialogHold: null,
     refs,
+    notes: notesSvc,
+    notesRepo,
     proposals,
     proposalRepo,
     proposalEvents,

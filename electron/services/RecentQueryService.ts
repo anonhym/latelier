@@ -57,6 +57,11 @@ export class RecentQueryService {
    * would make a rerun silently inherit the page size of whichever page the
    * original run happened to be on.
    *
+   * `skip` IS recorded: it is what moved the window, so a rerun without it
+   * would show other documents than the run in the list. It is the effective
+   * start (the Skip option plus the pages already stepped past), so the rerun
+   * starts where that run did.
+   *
    * The find options (W14 §9) are recorded for the same reason as the
    * projection: a collation changes which documents match, so a rerun that
    * dropped it would silently not be the run in the list. `maxTimeMS` is the
@@ -71,6 +76,7 @@ export class RecentQueryService {
       | 'filter'
       | 'projection'
       | 'sort'
+      | 'skip'
       | 'collation'
       | 'hint'
       | 'maxTimeMS'
@@ -90,6 +96,7 @@ export class RecentQueryService {
         ...(input.projection ? { projectionRaw: input.projection } : {}),
         sort: input.sort ?? '',
         limit: '',
+        ...(input.skip > 0 ? { skip: String(input.skip) } : {}),
         ...(collation ? { collation } : {}),
         ...(hint ? { hint } : {}),
         ...(input.maxTimeMS !== undefined ? { maxTimeMS: String(input.maxTimeMS) } : {}),

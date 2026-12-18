@@ -44,7 +44,7 @@ function runner(rows: AgentReadLogEntry[]) {
     tokens: { touchLastUsed: () => undefined },
     connections: { findById: () => null },
     log: { warn: () => undefined, error: () => undefined },
-    refs: { effective: () => [] },
+    refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
   });
 }
@@ -125,7 +125,7 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => (opts.name === null ? null : { id: CONNECTION, name: opts.name ?? 'prod' }) },
       log: { warn: () => undefined, error: () => undefined },
-      refs: { effective: () => [] },
+      refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
       onRowWritten: (row, call) => {
         summaries.push(row);
@@ -329,7 +329,7 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => ({ id: CONNECTION, name: 'prod' }) },
       log: { warn: () => undefined, error: () => undefined },
-      refs: { effective: () => [] },
+      refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
     });
     const reply = await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'none' });
@@ -339,10 +339,11 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
 });
 
 describe('AgentToolRunner tool context', () => {
-  it('hands a tool the Reference Rules and the Proposals it was built with', async () => {
+  it('hands a tool the Reference Rules, the Notes and the Proposals it was built with', async () => {
     const refs = { effective: () => [] };
+    const notes = { effective: () => [] };
     const proposals = { ...NO_PROPOSALS };
-    let seen: { refs: unknown; proposals: unknown } | null = null;
+    let seen: { refs: unknown; notes: unknown; proposals: unknown } | null = null;
     const r = new AgentToolRunner({
       gate: { checkToken: () => 'ok' } as unknown as AgentGate,
       tools: [
@@ -353,7 +354,7 @@ describe('AgentToolRunner tool context', () => {
           inputSchema: z.strictObject({}),
           annotations: { readOnlyHint: true, openWorldHint: false },
           run: (_input, ctx) => {
-            seen = { refs: ctx.refs, proposals: ctx.proposals };
+            seen = { refs: ctx.refs, notes: ctx.notes, proposals: ctx.proposals };
             return { text: 'x', count: 0 };
           },
         },
@@ -363,11 +364,13 @@ describe('AgentToolRunner tool context', () => {
       connections: { findById: () => null },
       log: { warn: () => undefined, error: () => undefined },
       refs,
+      notes,
       proposals,
     });
     await r.call(session, 'probe', {}, new AbortController().signal);
-    expect(seen).toEqual({ refs, proposals });
+    expect(seen).toEqual({ refs, notes, proposals });
     expect(seen!.refs).toBe(refs);
+    expect(seen!.notes).toBe(notes);
     expect(seen!.proposals).toBe(proposals);
   });
 
@@ -380,7 +383,7 @@ describe('AgentToolRunner tool context', () => {
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => null },
       log: { warn: () => undefined, error: () => undefined },
-      refs: { effective: () => [] },
+      refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
     });
     const args = {
@@ -409,7 +412,7 @@ describe('AgentToolRunner tool context', () => {
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => ({ id: CONNECTION, name: 'prod' }) },
       log: { warn: () => undefined, error: () => undefined },
-      refs: { effective: () => [] },
+      refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: { ...NO_PROPOSALS, propose: () => ({ id: '9b2f5c0e-8c1d-4b8e-9a39-1c3f9d2e7a10' }) },
     });
     const args = {
@@ -458,7 +461,7 @@ describe('AgentToolRunner committing a tool write with its row', () => {
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => null },
       log: { warn: (_s: string, _m: string, ctx?: unknown) => void warned.push(ctx), error: () => undefined },
-      refs: { effective: () => [] },
+      refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
     });
     return { events, warned, call: () => r.call(session, 'write', {}, new AbortController().signal) };
@@ -534,7 +537,7 @@ describe('AgentToolRunner error answers', () => {
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => null },
       log: { warn: (_t: string, msg: string, data?: unknown) => void warned.push({ msg, data }), error: () => undefined },
-      refs: { effective: () => [] },
+      refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
     });
     const text = async (name: string, args: unknown): Promise<string> => {
@@ -629,7 +632,7 @@ describe('AgentToolRunner error answers', () => {
       throw new Error('unused');
     });
     const text = await f.text('nope', {});
-    expect(text).toMatch(/^INVALID_INPUT: name: no tool has this name\. The tools are: boom, list_connections, list_databases, /);
+    expect(text).toMatch(/^INVALID_INPUT: name: no tool has this name\. The tools are: boom, list_connections, describe_database, describe_collection, search_catalog, list_databases, /);
     expect(text).toMatch(/get_proposal\.$/);
   });
 
@@ -675,7 +678,7 @@ describe('AgentToolRunner error detail on the row (X27 §17.3)', () => {
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => ({ id: CONNECTION, name: 'prod' }) },
       log: { warn: () => undefined, error: () => undefined },
-      refs: { effective: () => [] },
+      refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
       ...(opts.onRowWritten === false ? {} : { onRowWritten: (row: AgentCallSummary) => void pushed.push(row) }),
     });
@@ -778,7 +781,7 @@ describe('AgentToolRunner footer count', () => {
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => null },
       log: { warn: () => undefined, error: () => undefined },
-      refs: { effective: () => [] },
+      refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
     });
     return { rows, call: () => r.call(session, 'sampler', {}, new AbortController().signal) };

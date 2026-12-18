@@ -6,7 +6,7 @@ import type { AgentLease } from './AgentGate.ts';
 import { joinNotes, wrap } from './envelope.ts';
 import { AgentToolError, invalidInput } from './errorMap.ts';
 import { redactExplain } from './explainRedact.ts';
-import { COLL_STATS_PIPELINE, foldCollStats } from './collectionStats.ts';
+import { COLL_STATS_PIPELINE, foldCollStats, type CollectionStats } from './collectionStats.ts';
 import {
   assertDistinctField,
   guardFilterShape,
@@ -36,7 +36,7 @@ import {
   type AppliedLimit,
   type NextPage,
 } from './resultBudget.ts';
-import { SchemaAccumulator } from './schemaInfer.ts';
+import { SchemaAccumulator, type SchemaResult } from './schemaInfer.ts';
 import { pickBuildInfo, readTopology, topologyKind } from './serverInfo.ts';
 import type { ToolContext, ToolOutcome } from './tools.ts';
 
@@ -289,58 +289,82 @@ export function runListCollections(input: ListCollectionsInput, ctx: ToolContext
   });
 }
 
+/**
+ * A collection's index catalogue, names cut. `listIndexes` reads the catalogue: it never runs `$indexStats`, which is refused as a stage.
+ * It cannot be handed `lease.signal`: `ListIndexesOptions` (driver 7.7) has no `signal`, and the type
+ * refuses it. A revocation still ends the call, by closing the agent client under it (the gate does that
+ * on every revocation), and `assertStill` below discards whatever arrived late. `maxTimeMS` bounds it.
+ * A collection that does not exist has no indexes: `missing` says so, instead of an error.
+ */
+export async function readIndexes(
+  lease: AgentLease,
+  database: string,
+  collection: string,
+): Promise<{ indexes: Document[]; missing: boolean }> {
+  let rows: Document[];
+  try {
+    rows = await lease.client.db(database).collection(collection).listIndexes(readOptions).toArray();
+  } catch (err) {
+    if (lease.signal.aborted || !isNamespaceNotFound(err)) throw err;
+    lease.assertStill();
+    return { indexes: [], missing: true };
+  }
+  lease.assertStill();
+  return { indexes: rows.map((row) => ({ ...row, name: typeof row.name === 'string' ? cutName(row.name) : row.name })), missing: false };
+}
+
 export function runListIndexes(input: ListIndexesInput, ctx: ToolContext): Promise<ToolOutcome> {
   assertTargetAllowed(input.database, input.collection);
   return withLease(input, ctx, async (lease) => {
-    // `listIndexes` reads the index catalogue: it never runs `$indexStats`, which is refused as a stage.
-    // It cannot be handed `lease.signal`: `ListIndexesOptions` (driver 7.7) has no `signal`, and the type
-    // refuses it. A revocation still ends the call, by closing the agent client under it (the gate does that
-    // on every revocation), and `assertStill` below discards whatever arrived late. `maxTimeMS` bounds it.
-    let rows: Document[];
-    try {
-      rows = await lease.client.db(input.database).collection(input.collection).listIndexes(readOptions).toArray();
-    } catch (err) {
-      // A collection that does not exist has no indexes: an empty answer with the note, like every other tool, not an error.
-      if (lease.signal.aborted || !isNamespaceNotFound(err)) throw err;
-      lease.assertStill();
-      return listingOutcome([], MISSING_COLLECTION_NOTE);
-    }
-    lease.assertStill();
-    const indexes = rows.map((row) => ({ ...row, name: typeof row.name === 'string' ? cutName(row.name) : row.name }));
-    return listingOutcome(indexes);
+    const { indexes, missing } = await readIndexes(lease, input.database, input.collection);
+    return listingOutcome(indexes, missing ? MISSING_COLLECTION_NOTE : null);
   });
+}
+
+/**
+ * One `$sample` read through the agent client, folded into a schema. A failed
+ * read is thrown, never an empty sample: an empty schema would read as an
+ * empty collection. `cutByBytes` is set when the sample hit its size limit.
+ */
+export async function sampleSchema(
+  lease: AgentLease,
+  ctx: ToolContext,
+  database: string,
+  collection: string,
+  sampleSize: number,
+): Promise<{ result: SchemaResult; cutByBytes: boolean }> {
+  const cursor = lease.client
+    .db(database)
+    .collection(collection)
+    .aggregate([{ $sample: { size: sampleSize } }], {
+      ...readOptions,
+      allowDiskUse: false,
+      signal: lease.signal,
+      ...EXACT_BSON,
+    });
+  const schema = new SchemaAccumulator();
+  let bytes = 0;
+  let cutByBytes = false;
+  try {
+    for await (const doc of checked(cursor, lease.assertStill)) {
+      bytes += calculateObjectSize(doc);
+      if (bytes > MAX_SAMPLE_BYTES) {
+        cutByBytes = true;
+        break;
+      }
+      schema.add(doc);
+    }
+  } finally {
+    await closeQuietly(cursor, ctx);
+  }
+  lease.assertStill();
+  return { result: schema.result(), cutByBytes };
 }
 
 export function runCollectionSchema(input: CollectionSchemaInput, ctx: ToolContext): Promise<ToolOutcome> {
   assertTargetAllowed(input.database, input.collection);
   return withLease(input, ctx, async (lease) => {
-    // A failed read is thrown, never an empty sample: an empty schema would read as an empty collection.
-    const cursor = lease.client
-      .db(input.database)
-      .collection(input.collection)
-      .aggregate([{ $sample: { size: input.sampleSize } }], {
-        ...readOptions,
-        allowDiskUse: false,
-        signal: lease.signal,
-        ...EXACT_BSON,
-      });
-    const schema = new SchemaAccumulator();
-    let bytes = 0;
-    let cutByBytes = false;
-    try {
-      for await (const doc of checked(cursor, lease.assertStill)) {
-        bytes += calculateObjectSize(doc);
-        if (bytes > MAX_SAMPLE_BYTES) {
-          cutByBytes = true;
-          break;
-        }
-        schema.add(doc);
-      }
-    } finally {
-      await closeQuietly(cursor, ctx);
-    }
-    lease.assertStill();
-    const result = schema.result();
+    const { result, cutByBytes } = await sampleSchema(lease, ctx, input.database, input.collection, input.sampleSize);
     const applied: AppliedLimit[] = [];
     if (result.pathsTruncated) applied.push('limit');
     if (cutByBytes) applied.push('bytes');
@@ -462,26 +486,41 @@ export function runServerInfo(input: ServerInfoInput, ctx: ToolContext): Promise
   });
 }
 
+/**
+ * The folded `$collStats` figures of a collection. A collection that does not
+ * exist has no figures: `missing` says so, with an empty object, instead of an error.
+ */
+export async function readCollStats(
+  lease: AgentLease,
+  ctx: ToolContext,
+  database: string,
+  collection: string,
+): Promise<{ stats: CollectionStats | Record<string, never>; missing: boolean }> {
+  const cursor = lease.client
+    .db(database)
+    .collection(collection)
+    .aggregate([...COLL_STATS_PIPELINE] as Document[], { ...readOptions, allowDiskUse: false, signal: lease.signal });
+  const replies: Document[] = [];
+  try {
+    for await (const doc of checked(cursor, lease.assertStill)) replies.push(doc);
+  } catch (err) {
+    if (lease.signal.aborted || !isNamespaceNotFound(err)) throw err;
+    lease.assertStill();
+    return { stats: {}, missing: true };
+  } finally {
+    await closeQuietly(cursor, ctx);
+  }
+  lease.assertStill();
+  return { stats: foldCollStats(replies), missing: false };
+}
+
 export function runCollectionStats(input: CollectionStatsInput, ctx: ToolContext): Promise<ToolOutcome> {
   // The pipeline is the app's, so it skips `guardPipeline`; the target is still the Agent's.
   assertTargetAllowed(input.database, input.collection);
   return withLease(input, ctx, async (lease) => {
-    const cursor = lease.client
-      .db(input.database)
-      .collection(input.collection)
-      .aggregate([...COLL_STATS_PIPELINE] as Document[], { ...readOptions, allowDiskUse: false, signal: lease.signal });
-    const replies: Document[] = [];
-    try {
-      for await (const doc of checked(cursor, lease.assertStill)) replies.push(doc);
-    } catch (err) {
-      // A collection that does not exist has no figures: an empty answer with the note, like every other tool, not an error.
-      if (lease.signal.aborted || !isNamespaceNotFound(err)) throw err;
-      lease.assertStill();
-      return { text: wrap('{}', { truncationNote: MISSING_COLLECTION_NOTE }), count: 0 };
-    } finally {
-      await closeQuietly(cursor, ctx);
-    }
-    lease.assertStill();
-    return { text: wrap(JSON.stringify(foldCollStats(replies))), count: 1 };
+    const { stats, missing } = await readCollStats(lease, ctx, input.database, input.collection);
+    return missing
+      ? { text: wrap('{}', { truncationNote: MISSING_COLLECTION_NOTE }), count: 0 }
+      : { text: wrap(JSON.stringify(stats)), count: 1 };
   });
 }

@@ -26,8 +26,11 @@ function Card({ label, children, style }: { label: string; children: React.React
   );
 }
 
-/** The Agent Access switch and its one status line: Setup & capabilities and Settings both draw it. */
-export function AgentAccessSwitch({ state }: { state: AgentAccessState }) {
+/**
+ * The Agent Access switch alone, with the one behaviour every place that draws
+ * it shares: on goes through main's confirmation, off is immediate (X30 §7).
+ */
+export function AgentAccessToggle({ state, id }: { state: Pick<AgentAccessState, 'enabled'>; id?: string }) {
   const [busy, setBusy] = React.useState(false);
   const toggle = async (next: boolean) => {
     setBusy(true);
@@ -41,6 +44,19 @@ export function AgentAccessSwitch({ state }: { state: AgentAccessState }) {
     }
   };
   return (
+    <Switch
+      id={id}
+      aria-label={AGENT_ACCESS_COPY.switchLabel}
+      checked={state.enabled}
+      disabled={busy}
+      onChange={(e) => void toggle(e.currentTarget.checked)}
+    />
+  );
+}
+
+/** The Agent Access switch and its one status line: Setup & capabilities and Settings both draw it. */
+export function AgentAccessSwitch({ state }: { state: AgentAccessState }) {
+  return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: themeVars.gapSm }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapMd }}>
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -49,12 +65,7 @@ export function AgentAccessSwitch({ state }: { state: AgentAccessState }) {
             {homeStatusLine(state)}
           </div>
         </div>
-        <Switch
-          aria-label={AGENT_ACCESS_COPY.switchLabel}
-          checked={state.enabled}
-          disabled={busy}
-          onChange={(e) => void toggle(e.currentTarget.checked)}
-        />
+        <AgentAccessToggle state={state} />
       </div>
       {state.enabled && state.listenError !== null && (
         <div role="alert" data-testid="agent-access-listen-error" style={{ fontSize: T.fsSm, color: T.redText }}>
