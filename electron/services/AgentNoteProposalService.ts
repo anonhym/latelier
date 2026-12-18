@@ -262,7 +262,7 @@ export class AgentNoteProposalService implements AgentNoteProposals {
    */
   decide(input: AgentNoteProposalDecideInput): AgentNoteProposalDecideResult {
     const row = this.refresh(this.found(input.id));
-    if (!isOpen(row.status)) throw new ConflictError(`Note Proposal ${row.id} is ${row.status}, not open`);
+    if (!isOpen(row.status)) throw new ConflictError(`Note Proposal ${row.id} is ${row.status}, not open`, { reason: 'decided' });
     let owner: SettingOwner = { connectionId: row.connectionId };
     if (input.savedFor === 'family') {
       const familyId = this.deps.notesRepo.familyIdOfConnection(row.connectionId);
@@ -276,7 +276,7 @@ export class AgentNoteProposalService implements AgentNoteProposals {
     this.deps.repo.transaction(() => {
       // Compared and read inside the transaction, so the lines saved are the lines this updatedAt names.
       if (this.deps.repo.findById(row.id)?.updatedAt !== input.updatedAt) {
-        throw new ConflictError(`Note Proposal ${row.id} changed since it was shown; list it again before saving`);
+        throw new ConflictError(`Note Proposal ${row.id} changed since it was shown; list it again before saving`, { reason: 'changed' });
       }
       const lines = this.deps.repo.lines(row.id);
       const known = new Set(lines.map((l) => l.field));
@@ -296,7 +296,7 @@ export class AgentNoteProposalService implements AgentNoteProposals {
         }
       }
       if (!this.deps.repo.setStatus(row.id, OPEN_NOTE_STATUSES, 'decided', this.nowIso())) {
-        throw new ConflictError(`Note Proposal ${row.id} is no longer open`);
+        throw new ConflictError(`Note Proposal ${row.id} is no longer open`, { reason: 'decided' });
       }
     });
     this.deps.emit({ id: row.id, status: 'decided' });

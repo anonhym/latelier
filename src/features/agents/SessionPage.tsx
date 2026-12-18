@@ -10,6 +10,8 @@ import { sessionWhere, type AgentsPage, type AgentsPageView } from './agentsPage
 import { dayAndClock, elapsedShort } from './agentsTime';
 import { forSession, laterItems, needsYouItems, type ProposalItem } from './needsYou';
 import { NeedsYouList } from './NeedsYouList';
+import { useOpenNoteProposals } from './noteProposalStore';
+import { SessionNotes } from './SessionNotes';
 import { useOpenProposals } from './proposalStore';
 import { useAgentTokenActions } from './useAgentTokenActions';
 import { dismissRequests } from './dismissRequests';
@@ -149,8 +151,9 @@ export function SessionPage({ page, state, openConnection, onOpenQuery, onNaviga
   }, [shown, known?.id, known?.startedAt]);
 
   const proposals = useOpenProposals().list;
-  const items = forSession(needsYouItems(state, now, proposals, state.sessions), page.sessionId);
-  const later = forSession(laterItems(proposals, now, state.sessions), page.sessionId);
+  const noteProposals = useOpenNoteProposals().list;
+  const items = forSession(needsYouItems(state, now, proposals, state.sessions, { noteProposals }), page.sessionId);
+  const later = forSession(laterItems(proposals, now, state.sessions, noteProposals), page.sessionId);
   const [reviewing, setReviewing] = React.useState<string | null>(page.proposalId ?? null);
   const [outcome, setOutcome] = React.useState<AgentCallOutcomeFilter>(view?.filters?.outcome ?? 'all');
   React.useEffect(() => onViewChange?.({ filters: { outcome } }), [outcome, onViewChange]);
@@ -290,18 +293,21 @@ export function SessionPage({ page, state, openConnection, onOpenQuery, onNaviga
       </section>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1.15fr)', gap: themeVars.gapLg, alignItems: 'start' }}>
-        <NeedsYouList
-          items={items}
-          later={later}
-          reviewing={reviewing}
-          handlers={{
-            onOpenConnection: openConnection,
-            onNotNow: (items) => dismissRequests(items),
-            onReview: review,
-            reviewsInPlace: () => true,
-            onOpenQuery,
-          }}
-        />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: themeVars.gapLg, minWidth: 0 }}>
+          <NeedsYouList
+            items={items}
+            later={later}
+            reviewing={reviewing}
+            handlers={{
+              onOpenConnection: openConnection,
+              onNotNow: (items) => dismissRequests(items),
+              onReview: review,
+              reviewsInPlace: () => true,
+              onOpenQuery,
+            }}
+          />
+          <SessionNotes sessionId={page.sessionId} />
+        </div>
         <section aria-labelledby="session-activity-heading" style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: T.r, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapSm, padding: '10px 14px' }}>
             <h2 id="session-activity-heading" style={{ margin: 0, fontSize: T.fsMd, fontWeight: 600 }}>

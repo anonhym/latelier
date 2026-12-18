@@ -1,13 +1,29 @@
 import React from 'react';
 import { Button, UnstyledButton } from '@mantine/core';
-import { IconChevronDown, IconChevronRight, IconCode, IconLink, IconPlugConnectedX } from '@tabler/icons-react';
+import { IconChevronDown, IconChevronRight, IconCode, IconLink, IconNotes, IconPlugConnectedX } from '@tabler/icons-react';
 import { themeVars } from '../../theme/themeVars';
-import { DECLINE, MOVE_BACK, NOT_NOW, OPEN } from './actionWords';
+import { DECLINE, MOVE_BACK, NOT_NOW, OPEN, REVIEW } from './actionWords';
 import { shortId, type QuerySeed } from './activityRow';
 import { NeedsYouBadge } from './AgentsModeSwitch';
-import { groupNeedsYou, requestLabel, type ConnectionRequestGroup, type ConnectionRequestItem, type NeedsYouItem, type NeedsYouListItem, type ProposalItem, type QueryRequestItem } from './needsYou';
+import {
+  groupNeedsYou,
+  requestLabel,
+  type ConnectionRequestGroup,
+  type ConnectionRequestItem,
+  type LaterItem,
+  type NeedsYouItem,
+  type NeedsYouListItem,
+  type NoteProposalItem,
+  type ProposalItem,
+  type QueryRequestItem,
+  type UnreviewedNotesItem,
+} from './needsYou';
+import { NoteProposalReviewDialog } from './NoteProposalReviewDialog';
+import { notesCount, unreviewedSentenceTail } from './noteProposalView';
 import { declineQueryRequest, openQueryRequest } from './queryRequestActions';
 import { ProposalCard } from './ProposalCard';
+import { UnreviewedNotesDialog } from './UnreviewedNotesDialog';
+import { useNoteProposalActions } from './useNoteProposalActions';
 import { useProposalActions } from './useProposalActions';
 
 const T = themeVars;
@@ -52,12 +68,30 @@ export function ProposalSentence({ item }: { item: ProposalItem }) {
   );
 }
 
+/** The sentence of a Note Proposal (X31 §7). Agent-supplied names: text only. */
+export function NoteProposalSentence({ item }: { item: NoteProposalItem }) {
+  return (
+    <>
+      <b>{item.agent}</b> proposes {notesCount(item.count)} on <code style={{ fontFamily: MONO, overflowWrap: 'anywhere' }}>{item.target}</code>
+    </>
+  );
+}
+
 /** The sentence of a Query request (X30 §20.2). The names came from the Agent: text only. */
 export function QueryRequestSentence({ item }: { item: QueryRequestItem }) {
   return (
     <>
       <b>{item.agent}</b> wants to show you {item.what} on{' '}
       <code style={{ fontFamily: MONO, overflowWrap: 'anywhere' }}>{item.namespace}</code>
+    </>
+  );
+}
+
+/** The sentence of an Agent's Unreviewed group (X31 §7). Text only. */
+export function UnreviewedSentence({ item }: { item: UnreviewedNotesItem }) {
+  return (
+    <>
+      <b>{item.agent}</b> {unreviewedSentenceTail(item.count)}
     </>
   );
 }
@@ -87,9 +121,30 @@ export function QueryRequestReason({ item }: { item: QueryRequestItem }) {
   );
 }
 
+/**
+ * How each kind's tile reads. Warning: a Connection request is a refusal, and
+ * Unreviewed Notes are saved Notes nobody has kept yet. Accent: a Proposal, a
+ * Note Proposal and a Query request are suggestions. Each kind named, so a
+ * kind added later fails the typecheck here.
+ */
+function tileFor(kind: NeedsYouItem['kind'] | NeedsYouListItem['kind']): { warn: boolean; Icon: typeof IconLink } {
+  switch (kind) {
+    case 'connection-request':
+    case 'connection-group':
+      return { warn: true, Icon: IconPlugConnectedX };
+    case 'unreviewed-notes':
+      return { warn: true, Icon: IconNotes };
+    case 'note-proposal':
+      return { warn: false, Icon: IconNotes };
+    case 'proposal':
+      return { warn: false, Icon: IconLink };
+    case 'query-request':
+      return { warn: false, Icon: IconCode };
+  }
+}
+
 function IconTile({ kind }: { kind: NeedsYouItem['kind'] | NeedsYouListItem['kind'] }) {
-  // A Proposal and a Query request are suggestions, in the accent; a Connection request is a refusal, in the warning colour.
-  const request = kind === 'connection-request' || kind === 'connection-group';
+  const { warn: request, Icon } = tileFor(kind);
   return (
     <span
       aria-hidden
@@ -104,13 +159,7 @@ function IconTile({ kind }: { kind: NeedsYouItem['kind'] | NeedsYouListItem['kin
         color: request ? T.warn : T.accentInk,
       }}
     >
-      {request ? (
-        <IconPlugConnectedX size={14} stroke={1.5} />
-      ) : kind === 'query-request' ? (
-        <IconCode size={14} stroke={1.5} />
-      ) : (
-        <IconLink size={14} stroke={1.5} />
-      )}
+      <Icon size={14} stroke={1.5} />
     </span>
   );
 }
@@ -304,6 +353,36 @@ function ProposalRow({
   );
 }
 
+function NoteProposalRow({ item, first, onReview }: { item: NoteProposalItem; first: boolean; onReview: () => void }) {
+  const actions = useNoteProposalActions(item.proposal);
+  return (
+    <li data-testid={item.status === 'later' ? 'needs-you-later-note-proposal' : 'needs-you-note-proposal'} data-note-proposal-id={item.proposal.id}>
+      <Row
+        kind={item.kind}
+        meta={item.meta}
+        first={first}
+        sentence={<NoteProposalSentence item={item} />}
+        actions={
+          <>
+            <Button size="compact-sm" onClick={onReview}>
+              {REVIEW}
+            </Button>
+            {item.status === 'later' ? (
+              <Button size="compact-sm" variant="subtle" color="gray" disabled={actions.busy} aria-label={`${MOVE_BACK}: ${item.agent} ${item.target}`} onClick={() => void actions.reopen()}>
+                {MOVE_BACK}
+              </Button>
+            ) : (
+              <Button size="compact-sm" variant="subtle" color="gray" disabled={actions.busy} aria-label={`${DECLINE}: ${item.agent} ${item.target}`} onClick={() => void actions.declineAll()}>
+                {DECLINE}
+              </Button>
+            )}
+          </>
+        }
+      />
+    </li>
+  );
+}
+
 /** A Query request (X30 §20.2): Open fills an unrun tab, Decline refuses it. No Not now: the request already waits here. */
 function QueryRow({ item, handlers, first }: { item: QueryRequestItem; handlers: NeedsYouHandlers; first: boolean }) {
   // Each button waits for main's answer, so a second click cannot send it again.
@@ -340,8 +419,45 @@ function QueryRow({ item, handlers, first }: { item: QueryRequestItem; handlers:
   );
 }
 
-function ItemRow({ item, handlers, first, reviewing }: { item: NeedsYouListItem; handlers: NeedsYouHandlers; first: boolean; reviewing: string | null }) {
+function UnreviewedRow({ item, first, onReview }: { item: UnreviewedNotesItem; first: boolean; onReview: () => void }) {
+  return (
+    <li data-testid="needs-you-unreviewed" data-token-id={item.tokenId}>
+      <Row
+        kind={item.kind}
+        meta={item.meta}
+        first={first}
+        sentence={<UnreviewedSentence item={item} />}
+        actions={
+          <Button size="compact-sm" aria-label={`${REVIEW}: ${item.agent} ${notesCount(item.count)}`} onClick={onReview}>
+            {REVIEW}
+          </Button>
+        }
+      />
+    </li>
+  );
+}
+
+interface NoteReviews {
+  note: (item: NoteProposalItem) => void;
+  unreviewed: (item: UnreviewedNotesItem) => void;
+}
+
+function ItemRow({
+  item,
+  handlers,
+  first,
+  reviewing,
+  noteReviews,
+}: {
+  item: NeedsYouListItem;
+  handlers: NeedsYouHandlers;
+  first: boolean;
+  reviewing: string | null;
+  noteReviews: NoteReviews;
+}) {
   if (item.kind === 'query-request') return <QueryRow item={item} handlers={handlers} first={first} />;
+  if (item.kind === 'note-proposal') return <NoteProposalRow item={item} first={first} onReview={() => noteReviews.note(item)} />;
+  if (item.kind === 'unreviewed-notes') return <UnreviewedRow item={item} first={first} onReview={() => noteReviews.unreviewed(item)} />;
   if (item.kind === 'connection-group') {
     // One session asked: the row reads as a single request, as before grouping.
     const [only] = item.requests;
@@ -370,7 +486,7 @@ export function NeedsYouList({
   heading = 'Needs you',
 }: {
   items: readonly NeedsYouItem[];
-  later: readonly ProposalItem[];
+  later: readonly LaterItem[];
   handlers: NeedsYouHandlers;
   /** The Proposal opened for review in this list, by id. */
   reviewing?: string | null;
@@ -379,8 +495,18 @@ export function NeedsYouList({
   const headingId = React.useId();
   const entries = groupNeedsYou(items);
   const [laterOpen, setLaterOpen] = React.useState(false);
+  // A Note Proposal's review and an Agent's Unreviewed Notes open in a dialog over the list, not under a row.
+  const [noteReview, setNoteReview] = React.useState<string | null>(null);
+  const [unreviewedReview, setUnreviewedReview] = React.useState<{ tokenId: string; agent: string } | null>(null);
+  const noteReviews: NoteReviews = {
+    note: (item) => setNoteReview(item.proposal.id),
+    unreviewed: (item) => setUnreviewedReview({ tokenId: item.tokenId, agent: item.agent }),
+  };
+  const reviewedNote = [...entries, ...later].find((i): i is NoteProposalItem => i.kind === 'note-proposal' && i.proposal.id === noteReview);
+  // The badge counts what waits for a decision; an Unreviewed group is already saved.
+  const waiting = entries.filter((e) => e.kind !== 'unreviewed-notes').length;
   // A Proposal opened for review from elsewhere opens its group.
-  const reviewingLater = reviewing !== null && later.some((l) => l.proposal.id === reviewing);
+  const reviewingLater = reviewing !== null && later.some((l) => l.kind === 'proposal' && l.proposal.id === reviewing);
   const showLater = laterOpen || reviewingLater;
   return (
     <section
@@ -390,7 +516,7 @@ export function NeedsYouList({
     >
       <div style={{ display: 'flex', alignItems: 'center', padding: '12px 16px 4px' }}>
         <h2 id={headingId} style={{ margin: 0, fontSize: T.fsMd, fontWeight: 600, display: 'flex', alignItems: 'center', gap: themeVars.gapSm }}>
-          {heading} <NeedsYouBadge count={entries.length} />
+          {heading} <NeedsYouBadge count={waiting} />
         </h2>
       </div>
       {entries.length === 0 ? (
@@ -398,7 +524,7 @@ export function NeedsYouList({
       ) : (
         <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
           {entries.map((item, i) => (
-            <ItemRow key={item.key} item={item} handlers={handlers} first={i === 0} reviewing={reviewing} />
+            <ItemRow key={item.key} item={item} handlers={handlers} first={i === 0} reviewing={reviewing} noteReviews={noteReviews} />
           ))}
         </ul>
       )}
@@ -416,12 +542,14 @@ export function NeedsYouList({
           {showLater && (
             <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
               {later.map((item, i) => (
-                <ItemRow key={item.key} item={item} handlers={handlers} first={i === 0} reviewing={reviewing} />
+                <ItemRow key={item.key} item={item} handlers={handlers} first={i === 0} reviewing={reviewing} noteReviews={noteReviews} />
               ))}
             </ul>
           )}
         </div>
       )}
+      {reviewedNote && <NoteProposalReviewDialog proposal={reviewedNote.proposal} onClose={() => setNoteReview(null)} />}
+      {unreviewedReview && <UnreviewedNotesDialog tokenId={unreviewedReview.tokenId} agent={unreviewedReview.agent} onClose={() => setUnreviewedReview(null)} />}
     </section>
   );
 }

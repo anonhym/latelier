@@ -383,7 +383,7 @@ describe('needsYou', () => {
       [],
       [],
     );
-    expect(items.map((i) => [i.sessionId, i.agent, i.kind === 'connection-request' ? i.outcome : null])).toEqual([
+    expect(items.map((i) => [i.kind === 'connection-request' ? i.sessionId : null, i.agent, i.kind === 'connection-request' ? i.outcome : null])).toEqual([
       ['new', 'An Agent', 'waiting'],
       ['old', 'laptop-claude', 'refused'],
     ]);

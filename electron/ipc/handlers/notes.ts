@@ -40,7 +40,8 @@ const OverrideInputSchema = z.object({
 
 const IdInputSchema = z.object({ id: NonEmpty });
 const ListUnreviewedInputSchema = z.object({ tokenId: NonEmpty.optional() });
-const DeleteUnreviewedInputSchema = z.object({ tokenId: NonEmpty });
+// `count` is the number the user confirmed: main deletes only when the Agent still has exactly that many.
+const DeleteUnreviewedInputSchema = z.object({ tokenId: NonEmpty, count: z.number().int().min(0) });
 const CopyInputSchema = z.object({
   connectionId: NonEmpty,
   dbName: Name,
@@ -76,7 +77,7 @@ export function registerNotesChannels(router: Router, svc: NotesService): void {
   router.register(
     IPC_CHANNELS.notesDeleteUnreviewed,
     zodValidator(DeleteUnreviewedInputSchema),
-    ({ tokenId }) => svc.deleteUnreviewed(tokenId),
+    ({ tokenId, count }) => svc.deleteUnreviewed(tokenId, count),
   );
 
   router.register(IPC_CHANNELS.notesCopyToCollection, zodValidator(CopyInputSchema), (input) => svc.copyToCollection(input));

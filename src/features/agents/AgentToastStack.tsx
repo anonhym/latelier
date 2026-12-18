@@ -1,14 +1,30 @@
 import React from 'react';
 import { Button, CloseButton } from '@mantine/core';
-import { IconCode, IconLink, IconPlugConnectedX } from '@tabler/icons-react';
+import { IconCode, IconLink, IconNotes, IconPlugConnectedX } from '@tabler/icons-react';
 import { themeVars } from '../../theme/themeVars';
-import type { AgentAccessState, AgentProposal } from '@shared/types';
+import type { AgentAccessState, AgentNoteProposal, AgentProposal } from '@shared/types';
 import { DECLINE, NOT_NOW, OPEN, REVIEW } from './actionWords';
 import type { QuerySeed } from './activityRow';
-import { INITIAL_TOASTS, foldTitle, hideProposalToasts, hideQueryToasts, hideRequestToasts, hideToast, proposalFoldTitle, queryFoldTitle, stepToasts, toastCards, type ToastState } from './agentToasts';
-import { needsYouItems, type ConnectionRequestItem, type ProposalItem, type QueryRequestItem } from './needsYou';
-import { ProposalSentence, QueryRequestReason, QueryRequestSentence, RequestSentence } from './NeedsYouList';
+import {
+  INITIAL_TOASTS,
+  foldTitle,
+  hideNoteProposalToasts,
+  hideProposalToasts,
+  hideQueryToasts,
+  hideRequestToasts,
+  hideToast,
+  noteProposalFoldTitle,
+  proposalFoldTitle,
+  queryFoldTitle,
+  stepToasts,
+  toastCards,
+  type ToastState,
+} from './agentToasts';
+import { needsYouItems, type ConnectionRequestItem, type NoteProposalItem, type ProposalItem, type QueryRequestItem } from './needsYou';
+import { NoteProposalSentence, ProposalSentence, QueryRequestReason, QueryRequestSentence, RequestSentence } from './NeedsYouList';
+import { NoteProposalReviewDialog } from './NoteProposalReviewDialog';
 import { declineQueryRequest, openQueryRequest } from './queryRequestActions';
+import { useNoteProposalActions } from './useNoteProposalActions';
 import { useProposalActions } from './useProposalActions';
 import { useNow } from './useNow';
 
@@ -121,6 +137,43 @@ function ProposalToast({ item, hide, onReview }: { item: ProposalItem; hide: () 
   );
 }
 
+function NoteProposalToast({ item, hide, onReview }: { item: NoteProposalItem; hide: () => void; onReview: () => void }) {
+  const actions = useNoteProposalActions(item.proposal);
+  return (
+    <Card
+      tone="accent"
+      icon={<IconNotes size={13} />}
+      title={<NoteProposalSentence item={item} />}
+      sub={item.meta}
+      onDismiss={hide}
+      dismissLabel={`Dismiss Note Proposal from ${item.agent}`}
+      testId="agent-toast-note-proposal"
+    >
+      <Button
+        size="compact-sm"
+        onClick={() => {
+          hide();
+          onReview();
+        }}
+      >
+        {REVIEW}
+      </Button>
+      <Button
+        size="compact-sm"
+        variant="subtle"
+        color="gray"
+        disabled={actions.busy}
+        onClick={() => {
+          hide();
+          void actions.later();
+        }}
+      >
+        {NOT_NOW}
+      </Button>
+    </Card>
+  );
+}
+
 /**
  * A Query request's toast (X30 §20.3): Open fills an unrun tab, Not now hides
  * the toast only, Decline refuses the query. Each hides the toast at once.
@@ -180,26 +233,38 @@ export function AgentToastStack({
   state,
   proposals,
   proposalsLoaded,
+  noteProposals = [],
+  noteProposalsLoaded,
   needsYouVisible,
   handlers,
 }: {
   state: AgentAccessState | null;
   proposals: readonly AgentProposal[];
   proposalsLoaded: boolean;
+  /** The open Note Proposals; a new one toasts like a Proposal. */
+  noteProposals?: readonly AgentNoteProposal[];
+  noteProposalsLoaded?: boolean;
   needsYouVisible: boolean;
   handlers: AgentToastHandlers;
 }) {
   const now = useNow();
-  const items = needsYouItems(state, now, proposals, state?.sessions ?? []);
+  // No Unreviewed group here: it is saved already, and never toasts.
+  const items = needsYouItems(state, now, proposals, state?.sessions ?? [], { noteProposals });
   const [toasts, setToasts] = React.useState<ToastState>(INITIAL_TOASTS);
+  const [reviewingNote, setReviewingNote] = React.useState<string | null>(null);
+  // The toast that opened a review is gone once it opens: focus goes back to the region it stood in.
+  const [region, setRegion] = React.useState<HTMLDivElement | null>(null);
+  const reviewedNote = items.find((i): i is NoteProposalItem => i.kind === 'note-proposal' && i.proposal.id === reviewingNote);
   // Stepped while rendering: the step returns the same state when nothing changed, so this settles.
-  const next = stepToasts(toasts, { items, needsYouVisible, proposalsLoaded });
+  const next = stepToasts(toasts, { items, needsYouVisible, proposalsLoaded, noteProposalsLoaded });
   if (next !== toasts) setToasts(next);
   const cards = toastCards(next, items, needsYouVisible);
   const hide = (key: string) => setToasts((s) => hideToast(s, key));
 
   return (
     <div
+      ref={setRegion}
+      tabIndex={-1}
       role="region"
       aria-label="Agent requests"
       aria-live="polite"
@@ -268,6 +333,34 @@ export function AgentToastStack({
             </Card>
           );
         }
+        if (card.kind === 'note-proposal-fold') {
+          const title = noteProposalFoldTitle(card.count, card.agent);
+          return (
+            <Card
+              key={card.key}
+              tone="accent"
+              icon={<IconNotes size={13} />}
+              title={<b>{title}</b>}
+              sub="Notes waiting for your decision."
+              onDismiss={() => setToasts((s) => hideNoteProposalToasts(s, items, card.tokenId))}
+              dismissLabel={`Dismiss ${title}`}
+              testId="agent-toast-note-proposal-fold"
+            >
+              <Button
+                size="compact-sm"
+                onClick={() => {
+                  setToasts((s) => hideNoteProposalToasts(s, items, card.tokenId));
+                  handlers.onOpenAgents();
+                }}
+              >
+                {OPEN}
+              </Button>
+            </Card>
+          );
+        }
+        if (card.kind === 'note-proposal') {
+          return <NoteProposalToast key={card.key} item={card.item} hide={() => hide(card.key)} onReview={() => setReviewingNote(card.item.proposal.id)} />;
+        }
         if (card.kind === 'query-fold') {
           const title = queryFoldTitle(card.count, card.agent);
           return (
@@ -334,6 +427,7 @@ export function AgentToastStack({
           </Card>
         );
       })}
+      {reviewedNote && <NoteProposalReviewDialog proposal={reviewedNote.proposal} onClose={() => setReviewingNote(null)} returnFocusTo={region} />}
     </div>
   );
 }

@@ -35,6 +35,7 @@
     "src/features/agents/outcomeClass.ts",
     "src/features/agents/historyMerge.ts",
     "src/features/agents/proposalView.ts",
+    "src/features/agents/noteProposalView.ts",
     "src/features/agents/sessionList.ts",
     "src/utils/codeUnitOrder.ts",
     "src/features/agents/sidebarModel.ts",

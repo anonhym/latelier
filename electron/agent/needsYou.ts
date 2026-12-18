@@ -1,16 +1,17 @@
 import { displayName } from './safeText.ts';
-import type { AgentConnectionRequest, AgentProposal, AgentProposalBacker, AgentQueryRequest } from '@shared/types';
+import type { AgentConnectionRequest, AgentNoteProposal, AgentProposal, AgentProposalBacker, AgentQueryRequest } from '@shared/types';
 
 /**
  * What needs the user while L'Atelier may be in the background (X30 §8): the
  * same items the Needs you list draws, as main sees them. A Connection with
  * requests is one entry however many sessions asked, and only a `pending`
- * Proposal counts; one set aside as `later` is listed apart and not counted.
+ * Proposal or Note Proposal counts; one set aside as `later` is listed apart
+ * and not counted, and neither is an Agent's Unreviewed Notes (already saved).
  */
 export interface NeedsYouEntry {
-  /** `connection:{id}`, `proposal:{id}` or `query:{id}`: the same entry stays the same entry across pushes. */
+  /** `connection:{id}`, `proposal:{id}`, `note-proposal:{id}` or `query:{id}`: the same entry stays the same entry across pushes. */
   key: string;
-  kind: 'connection' | 'proposal' | 'query';
+  kind: 'connection' | 'proposal' | 'note-proposal' | 'query';
   /** Who asked: the name the user gave the token, never empty. */
   agent: string;
   /** The Connection's name for a `connection` entry; empty for a Proposal. Untrusted text. */
@@ -23,12 +24,15 @@ export type RequestFacts = Pick<AgentConnectionRequest, 'connectionId' | 'connec
 export type ProposalFacts = Pick<AgentProposal, 'id' | 'status'> & { backers: ReadonlyArray<Pick<AgentProposalBacker, 'tokenName'>> };
 export type QueryFacts = Pick<AgentQueryRequest, 'id' | 'tokenName' | 'database' | 'collection'>;
 
+export type NoteProposalFacts = Pick<AgentNoteProposal, 'id' | 'status' | 'tokenName'>;
+
 const UNNAMED_AGENT = 'An Agent';
 
-/** Every open request, `pending` Proposal and Query request as the notifier counts them. Order is not significant. */
+/** Every open request, `pending` Proposal and Note Proposal, and Query request as the notifier counts them. Order is not significant. */
 export function needsYouEntries(
   requests: readonly RequestFacts[],
   proposals: readonly ProposalFacts[],
+  noteProposals: readonly NoteProposalFacts[] = [],
   queries: readonly QueryFacts[] = [],
 ): NeedsYouEntry[] {
   // The newest request names its Connection's entry, as the list does.
@@ -45,6 +49,10 @@ export function needsYouEntries(
     if (p.status !== 'pending') continue;
     entries.push({ key: `proposal:${p.id}`, kind: 'proposal', agent: p.backers[0]?.tokenName || UNNAMED_AGENT, connectionName: '' });
   }
+  for (const p of noteProposals) {
+    if (p.status !== 'pending') continue;
+    entries.push({ key: `note-proposal:${p.id}`, kind: 'note-proposal', agent: p.tokenName || UNNAMED_AGENT, connectionName: '' });
+  }
   // Each Query request is an item of its own (X30 §20.4), as the in-app badge counts it.
   for (const q of queries) {
     entries.push({ key: `query:${q.id}`, kind: 'query', agent: q.tokenName || UNNAMED_AGENT, connectionName: '', namespace: `${q.database}.${q.collection}` });
@@ -52,9 +60,14 @@ export function needsYouEntries(
   return entries;
 }
 
-/** The dock badge: one per Connection with requests, plus each `pending` Proposal and each Query request. */
-export function needsYouCount(requests: readonly RequestFacts[], proposals: readonly ProposalFacts[], queries: readonly QueryFacts[] = []): number {
-  return needsYouEntries(requests, proposals, queries).length;
+/** The dock badge: one per Connection with requests, plus each `pending` Proposal and Note Proposal, and each Query request. */
+export function needsYouCount(
+  requests: readonly RequestFacts[],
+  proposals: readonly ProposalFacts[],
+  noteProposals: readonly NoteProposalFacts[] = [],
+  queries: readonly QueryFacts[] = [],
+): number {
+  return needsYouEntries(requests, proposals, noteProposals, queries).length;
 }
 
 export interface NeedsYouNotice {
@@ -84,6 +97,7 @@ export function notificationText(raw: string): string {
 function bodyFor(entry: NeedsYouEntry): string {
   const agent = notificationText(entry.agent) || UNNAMED_AGENT;
   if (entry.kind === 'connection') return `${agent} asks you to open ${notificationText(entry.connectionName) || 'a Connection'}`;
+  if (entry.kind === 'note-proposal') return `${agent} proposes Notes`;
   if (entry.kind === 'query') return `${agent} wants to show you a query on ${notificationText(entry.namespace ?? '') || 'a collection'}`;
   return `${agent} proposes a Reference Rule`;
 }

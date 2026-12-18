@@ -737,7 +737,7 @@ export interface IpcApi {
     review: (input: { id: string }) => Promise<Note>;
     /** Owner-level rows (not per connection), text decrypted; every Agent's when `tokenId` is omitted. */
     listUnreviewed: (input: { tokenId?: string }) => Promise<Note[]>;
-    deleteUnreviewed: (input: { tokenId: string }) => Promise<{ deleted: number }>;
+    deleteUnreviewed: (input: { tokenId: string; count: number }) => Promise<{ deleted: number }>;
     /** After a rename: copy the old collection's visible Notes to the new name, skipping a target that already has one. */
     copyToCollection: (input: NotesCopyToCollectionInput) => Promise<NotesCopyResult>;
     /** Main pushes a hint to list again after any Note changes; it never carries text. Returns the unsubscribe. */

@@ -895,6 +895,8 @@ app.whenReady().then(() => {
     repo: notesRepo,
     emit: (event) => {
       if (win && !win.isDestroyed()) win.webContents.send(IPC_CHANNELS.notesChangedEvent, event);
+      // A Note changing can make a Note Proposal's line obsolete, which leaves the badge.
+      needsYou.refresh();
     },
   });
   // The dock badge and the OS notification for what Needs you (X30 §8): fed by the two emitters below.
@@ -919,6 +921,7 @@ app.whenReady().then(() => {
     requests: () => agentSvc?.openConnectionRequests() ?? [],
     queries: () => agentSvc?.openQueryRequests() ?? [],
     proposals: () => agentProposalSvc.list({ status: 'open', limit: 200 }),
+    noteProposals: () => agentNoteProposalSvc.list({ status: 'open' }),
     onClick: () => needsYouFocus?.request(),
     log,
     platform: process.platform,
@@ -967,6 +970,7 @@ app.whenReady().then(() => {
     connections: connRepo,
     emit: (event) => {
       if (win && !win.isDestroyed()) win.webContents.send(IPC_CHANNELS.agentNoteProposalsChangedEvent, event);
+      needsYou.refresh();
     },
   });
   agentSvc = new AgentAccessService({

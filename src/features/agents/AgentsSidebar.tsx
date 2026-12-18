@@ -8,6 +8,7 @@ import type { AgentsPage } from './agentsPage';
 import { sessionWhere } from './agentsPage';
 import { NeedsYouBadge } from './AgentsModeSwitch';
 import { needsYouBySession, needsYouCount } from './needsYou';
+import { useOpenNoteProposals } from './noteProposalStore';
 import { useOpenProposals } from './proposalStore';
 import {
   agentRows,
@@ -126,7 +127,8 @@ export function AgentsSidebar({
   const ended = useEndedSessions(expandedIds, liveByToken);
   const endedRows = ended.byToken;
   const proposals = useOpenProposals().list;
-  const requests = needsYouBySession(state, proposals);
+  const noteProposals = useOpenNoteProposals().list;
+  const requests = needsYouBySession(state, proposals, noteProposals);
   const tokenName = (id: string) => tokens.find((t) => t.id === id)?.name ?? 'Agent';
 
   const items: Item[] = [];
@@ -375,7 +377,7 @@ export function AgentsSidebar({
   };
 
   const homeCurrent = page?.kind === 'home';
-  const requestCount = needsYouCount(state, proposals);
+  const requestCount = needsYouCount(state, proposals, noteProposals);
 
   return (
     <div
