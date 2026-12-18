@@ -6,6 +6,7 @@ import { themeVars } from '../../theme/themeVars';
 import type { AgentAccessState } from '@shared/types';
 import { AGENT_ACCESS_COPY, bridgeNotInstalledText, listenFailedText } from '../agentAccess/agentAccessCopy';
 import { homeStatusLine } from './homeModel';
+import { NotifyOutsideSwitch } from './NotifyOutsideSwitch';
 import { LIMITS, NEVER, PROMPTS, TOOL_GROUPS } from './capabilitiesCopy';
 
 const T = themeVars;
@@ -60,6 +61,7 @@ export function AgentAccessSwitch({ state }: { state: AgentAccessState }) {
           {listenFailedText(state.listenError)}
         </div>
       )}
+      <NotifyOutsideSwitch />
     </div>
   );
 }

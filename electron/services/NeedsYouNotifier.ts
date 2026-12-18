@@ -1,5 +1,4 @@
-import type { AgentConnectionRequest, AgentProposal } from '@shared/types';
-import { needsYouEntries, notificationsFor, type NeedsYouNotice } from '../agent/needsYou.ts';
+import { needsYouEntries, notificationsFor, type NeedsYouNotice, type ProposalFacts, type RequestFacts } from '../agent/needsYou.ts';
 
 export interface NeedsYouNotifierDeps {
   /** `app.setBadgeCount`. */
@@ -11,9 +10,9 @@ export interface NeedsYouNotifierDeps {
   /** The `agents.notifyOutsideWindow` preference. */
   notifyEnabled: () => boolean;
   /** The Connection requests open now. */
-  requests: () => readonly AgentConnectionRequest[];
+  requests: () => readonly RequestFacts[];
   /** The Proposals open now (pending or later). */
-  proposals: () => readonly AgentProposal[];
+  proposals: () => readonly ProposalFacts[];
   /** The user clicked a notification: focus the window and show Agents Home. */
   onClick: () => void;
   platform: NodeJS.Platform;

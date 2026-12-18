@@ -1,4 +1,4 @@
-import type { AgentConnectionRequest, AgentProposal } from '@shared/types';
+import type { AgentConnectionRequest, AgentProposal, AgentProposalBacker } from '@shared/types';
 
 /**
  * What needs the user while L'Atelier may be in the background (X30 §8): the
@@ -16,8 +16,8 @@ export interface NeedsYouEntry {
   connectionName: string;
 }
 
-type RequestFacts = Pick<AgentConnectionRequest, 'connectionId' | 'connectionName' | 'tokenName' | 'lastAt'>;
-type ProposalFacts = Pick<AgentProposal, 'id' | 'status' | 'backers'>;
+export type RequestFacts = Pick<AgentConnectionRequest, 'connectionId' | 'connectionName' | 'tokenName' | 'lastAt'>;
+export type ProposalFacts = Pick<AgentProposal, 'id' | 'status'> & { backers: ReadonlyArray<Pick<AgentProposalBacker, 'tokenName'>> };
 
 const UNNAMED_AGENT = 'An Agent';
 

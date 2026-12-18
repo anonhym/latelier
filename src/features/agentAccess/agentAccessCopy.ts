@@ -5,6 +5,7 @@ export const AGENT_ACCESS_COPY = {
   switchLabel: 'Agent Access',
   removeBridge: 'Remove bridge',
   retryBridge: 'Retry',
+  notifyOutside: "Notify me when an Agent needs me and L'Atelier is in the background",
   windowsCaveat: 'On Windows the Agent Bridge talks through a named pipe, which any process of your user account can open. The token is what keeps other programs out.',
   notChecked: 'Not checked this session',
   shareAction: 'Share with Agents…',

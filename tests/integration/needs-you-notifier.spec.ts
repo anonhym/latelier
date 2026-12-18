@@ -215,7 +215,7 @@ describe('NeedsYouNotifier', () => {
         requests: () => [],
         // Reading the Proposals expires one, which announces itself and asks for another look.
         proposals: () => {
-          const out = Array.from({ length: entries }, (_, i) => ({ id: `p${i}`, status: 'pending' as const, backers: [{ tokenName: 'a' }] })) as never;
+          const out = Array.from({ length: entries }, (_, i) => ({ id: `p${i}`, status: 'pending' as const, backers: [{ tokenName: 'a' }] }));
           if (entries === 2) {
             entries = 1;
             n.refresh();
