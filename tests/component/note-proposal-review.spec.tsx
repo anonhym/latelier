@@ -54,8 +54,8 @@ describe('NoteProposalReviewDialog', () => {
     expect(second!.textContent).toContain('ProposedOrder total in cents.');
   });
 
-  it('shows the Family Note when it differs from the one in effect', () => {
-    mount(noteProposal({ lines: [{ ...noteLine({ field: 'status', current: { text: 'Mine.', origin: 'override', reviewed: true } }), familyCurrent: 'The family version.' } as never] }));
+  it('shows the Family Note when the line carries one', () => {
+    mount(noteProposal({ lines: [noteLine({ field: 'status', current: { text: 'Mine.', origin: 'override', reviewed: true }, familyCurrent: { text: 'The family version.', reviewed: true } })] }));
     expect(screen.getByTestId('note-proposal-line').textContent).toContain('Family Note nowThe family version.');
   });
 
@@ -83,7 +83,7 @@ describe('NoteProposalReviewDialog', () => {
   });
 
   it('starts on the connection when the list suggests it', () => {
-    mount(noteProposal({ lines: [{ ...noteLine({ field: 'status' }), suggestedSavedFor: 'connection' } as never] }));
+    mount(noteProposal({ suggestedSavedFor: 'connection' }));
     expect((screen.getByRole('radio', { name: 'This connection only' }) as HTMLInputElement).checked).toBe(true);
   });
 
@@ -176,5 +176,19 @@ describe('NoteProposalReviewDialog', () => {
     fireEvent.click(overlay!);
     expect(parentClick).not.toHaveBeenCalled();
     expect(parentKey).not.toHaveBeenCalled();
+  });
+});
+
+describe('a Proposal that changed under the dialog', () => {
+  it('shows the new text and ticks again when the list brings a newer updatedAt', () => {
+    installAtelierMock({ agentNoteProposals: { list: async () => [], decide: async () => ({ accepted: 0, declined: 0 }) } });
+    const first = noteProposal({ lines: [noteLine({ field: 'status', text: 'Old words.' })] });
+    const view = render(<NoteProposalReviewDialog proposal={first} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'status' }));
+    expect((screen.getByRole('checkbox', { name: 'status' }) as HTMLInputElement).checked).toBe(false);
+    const next = noteProposal({ updatedAt: '2026-11-27T10:05:00.000Z', lines: [noteLine({ field: 'status', text: 'New words.' })] });
+    view.rerender(<NoteProposalReviewDialog proposal={next} onClose={vi.fn()} />);
+    expect(screen.getByTestId('note-proposal-line').textContent).toContain('New words.');
+    expect((screen.getByRole('checkbox', { name: 'status' }) as HTMLInputElement).checked).toBe(true);
   });
 });

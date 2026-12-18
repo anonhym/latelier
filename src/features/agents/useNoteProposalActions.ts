@@ -2,16 +2,11 @@ import React from 'react';
 import { api, getErrorMessage, isIpcError } from '../../api/atelier';
 import { notify } from '../../theme/notifications';
 import { confirmDestructive } from '../../utils/confirm';
-import type { AgentNoteProposal, AgentNoteProposalDecideInput, AgentProposalSavedFor } from '@shared/types';
+import type { AgentNoteProposal, AgentProposalSavedFor } from '@shared/types';
 import { notesCount, noteProposalCount, noteProposalTarget, savedForChoice, declineAllTitle } from './noteProposalView';
 import { refreshNoteProposals } from './noteProposalStore';
 
 const CHANGED = 'This Proposal changed while you were reviewing it. Review it again.';
-
-/** The decide input with the Proposal's `updatedAt`, sent back unchanged. */
-function decideInput(input: AgentNoteProposalDecideInput, updatedAt: string): AgentNoteProposalDecideInput {
-  return { ...input, updatedAt } as AgentNoteProposalDecideInput;
-}
 
 export interface NoteProposalActions {
   busy: boolean;
@@ -61,7 +56,7 @@ export function useNoteProposalActions(proposal: AgentNoteProposal): NoteProposa
   const decide = React.useCallback(
     (acceptFields: string[], savedFor: AgentProposalSavedFor) =>
       run(async () => {
-        const result = await api.agentNoteProposals.decide(decideInput({ id, acceptFields, savedFor: savedForChoice(familyId, savedFor) }, updatedAt));
+        const result = await api.agentNoteProposals.decide({ id, updatedAt, acceptFields, savedFor: savedForChoice(familyId, savedFor) });
         if (result.accepted > 0) {
           notify.success(target, { title: `${notesCount(result.accepted)} saved${savedFor === 'family' && familyId !== null ? ' for the Family' : ''}` });
         }
@@ -83,7 +78,7 @@ export function useNoteProposalActions(proposal: AgentNoteProposal): NoteProposa
     });
     if (!yes) return false;
     // Nothing is ticked, so the save target is never used; the Connection is valid for every Proposal.
-    return run(() => api.agentNoteProposals.decide(decideInput({ id, acceptFields: [], savedFor: 'connection' }, updatedAt)).then(() => undefined), 'Could not decline the notes.');
+    return run(() => api.agentNoteProposals.decide({ id, updatedAt, acceptFields: [], savedFor: 'connection' }).then(() => undefined), 'Could not decline the notes.');
   }, [run, id, pending, target, updatedAt]);
 
   return { busy, decide, later, reopen, declineAll };

@@ -2,7 +2,7 @@
 import type { AgentNoteProposal, AgentNoteProposalLine, Note } from '@shared/types';
 
 export function noteLine(over: Partial<AgentNoteProposalLine> = {}): AgentNoteProposalLine {
-  return { id: `l-${over.field ?? 'status'}`, field: 'status', text: 'Where the order is.', status: 'pending', noteId: null, current: null, ...over };
+  return { id: `l-${over.field ?? 'status'}`, field: 'status', text: 'Where the order is.', status: 'pending', noteId: null, current: null, familyCurrent: null, suggestedSavedFor: 'family', ...over };
 }
 
 export function noteProposal(over: Partial<AgentNoteProposal> = {}): AgentNoteProposal {
@@ -22,6 +22,7 @@ export function noteProposal(over: Partial<AgentNoteProposal> = {}): AgentNotePr
     decidedAt: null,
     expiresAt: '2026-12-27T10:00:00.000Z',
     familyId: 'f1',
+    suggestedSavedFor: 'family',
     lines: [noteLine({ field: 'status' }), noteLine({ field: 'total', text: 'Order total in cents.' })],
     ...over,
   };

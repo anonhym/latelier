@@ -28,16 +28,6 @@ export function lineLabel(field: string, collection: string): string {
   return collection === '' ? 'Database' : 'Collection';
 }
 
-/**
- * What the Note Proposal contract adds to each line: the Family's own Note for
- * the target, and where the Notes are best saved. Read through this type until
- * `shared/types.ts` carries them.
- */
-export interface LineExtras {
-  familyCurrent?: string | null;
-  suggestedSavedFor?: AgentProposalSavedFor;
-}
-
 /** One row of the review: the Note now beside the Note proposed. */
 export interface ReviewRow {
   /** '' for the Collection's or Database's own Note: what `acceptFields` carries. */
@@ -55,14 +45,10 @@ export interface ReviewRow {
   disabled: boolean;
 }
 
-function familyNote(line: AgentNoteProposalLine & LineExtras): string | null {
-  const family = line.familyCurrent ?? null;
-  return family !== null && family !== (line.current?.text ?? null) ? family : null;
-}
 
 /** Where the radio starts: the proposal's suggestion, else the Family. */
-export function suggestedSavedFor(p: Pick<AgentNoteProposal, 'lines'>): AgentProposalSavedFor {
-  return (p.lines[0] as (AgentNoteProposalLine & LineExtras) | undefined)?.suggestedSavedFor ?? 'family';
+export function suggestedSavedFor(p: Pick<AgentNoteProposal, 'suggestedSavedFor'>): AgentProposalSavedFor {
+  return p.suggestedSavedFor;
 }
 
 /** The lines the user still decides, and the ones that went obsolete (shown muted), in the Agent's order. */
@@ -75,7 +61,7 @@ export function reviewRows(p: Pick<AgentNoteProposal, 'lines' | 'collection'>): 
         field: l.field,
         label: lineLabel(l.field, p.collection),
         now: l.current?.text ?? null,
-        familyNow: familyNote(l as AgentNoteProposalLine & LineExtras),
+        familyNow: l.familyCurrent?.text ?? null,
         proposed: l.text,
         obsolete,
         disabled: obsolete || l.text === null,

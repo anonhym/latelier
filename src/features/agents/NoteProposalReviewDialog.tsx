@@ -26,7 +26,12 @@ function Pane({ label, text, empty }: { label: string; text: string | null; empt
  * texts are untrusted: drawn as text only. Clicks and Escape stop here, so a
  * surface under the dialog (an opened activity row) does not also react.
  */
-export function NoteProposalReviewDialog({ proposal, onClose }: { proposal: AgentNoteProposal; onClose: () => void }) {
+export function NoteProposalReviewDialog(props: { proposal: AgentNoteProposal; onClose: () => void }) {
+  // A Proposal that changed under the dialog starts over: ticks and the save target follow the new lines, so a decision is never made on a stale view.
+  return <ReviewBody key={props.proposal.updatedAt} {...props} />;
+}
+
+function ReviewBody({ proposal, onClose }: { proposal: AgentNoteProposal; onClose: () => void }) {
   const actions = useNoteProposalActions(proposal);
   const rows = reviewRows(proposal);
   const [ticked, setTicked] = React.useState<ReadonlySet<string>>(() => new Set(initialTicked(rows)));

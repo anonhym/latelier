@@ -69,14 +69,13 @@ describe('reviewRows', () => {
     ]);
   });
 
-  it('shows the Family Note only when it differs from the one in effect', () => {
+  it('shows the Family Note whenever the line carries one', () => {
     const lines = [
-      { ...noteLine({ field: 'a', current: { text: 'Mine.', origin: 'override', reviewed: true } }), familyCurrent: 'Family\'s.' },
-      { ...noteLine({ field: 'b', current: { text: 'Same.', origin: 'shared', reviewed: true } }), familyCurrent: 'Same.' },
-      { ...noteLine({ field: 'c' }), familyCurrent: null },
-      { ...noteLine({ field: 'd' }), familyCurrent: 'Only the family has one.' },
+      noteLine({ field: 'a', current: { text: 'Mine.', origin: 'override', reviewed: true }, familyCurrent: { text: "Family's.", reviewed: true } }),
+      noteLine({ field: 'c', familyCurrent: null }),
+      noteLine({ field: 'd', familyCurrent: { text: 'Only the family has one.', reviewed: false } }),
     ];
-    expect(reviewRows(noteProposal({ lines })).map((r) => r.familyNow)).toEqual(["Family's.", null, null, 'Only the family has one.']);
+    expect(reviewRows(noteProposal({ lines })).map((r) => r.familyNow)).toEqual(["Family's.", null, 'Only the family has one.']);
   });
 
   it('ticks every line that can be saved, and names an empty field as the collection', () => {
@@ -91,10 +90,9 @@ describe('where the Notes are saved', () => {
     expect(savedForChoice('f1', 'connection')).toBe('connection');
     expect(savedForChoice(null, 'family')).toBe('connection');
   });
-  it('starts on the suggestion the list carries, else the Family', () => {
+  it('starts on the suggestion the Proposal carries', () => {
     expect(suggestedSavedFor(noteProposal())).toBe('family');
-    expect(suggestedSavedFor(noteProposal({ lines: [] }))).toBe('family');
-    expect(suggestedSavedFor(noteProposal({ lines: [{ ...noteLine(), suggestedSavedFor: 'connection' } as never] }))).toBe('connection');
+    expect(suggestedSavedFor(noteProposal({ suggestedSavedFor: 'connection' }))).toBe('connection');
   });
 });
 
