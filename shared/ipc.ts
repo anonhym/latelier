@@ -5,6 +5,7 @@ import type {
   Note,
   NotesChangedEvent,
   NotesCopyResult,
+  UnreviewedNotesList,
   NotesCopyToCollectionInput,
   NotesListInput,
   NotesOverrideInput,
@@ -747,10 +748,10 @@ export interface IpcApi {
     /** Delete a connection's Override so the shared Note takes over again. */
     resetToShared: (input: { id: string }) => Promise<void>;
     delete: (input: { id: string }) => Promise<void>;
-    /** Keep: the Note stops being marked Unreviewed; the Agent stays its author. */
-    review: (input: { id: string }) => Promise<Note>;
-    /** Owner-level rows (not per connection), text decrypted; every Agent's when `tokenId` is omitted. */
-    listUnreviewed: (input: { tokenId?: string }) => Promise<Note[]>;
+    /** Keep: the Note stops being marked Unreviewed; the Agent stays its author. `updatedAt` is the one the user was shown: CONFLICT (`reason: 'changed'`) when the Note was replaced since, and nothing is marked. */
+    review: (input: { id: string; updatedAt: string }) => Promise<Note>;
+    /** Owner-level rows (not per connection), text decrypted; every Agent's when `tokenId` is omitted. `unreadable` counts, per Agent, the ones stored but not openable. */
+    listUnreviewed: (input: { tokenId?: string }) => Promise<UnreviewedNotesList>;
     deleteUnreviewed: (input: { tokenId: string; count: number }) => Promise<{ deleted: number }>;
     /** After a rename: copy the old collection's visible Notes to the new name, skipping a target that already has one. */
     copyToCollection: (input: NotesCopyToCollectionInput) => Promise<NotesCopyResult>;

@@ -2,13 +2,14 @@ import React from 'react';
 import { Alert, Button, Group, Modal, Stack, Text, Textarea } from '@mantine/core';
 import { NOTE_MAX_CHARS } from '@shared/defaults';
 import type { EffectiveNote, NoteValueKind, SettingOwner } from '@shared/types';
-import { api, getErrorMessage } from '../../api/atelier';
+import { api, getErrorMessage, isIpcError } from '../../api/atelier';
 import { useDialogFocusReturn } from '../../hooks/useDialogFocusReturn';
 import { themeVars } from '../../theme/themeVars';
 import {
   ADD_A_NOTE,
   AGENTS_READ_SENTENCE,
   HIDDEN_HERE,
+  NOTE_CHANGED,
   THIS_CONNECTION_ONLY,
   confirmDeleteSharedTitle,
   valueWarning,
@@ -195,7 +196,18 @@ export function NoteEditor({
     }, 'The note could not be hidden');
 
   // Keep: the Agent stays the author, the mark goes.
-  const keep = (n: EffectiveNote) => run(() => api.notes.review({ id: n.id }), 'The note could not be kept');
+  // The request names the version the user saw: when the Agent replaced the text meanwhile, nothing is
+  // marked, the list is read again and the user is told to look at the new text.
+  const keep = (n: EffectiveNote) =>
+    run(async () => {
+      try {
+        await api.notes.review({ id: n.id, updatedAt: n.updatedAt });
+      } catch (err) {
+        if (!isIpcError(err) || err.code !== 'CONFLICT') throw err;
+        await refreshNotes(connectionId);
+        throw new Error(NOTE_CHANGED, { cause: err });
+      }
+    }, 'The note could not be kept');
   const remove = (n: EffectiveNote) => run(() => api.notes.delete({ id: n.id }), 'The note could not be deleted');
   const reset = (n: EffectiveNote) =>
     run(() => api.notes.resetToShared({ id: n.id }), 'The note could not be reset');

@@ -276,7 +276,7 @@ describe('Needs you, Notes', () => {
     const deleteUnreviewed = vi.fn(async () => ({ deleted: 2 }));
     installAtelierMock({
       agentNoteProposals: { decide, reopen, later, list: async () => [] },
-      notes: { listUnreviewed: async () => opts.unreviewed ?? [], review: keep, delete: remove, deleteUnreviewed },
+      notes: { listUnreviewed: async () => ({ notes: opts.unreviewed ?? [], unreadable: [] }), review: keep, delete: remove, deleteUnreviewed },
     });
     resetUnreviewedNotesStore();
     const noteProposals = opts.noteProposals ?? [];
@@ -366,7 +366,7 @@ describe('Needs you, Notes', () => {
     const rows = within(dialog).getAllByTestId('unreviewed-note');
     expect(rows).toHaveLength(2);
     fireEvent.click(within(rows[0]!).getByRole('button', { name: 'Keep: shop.orders.status' }));
-    await waitFor(() => expect(m.keep).toHaveBeenCalledWith({ id: 'n1' }));
+    await waitFor(() => expect(m.keep).toHaveBeenCalledWith({ id: 'n1', updatedAt: '2026-11-27T10:00:00.000Z' }));
     expect(within(rows[0]!).getByRole('button', { name: 'Edit: shop.orders.status' })).toBeTruthy();
     expect(within(rows[0]!).getByRole('button', { name: 'Delete: shop.orders.status' })).toBeTruthy();
   });

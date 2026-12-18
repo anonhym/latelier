@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { IPC_CHANNELS } from '@shared/ipc';
-import type { EffectiveNote, Note, NotesCopyResult, NotesChangedEvent } from '@shared/types';
+import type { EffectiveNote, Note, NotesCopyResult, NotesChangedEvent, UnreviewedNotesList } from '@shared/types';
 import { createRouter } from '../../electron/ipc/router';
 import { registerNotesChannels } from '../../electron/ipc/handlers/notes';
 import { registerFamiliesChannels } from '../../electron/ipc/handlers/families';
@@ -140,8 +140,9 @@ describe('notes channels via router', () => {
       reviewed: false, authorKind: 'agent', authorTokenId: 'tok-1', authorName: 'Claude',
     });
     expect((await fail(IPC_CHANNELS.notesList, { connectionId: A, extra: true })).code).toBe('VALIDATION');
+    expect((await fail(IPC_CHANNELS.notesListUnreviewed, { tokenId: 'tok-1', extra: true })).code).toBe('VALIDATION');
     expect((await fail(IPC_CHANNELS.notesDeleteUnreviewed, { tokenId: 'tok-1', count: 1, extra: true })).code).toBe('VALIDATION');
-    expect(await call<Note[]>(IPC_CHANNELS.notesListUnreviewed, { tokenId: 'tok-1' })).toHaveLength(1);
+    expect((await call<UnreviewedNotesList>(IPC_CHANNELS.notesListUnreviewed, { tokenId: 'tok-1' })).notes).toHaveLength(1);
   });
 
   it('answers NOT_FOUND for an owner that does not exist', async () => {
@@ -196,25 +197,48 @@ describe('notes channels via router', () => {
     write(B, 'tok-1', 'users');
     write(A, 'tok-2', 'items');
 
-    expect((await call<Note[]>(IPC_CHANNELS.notesListUnreviewed, {})).map((n) => n.text).sort((a, b) => a.localeCompare(b))).toEqual([
+    expect((await call<UnreviewedNotesList>(IPC_CHANNELS.notesListUnreviewed, {})).notes.map((n) => n.text).sort((a, b) => a.localeCompare(b))).toEqual([
       'Text items.',
       'Text orders.',
       'Text users.',
     ]);
-    expect(await call<Note[]>(IPC_CHANNELS.notesListUnreviewed, { tokenId: 'tok-1' })).toHaveLength(2);
+    expect((await call<UnreviewedNotesList>(IPC_CHANNELS.notesListUnreviewed, { tokenId: 'tok-1' })).notes).toHaveLength(2);
 
-    const kept = await call<Note>(IPC_CHANNELS.notesReview, { id: first.id });
+    const kept = await call<Note>(IPC_CHANNELS.notesReview, { id: first.id, updatedAt: first.updatedAt });
     expect(kept).toMatchObject({ reviewed: true, authorTokenId: 'tok-1' });
-    expect(await call<Note[]>(IPC_CHANNELS.notesListUnreviewed, { tokenId: 'tok-1' })).toHaveLength(1);
+    expect((await call<UnreviewedNotesList>(IPC_CHANNELS.notesListUnreviewed, { tokenId: 'tok-1' })).notes).toHaveLength(1);
 
     // The count is the number the user saw: a different one deletes nothing.
     expect((await fail(IPC_CHANNELS.notesDeleteUnreviewed, { tokenId: 'tok-1', count: 2 })).code).toBe('CONFLICT');
-    expect(await call<Note[]>(IPC_CHANNELS.notesListUnreviewed, { tokenId: 'tok-1' })).toHaveLength(1);
+    expect((await call<UnreviewedNotesList>(IPC_CHANNELS.notesListUnreviewed, { tokenId: 'tok-1' })).notes).toHaveLength(1);
     expect(await call(IPC_CHANNELS.notesDeleteUnreviewed, { tokenId: 'tok-1', count: 1 })).toEqual({ deleted: 1 });
-    expect((await call<Note[]>(IPC_CHANNELS.notesListUnreviewed, {})).map((n) => n.authorTokenId)).toEqual(['tok-2']);
+    expect((await call<UnreviewedNotesList>(IPC_CHANNELS.notesListUnreviewed, {})).notes.map((n) => n.authorTokenId)).toEqual(['tok-2']);
     expect((await fail(IPC_CHANNELS.notesDeleteUnreviewed, {})).code).toBe('VALIDATION');
     expect((await fail(IPC_CHANNELS.notesDeleteUnreviewed, { tokenId: 'tok-1' })).code).toBe('VALIDATION');
-    expect((await fail(IPC_CHANNELS.notesReview, { id: 'nope' })).code).toBe('NOT_FOUND');
+    expect((await fail(IPC_CHANNELS.notesReview, { id: 'nope', updatedAt: first.updatedAt })).code).toBe('NOT_FOUND');
+    expect((await fail(IPC_CHANNELS.notesReview, { id: first.id })).code).toBe('VALIDATION');
+    expect((await fail(IPC_CHANNELS.notesReview, { id: first.id, updatedAt: first.updatedAt, extra: 1 })).code).toBe('VALIDATION');
+    // A Keep that names a version the Note no longer has is refused.
+    const second = write(A, 'tok-3', 'stale');
+    expect((await fail(IPC_CHANNELS.notesReview, { id: second.id, updatedAt: '2020-01-01T00:00:00.000Z' })).code).toBe('CONFLICT');
+  });
+
+  it('lists, per Agent, the Unreviewed Notes that cannot be opened', async () => {
+    const { svc } = createNotes(tmp.db);
+    const write = (collection: string) =>
+      svc.write({ connectionId: A }, { dbName: 'shop', collection, field: '' }, `Text ${collection}.`, {
+        reviewed: false, authorKind: 'agent', authorTokenId: 'tok-1', authorName: 'Claude',
+      });
+    write('orders');
+    const broken = write('users');
+    const donor = svc.write({ connectionId: A }, { dbName: 'shop', collection: 'donors', field: '' }, 'Donor.', {
+      reviewed: true, authorKind: 'user', authorTokenId: null, authorName: null,
+    });
+    const body = (tmp.db.prepare('SELECT body FROM notes WHERE id = ?').get(donor.id) as { body: Buffer }).body;
+    tmp.db.prepare('UPDATE notes SET body = ? WHERE id = ?').run(body, broken.id);
+    const out = await call<UnreviewedNotesList>(IPC_CHANNELS.notesListUnreviewed, {});
+    expect(out.notes.map((n) => n.text)).toEqual(['Text orders.']);
+    expect(out.unreadable).toEqual([{ tokenId: 'tok-1', count: 1 }]);
   });
 
   it('copies a collection\'s Notes to a new name and reports what it skipped', async () => {

@@ -227,9 +227,9 @@ A submitted Note is saved directly only when, for its target on that Connection,
 
 ### 6.3 Reviewing
 
-- **Keep** (`notes:review` `{ id }`) sets `reviewed`. Editing an Unreviewed Note also sets it and makes the user the author. **Delete** removes it.
+- **Keep** (`notes:review` `{ id, updatedAt }`) sets `reviewed`, only when the stored Note still has the `updatedAt` the user was shown. When the Agent replaced its own Unreviewed Note meanwhile, the answer is `CONFLICT` (`details.reason` `changed`), nothing is marked, and the surface lists again and says "This note changed while you were looking at it. Check it again." The replacement text is never marked reviewed by a Keep that saw the old one. Editing an Unreviewed Note also sets it and makes the user the author. **Delete** removes it.
 - To an Agent, an Unreviewed Note carries `unreviewed: true` and no author. An Agent is never told another Agent exists.
-- Turning the setting off, revoking the Agent or deleting it leaves its Unreviewed Notes in place, still marked. The Agent page offers **Delete unreviewed Notes ({n})…** (`notes:deleteUnreviewed` `{ tokenId }`), behind an app confirm.
+- Turning the setting off, revoking the Agent or deleting it leaves its Unreviewed Notes in place, still marked. The Agent page offers **Delete unreviewed Notes ({n})…** (`notes:deleteUnreviewed` `{ tokenId, count }`), behind an app confirm. `{n}` and `count` are every Unreviewed Note the Agent has, including any whose text cannot be opened; the dialog says "{n} notes cannot be opened. They are deleted too." and keeps Delete all enabled when only those are left. Main answers `CONFLICT` when the stored total differs from `count`.
 - An Unreviewed Note is never written to a Family Export (§8).
 
 ## 7. In the workspace
@@ -274,7 +274,7 @@ Through the 5-file contract, with a `registerNotesChannels` call in `electron/ma
 - `notes:set` `{ owner, dbName, collection?, field?, text, allowDetected? }` → `Note`
 - `notes:override` `{ connectionId, sharedNoteId, patch }`, `patch` being `{ text }` or `{ hidden: true }`
 - `notes:resetToShared` `{ id }`, `notes:delete` `{ id }`, `notes:review` `{ id }`
-- `notes:listUnreviewed` `{ tokenId? }`, `notes:deleteUnreviewed` `{ tokenId }`
+- `notes:listUnreviewed` `{ tokenId? }` → `{ notes, unreadable: [{ tokenId, count }] }`, where `unreadable` counts each Agent's Unreviewed Notes that are stored but cannot be opened; `notes:review` `{ id, updatedAt }`; `notes:deleteUnreviewed` `{ tokenId, count }`
 - `notes:copyToCollection` `{ connectionId, dbName, from, to }`
 - `notes:changed-event` (push): the renderer lists again
 - `agentNoteProposals:list` `{ status?: 'open' | 'decided' | 'all', sessionId?, tokenId? }` → each Proposal with its lines, line texts decrypted in main, and the Proposal's current Family and `suggestedSavedFor`. Each line is `{ id, field, text, status, noteId, current, familyCurrent, suggestedSavedFor }`: `current` `{ text, origin, reviewed } | null` is the Note in effect on the Connection now (a hidden one reads as null), `familyCurrent` `{ text, reviewed } | null` the Family's own Note when the Connection holds its own row there (§5.5), `suggestedSavedFor` `'family' | 'connection'`. `agentNoteProposals:decide` `{ id, updatedAt, acceptFields, savedFor }` → `{ accepted, declined }`, the text read from the stored lines, never from the renderer; `CONFLICT` when `updatedAt` is not the Proposal's now; `acceptFields` is at most 200 field paths of at most 255 characters, the most a Proposal can hold; `agentNoteProposals:later` `{ id }`, `agentNoteProposals:reopen` `{ id }`; `agentNoteProposals:changed-event` (push) `{ id, status }`

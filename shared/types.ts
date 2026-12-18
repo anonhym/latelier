@@ -1232,6 +1232,18 @@ export interface Note {
   updatedAt: string;
 }
 
+/** How many of an Agent's Unreviewed Notes are stored but cannot be opened. They are deleted with the rest. */
+export interface UnreadableUnreviewed {
+  tokenId: string;
+  count: number;
+}
+
+/** Unreviewed Notes whose text opens, and the ones that do not, per Agent. */
+export interface UnreviewedNotesList {
+  notes: Note[];
+  unreadable: UnreadableUnreviewed[];
+}
+
 /** A Note as a Connection sees it once its own Notes and its Family's are resolved. */
 export interface EffectiveNote extends Note {
   origin: SettingOrigin;

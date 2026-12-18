@@ -37,3 +37,6 @@ export function confirmDeleteSharedTitle(familyName: string): string {
 }
 
 export const COPY_NOTES_LABEL = "Copy this collection's notes to the new name";
+
+/** Keep was refused because an Agent replaced the Note after the user was shown it. */
+export const NOTE_CHANGED = 'This note changed while you were looking at it. Check it again.';

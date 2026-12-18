@@ -231,7 +231,7 @@ describe('Family Export', () => {
       const draft = agentNote(f.id, 'drafted', false);
       savePath = path.join(files, 'r.json');
       expect(await svc.export({ familyId: f.id })).toMatchObject({ noteCount: 0 });
-      notes.review(draft.id);
+      notes.review(draft.id, draft.updatedAt);
       expect(await svc.export({ familyId: f.id })).toMatchObject({ noteCount: 1 });
       expect(fileOf(savePath).notes.map((n) => n.text)).toEqual(['An agent wording.']);
     });
