@@ -7,6 +7,11 @@ import type { SchemaSampleEntry, SchemaTabState } from '@shared/types';
 import { SCHEMA_SAMPLE_MAX } from '@shared/defaults';
 import { ContextMenu, type ContextMenuState } from '../../components/ContextMenu';
 import { summarizeSchema, fieldDisplay } from './schemaSummary';
+import { useConnectionFamily } from '../../features/connections/useConnectionFamily';
+import { NoteEditor } from '../../features/notes/NoteEditor';
+import { COLLECTION_NOTE_LABEL, NOTES_HEADING, NOT_SEEN_HEADING } from '../../features/notes/noteCopy';
+import { fieldNotes, noteFor, normalizeSamplePath, notesNotSeen } from '../../features/notes/noteLookup';
+import { useConnectionNotes } from '../../features/notes/notesStore';
 
 interface Props {
   connectionId: string;
@@ -35,14 +40,24 @@ export function SchemaView({
 }: Props) {
   const T = themeVars;
   const [menu, setMenu] = React.useState<ContextMenuState | null>(null);
+  const { notes, error: notesError } = useConnectionNotes(connectionId);
+  const family = useConnectionFamily(connectionId);
+  // A row's menu asks its Note editor to open by bumping that row's signal.
+  const [openSignals, setOpenSignals] = React.useState<Record<string, number>>({});
   const openMenu = (path: string, x: number, y: number, returnFocusTo: HTMLElement | null) => {
     const items: ContextMenuState['items'] = [];
+    const notePath = normalizeSamplePath(path);
+    const hasNote = noteFor(notes, dbName, collection, notePath, true) !== undefined;
+    items.push({
+      kind: 'item',
+      label: hasNote ? 'Edit note' : 'Add note',
+      onClick: () => setOpenSignals((s) => ({ ...s, [notePath]: (s[notePath] ?? 0) + 1 })),
+    });
     if (onFilterField) items.push({ kind: 'item', label: 'Filter by this field', onClick: () => onFilterField(path) });
     // An index on `_id` always exists.
     if (onCreateIndex && path !== '_id') items.push({ kind: 'item', label: 'Create index on this field', onClick: () => onCreateIndex(path) });
-    if (items.length > 0) setMenu({ x, y, items, returnFocusTo });
+    setMenu({ x, y, items, returnFocusTo });
   };
-  const hasMenu = !!(onFilterField || onCreateIndex);
   const [sampling, setSampling] = React.useState(false);
   // A tab persisted before the bound came down can carry 250/500/1000.
   const sampleSize = Math.min(state.sampleSize, SCHEMA_SAMPLE_MAX);
@@ -100,6 +115,12 @@ export function SchemaView({
   }, []);
 
   const entries = state.entries ?? [];
+  // Before a sample, or after one that failed, no Note can be said to be missing from it.
+  const sampledAtAll = !!state.ranAt && !state.errorMessage;
+  const allFieldNotes = fieldNotes(notes, dbName, collection, true);
+  const leftover = sampledAtAll
+    ? notesNotSeen(allFieldNotes, entries.map((e) => e.path))
+    : allFieldNotes;
 
   // `flex: 'none'` + `overflow: 'visible'`: this now sits stacked below
   // IndexesTab inside StructureView's own single scroller (W16 Tier 2, ADR
@@ -113,6 +134,30 @@ export function SchemaView({
       tabIndex={-1}
       style={{ flex: 'none', display: 'flex', flexDirection: 'column', overflow: 'visible' }}
     >
+      <div
+        style={{
+          padding: '8px 14px',
+          borderBottom: `1px solid ${T.border}`,
+          background: T.surface,
+          fontSize: T.fsSm,
+        }}
+      >
+        <div style={{ fontSize: T.fsXs, fontWeight: 600, color: T.textMuted, marginBottom: 2 }}>
+          {COLLECTION_NOTE_LABEL}
+        </div>
+        <NoteEditor
+          connectionId={connectionId}
+          family={family}
+          target={{ dbName, collection }}
+          note={noteFor(notes, dbName, collection, '', true)}
+          subject={`${dbName}.${collection}`}
+        />
+        {notesError && (
+          <div role="alert" style={{ color: T.warn, fontSize: T.fsXs }}>
+            {notesError}
+          </div>
+        )}
+      </div>
       {/* Header */}
       <div
         style={{
@@ -221,21 +266,65 @@ export function SchemaView({
             <thead>
               <tr style={{ position: 'sticky', top: 0, background: T.surface, zIndex: 1 }}>
                 <th scope="col" style={cellHead(T)}>Field</th>
+                <th scope="col" style={{ ...cellHead(T), minWidth: 220 }}>Note</th>
                 <th scope="col" style={cellHead(T)}>Types</th>
                 <th scope="col" style={{ ...cellHead(T), width: 90, textAlign: 'right' }}>Distinct</th>
                 <th scope="col" style={cellHead(T)}>Range</th>
                 <th scope="col" style={{ ...cellHead(T), width: 150 }}>Frequency</th>
-                {hasMenu && <th scope="col" aria-label="Actions" style={{ ...cellHead(T), width: 32 }} />}
+                {/* The row menu always holds Add or Edit note, so its keyboard trigger is always there. */}
+                <th scope="col" aria-label="Actions" style={{ ...cellHead(T), width: 32 }} />
               </tr>
             </thead>
             <tbody>
               {entries.map((e) => (
-                <SchemaRow key={e.path} entry={e} withMenu={hasMenu} onMenu={openMenu} />
+                <SchemaRow
+                  key={e.path}
+                  entry={e}
+                  onMenu={openMenu}
+                  note={
+                    <NoteEditor
+                      connectionId={connectionId}
+                      family={family}
+                      target={{ dbName, collection, field: normalizeSamplePath(e.path) }}
+                      note={noteFor(notes, dbName, collection, normalizeSamplePath(e.path), true)}
+                      subject={e.path}
+                      addLabel="Add note"
+                      compact
+                      openSignal={openSignals[normalizeSamplePath(e.path)] ?? 0}
+                    />
+                  }
+                />
               ))}
             </tbody>
           </table>
         )}
       </div>
+      {leftover.length > 0 && (
+        <div style={{ borderTop: `1px solid ${T.border}`, padding: '8px 14px' }}>
+          <div style={{ fontSize: T.fsXs, fontWeight: 600, color: T.textMuted, marginBottom: 4 }}>
+            {sampledAtAll ? NOT_SEEN_HEADING : NOTES_HEADING}
+          </div>
+          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: T.gapSm }}>
+            {leftover.map((n) => (
+              <li key={n.id} style={{ display: 'flex', gap: T.gapSm, alignItems: 'flex-start' }}>
+                <code style={{ fontFamily: 'ui-monospace, SFMono-Regular, monospace', fontSize: T.fsSm, minWidth: 140 }}>
+                  {n.field}
+                </code>
+                <div style={{ flex: 1 }}>
+                  <NoteEditor
+                    connectionId={connectionId}
+                    family={family}
+                    target={{ dbName, collection, field: n.field }}
+                    note={n}
+                    subject={n.field}
+                    compact
+                  />
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
     </div>
   );
@@ -243,11 +332,12 @@ export function SchemaView({
 
 function SchemaRow({
   entry,
-  withMenu,
   onMenu,
+  note,
 }: {
   entry: SchemaSampleEntry;
-  withMenu: boolean;
+  /** The row's Note editor. */
+  note: React.ReactNode;
   onMenu: (path: string, x: number, y: number, returnFocusTo: HTMLElement | null) => void;
 }) {
   const T = themeVars;
@@ -258,20 +348,17 @@ function SchemaRow({
   return (
     <tr
       style={{ borderBottom: `1px solid ${T.border}` }}
-      onContextMenu={
-        withMenu
-          ? (e) => {
-              e.preventDefault();
-              onMenu(entry.path, e.clientX, e.clientY, null);
-            }
-          : undefined
-      }
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onMenu(entry.path, e.clientX, e.clientY, null);
+      }}
     >
       <td style={{ ...cellBody(T), paddingLeft: 12 + depth * 16 }}>
         <code title={entry.path} style={{ fontFamily: 'ui-monospace, SFMono-Regular, monospace' }}>
           {name}
         </code>
       </td>
+      <td style={cellBody(T)}>{note}</td>
       <td style={cellBody(T)}>
         <div style={{ display: 'flex', gap: T.gapXs, flexWrap: 'wrap' }}>
           {sortedTypes.map(([type, count]) => (
@@ -317,23 +404,21 @@ function SchemaRow({
           <span style={{ color: T.textMuted, fontVariantNumeric: 'tabular-nums' }}>{percent}%</span>
         </div>
       </td>
-      {withMenu && (
-        <td style={cellBody(T)}>
-          <Tooltip label="Field actions">
-            <ActionIcon
-              variant="subtle"
-              size="xs"
-              aria-label={`Actions for ${entry.path}`}
-              onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                onMenu(entry.path, r.left, r.bottom, e.currentTarget);
-              }}
-            >
-              {I.more}
-            </ActionIcon>
-          </Tooltip>
-        </td>
-      )}
+      <td style={cellBody(T)}>
+        <Tooltip label="Field actions">
+          <ActionIcon
+            variant="subtle"
+            size="xs"
+            aria-label={`Actions for ${entry.path}`}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              onMenu(entry.path, r.left, r.bottom, e.currentTarget);
+            }}
+          >
+            {I.more}
+          </ActionIcon>
+        </Tooltip>
+      </td>
     </tr>
   );
 }

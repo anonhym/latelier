@@ -665,13 +665,15 @@ describe('StructureView — schema rows', () => {
     expect(await screen.findByDisplayValue('items.qty')).toBeTruthy();
   });
 
-  it('offers no index creation on a view or a Read-Only Connection', async () => {
+  it('offers no index creation on a view or a Read-Only Connection, only the note item', async () => {
     mock('view');
     const { unmount } = render(
       <StructureView connectionId="c1" dbName="shop" collection="orders" state={state} onPatch={vi.fn()} />,
     );
     await screen.findByText('qty');
-    expect(screen.queryByRole('button', { name: /^Actions for/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for items.qty' }));
+    expect(await screen.findByRole('menuitem', { name: 'Add note' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Create index on this field' })).toBeNull();
     unmount();
 
     mock();
@@ -679,7 +681,9 @@ describe('StructureView — schema rows', () => {
       <StructureView connectionId="c1" dbName="shop" collection="orders" state={state} onPatch={vi.fn()} readOnly />,
     );
     await screen.findByText('qty');
-    expect(screen.queryByRole('button', { name: /^Actions for/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for items.qty' }));
+    expect(await screen.findByRole('menuitem', { name: 'Add note' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Create index on this field' })).toBeNull();
   });
 });
 

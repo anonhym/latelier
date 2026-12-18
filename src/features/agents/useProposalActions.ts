@@ -3,7 +3,7 @@ import { api, getErrorMessage } from '../../api/atelier';
 import { notify } from '../../theme/notifications';
 import { confirmDestructive } from '../../utils/confirm';
 import { logFailure } from '../../utils/rendererLog';
-import { notifyReferenceRulesChanged } from '../references/useReferenceRules';
+import { notifyReferenceRulesChanged } from '../connections/familyChanged';
 import type { AgentProposal, AgentProposalCheck, AgentProposalSavedFor } from '@shared/types';
 import { DECLINE } from './actionWords';
 import { checkProposal, refreshProposals } from './proposalStore';

@@ -13,6 +13,12 @@ describe('columnKeyDialogCopy', () => {
     },
   );
 
+  it.each([false, true])('names notes and the agent tables among what is encrypted (keychain available: %s)', (available) => {
+    expect(columnKeyDialogCopy(available, 'linux').detail).toContain(
+      'audit log, open tabs, notes, and what Agents read, proposed and ran.',
+    );
+  });
+
   it('tells macOS users to relaunch and click Always Allow', () => {
     expect(columnKeyDialogCopy(false, 'darwin').detail).toMatch(/click Always Allow/);
   });

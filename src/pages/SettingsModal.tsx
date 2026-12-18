@@ -556,8 +556,8 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
                 {/* Never calls the data encrypted when the key sits beside it: that would oversell it. */}
                 <Text size="xs" c="dimmed" data-testid="local-data-protection">
                   {columnKeyProtected
-                    ? 'Saved queries, query history, value suggestions, the audit log and open tabs are encrypted on disk with a key held by the OS keychain.'
-                    : 'No OS keychain is available, so the key for saved queries, query history, value suggestions, the audit log and open tabs is stored unprotected next to them. Anyone who can read your user data folder can read them.'}
+                    ? 'Saved queries, query history, value suggestions, the audit log, open tabs, notes, and what Agents read, proposed and ran are encrypted on disk with a key held by the OS keychain.'
+                    : 'No OS keychain is available, so the key for saved queries, query history, value suggestions, the audit log, open tabs, notes, and what Agents read, proposed and ran is stored unprotected next to them. Anyone who can read your user data folder can read them.'}
                 </Text>
               </Stack>
             )}
