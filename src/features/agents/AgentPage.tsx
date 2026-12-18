@@ -5,7 +5,7 @@ import { themeVars } from '../../theme/themeVars';
 import type { AgentAccessState, AgentSessionRow, AgentSessionSort } from '@shared/types';
 import { endReasonWords, shortId } from './activityRow';
 import { AgentTokenDialogs } from './AgentTokenDialogs';
-import { sessionWhere, type AgentsPage } from './agentsPage';
+import { sessionWhere, type AgentsPage, type AgentsPageView } from './agentsPage';
 import { ago, clock, dayAndClock, dayWord, ranFor } from './agentsTime';
 import { ClearSessionsDialog } from './ClearSessionsDialog';
 import { callCountParts, overlayLive, sessionsHeader } from './sessionList';
@@ -42,20 +42,28 @@ export function AgentPage({
   page,
   state,
   onNavigate,
+  view,
+  onViewChange,
 }: {
   page: Extract<AgentsPage, { kind: 'agent' }>;
   state: AgentAccessState;
   onNavigate: (page: AgentsPage) => void;
+  /** How the page was left, and where it records that (X30 §5). */
+  view?: AgentsPageView;
+  onViewChange?: (patch: Partial<AgentsPageView>) => void;
 }) {
   const now = useNow();
   const token = state.tokens.find((t) => t.id === page.tokenId);
   const liveSessions = state.sessions.filter((s) => s.tokenId === page.tokenId);
   const liveIds = liveSessions.map((s) => s.id);
-  const [sort, setSort] = React.useState<AgentSessionSort>('started');
-  const [hideEmpty, setHideEmpty] = React.useState(true);
-  const [hasProblems, setHasProblems] = React.useState(false);
-  const [folderInput, setFolderInput] = React.useState('');
-  const [folder, setFolder] = React.useState('');
+  const kept = view?.sessionFilters;
+  const [sort, setSort] = React.useState<AgentSessionSort>(view?.sort ?? 'started');
+  const [hideEmpty, setHideEmpty] = React.useState(kept?.hideEmpty ?? true);
+  const [hasProblems, setHasProblems] = React.useState(kept?.hasProblems ?? false);
+  const [folderInput, setFolderInput] = React.useState(kept?.folder ?? '');
+  const [folder, setFolder] = React.useState(kept?.folder ?? '');
+  // The sort and filters outlive the page, so coming back finds them as they were left.
+  React.useEffect(() => onViewChange?.({ sort, sessionFilters: { hideEmpty, hasProblems, folder } }), [sort, hideEmpty, hasProblems, folder, onViewChange]);
   const [clearing, setClearing] = React.useState(false);
   React.useEffect(() => {
     const timer = setTimeout(() => setFolder(folderInput.trim()), FOLDER_DEBOUNCE_MS);

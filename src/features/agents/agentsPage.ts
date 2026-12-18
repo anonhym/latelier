@@ -1,4 +1,4 @@
-import type { AgentTokenInfo } from '@shared/types';
+import type { AgentSessionSort, AgentTokenInfo } from '@shared/types';
 import { dayAndClock, type SinceWindow } from './agentsTime';
 
 /** What the one Agents tab shows (X30 §4–§7). */
@@ -40,6 +40,88 @@ export type AgentsPage =
     };
 
 export const HOME_PAGE: AgentsPage = { kind: 'home' };
+
+export type ActivityPage = Extract<AgentsPage, { kind: 'activity' }>;
+/** What All activity's filters hold: every field of its page but the kind. */
+export type ActivityFilters = Omit<ActivityPage, 'kind'>;
+
+/**
+ * What a page remembers of how it was left, for the life of the Agents tab
+ * (X30 §5): the open call, the scroll, the sort and the filters. Held by the
+ * tab's own state, never stored.
+ */
+export interface AgentsPageView {
+  /** The call whose detail is open in a table. */
+  openRowId?: string;
+  /** How far the page itself was scrolled. */
+  scrollTop?: number;
+  /** How far the Activity table's own list was scrolled. */
+  tableScrollTop?: number;
+  /** The Agent page's Sort by. */
+  sort?: AgentSessionSort;
+  /** All activity's filters, or the session page's Outcome. */
+  filters?: ActivityFilters | { outcome: 'all' | 'ok' | 'refused' | 'failed' };
+  /** The Agent page's other session filters. */
+  sessionFilters?: { hideEmpty: boolean; hasProblems: boolean; folder: string };
+}
+
+export type AgentsPageViews = ReadonlyMap<string, AgentsPageView>;
+
+/** Where a page keeps its view: one entry per page, a session or an Agent by its id. */
+export function viewKey(page: AgentsPage): string {
+  switch (page.kind) {
+    case 'session':
+      return `session:${page.sessionId}`;
+    case 'agent':
+      return `agent:${page.tokenId}`;
+    case 'connect':
+      return `connect:${page.tokenId ?? ''}`;
+    default:
+      return page.kind;
+  }
+}
+
+const ACTIVITY_FILTER_KEYS = ['tokenId', 'connectionId', 'database', 'collection', 'outcome', 'sessionId', 'tool', 'since'] as const;
+
+/** The filters a page carries: only the ones that are set. */
+export function activityFiltersOf(page: ActivityPage): ActivityFilters {
+  const out: Record<string, unknown> = {};
+  for (const k of ACTIVITY_FILTER_KEYS) if (page[k] !== undefined) out[k] = page[k];
+  return out as ActivityFilters;
+}
+
+/**
+ * A link to All activity that names no filter (the sidebar, Home's button, the
+ * command) opens it where it was left: with the filters it last had. A link
+ * that names one (a chip, a session, a collection) is the user's own ask and wins.
+ */
+export function restoreActivityFilters(page: AgentsPage, saved: AgentsPageView['filters']): AgentsPage {
+  if (page.kind !== 'activity' || saved === undefined) return page;
+  if (Object.keys(activityFiltersOf(page)).length > 0) return page;
+  return { ...page, ...saved };
+}
+
+/** The views with `patch` applied to one page's: a field set to undefined is dropped, and the same map comes back when nothing changed. */
+export function withView(views: AgentsPageViews, key: string, patch: Partial<AgentsPageView>): AgentsPageViews {
+  const before = views.get(key) ?? {};
+  const after: Record<string, unknown> = { ...before };
+  let changed = false;
+  for (const [field, value] of Object.entries(patch)) {
+    if (value === undefined) {
+      if (field in after) {
+        delete after[field];
+        changed = true;
+      }
+    } else if (JSON.stringify(after[field]) !== JSON.stringify(value)) {
+      after[field] = value;
+      changed = true;
+    }
+  }
+  if (!changed) return views;
+  const next = new Map(views);
+  next.set(key, after as AgentsPageView);
+  return next;
+}
 
 /**
  * Whether the Needs you list is on screen (X30 §10.1): the Agents tab in front
