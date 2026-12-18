@@ -247,6 +247,7 @@ export function AgentsHome({
   reviewProposalId?: string | null;
 }) {
   const now = useNow();
+  const accessId = React.useId();
   const tableRef = React.useRef<HTMLElement>(null);
   const anySessionEver = useAnySessionEver(state.sessions.length);
 
@@ -285,10 +286,10 @@ export function AgentsHome({
         <div style={{ marginLeft: 'auto', display: 'flex', gap: themeVars.gapXs, alignItems: 'center' }}>
           {/* The stop-all switch, where the user already is: off needs no confirmation. */}
           <span data-testid="agents-home-access" style={{ display: 'inline-flex', alignItems: 'center', gap: themeVars.gapSm, marginRight: themeVars.gapSm }}>
-            <span aria-hidden="true" style={{ fontSize: T.fsMd }}>
+            <label htmlFor={accessId} style={{ fontSize: T.fsMd, cursor: 'pointer' }}>
               {AGENT_ACCESS_COPY.switchLabel}
-            </span>
-            <AgentAccessToggle state={state} />
+            </label>
+            <AgentAccessToggle state={state} id={accessId} />
           </span>
           <Button size="xs" variant="default" onClick={() => onNavigate({ kind: 'activity' })}>
             All activity

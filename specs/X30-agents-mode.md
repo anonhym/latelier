@@ -101,7 +101,7 @@ From top to bottom:
 
 > Amended on 2026-12-10 by §19.2, §19.6 and §19.8: refused and failed are told apart, All activity gains columns, filters and a virtualized table, and Last Agent call opens the activity behind it.
 
-- **Header**: "Agents", one status line ("Agent Access is on · 3 live sessions from 2 Agents", "Agent Access is off", "Bridge not installed"), the **Agent Access** switch (the one of Setup & capabilities, same label: on goes through X27 §3.1's main dialog, off is immediate and asks nothing), and **All activity** and **+ Connect an Agent**.
+- **Header**: "Agents", one status line ("Agent Access is on · 3 live sessions from 2 Agents", "Agent Access is off", "Bridge not installed"), the **Agent Access** switch (the one of Setup & capabilities, same label, which is also its visible `<label>`, so a click on the words flips it: on goes through X27 §3.1's main dialog, off is immediate and asks nothing), and **All activity** and **+ Connect an Agent**.
 - **Setup.** While Agent Access is off, or no Connection is shared, or no session has ever been recorded, a checklist comes first: **Turn on Agent Access** (X27 §3.1's main dialog), **Share a Connection** (scrolls to the table below), **Connect an Agent** (§6). Each step is ticked from real state; the last ticks when the first session is recorded. It shows whenever one of the three is not true, so turning Agent Access off later brings it back with the other steps already ticked.
 - **Needs you** (§8): every open request from every session, newest first, with Not now collapsed below.
 - **Connections Agents can reach**: every saved Connection, shared ones first, then by name with `localeCompare`. Columns:
@@ -165,10 +165,10 @@ Losing the clipboard means **Copy setup again**: the token is never on screen an
 
 The gear in the Agents sidebar header opens it in the Agents tab:
 
-- **Agent Access**: the switch (X27 §3.1's main dialog to turn on; off is immediate) and one status line.
+- **Agent Access**: the switch (X27 §3.1's main dialog to turn on; off is immediate) and one status line. While the switch is on but the server could not start listening (X27 §4.4), one more line in the red inline-error style (`role="alert"`) says "Agent Access is on, but L'Atelier could not start listening: {reason}." The same line shows in Settings (§11), which draws the same switch.
 - **Bridge**: installed or not, its path, and **Remove bridge** (refused while Agent Access is on, as today).
 - **Troubleshooting**, collapsed: the socket path and, on Windows, X27 §4.3's pipe caveat in plain words.
-- **What an Agent can do**: the tools in groups. Explore: list Connections, databases, collections and indexes, collection schema, collection stats, server info. Read: find, count, distinct values, aggregate. Check: explain. Relations: list and suggest references. Propose: a Reference Rule, and reading the status of a Proposal it filed. Then the limits from X27 §6.4 and §9.2 as a short table; the size card reads "64 KiB per answer by default, up to 1 MiB on request, cut cleanly and labelled".
+- **What an Agent can do**: the tools in groups. Explore: list Connections, databases, collections and indexes, collection schema, collection stats, server info. Read: find, count, distinct values, aggregate. Check: explain. Relations: list and suggest references. Propose: a Reference Rule, and reading the status of a Proposal it filed. Then the limits from X27 §6.4 and §9.2 as a short table; the size card reads "64 KiB per answer by default, up to 1 MiB on request, cut cleanly and labelled", and the queue card reads "2 + 16 running + waiting per Connection (15 s at most), then BUSY", the numbers of X27 §6.4.
 - **What an Agent never does**: write to a database, see a host, URI or credential, open a Connection, run `$out` or `$merge`, read `admin`, `local`, `config` or `system.*`.
 - **Prompts that work**: three examples ("Which collections in Local dev reference customers?", "How many orders failed yesterday on Local dev?", "Propose Reference Rules for shop.orders").
 

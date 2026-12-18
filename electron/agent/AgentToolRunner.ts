@@ -161,7 +161,7 @@ export class AgentToolRunner {
       // A synchronous tool is not awaited: from its checks to its row nothing else runs, so a write it plans cannot be raced.
       outcome = ran instanceof Promise ? await ran : ran;
     } catch (err) {
-      failure = toAgentError(err, zodContext);
+      failure = toAgentError(err, zodContext, rawArgs);
       if (failure.code === 'DB_ERROR' || failure.code === 'UNREACHABLE' || failure.code === 'INTERNAL') {
         // Only the error's class and numeric code: a driver message can quote document values.
         // An internal error also logs where it came from, as frames alone: the lines before them hold its message.

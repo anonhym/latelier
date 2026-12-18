@@ -96,7 +96,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
   };
 
   const exportAll = async () => {
-    const { sort, projection, limit, collation, hint, readPreference } = compileFindOptions(state.builder);
+    const { sort, projection, limit, skip, collation, hint, readPreference } = compileFindOptions(state.builder);
     const defaultName = `${meta.collection}.${exportFileExtension(format)}`;
     const { path, written, truncated } = await api.query.export({
       connectionId: meta.connectionId,
@@ -110,6 +110,7 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
       hint,
       readPreference,
       limit: limit ?? undefined,
+      skip: skip > 0 ? skip : undefined,
       format,
       relaxed,
       columns: format === 'csv' ? columns() : undefined,

@@ -152,6 +152,17 @@ describe('RecentQueryService', () => {
     }
   });
 
+  // The Skip moved the window the run showed, so a History rerun without it
+  // would be another set of documents than the run in the list.
+  it('recordFind records the skip as the builder text, and omits a zero one', async () => {
+    await svc.recordFind(makeFindInput({ skip: 150 }), 5, 1);
+    await svc.recordFind(makeFindInput({ skip: 0 }), 5, 1);
+
+    const [withSkip, without] = svc.list({ connectionId: CONNECTION_ID }).reverse();
+    expect((withSkip!.payload as { builder: { skip?: string } }).builder.skip).toBe('150');
+    expect((without!.payload as { builder: object }).builder).not.toHaveProperty('skip');
+  });
+
   // QueryService trims the collation and hint before sending them, so a
   // blank one was never part of the run and a padded one reruns trimmed.
   it('recordFind trims the collation and hint, and omits blank ones', async () => {

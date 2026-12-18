@@ -165,6 +165,16 @@ export class ConnectionRequests {
     return this.removeWhere((r) => r.sessionId === sessionId);
   }
 
+  /**
+   * The Connection opened: the user's earlier no (a dismissal in the app, a
+   * decline in the host) answered a question about a closed Connection, so a
+   * later call after it closes again may ask once more.
+   */
+  clearMarks(connectionId: string): void {
+    for (const pairs of this.dismissed.values()) pairs.delete(connectionId);
+    for (const pairs of this.declinedInHost.values()) pairs.delete(connectionId);
+  }
+
   /** The Connection opened, was unshared or deleted. Returns whether a request went. */
   endConnection(connectionId: string): boolean {
     return this.removeWhere((r) => r.connectionId === connectionId);

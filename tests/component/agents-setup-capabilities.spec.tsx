@@ -33,6 +33,21 @@ describe('Setup & capabilities', () => {
     await waitFor(() => expect(disable).toHaveBeenCalled());
   });
 
+  it('says Agent Access is on but could not listen, beside the switch, and nothing when it listens or is off', () => {
+    mount(agentState({ listenError: 'the socket path is in use' }));
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toBe("Agent Access is on, but L'Atelier could not start listening: the socket path is in use.");
+    expect(screen.getByRole('switch', { name: 'Agent Access' }).closest('section')).toBe(alert.closest('section'));
+    uninstallAtelierMock();
+    document.body.textContent = '';
+    mount(agentState({ listenError: null }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    uninstallAtelierMock();
+    document.body.textContent = '';
+    mount(agentState({ enabled: false, listenError: 'the socket path is in use' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('shows the bridge and removes it, saying so when main refuses', async () => {
     const removeBridge = vi.fn(async () => {
       throw Object.assign(new Error('Turn off Agent Access before removing the bridge.'), { code: 'CONFLICT' });
@@ -71,7 +86,8 @@ describe('Setup & capabilities', () => {
     expect(screen.getByText(/^Distinct values of one field/)).toBeTruthy();
     expect(screen.getByText('explain_find · explain_aggregate')).toBeTruthy();
     expect(screen.getByText('50 / 200')).toBeTruthy();
-    expect(screen.getByText('2 + 4')).toBeTruthy();
+    expect(screen.getByText('2 + 16')).toBeTruthy();
+    expect(screen.getByText('running + waiting per Connection (15 s at most), then BUSY')).toBeTruthy();
     // The size card names the default and what a call can raise it to, as the server instructions do.
     expect(screen.getByText('64 KiB')).toBeTruthy();
     expect(screen.getByText('per answer by default (up to 1 MiB on request), cut cleanly and labelled')).toBeTruthy();

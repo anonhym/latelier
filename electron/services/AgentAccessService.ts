@@ -40,6 +40,7 @@ import type { BridgeHandle } from '../agent/bridgeInstall.ts';
 import { failedVerdict, privilegeVerdict } from '../agent/privilegeVerdict.ts';
 import { assignServerNames, MCP_SERVER_NAME, NEW_AGENT_SLUG, claudeCodeCommandTemplate, configSnippet, snippetLabel, snippetTemplates } from '../agent/snippets.ts';
 import { ConnectionRequests } from '../agent/connectionRequests.ts';
+import { LISTEN_ERROR_ANSWERED, listenErrorReason } from '../agent/listenError.ts';
 import { AgentGate, type AgentPool } from '../agent/AgentGate.ts';
 import { AgentServer, type AgentSessionEvent } from '../agent/AgentServer.ts';
 import { displayFolder } from '../agent/folderDisplay.ts';
@@ -153,6 +154,8 @@ export class AgentAccessService {
   private sessionEndedHooks = new Set<(sessionId: string, reason: AgentSessionEndReason) => void>();
   /** Last privilege verdict per Connection, this run only. Display only: sharing always re-checks. */
   private privilegeByConnection = new Map<string, PrivilegeResult>();
+  /** Why the server is not listening while Agent Access is on; null when it is, or the switch is off. */
+  private listenError: string | null = null;
   private enabling: Promise<{ enabled: boolean }> | null = null;
   /** One clear question at a time: the same request while main's dialog is up is the same question. */
   private clearing: { key: string; answer: Promise<AgentClearSessionsResult> } | null = null;
@@ -179,7 +182,10 @@ export class AgentAccessService {
 
   /** A Connection the user opened ends every request for it: there is nothing left to ask. */
   private onPoolStatus = (runtime: { id: string; status: ConnectionRuntime['status'] }): void => {
-    if (runtime.status === 'connected' && this.requests.endConnection(runtime.id)) this.emitState();
+    if (runtime.status !== 'connected') return;
+    // The user's earlier no is spent once the Connection has been open: a later close and call may ask again.
+    this.requests.clearMarks(runtime.id);
+    if (this.requests.endConnection(runtime.id)) this.emitState();
   };
 
   constructor(deps: AgentAccessDeps) {
@@ -239,6 +245,7 @@ export class AgentAccessService {
       if (value !== true) {
         // Right now, not when the queue gets to it: no read may finish after the user said stop.
         this.gate.revokeAll();
+        this.listenError = null;
         this.enqueue(() => this.server.stop('access-off'));
       } else {
         this.enqueue(() => this.startServer());
@@ -532,6 +539,7 @@ export class AgentAccessService {
     return {
       enabled: this.isEnabled(),
       socketPath: this.socketPath ?? '',
+      listenError: this.isEnabled() ? this.listenError : null,
       sessionReadCount: this.readCount,
       sessionCount: sessions.length,
       sessions,
@@ -890,8 +898,18 @@ export class AgentAccessService {
   }
 
   private async startServer(): Promise<void> {
-    if (!(await this.server.start())) {
-      this.deps.log.warn('agent', 'Agent Access is on but the server is not listening');
+    try {
+      if (await this.server.start()) {
+        this.listenError = null;
+      } else {
+        this.listenError = LISTEN_ERROR_ANSWERED;
+        this.deps.log.warn('agent', 'Agent Access is on but the server is not listening');
+      }
+    } catch (err) {
+      // Caught here, not by `enqueue`, so the state can say why nothing is listening.
+      const errCode = (err as NodeJS.ErrnoException | undefined)?.code;
+      this.listenError = listenErrorReason(errCode);
+      this.deps.log.error('agent', 'Agent server could not listen', { errCode, errName: err instanceof Error ? err.name : typeof err });
     }
     this.installBridge();
   }

@@ -146,6 +146,13 @@ describe('Agents Home', () => {
       expect(screen.queryByRole('dialog')).toBeNull();
     });
 
+    it('toggles from a click on its visible label', async () => {
+      const disable = vi.fn(async () => ({ enabled: false as const }));
+      mount({ agentAccess: { disable, requestEnable: vi.fn(async () => ({ enabled: true })) } });
+      fireEvent.click(within(screen.getByTestId('agents-home-access')).getByText('Agent Access'));
+      await waitFor(() => expect(disable).toHaveBeenCalledTimes(1));
+    });
+
     it('turns on through the existing enable path, which main confirms', async () => {
       const disable = vi.fn(async () => ({ enabled: false as const }));
       const requestEnable = vi.fn(async () => ({ enabled: true }));

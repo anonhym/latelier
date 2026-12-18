@@ -323,6 +323,23 @@ describe('ResultBar — Export all matching', () => {
     expect(input).not.toHaveProperty('maxTimeMS');
   });
 
+  // The table starts at the Skip, so "all matching" has to start there too:
+  // otherwise the file begins at document 1 while the table begins at 101.
+  it('sends the Skip so the export starts where the table does, and omits it when there is none', async () => {
+    const exportFn = vi.fn<(input: Record<string, unknown>) => Promise<{ path: string | null; written: number; truncated: boolean }>>(
+      async () => ({ path: '/tmp/orders.json', written: 2, truncated: false }),
+    );
+    installAtelierMock({ query: { export: exportFn } as never });
+    renderBar({ queryRaw: '{}', builder: { projection: [], sort: '', limit: '', skip: '100' } });
+
+    await openExportDialog();
+    fireEvent.click(screen.getByRole('radio', { name: /All matching/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Export…$/ }));
+
+    await vi.waitFor(() => expect(exportFn).toHaveBeenCalledTimes(1));
+    expect(exportFn.mock.calls[0]![0].skip).toBe(100);
+  });
+
   it('warns when the export hit the cap, naming how many were written', async () => {
     const exportFn = vi.fn(async () => ({ path: '/tmp/orders.json', written: 100_000, truncated: true }));
     installAtelierMock({ query: { export: exportFn } as never });

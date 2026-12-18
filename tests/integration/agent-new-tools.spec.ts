@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { MongoClient } from 'mongodb';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
-import { createReadFixture, envelopeBody, type ReadFixture } from '../helpers/agentFixture';
+import { createReadFixture, envelopeBody, queuedOn, type ReadFixture } from '../helpers/agentFixture';
 import { metaOf, outsideEnvelope, textOf } from '../helpers/agentSocket';
 import { uriToHostPort } from '../helpers/mongo';
 import { startMongoMemoryServer } from '../helpers/startMongoMemoryServer';
@@ -245,8 +245,9 @@ describe('Agent tools: distinct, server_info and collection_stats', () => {
     it('maps a server error to DB_ERROR with its code and hint, and none of its message', async () => {
       const r = await f.call('distinct', { ...f.on('items'), field: 'kind', filter: { kind: { $notAnOperator: LEAK } } });
       expect(r.isError).toBe(true);
+      // The Agent sent `$notAnOperator` itself, so it is named; the value it sent, and the server's own message, are not.
       expect(textOf(r)).toBe(
-        "DB_ERROR: The database rejected the operation. (server code 2 BadValue) Hint: The server rejected the query's syntax: check operator names and value types.",
+        "DB_ERROR: The database rejected the operation. (server code 2 BadValue) Unknown operator $notAnOperator. Hint: The server rejected the query's syntax: check operator names and value types.",
       );
       expect(textOf(r)).not.toContain(LEAK);
       expect(f.rows().at(-1)).toMatchObject({ tool: 'distinct', outcome: 'DB_ERROR', doc_count: 0 });
@@ -516,21 +517,20 @@ describe('Agent tools: distinct, server_info and collection_stats', () => {
       }
     });
 
-    it('takes a concurrency slot: two parked and four waiting leave the seventh call BUSY', async () => {
+    it('takes a concurrency slot: two parked and sixteen waiting leave the nineteenth call BUSY', async () => {
       f.m.hold.arm('after');
-      const six = [
-        f.call('distinct', { ...f.on('items'), field: 'kind' }),
-        f.call('server_info', { connectionId: f.connectionId }),
-        f.call('collection_stats', f.on('items')),
-        f.call('collection_stats', f.on('items')),
-        f.call('server_info', { connectionId: f.connectionId }),
-        f.call('distinct', { ...f.on('items'), field: 'tags' }),
+      const calls = [
+        () => f.call('distinct', { ...f.on('items'), field: 'kind' }),
+        () => f.call('server_info', { connectionId: f.connectionId }),
+        () => f.call('collection_stats', f.on('items')),
       ];
+      const eighteen = Array.from({ length: 18 }, (_, i) => calls[i % calls.length]!());
       await f.m.hold.waitEntered(2);
-      const seventh = await f.call('server_info', { connectionId: f.connectionId });
-      expect(textOf(seventh)).toMatch(/^BUSY: /);
+      await vi.waitFor(() => expect(queuedOn(f)).toBe(16));
+      const nineteenth = await f.call('server_info', { connectionId: f.connectionId });
+      expect(textOf(nineteenth)).toMatch(/^BUSY: /);
       f.m.hold.release();
-      const replies = await Promise.all(six);
+      const replies = await Promise.all(eighteen);
       expect(replies.every((r) => r.isError === undefined)).toBe(true);
       expect(f.rows().filter((x) => x.outcome === 'BUSY')).toHaveLength(1);
     });

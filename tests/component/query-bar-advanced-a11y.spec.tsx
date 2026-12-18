@@ -227,3 +227,19 @@ describe('W05 §9.2 — the same fields in a pill\'s popover', () => {
     expect(describedText(skip)).toMatch(/page selector below the results/);
   });
 });
+
+describe('W15 §4.4 — typing a Skip starts the results there', () => {
+  // The tab opens on page 2 (a 100-document offset). Typing 40 must send the
+  // user back to page 0: if the page survived, the next find would start at
+  // 140, not 40.
+  it('resets the page to 0 and runs the next find from the typed skip', async () => {
+    mount('', true);
+    const skip = await screen.findByTestId('query-bar-skip');
+    fireEvent.change(skip, { target: { value: '40' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+
+    await waitFor(() => expect(find).toHaveBeenCalled());
+    const input = (find.mock.calls as unknown as Array<[{ skip: number }]>)[0]![0];
+    expect(input.skip).toBe(40);
+  });
+});

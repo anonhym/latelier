@@ -35,3 +35,5 @@ export const THIS_CONNECTION_ONLY = 'This connection only';
 export function confirmDeleteSharedTitle(familyName: string): string {
   return `Delete this note for every connection in ${familyName}?`;
 }
+
+export const COPY_NOTES_LABEL = "Copy this collection's notes to the new name";

@@ -218,9 +218,11 @@
     "electron/agent/callQuery.ts",
     "electron/agent/outcomeClass.ts",
     "electron/agent/connectionRequests.ts",
+    "electron/agent/listenError.ts",
     "electron/agent/proposalInput.ts",
     "electron/agent/proposalLifecycle.ts",
     "electron/agent/serverInfo.ts",
-    "electron/agent/collectionStats.ts"
+    "electron/agent/collectionStats.ts",
+    "electron/agent/misspeltOperator.ts"
   ]
 }

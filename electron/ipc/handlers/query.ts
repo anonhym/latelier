@@ -75,6 +75,7 @@ export const ExportInputSchema = CollectionTargetSchema.extend({
   sort: z.string().optional(),
   projection: z.string().optional(),
   limit: z.number().int().min(1).optional(),
+  skip: z.number().int().min(0).max(10_000_000).optional(),
   format: z.enum(['json', 'jsonl', 'csv']),
   relaxed: z.boolean().optional(),
   columns: z.array(ExportColumnSchema).optional(),

@@ -12,6 +12,11 @@ export const AGENT_ACCESS_COPY = {
   openFirst: 'Open this Connection first',
 } as const;
 
+/** Shown beside the Agent Access switch when it is on and nothing listens (X30 §6); `reason` came from main's fixed list. */
+export function listenFailedText(reason: string): string {
+  return `Agent Access is on, but L'Atelier could not start listening: ${reason}.`;
+}
+
 export function privilegeText(result: PrivilegeResult | undefined): string {
   if (!result) return AGENT_ACCESS_COPY.notChecked;
   switch (result.kind) {

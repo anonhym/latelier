@@ -380,6 +380,7 @@ export class QueryService {
       sort,
       projection,
       limit: cursorLimit,
+      ...(input.skip ? { skip: input.skip } : {}),
       maxTimeMS: ADMIN_LONG_TIMEOUT_MS,
     });
 

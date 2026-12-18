@@ -8,6 +8,8 @@ import type {
   ValueSource,
   ValueSuggestion,
 } from './types';
+import { useConnectionNotes } from '../notes/notesStore';
+import { noteFor } from '../notes/noteLookup';
 import { DEFAULT_FIELD_SOURCES, DEFAULT_VALUE_SOURCES } from './sources';
 
 export interface UseSuggestionsOpts {
@@ -80,6 +82,10 @@ export function useSuggestions(
   opts: UseSuggestionsOpts = {},
 ): UseSuggestionsResult {
   const limit = opts.limit ?? 50;
+  // Field rows carry the field's Note; the store is the one place every surface reads it from.
+  const { notes } = useConnectionNotes(context?.connectionId ?? null);
+  const noteDb = context?.dbName;
+  const noteCollection = context?.collection;
   const isValueMode = context?.target !== undefined && context?.target !== null;
 
   // Sources are configuration: capture once on mount so callers can hand
@@ -213,8 +219,12 @@ export function useSuggestions(
       if (r >= 0) ranked.push({ s, r });
     }
     ranked.sort((a, b) => b.r - a.r);
-    return ranked.slice(0, limit).map((e) => e.s);
-  }, [syncItems, asyncItems, token, limit]);
+    return ranked.slice(0, limit).map((e) => {
+      if (e.s.kind !== 'field' || noteDb === undefined || noteCollection === undefined) return e.s;
+      const text = noteFor(notes, noteDb, noteCollection, e.s.path)?.text;
+      return text ? { ...e.s, note: text } : e.s;
+    });
+  }, [syncItems, asyncItems, token, limit, notes, noteDb, noteCollection]);
 
   return { items, loading };
 }

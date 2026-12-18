@@ -572,8 +572,9 @@ function beginShutdown(): void {
   const timeoutMs = 8_000;
   const work = runTeardown(
     [
-      // First: nothing an Agent asked for may still be running, or answered,
-      // once the user has quit.
+      // First: nothing an Agent asked for may still be running, and no new call
+      // starts, once the user has quit. A call cut short is answered CANCELLED
+      // on purpose, flushed before its socket closes, within a short bound.
       ['stop agent server', () => agentSvc?.stop()],
       // `app.exit` below destroys the window without its unload events, so
       // the tab edits the renderer still holds back are asked for here, while

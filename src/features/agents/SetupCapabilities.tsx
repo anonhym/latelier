@@ -4,7 +4,7 @@ import { api, getErrorMessage } from '../../api/atelier';
 import { notify } from '../../theme/notifications';
 import { themeVars } from '../../theme/themeVars';
 import type { AgentAccessState } from '@shared/types';
-import { AGENT_ACCESS_COPY } from '../agentAccess/agentAccessCopy';
+import { AGENT_ACCESS_COPY, listenFailedText } from '../agentAccess/agentAccessCopy';
 import { homeStatusLine } from './homeModel';
 import { LIMITS, NEVER, PROMPTS, TOOL_GROUPS } from './capabilitiesCopy';
 
@@ -29,7 +29,7 @@ function Card({ label, children, style }: { label: string; children: React.React
  * The Agent Access switch alone, with the one behaviour every place that draws
  * it shares: on goes through main's confirmation, off is immediate (X30 §7).
  */
-export function AgentAccessToggle({ state }: { state: Pick<AgentAccessState, 'enabled'> }) {
+export function AgentAccessToggle({ state, id }: { state: Pick<AgentAccessState, 'enabled'>; id?: string }) {
   const [busy, setBusy] = React.useState(false);
   const toggle = async (next: boolean) => {
     setBusy(true);
@@ -44,6 +44,7 @@ export function AgentAccessToggle({ state }: { state: Pick<AgentAccessState, 'en
   };
   return (
     <Switch
+      id={id}
       aria-label={AGENT_ACCESS_COPY.switchLabel}
       checked={state.enabled}
       disabled={busy}
@@ -55,14 +56,21 @@ export function AgentAccessToggle({ state }: { state: Pick<AgentAccessState, 'en
 /** The Agent Access switch and its one status line: Setup & capabilities and Settings both draw it. */
 export function AgentAccessSwitch({ state }: { state: AgentAccessState }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapMd }}>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: T.fsMd, fontWeight: 600 }}>{AGENT_ACCESS_COPY.switchLabel}</div>
-        <div data-testid="agent-access-status" style={{ fontSize: T.fsSm, color: T.textMuted }}>
-          {homeStatusLine(state)}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: themeVars.gapSm }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapMd }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: T.fsMd, fontWeight: 600 }}>{AGENT_ACCESS_COPY.switchLabel}</div>
+          <div data-testid="agent-access-status" style={{ fontSize: T.fsSm, color: T.textMuted }}>
+            {homeStatusLine(state)}
+          </div>
         </div>
+        <AgentAccessToggle state={state} />
       </div>
-      <AgentAccessToggle state={state} />
+      {state.enabled && state.listenError !== null && (
+        <div role="alert" data-testid="agent-access-listen-error" style={{ fontSize: T.fsSm, color: T.redText }}>
+          {listenFailedText(state.listenError)}
+        </div>
+      )}
     </div>
   );
 }

@@ -294,6 +294,22 @@ describe('QueryService.exportToFile', () => {
     ]);
   });
 
+  it('a Skip starts the export after that many matches, and the limit counts from there', async () => {
+    await seed(10); // service cap is 5
+    const file = outPath('skip.jsonl');
+    const result = await svc.exportToFile(
+      { connectionId: connId, dbName, collection: collName, filter: '{}', sort: '{"n":1}', format: 'jsonl', skip: 4, limit: 2 },
+      file,
+    );
+    expect(result).toEqual({ path: file, written: 2, truncated: false });
+    const ns = fsSync
+      .readFileSync(file, 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => (JSON.parse(l) as { n: { $numberInt: string } }).n.$numberInt);
+    expect(ns).toEqual(['4', '5']);
+  });
+
   it('a builder limit under the cap is honoured and never marked truncated', async () => {
     await seed(10); // service cap is 5
     const file = outPath('out.jsonl');

@@ -525,6 +525,8 @@ export interface QueryExportInput extends FindMatchOptions {
   projection?: string;
   /** Builder's own `limit`, if set — capped server-side at the export hard cap. */
   limit?: number;
+  /** Builder's own Skip, if set: the export starts where the table does, and `limit` counts from there. */
+  skip?: number;
   format: 'json' | 'jsonl' | 'csv';
   relaxed?: boolean;
   /** Required when `format === 'csv'` — the Fields control's visible columns. */
@@ -2142,6 +2144,11 @@ export interface AgentAccessState {
   enabled: boolean;
   /** The socket or pipe path, for troubleshooting; empty while the server is not listening. */
   socketPath: string;
+  /**
+   * Why Agent Access is on but nothing is listening, as a short phrase for
+   * "could not start listening: {reason}"; null when it listens or the switch is off.
+   */
+  listenError: string | null;
   /** Tool calls logged since the app started, refusals included. */
   sessionReadCount: number;
   /** Live Agent sessions; always `sessions.length`. */
