@@ -117,9 +117,9 @@ The SDK client's default is to fulfil and retry automatically, so to the Agent t
 
 ## 6. Agent Bridge
 
-> Amended on 2026-12-10 by [X27 §17.8](./X27-agent-access.md): the bridge's stderr lines name their cause and fix, and it gains `--version` and `--doctor`. It still relays bytes and speaks no MCP.
+> Amended on 2026-12-10 by [X27 §17.8](./X27-agent-access.md): the bridge's stderr lines name their cause and fix, and it gains `--version` and `--doctor`. Amended on 2026-12-17 by [X27 §17.15](./X27-agent-access.md): the bridge answers for the app while it is away.
 
-- No behaviour change. The bridge relays bytes and reads only the app's first line, to spot the token refusal (X27 §4.2).
+- While the app is there the bridge relays lines and reads the app's first line to spot the token refusal (X27 §4.2). While the app is away it answers the client itself (X27 §17.15), and this is where the eras meet: a `server/discover` probe gets JSON-RPC `-32601` (method not found), which an SDK client in automatic negotiation takes as a server of the 2025 era and falls back to `initialize`, which the bridge answers. A client already on the 2026-07-28 era gets results carrying `resultType: "complete"` and, for `tools/list`, `ttlMs` and `cacheScope`; the 2025 era ignores those fields. When the app comes back the bridge replays the client's `initialize` only if it saw one; a modern client sends its envelope with every request and needs no replay.
 - In the modern era the app's first line is the reply to `server/discover`, or to whichever request the client sends first, instead of the reply to `initialize`. A result line carries no `"error"`, so it is never mistaken for a refusal. A database value inside a result is JSON-escaped (`\"code\":-32001`), so it cannot match the refusal pattern either.
 - The refusal codes `-32001` and `-32002` sit in the range 2026-07-28 leaves to implementations (`-32000` to `-32019`), so they stay as they are.
 - `relay.rs`'s comment on `classify_first_line`, which names only `initialize`, is updated to say "the reply to the client's first request", and a unit test adds a `server/discover` reply as a non-refusal first line.
