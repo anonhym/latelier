@@ -1,10 +1,11 @@
 import type { SnippetClient } from '@shared/types';
 
 /**
- * Whether the bridge's `--doctor` checks the Agent Token. Until it does, the
- * paste text only promises what it checks today: that the app is reachable.
+ * Whether the bridge's `--doctor` checks the Agent Token. It does: it sends the
+ * handshake and reports whether the app accepts the token, so the paste text
+ * tells the user to run it with the token set.
  */
-export const DOCTOR_CHECKS_TOKEN = false;
+export const DOCTOR_CHECKS_TOKEN = true;
 
 /**
  * Where each client's setup goes (X30 §6), by the server name the setup
