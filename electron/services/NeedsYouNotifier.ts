@@ -78,3 +78,21 @@ export class NeedsYouNotifier {
     for (const notice of notices) this.deps.notify({ title: notice.title, body: notice.body }, this.deps.onClick);
   }
 }
+
+/**
+ * Every open item, page after page: the notifier counts what it is given, so a cut list would drop items
+ * from the badge. Only an empty page ends the read, never a short one.
+ */
+export function readAllOpen<T extends { id: string; createdAt: string }>(
+  page: (q: { limit: number; before?: { createdAt: string; id: string } }) => T[],
+): T[] {
+  const out: T[] = [];
+  let before: { createdAt: string; id: string } | undefined;
+  for (;;) {
+    const items = page({ limit: 200, ...(before ? { before } : {}) });
+    if (items.length === 0) return out;
+    const last = items[items.length - 1]!;
+    out.push(...items);
+    before = { createdAt: last.createdAt, id: last.id };
+  }
+}

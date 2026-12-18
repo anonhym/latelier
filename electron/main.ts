@@ -106,7 +106,7 @@ import { bundledBridgePath, installedBridgePath } from './agent/bridgePaths.ts';
 import { registerAgentAccessChannels } from './ipc/handlers/agentAccess.ts';
 import { registerAgentProposalsChannels } from './ipc/handlers/agentProposals.ts';
 import { AgentProposalService } from './services/AgentProposalService.ts';
-import { NeedsYouNotifier } from './services/NeedsYouNotifier.ts';
+import { NeedsYouNotifier, readAllOpen } from './services/NeedsYouNotifier.ts';
 import { NeedsYouFocus } from './services/needsYouFocus.ts';
 import { AppLinkInbox } from './links/appLinkInbox.ts';
 import { linkFromArgv, registerAppLinkScheme } from './links/appLink.ts';
@@ -963,7 +963,7 @@ app.whenReady().then(() => {
     // Read at call time: both services are built below, and nothing calls these before they are.
     requests: () => agentSvc?.openConnectionRequests() ?? [],
     queries: () => agentSvc?.openQueryRequests() ?? [],
-    proposals: () => agentProposalSvc.list({ status: 'open', limit: 200 }),
+    proposals: () => readAllOpen((q) => agentProposalSvc.list({ status: 'open', ...q })),
     noteProposals: () => agentNoteProposalSvc.list({ status: 'open' }),
     onClick: () => needsYouFocus?.request(),
     log,
