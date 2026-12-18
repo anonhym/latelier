@@ -140,7 +140,15 @@ function makeBackend(opts: { family: boolean; rows?: Note[] }) {
   return { rows, set, override, resetToShared, del };
 }
 
-function Stateful({ initial = SAMPLED, onPatch = vi.fn() }: { initial?: SchemaTabState; onPatch?: (p: Partial<SchemaTabState>) => void }) {
+function Stateful({
+  initial = SAMPLED,
+  onPatch = vi.fn(),
+  onFilterField,
+}: {
+  initial?: SchemaTabState;
+  onPatch?: (p: Partial<SchemaTabState>) => void;
+  onFilterField?: (path: string) => void;
+}) {
   const [state, setState] = React.useState<SchemaTabState>(initial);
   const patch = React.useCallback(
     (p: Partial<SchemaTabState>) => {
@@ -149,7 +157,16 @@ function Stateful({ initial = SAMPLED, onPatch = vi.fn() }: { initial?: SchemaTa
     },
     [onPatch],
   );
-  return <SchemaView connectionId={CONN} dbName="shop" collection="orders" state={state} onPatch={patch} />;
+  return (
+    <SchemaView
+      connectionId={CONN}
+      dbName="shop"
+      collection="orders"
+      state={state}
+      onPatch={patch}
+      onFilterField={onFilterField}
+    />
+  );
 }
 
 const region = () => screen.getByRole('region', { name: 'Schema' });
@@ -513,6 +530,20 @@ describe('Structure — the row menu', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit note' }));
     const area = (await screen.findByRole('textbox', { name: 'Note on _id' })) as HTMLTextAreaElement;
     expect(area.value).toBe('Primary key.');
+  });
+});
+
+describe('Structure — the row menu from the keyboard route', () => {
+  it('lands the caret in the editor even though the menu hands focus back to its Actions button', async () => {
+    makeBackend({ family: false });
+    render(<Stateful onFilterField={vi.fn()} />);
+
+    const actions = await screen.findByRole('button', { name: 'Actions for amount' });
+    await userEvent.click(actions);
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Add note' }));
+
+    const area = await screen.findByRole('textbox', { name: 'Note on amount' });
+    await waitFor(() => expect(document.activeElement).toBe(area));
   });
 });
 
