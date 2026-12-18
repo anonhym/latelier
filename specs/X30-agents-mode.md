@@ -505,7 +505,7 @@ A Query request lives in main's memory only, per session: at most 5 open at once
 Through the 5-file contract, on the existing `registerAgentAccessChannels`:
 
 - `AgentAccessState.queryRequests`: `AgentQueryRequest[]`, oldest first, each `{ id, sessionId, tokenName, clientName, folder, connectionId, connectionName, database, collection, kind, reason, createdAt }`. The query itself is not in the state, which is pushed on every change.
-- `agentAccess:open-query-request` `{ id }` → `{ kind, connectionId, database, collection, request }`, `request` being the query parts as the Agent sent them, as JSON text. The request leaves the state. An id that is not open is `NOT_FOUND`.
+- `agentAccess:open-query-request` `{ id, keep? }` → `{ kind, connectionId, database, collection, request }`, `request` being the query parts as the Agent sent them, as JSON text. With `keep: true` the request is read and stays in the state; the renderer reads it that way, fills the tab, and only then takes it with a second call without `keep`, so a failed tab open loses nothing. Without `keep` the request leaves the state. An id that is not open is `NOT_FOUND`.
 - `agentAccess:decline-query-request` `{ id }` → `{ ok: true }`, whether or not the request was still open.
 
 No channel takes a secret.

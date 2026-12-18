@@ -1,6 +1,6 @@
 # X28 — Agent Proposals: an Agent suggests a Reference Rule, the user decides
 
-> **Status: Implemented.**
+> **Status: Implemented**, except §4.4 (`show_query`), which is built and tested but still Draft until the maintainer accepts it.
 
 ## Purpose
 

@@ -1,6 +1,6 @@
 # X31 — Catalog: Notes on Databases, Collections and fields, for the user and for Agents
 
-> **Status: Draft.** The decisions behind this spec are in [ADR 0020](../docs/adr/0020-catalog-notes.md). The UI in §7 is to be reviewed in Claude Design before any of it is built.
+> **Status: Implemented.** The decisions behind this spec are in [ADR 0020](../docs/adr/0020-catalog-notes.md). The Claude Design review that §7 called for was waived by the maintainer for this build; the UI follows the spec text with existing components and tokens, and its surfaces still wait for a design pass.
 
 ## Purpose
 

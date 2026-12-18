@@ -528,14 +528,14 @@ None block implementation. Each was decided before it started:
   - `request_json` is encrypted at rest and capped at 16 KiB;
   - rows survive Connection deletion;
   - retention prunes at 90 days.
-- `connection-export.spec.ts`, extended: an exported shared Connection carries no share field, and the imported one is unshared.
+- `connection-export-format.spec.ts`, extended: an exported shared Connection carries no share field, and the imported one is unshared.
 - `agent-access-handlers.spec.ts`: each channel's validation, and a `shareWithAgents` key sent to `conn:create` and `conn:update` being stripped, leaving the stored flag unchanged.
 
 **Component** (mocked `window.atelier`)
 
 - `settings-agent-access.spec.tsx`: off and on states, token list, and that no token ever appears in rendered output.
 - `share-with-agents.spec.tsx`: the marker shows only while Agent Access is on, and its tooltip shows the last privilege result.
-- `agent-status-indicator.spec.tsx`: with no focused Connection, hidden when off; shows the count; click opens Settings.
+- The status indicator test (hidden when off, shows the count, click opens Settings) was dropped with the status bar of §12.2, which X30 replaces.
 - `agents-share-hint.spec.tsx`: the hint shows on a collection tab of an open Connection while Agent Access is off and nothing is shared, sits above the status-bar control, opens Settings from Set up, and stays hidden otherwise.
 - `agent-snippets.spec.ts`: the Claude Code command's exact text, and that a real `/bin/sh` reads the quoted bridge path back as one word for paths with spaces, apostrophes and shell metacharacters.
 - `agent-share-entry-points.spec.tsx`: the Claude Code setup steps, and the status-bar control shows "Agents off" for a focused Connection, shares or stops sharing it by name, disables Share while it is not open, and opens Settings; the navigator root menu offers Share (disabled while not open) and Stop sharing; Settings lists the shared Connections with their open state and a Stop sharing button, and shows the next step only while something is shared and no Agent exists.
@@ -857,7 +857,7 @@ No channel carries a secret, and none returns a token.
 
 ### 17.8 Agent Bridge diagnostics
 
-The bridge still speaks no MCP. Its stderr lines change, and it gains two flags:
+The bridge spoke no MCP when this section was first written (§17.11 and §17.15 record the later change: it answers a few MCP requests itself while the app is away). Its stderr lines change, and it gains two flags:
 
 - **Exit 3 names its cause.** Every line starts with "L'Atelier is not running or Agent Access is off", then the cause in parentheses: `(no endpoint file at <path>)`, `(the endpoint file at <path> is empty)`, `(nothing answers at <socket or pipe>)`, `(nothing answers at LATELIER_AGENT_SOCKET=<path>; unset it to use L'Atelier's default)`, or `(cannot find L'Atelier's data folder: HOME is not set)` (`APPDATA is not set` on Windows). An app that turned Agent Access off removes its listener, so from the bridge "off" and "not running" look alike, and the line says both.
 - **Refusals say how to fix them.** Exit 4 for a token: "L'Atelier refused this Agent token. Copy the setup again from L'Atelier → Agents (Copy setup again…) and paste it into your Agent client." For a protocol: "L'Atelier does not support this bridge's protocol version (this bridge speaks protocol 2). Update L'Atelier, or restart your Agent client so it starts the bridge L'Atelier installed." The could-not-record line is unchanged, and so is its 24-byte `-32003` prefix check.
