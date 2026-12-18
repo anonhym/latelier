@@ -344,6 +344,8 @@ After every `await` that returns data, the gates are checked again, **before** s
 ### 11.1 Table
 
 > Amended by [X29](./X29-agent-access-mcp-2026.md) §5: `outcome` also takes `INPUT_REQUIRED`, for a call's asking round.
+>
+> Amended on 2026-12-17: `applied_limits` says why a result was cut (migration `027`).
 
 A new table `agent_read_log` with these columns:
 
@@ -356,6 +358,7 @@ A new table `agent_read_log` with these columns:
 - `doc_count`, `bytes`, `duration_ms`
 - `outcome`: `ok`, or the error code
 - `truncated`
+- `applied_limits`: `TEXT`, which limits cut the result: `limit` (the row cap), `bytes` (the size cap) or `limit,bytes`, in that order, enforced by a CHECK. NULL means the call was not cut, or the row was written before migration `027`; a legacy cut row has `truncated = 1` and no reason, and the UI says only "cut". `list-calls` and `call-event` return it as `appliedLimits`, an array or null. The Activity result reads it as X30 §19.6 words ("cut at the limit (50)", "cut at 64 KiB"). The Read Log keeps no column of its own in §12: its columns are these.
 
 One row per tool call, including refused ones: a refusal is the most interesting row.
 
@@ -406,6 +409,7 @@ Renderer-facing channels. None takes or returns a token. All go through `shared/
 
 - `agentAccess:get-state` → `{ enabled, socketPath, sessionReadCount, sessionCount, tokens: [{ id, name, createdAt, lastUsedAt }], bridgeInstalled, bridgePath, platformCaveat, privilege }`
 - `agentAccess:remove-bridge`: removes the per-user bridge copy; refused while Agent Access is on
+- `agentAccess:install-bridge`: copies the bundled bridge to the per-user path again and answers with the state, whose `bridgeError` says why the copy is missing (X30 §7)
 - `agentAccess:request-enable` (main dialog), `agentAccess:disable`
 - `agentAccess:set-shared` `{ connectionId, shared }`: on `true`, main runs §3.3 and its dialog
 - `agentAccess:add-token` `{ name }`, `agentAccess:regenerate-token` `{ id }`: the token is shown and copied in main-owned UI only
