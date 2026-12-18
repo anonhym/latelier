@@ -1194,6 +1194,75 @@ export type SettingOwner = { connectionId: string } | { familyId: string };
 /** How a rule or Row Summary reached the Connection that is reading it. */
 export type SettingOrigin = 'local' | 'shared' | 'override';
 
+/** Who wrote a Note: the user, or an Agent (X31 §2). */
+export type NoteAuthorKind = 'user' | 'agent';
+/** What the value scan can find in Note text (X31 §3). */
+export type NoteValueKind = 'email' | 'objectId' | 'uuid' | 'digits';
+
+/** A Note as stored. `collection` and `field` are '' for "not this level"; `text` is '' on a hidden Override. */
+export interface Note {
+  id: string;
+  owner: SettingOwner;
+  dbName: string;
+  collection: string;
+  field: string;
+  text: string;
+  hidden: boolean;
+  reviewed: boolean;
+  authorKind: NoteAuthorKind;
+  authorTokenId: string | null;
+  authorName: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A Note as a Connection sees it once its own Notes and its Family's are resolved. */
+export interface EffectiveNote extends Note {
+  origin: SettingOrigin;
+  /** On an `override`, the shared Note it replaces. */
+  sharedNoteId?: string;
+}
+
+export interface NotesListInput {
+  connectionId: string;
+  dbName?: string;
+  collection?: string;
+}
+export interface NotesSetInput {
+  owner: SettingOwner;
+  dbName: string;
+  collection?: string;
+  field?: string;
+  text: string;
+  /** The user saw the value warning and chose Save anyway. */
+  allowDetected?: boolean;
+}
+export type NotesOverridePatch = { text: string; allowDetected?: boolean } | { hidden: true };
+export interface NotesOverrideInput {
+  connectionId: string;
+  sharedNoteId: string;
+  patch: NotesOverridePatch;
+}
+export interface NotesCopyToCollectionInput {
+  connectionId: string;
+  dbName: string;
+  from: string;
+  to: string;
+}
+export interface NotesCopyResult {
+  copied: number;
+  skipped: number;
+}
+/** `notes:changed-event`: a hint to list again, never the text. */
+export interface NotesChangedEvent {
+  connectionId?: string;
+  familyId?: string;
+}
+/** `details` of the VALIDATION a value-scan hit raises on `notes:set` and `notes:override`. */
+export interface NoteValueDetails {
+  kinds: NoteValueKind[];
+}
+
 /** What a Connection actually uses once its own rules and its Family's are resolved. */
 export interface EffectiveReferenceRule extends ReferenceRule {
   origin: SettingOrigin;
