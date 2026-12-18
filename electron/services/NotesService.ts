@@ -25,6 +25,12 @@ export interface NotesServiceDeps {
   now?: () => Date;
 }
 
+/** A Family's row for a target: no `text` when it cannot be opened. */
+export interface FamilyNoteSlot extends NoteTarget {
+  text?: string;
+  reviewed?: boolean;
+}
+
 /** What a Note says to write: text, or nothing because the row hides a shared Note on one Connection. */
 export type NoteWriteContent = string | { hidden: true };
 
@@ -211,6 +217,21 @@ export class NotesService {
   /** A Family's own Notes, text opened; one that cannot be opened is skipped and logged. */
   listFamilyNotes(familyId: string): Note[] {
     return this.repo.listByOwner({ familyId });
+  }
+
+  /**
+   * Every row a Family owns, for an Apply to compare with: the text of one that
+   * can be opened, none for one that cannot. Rows are located without opening
+   * their text, so an unreadable one still occupies its target.
+   */
+  familyNoteSlots(familyId: string): FamilyNoteSlot[] {
+    const readable = new Map(this.repo.listByOwner({ familyId }).map((n) => [n.id, n]));
+    return this.repo.locateByOwner({ familyId }).map((loc) => {
+      const note = readable.get(loc.id);
+      const slot: FamilyNoteSlot = { dbName: loc.dbName, collection: loc.collection, field: loc.field };
+      if (note === undefined) return slot;
+      return { ...slot, text: note.text, reviewed: note.reviewed };
+    });
   }
 
   /**

@@ -251,7 +251,7 @@ export function parseFamilyExport(text: string): FamilyExportFile {
   for (const n of file.notes) {
     // The problem never quotes the Note's text or names, so it is safe to show.
     const problem = noteTextProblem(n.text) ?? noteTargetProblem(n);
-    if (problem !== null) throw new ValidationError(`This Family Export is damaged: a note: ${problem}.`);
+    if (problem !== null) throw new ValidationError(`This Family Export is damaged in its notes: ${problem}.`);
   }
   return file;
 }

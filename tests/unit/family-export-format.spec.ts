@@ -328,7 +328,7 @@ describe('Notes in a Family Export', () => {
   it('refuses the whole file for one invalid Note, naming the problem and not the text', () => {
     const f = valid();
     f.notes = [{ dbName: 'shop', text: 'fine' }, { dbName: 'shop', collection: 'orders', text: 'x'.repeat(501) }];
-    expect(refusal(JSON.stringify(f))).toBe('This Family Export is damaged: a note: a note takes 1 to 500 characters.');
+    expect(refusal(JSON.stringify(f))).toBe('This Family Export is damaged in its notes: a note takes 1 to 500 characters.');
     f.notes = [{ dbName: 'shop', text: '   ' }];
     expect(refusal(JSON.stringify(f))).toMatch(/a note takes 1 to 500/);
     f.notes = [{ dbName: 'shop', text: 'bell\u0007' }];
@@ -344,7 +344,7 @@ describe('Notes in a Family Export', () => {
       { dbName: '', text: 'x' },
     ]) {
       f.notes = [bad];
-      expect(refusal(JSON.stringify(f))).toMatch(/^This Family Export is damaged: a note: /);
+      expect(refusal(JSON.stringify(f))).toMatch(/^This Family Export is damaged in its notes: /);
     }
   });
 

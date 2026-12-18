@@ -324,6 +324,69 @@ describe('Family Export', () => {
       expect(notes.listFamilyNotes(target.id).map((n) => n.text).sort()).toEqual(['Incoming.', 'Only here.']);
     });
 
+    it('sees an unreadable target Note as occupied and asks, instead of silently replacing it', async () => {
+      const src = families.create({ name: 'Source' });
+      share(src.id, 'Incoming.', 'orders');
+      const token = await exported(src.id);
+      const target = families.create({ name: 'Target' });
+      const mine = share(target.id, 'Mine.', 'orders');
+      const donor = share(target.id, 'Donor.', 'donors');
+      tmp.db.prepare('UPDATE notes SET body = (SELECT body FROM notes WHERE id = ?) WHERE id = ?').run(donor.id, mine.id);
+      const plan = svc.planApply({ token, target: { familyId: target.id } });
+      expect(plan.added).toEqual([]);
+      expect(plan.conflicts.map((c) => c.current.detail)).toEqual(['current note cannot be read']);
+      const key = plan.conflicts[0]!.key;
+      expect(() => svc.apply({ token, target: { familyId: target.id }, resolutions: {} })).toThrow(ValidationError);
+      const kept = svc.apply({ token, target: { familyId: target.id }, resolutions: { [key]: 'keep' } });
+      expect(kept).toMatchObject({ kept: 1, notesAdded: 0 });
+      expect(tmp.db.prepare('SELECT COUNT(*) AS n FROM notes WHERE id = ?').get(mine.id)).toEqual({ n: 1 });
+      const token2 = await exported(src.id);
+      svc.planApply({ token: token2, target: { familyId: target.id } });
+      const taken = svc.apply({ token: token2, target: { familyId: target.id }, resolutions: { [key]: 'take' } });
+      expect(taken).toMatchObject({ replaced: 1, notesAdded: 1 });
+      expect(notes.listFamilyNotes(target.id).map((n) => n.text).sort()).toEqual(['Donor.', 'Incoming.']);
+    });
+
+    it('marks an Unreviewed target Note reviewed when the file carries the same text', async () => {
+      const src = families.create({ name: 'Source' });
+      share(src.id, 'Same words.', 'orders');
+      const token = await exported(src.id);
+      const target = families.create({ name: 'Target' });
+      notes.write({ familyId: target.id }, NOTE('orders'), 'Same words.', {
+        reviewed: false, authorKind: 'agent', authorTokenId: 'tok-1', authorName: 'Claude',
+      });
+      const plan = svc.planApply({ token, target: { familyId: target.id } });
+      expect(plan.unchanged).toEqual([]);
+      expect(plan.added.map((i) => i.kind)).toEqual(['note']);
+      const res = svc.apply({ token, target: { familyId: target.id }, resolutions: {} });
+      expect(res).toMatchObject({ notesAdded: 1, unchanged: 0 });
+      expect(notes.listFamilyNotes(target.id)[0]).toMatchObject({
+        reviewed: true, authorKind: 'user', authorTokenId: null, text: 'Same words.',
+      });
+      expect(notes.listUnreviewed()).toEqual([]);
+    });
+
+    it('writes nothing when the second of two Notes fails: the first is rolled back', async () => {
+      const src = families.create({ name: 'Source' });
+      share(src.id, 'First.', 'a');
+      share(src.id, 'Second.', 'b');
+      const token = await exported(src.id);
+      const target = families.create({ name: 'Target' });
+      const real = notes.applyFamilyNote.bind(notes);
+      let calls = 0;
+      const spy = vi.spyOn(notes, 'applyFamilyNote').mockImplementation((...args) => {
+        calls += 1;
+        if (calls === 2) throw new Error('disk full');
+        return real(...args);
+      });
+      noteEvents.length = 0;
+      expect(() => svc.apply({ token, target: { familyId: target.id }, resolutions: {} })).toThrow('disk full');
+      spy.mockRestore();
+      expect(calls).toBe(2);
+      expect(notes.listFamilyNotes(target.id)).toEqual([]);
+      expect(noteEvents).toEqual([]);
+    });
+
     it('refuses a take when the target Note changed since the plan', async () => {
       const src = families.create({ name: 'Source' });
       share(src.id, 'Incoming.', 'orders');
@@ -373,7 +436,11 @@ describe('Family Export', () => {
       file.notes.push({ text: 'x'.repeat(501), dbName: 'shop', collection: 'other' } as never);
       fs.writeFileSync(savePath, JSON.stringify(file));
       openPath = savePath;
-      await expect(svc.readExport()).rejects.toThrow(/damaged: a note/);
+      await expect(svc.readExport()).rejects.toThrow(/damaged in its notes/);
+      // Nothing was held or written: no family, no Note.
+      expect(familyRepo.list().map((f) => f.name)).toEqual(['Source']);
+      expect(tmp.db.prepare('SELECT COUNT(*) AS n FROM notes').get()).toEqual({ n: 1 });
+      expect(() => svc.planApply({ token: 'none', target: { newName: 'X' } })).toThrow(/no longer open/);
     });
 
     it('reads a version 1 file and applies its rules, with no Notes', async () => {

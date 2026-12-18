@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { FamilyApplyChoice } from '@shared/types';
 import {
+  UNREADABLE_NOTE_DETAIL,
   decideApply,
   describeNote,
   describeRule,
@@ -13,6 +14,7 @@ import {
   sameSummary,
   summaryItemKey,
 } from '../../electron/services/familyApplyPlan';
+import type { ApplyTargetNote } from '../../electron/services/familyApplyPlan';
 import type { FamilyExportNote, FamilyExportRowSummary, FamilyExportRule } from '../../electron/services/familyExportFormat';
 
 const rule = (over: Partial<FamilyExportRule> = {}): FamilyExportRule => ({
@@ -230,7 +232,7 @@ describe('decideApply', () => {
 });
 
 describe('Notes in an Apply', () => {
-  const only = (notes: FamilyExportNote[]) => ({ rules: [], rowSummaries: [], notes });
+  const only = (notes: ApplyTargetNote[]) => ({ rules: [], rowSummaries: [], notes });
 
   it('keys a Note by what it describes, apart from rules and Row Summaries', () => {
     expect(noteItemKey(note())).toMatch(/^note:/);
@@ -267,6 +269,37 @@ describe('Notes in an Apply', () => {
     expect(plan.conflicts).toHaveLength(1);
     expect(plan.conflicts[0]!.current.detail).toBe('Current.');
     expect(plan.conflicts[0]!.incoming.detail).toBe('Incoming.');
+  });
+
+  it('asks about a target Note that cannot be read, naming it so, and never calls it unchanged', () => {
+    const file = only([note({ text: 'Incoming.' }), note({ collection: 'same', text: 'Same.' })]);
+    const target = only([
+      { ...note({ text: '' }), unreadable: true },
+      { ...note({ collection: 'same', text: '' }), unreadable: true },
+    ]);
+    const plan = planApply(file, target);
+    expect(plan.added).toEqual([]);
+    expect(plan.unchanged).toEqual([]);
+    expect(plan.conflicts.map((c) => c.current.detail)).toEqual([UNREADABLE_NOTE_DETAIL, UNREADABLE_NOTE_DETAIL]);
+    expect(describeNote({ ...note(), unreadable: true }).detail).toBe(UNREADABLE_NOTE_DETAIL);
+    const key = noteItemKey(note());
+    const take = decideApply(only([note()]), only([{ ...note(), unreadable: true }]), choices([[key, 'take']]));
+    expect(take.replaceNotes).toHaveLength(1);
+    const keep = decideApply(only([note()]), only([{ ...note(), unreadable: true }]), choices([[key, 'keep']]));
+    expect(keep.replaceNotes).toEqual([]);
+  });
+
+  it('writes an Unreviewed target Note again when the file says the same, so it becomes reviewed', () => {
+    const target = only([{ ...note(), unreviewed: true }]);
+    const plan = planApply(only([note()]), target);
+    expect(plan.unchanged).toEqual([]);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.added.map((i) => i.kind)).toEqual(['note']);
+    expect(decideApply(only([note()]), target, new Map()).addNotes).toHaveLength(1);
+    expect(sameNote({ ...note(), unreviewed: true }, note())).toBe(false);
+    // A different text is still a conflict, and a reviewed equal one still unchanged.
+    expect(planApply(only([note({ text: 'Other.' })]), target).conflicts).toHaveLength(1);
+    expect(planApply(only([note()]), only([note()])).unchanged).toHaveLength(1);
   });
 
   it('writes the Note a conflict takes, keeps the one it keeps, and deletes nothing', () => {

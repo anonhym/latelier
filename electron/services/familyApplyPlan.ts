@@ -14,10 +14,16 @@ import type { FamilyExportNote, FamilyExportRowSummary, FamilyExportRule } from 
  * service reads the target and writes the result.
  */
 
+/** A Note the target already holds: some cannot be opened, and some are an Agent's, not yet seen by the user. */
+export interface ApplyTargetNote extends FamilyExportNote {
+  unreadable?: true;
+  unreviewed?: true;
+}
+
 export interface ApplyItems {
   rules: FamilyExportRule[];
   rowSummaries: FamilyExportRowSummary[];
-  notes: FamilyExportNote[];
+  notes: ApplyTargetNote[];
 }
 
 export const RULE_PREFIX = 'rule:';
@@ -65,14 +71,16 @@ export function describeSummary(summary: FamilyExportRowSummary): FamilyExportIt
   };
 }
 
-/** A Note's text is the whole of what a conflict shows, as plain text. */
-export function describeNote(note: FamilyExportNote): FamilyExportItem {
+export const UNREADABLE_NOTE_DETAIL = 'current note cannot be read';
+
+/** A Note's text is the whole of what a conflict shows, as plain text; one that cannot be opened says so. */
+export function describeNote(note: ApplyTargetNote): FamilyExportItem {
   const item: FamilyExportItem = {
     key: noteItemKey(note),
     kind: 'note',
     dbName: note.dbName,
     collection: note.collection ?? '',
-    detail: note.text,
+    detail: note.unreadable ? UNREADABLE_NOTE_DETAIL : note.text,
   };
   if (note.field !== undefined && note.field !== '') item.field = note.field;
   return item;
@@ -97,8 +105,9 @@ export function sameSummary(a: FamilyExportRowSummary, b: FamilyExportRowSummary
   return sameList(a.fields, b.fields);
 }
 
-export function sameNote(a: FamilyExportNote, b: FamilyExportNote): boolean {
-  return a.text === b.text;
+/** The target's Note already is the file's: readable, equal in text. An Unreviewed one is not, since applying marks it seen. */
+export function sameNote(current: ApplyTargetNote, incoming: FamilyExportNote): boolean {
+  return current.unreadable !== true && current.unreviewed !== true && current.text === incoming.text;
 }
 
 interface Classified {
@@ -108,7 +117,7 @@ interface Classified {
   conflicts: {
     rules: { current: FamilyExportRule; incoming: FamilyExportRule }[];
     rowSummaries: { current: FamilyExportRowSummary; incoming: FamilyExportRowSummary }[];
-    notes: { current: FamilyExportNote; incoming: FamilyExportNote }[];
+    notes: { current: ApplyTargetNote; incoming: FamilyExportNote }[];
   };
 }
 
@@ -140,7 +149,10 @@ function classify(file: ApplyItems, target: ApplyItems): Classified {
   }
   for (const incoming of file.notes) {
     const current = targetNotes.get(keyOfNote(incoming));
-    if (current === undefined) out.added.notes.push(incoming);
+    // An Unreviewed Note with the file's own text is written again: the user chose this file, so it becomes reviewed.
+    if (current === undefined || (current.unreviewed === true && current.text === incoming.text)) {
+      out.added.notes.push(incoming);
+    }
     else if (sameNote(current, incoming)) {
       out.unchanged += 1;
       out.unchangedItems.push(describeNote(incoming));

@@ -12,7 +12,6 @@ import type {
   FamilyExportItem,
   FamilyExportResult,
   FamilyReadExportResult,
-  Note,
   ReferenceRule,
   RowSummary,
 } from '@shared/types';
@@ -22,7 +21,7 @@ import type { ReferenceRulesRepo } from '../db/repositories/ReferenceRulesRepo.t
 import type { RowSummaryRepo } from '../db/repositories/RowSummaryRepo.ts';
 import type { Logger } from '../log.ts';
 import { ruleKey } from './effectiveRules.ts';
-import type { NotesService } from './NotesService.ts';
+import type { FamilyNoteSlot, NotesService } from './NotesService.ts';
 import { scanNoteValues } from './noteText.ts';
 import {
   decideApply,
@@ -34,6 +33,7 @@ import {
   ruleItemKey,
   summaryItemKey,
   type ApplyItems,
+  type ApplyTargetNote,
 } from './familyApplyPlan.ts';
 import {
   FAMILY_EXPORT_MAX_BYTES,
@@ -41,7 +41,6 @@ import {
   parseFamilyExport,
   writeFamilyExport,
   type FamilyExportFile,
-  type FamilyExportNote,
   type FamilyExportRule,
   type FamilyExportRowSummary,
 } from './familyExportFormat.ts';
@@ -88,10 +87,12 @@ function toSummary(summary: RowSummary): FamilyExportRowSummary {
   return { dbName: summary.dbName, collection: summary.collection, fields: summary.fields };
 }
 
-function toNote(note: Note): FamilyExportNote {
-  const out: FamilyExportNote = { dbName: note.dbName, text: note.text };
-  if (note.collection !== '') out.collection = note.collection;
-  if (note.field !== '') out.field = note.field;
+function toTargetNote(slot: FamilyNoteSlot): ApplyTargetNote {
+  const out: ApplyTargetNote = { dbName: slot.dbName, text: slot.text ?? '' };
+  if (slot.collection !== '') out.collection = slot.collection;
+  if (slot.field !== '') out.field = slot.field;
+  if (slot.text === undefined) out.unreadable = true;
+  else if (slot.reviewed === false) out.unreviewed = true;
   return out;
 }
 
@@ -111,7 +112,7 @@ export class FamilyExportService {
   private readonly summaries: RowSummaryRepo;
   private readonly notes: Pick<
     NotesService,
-    'listFamilyNotes' | 'applyFamilyNote' | 'notifyFamily' | 'ownNoteTargets'
+    'listFamilyNotes' | 'familyNoteSlots' | 'applyFamilyNote' | 'notifyFamily' | 'ownNoteTargets'
   >;
   private readonly dialogs: FamilyExportDialogs;
   private readonly log: Logger | undefined;
@@ -122,7 +123,7 @@ export class FamilyExportService {
     families: FamilyRepo;
     rules: ReferenceRulesRepo;
     summaries: RowSummaryRepo;
-    notes: Pick<NotesService, 'listFamilyNotes' | 'applyFamilyNote' | 'notifyFamily' | 'ownNoteTargets'>;
+    notes: Pick<NotesService, 'listFamilyNotes' | 'familyNoteSlots' | 'applyFamilyNote' | 'notifyFamily' | 'ownNoteTargets'>;
     dialogs: FamilyExportDialogs;
     log?: Logger;
     now?: () => Date;
@@ -357,7 +358,7 @@ export class FamilyExportService {
     return {
       rules: this.rules.listByOwner(owner).map(toRule),
       rowSummaries: this.summaries.listByOwner(owner).map(toSummary),
-      notes: this.notes.listFamilyNotes(target.familyId).map(toNote),
+      notes: this.notes.familyNoteSlots(target.familyId).map(toTargetNote),
     };
   }
 
