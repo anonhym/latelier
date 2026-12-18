@@ -96,11 +96,11 @@ export function useCollectionTabActions(deps: {
     (patch: Partial<AggregationTabState>) => {
       const a = activeCollectionRef.current;
       if (!a) return;
-      tabs.patchAggregationState(a.id, patch);
-      // The pipeline's first Run is the user's, so an Agent's query is theirs from here on.
-      if (patch.lastRun !== undefined && a.state.agentSeeded) tabs.patchCollectionState(a.id, { agentSeeded: undefined });
+      // The pipeline's first Run is the user's, so an Agent's pipeline is theirs from here on.
+      const firstRun = patch.lastRun !== undefined && a.state.aggregation?.agentSeeded === true;
+      tabs.patchAggregationState(a.id, firstRun ? { ...patch, agentSeeded: undefined } : patch);
     },
-    [activeCollectionRef, tabs.patchAggregationState, tabs.patchCollectionState],
+    [activeCollectionRef, tabs.patchAggregationState],
   );
   const patchSchema = React.useCallback(
     (patch: Partial<SchemaTabState>) => {

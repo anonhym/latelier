@@ -121,6 +121,7 @@ function AgentsStripTab({ label, needsYou = 0, focused, onActivate, onClose, tab
         // Neutral on purpose: a grey rule and no Connection colour, so the tab
         // can never be taken for a Connection's group (X30 §4).
         borderBottom: `2px solid ${T.borderMed}`,
+        scrollMarginRight: 160,
         boxShadow: focused ? `inset 0 2px 0 ${T.textMuted}` : undefined,
         background: focused ? T.bg : 'transparent',
         color: T.text,
@@ -680,8 +681,10 @@ export function TabStrip({
                     minWidth: 0,
                     boxSizing: 'border-box',
                     maxWidth: active ? 240 : 200,
-                    // The scrolled-into-view tab must not land under the pinned header.
+                    // The scrolled-into-view tab must land clear of the pinned header
+                    // on the left and of the pinned `+ ▾` and tab list on the right.
                     scrollMarginLeft: 160,
+                    scrollMarginRight: 160,
                     // The active tab sits on the content background.
                     background: active ? T.bg : 'transparent',
                     // Dormant says so with its icon and a colour that still

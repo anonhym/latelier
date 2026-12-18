@@ -1841,8 +1841,8 @@ function WorkspaceInner() {
       try {
         if (seed.kind === 'aggregate') {
           const opened = await t.openAggregation({ ...target, initialState: { stages: seed.stages, activeStageId: null, dirty: true } });
-          // Marks the tab for the strip's Agent tag; the pipeline's first Run clears it.
-          if (opened) t.patchCollectionState(opened.id, { agentSeeded: true });
+          // Marks the pipeline for the strip's Agent tag; its first Run clears it.
+          if (opened) t.patchAggregationState(opened.id, { agentSeeded: true });
           return;
         }
         const tab = await t.openCollection({ ...target, reuseExisting: true });

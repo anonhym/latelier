@@ -984,6 +984,14 @@ export interface AggregationTabState {
   /** Never persisted (rows and stage samples are user documents). */
   lastRun?: AggregationLastRun;
   dirty?: boolean;
+  /**
+   * The pipeline came from an Agent's call, by Open as query (X30 §5.2), and
+   * the user has not run it since; the tab strip tags it. Kept apart from
+   * `CollectionTabState.agentSeeded`, which holds the find's auto-run back:
+   * a seeded pipeline must not hold back the tab's own find. The pipeline's
+   * first Run clears it.
+   */
+  agentSeeded?: boolean;
 }
 
 /**

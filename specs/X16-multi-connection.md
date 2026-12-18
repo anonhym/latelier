@@ -445,7 +445,7 @@ teardown.
 > Amended on 2026-12-17: the header was conditional on two Connections; it is now always drawn.
 
 - The header of §4.4 is drawn for every group, with one Connection or several. It costs a few tens of pixels and answers "which server" in the strip itself, which the title bar's breadcrumb does not do for every tab at once.
-- Collapsing a group is the header's action and is available with one Connection too. A collapsed group opens again when one of its tabs becomes the Focused Tab, so the Focused Tab is never hidden behind a header.
+- Collapsing a group is the header's action and is available with one Connection too. A collapsed group opens again when one of its tabs becomes the Focused Tab (a click on the tab list, ⌘1–⌘9, the palette), so a tab you move to is never hidden behind a header; a group you collapse yourself stays collapsed.
 - A tab's Connection shows by the group rule in its colour and by the header; a tab carries its own read-only marker ([W01 §14.4](./W01-workspace-shell.md)).
 - Grouping, the group order, and drag constrained inside a group are unchanged.
 

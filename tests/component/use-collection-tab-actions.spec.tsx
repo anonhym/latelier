@@ -115,26 +115,28 @@ function mountActions(
 }
 
 describe('useCollectionTabActions', () => {
-  // The strip's Agent tag stands until the user's first Run, a pipeline's
-  // included; an edit to the pipeline is not a Run.
-  it('a pipeline Run clears an Agent-seeded mark on the tab, and an edit leaves it', () => {
-    const tab = collectionTab({ state: { ...BASE_STATE, agentSeeded: true } });
+  // The strip's Agent tag on a pipeline stands until the user's first Run of
+  // it; an edit to the pipeline is not a Run.
+  it('a pipeline Run clears an Agent-seeded mark on the pipeline, and an edit leaves it', () => {
+    const tab = collectionTab({
+      state: { ...BASE_STATE, aggregation: { stages: [], activeStageId: null, outputHeight: 200, outputView: 'Table', agentSeeded: true } as never },
+    });
     const { result, tabs } = mountActions(tab);
 
     act(() => result.current.patchAggregation({ dirty: true }));
-    expect(tabs.patchAggregationState).toHaveBeenCalledWith('t1', { dirty: true });
-    expect(tabs.patchCollectionState).not.toHaveBeenCalled();
+    expect(tabs.patchAggregationState).toHaveBeenLastCalledWith('t1', { dirty: true });
 
     const lastRun = { rows: [], durationMs: 1, ranAt: NOW } as never;
     act(() => result.current.patchAggregation({ lastRun }));
-    expect(tabs.patchAggregationState).toHaveBeenCalledWith('t1', { lastRun });
-    expect(tabs.patchCollectionState).toHaveBeenCalledWith('t1', { agentSeeded: undefined });
+    expect(tabs.patchAggregationState).toHaveBeenLastCalledWith('t1', { lastRun, agentSeeded: undefined });
+    expect(tabs.patchCollectionState).not.toHaveBeenCalled();
   });
 
-  it('a pipeline Run on a tab no Agent seeded writes nothing else', () => {
+  it('a pipeline Run on a pipeline no Agent seeded patches it as given', () => {
     const { result, tabs } = mountActions(collectionTab());
-    act(() => result.current.patchAggregation({ lastRun: { rows: [], durationMs: 1, ranAt: NOW } as never }));
-    expect(tabs.patchCollectionState).not.toHaveBeenCalled();
+    const lastRun = { rows: [], durationMs: 1, ranAt: NOW } as never;
+    act(() => result.current.patchAggregation({ lastRun }));
+    expect(tabs.patchAggregationState).toHaveBeenLastCalledWith('t1', { lastRun });
   });
 
   // The required test (ADR-003): two column resizes on different

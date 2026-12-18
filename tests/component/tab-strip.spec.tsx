@@ -312,6 +312,14 @@ describe('TabStrip tab content', () => {
     expect(within(tabByKey('a')).queryByTestId('tab-agent-tag')).toBeNull();
   });
 
+  it('tags a seeded pipeline the same way', () => {
+    const seeded = coll('a', 'c1', 'alpha', 0, {
+      state: { ...collectionTabFixture().state, aggregation: { agentSeeded: true } },
+    } as never);
+    mount({ tabs: [seeded] });
+    expect(within(tabByKey('a')).getByTestId('tab-agent-tag')).toBeTruthy();
+  });
+
   it('shows Dormant as the unplugged glyph and a text colour, not a faded tab', () => {
     mount({ connections: [connectionFixture({ id: 'c1', name: 'Prod', status: 'disconnected' })], tabs: [coll('a', 'c1', 'alpha', 0), coll('b', 'c1', 'bravo', 1)] });
     const tab = tabByKey('b');

@@ -20,6 +20,10 @@ describe('tabAgentSeeded', () => {
     expect(tabAgentSeeded(coll({ agentSeeded: true }))).toBe(true);
     expect(tabAgentSeeded(coll({ agentSeeded: false }))).toBe(false);
     expect(tabAgentSeeded(coll({ agentSeeded: undefined }))).toBe(false);
+    // A seeded pipeline carries its own mark.
+    expect(tabAgentSeeded(coll({ aggregation: { agentSeeded: true } }))).toBe(true);
+    expect(tabAgentSeeded(coll({ aggregation: { agentSeeded: false } }))).toBe(false);
+    expect(tabAgentSeeded(coll({ aggregation: {} }))).toBe(false);
     expect(tabAgentSeeded(script)).toBe(false);
   });
 });
