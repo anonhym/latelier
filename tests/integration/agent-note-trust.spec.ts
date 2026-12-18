@@ -75,6 +75,8 @@ describe('Save Notes without asking (X31 §6)', () => {
   const statuses = (r: ToolResult) => answerOf(r).results.map((x) => x.status);
   const families = () => new FamilyService(new FamilyRepo(h.tmp.db), new ReferenceRulesRepo(h.tmp.db), new RowSummaryRepo(h.tmp.db), h.notes);
   const storedNotes = () => h.notesRepo.listUnreviewed();
+  /** The Proposal's updatedAt as `list` shows it: what the user's decide carries. A made-up id has none. */
+  const seen = (id: string) => h.noteProposalRepo.findById(id)?.updatedAt ?? '2026-01-01T00:00:00.000Z';
   const count = (table: string) => (h.tmp.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
 
   describe('turning it on', () => {
@@ -158,7 +160,8 @@ describe('Save Notes without asking (X31 §6)', () => {
       expect(await invoke(IPC_CHANNELS.agentAccessRenameToken, { id: tokenA, name: 'renamed', ...smuggled })).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
       expect(await invoke(IPC_CHANNELS.agentAccessConnectClient, { name: 'New', client: 'cursor', ...smuggled })).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
       expect(await invoke(IPC_CHANNELS.agentAccessCopySetup, { id: tokenA, client: 'cursor', ...smuggled })).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
-      // notes:set strips the key and saves the user's Note, nothing more.
+      // The notes:* schemas are not strict: zod strips an unknown key instead of refusing it, so notes:set
+      // saves the user's Note and nothing more, and the column stays as it was.
       await ok(IPC_CHANNELS.notesSet, { owner: { connectionId: conn }, dbName: 'shop', collection: 'orders', text: 'Orders.', tokenId: tokenA, ...smuggled });
       expect(h.tmp.db.prepare('SELECT save_notes_unreviewed AS v FROM agent_tokens ORDER BY id').all()).toEqual([{ v: 0 }, { v: 0 }]);
       expect(h.boxes).toEqual([]);
@@ -205,7 +208,7 @@ describe('Save Notes without asking (X31 §6)', () => {
       const r = answerOf(await submit(a));
       expect(r.results[0]!.status).toBe('waiting for the user');
       expect(r.proposalId).toEqual(expect.any(String));
-      h.noteProposals.decide({ id: r.proposalId!, acceptFields: ['status'], savedFor: 'connection' });
+      h.noteProposals.decide({ id: r.proposalId!, updatedAt: seen(r.proposalId!), acceptFields: ['status'], savedFor: 'connection' });
       expect(statuses(await submit(a, { notes: [{ field: 'status', text: 'Again, differently.' }] }))).toEqual(['waiting for the user']);
       expect(h.notes.effective(conn, 'shop', 'orders')[0]).toMatchObject({ text: 'Where the order is.', reviewed: true });
     });

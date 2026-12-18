@@ -67,31 +67,40 @@ describe('agentNoteProposals:* channels', () => {
 
   it('decides from the stored lines: the ticked ones become Notes, the rest are declined', async () => {
     const id = file();
-    expect(await ok(IPC_CHANNELS.agentNoteProposalsDecide, { id, acceptFields: ['status'], savedFor: 'connection' })).toEqual({ accepted: 1, declined: 1 });
+    // The updatedAt the renderer sends back is the one `list` showed.
+    const [shown] = await ok<AgentNoteProposal[]>(IPC_CHANNELS.agentNoteProposalsList, {});
+    const updatedAt = shown!.updatedAt;
+    expect(await ok(IPC_CHANNELS.agentNoteProposalsDecide, { id, updatedAt, acceptFields: ['status'], savedFor: 'connection' })).toEqual({ accepted: 1, declined: 1 });
     expect(h.notes.effective(conn, 'shop', 'orders').map((n) => [n.field, n.text, n.reviewed])).toEqual([['status', 'About status.', true]]);
-    expect(await invoke(IPC_CHANNELS.agentNoteProposalsDecide, { id, acceptFields: [], savedFor: 'connection' })).toMatchObject({ ok: false, error: { code: 'CONFLICT' } });
+    expect(await invoke(IPC_CHANNELS.agentNoteProposalsDecide, { id, updatedAt, acceptFields: [], savedFor: 'connection' })).toMatchObject({ ok: false, error: { code: 'CONFLICT' } });
   });
 
-  it('refuses a decide that carries text, an unknown owner, or no id, and names an unknown Proposal NOT_FOUND', async () => {
+  it('refuses a decide that carries text, an unknown owner, no id or no updatedAt, and names an unknown Proposal NOT_FOUND', async () => {
     const id = file();
+    const updatedAt = h.noteProposalRepo.findById(id)!.updatedAt;
     for (const payload of [
-      { id, acceptFields: ['status'], savedFor: 'connection', text: 'Injected.' },
-      { id, acceptFields: ['status'], savedFor: 'everyone' },
-      { id, acceptFields: 'status', savedFor: 'connection' },
-      { acceptFields: [], savedFor: 'connection' },
-      { id, acceptFields: ['x'.repeat(4097)], savedFor: 'connection' },
+      { id, updatedAt, acceptFields: ['status'], savedFor: 'connection', text: 'Injected.' },
+      { id, updatedAt, acceptFields: ['status'], savedFor: 'everyone' },
+      { id, updatedAt, acceptFields: 'status', savedFor: 'connection' },
+      { updatedAt, acceptFields: [], savedFor: 'connection' },
+      { id, acceptFields: ['status'], savedFor: 'connection' },
+      { id, updatedAt: 'yesterday', acceptFields: ['status'], savedFor: 'connection' },
+      // A field path is at most 255 characters, and a Proposal holds at most 200 lines. An unknown id, so only
+      // the schema can answer VALIDATION here: past it the service would say NOT_FOUND.
+      { id: randomUUID(), updatedAt, acceptFields: ['x'.repeat(256)], savedFor: 'connection' },
+      { id: randomUUID(), updatedAt, acceptFields: Array.from({ length: 201 }, (_, i) => `f${i}`), savedFor: 'connection' },
     ]) {
       expect(await invoke(IPC_CHANNELS.agentNoteProposalsDecide, payload), JSON.stringify(payload).slice(0, 80)).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
     }
-    expect(await invoke(IPC_CHANNELS.agentNoteProposalsDecide, { id: randomUUID(), acceptFields: [], savedFor: 'connection' })).toMatchObject({
+    expect(await invoke(IPC_CHANNELS.agentNoteProposalsDecide, { id: randomUUID(), updatedAt, acceptFields: [], savedFor: 'connection' })).toMatchObject({
       ok: false,
       error: { code: 'NOT_FOUND' },
     });
-    expect(await invoke(IPC_CHANNELS.agentNoteProposalsDecide, { id, acceptFields: ['nope'], savedFor: 'connection' })).toMatchObject({
+    expect(await invoke(IPC_CHANNELS.agentNoteProposalsDecide, { id, updatedAt, acceptFields: ['nope'], savedFor: 'connection' })).toMatchObject({
       ok: false,
       error: { code: 'VALIDATION' },
     });
-    expect(await invoke(IPC_CHANNELS.agentNoteProposalsDecide, { id, acceptFields: [], savedFor: 'family' })).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
+    expect(await invoke(IPC_CHANNELS.agentNoteProposalsDecide, { id, updatedAt, acceptFields: [], savedFor: 'family' })).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
     expect(h.notes.effective(conn, 'shop', 'orders')).toEqual([]);
   });
 

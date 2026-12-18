@@ -96,6 +96,8 @@ export class AgentNoteProposalRepo {
   private findOpenStmt: Statement<[string, string, string, string]>;
   private countOpenStmt: Statement<[string]>;
   private listOpenStmt: Statement<[]>;
+  private listOpenByTokenStmt: Statement<[string]>;
+  private lineFieldsStmt: Statement<[string]>;
   private touchStmt: Statement;
   private findLineStmt: Statement<[string, string]>;
   private insertLineStmt: Statement;
@@ -123,6 +125,8 @@ export class AgentNoteProposalRepo {
     );
     this.countOpenStmt = db.prepare(`SELECT COUNT(*) AS n FROM agent_note_proposals WHERE token_id = ? AND ${OPEN_SQL}`);
     this.listOpenStmt = db.prepare(`SELECT * FROM agent_note_proposals WHERE ${OPEN_SQL} ORDER BY created_at, id`);
+    this.listOpenByTokenStmt = db.prepare(`SELECT * FROM agent_note_proposals WHERE token_id = ? AND ${OPEN_SQL} ORDER BY created_at, id`);
+    this.lineFieldsStmt = db.prepare('SELECT field_path FROM agent_note_proposal_lines WHERE proposal_id = ?');
     this.touchStmt = db.prepare(`
       UPDATE agent_note_proposals SET updated_at = @updated_at, expires_at = @expires_at,
         token_name = @token_name, session_id = @session_id, client_name = @client_name
@@ -184,9 +188,15 @@ export class AgentNoteProposalRepo {
     return (this.countOpenStmt.get(tokenId) as { n: number }).n;
   }
 
-  /** Every open Proposal, oldest first. */
-  listOpen(): StoredNoteProposal[] {
-    return (this.listOpenStmt.all() as ProposalDbRow[]).map(toStored);
+  /** Every open Proposal, or one Agent's, oldest first. */
+  listOpen(tokenId?: string): StoredNoteProposal[] {
+    const rows = tokenId === undefined ? this.listOpenStmt.all() : this.listOpenByTokenStmt.all(tokenId);
+    return (rows as ProposalDbRow[]).map(toStored);
+  }
+
+  /** The field paths a Proposal holds lines for, in no order, without opening any text. */
+  lineFields(proposalId: string): string[] {
+    return (this.lineFieldsStmt.all(proposalId) as Array<{ field_path: string }>).map((r) => r.field_path);
   }
 
   /** A submit touched an open Proposal: its clock restarts, and it names the session that touched it last. */

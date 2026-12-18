@@ -1,4 +1,4 @@
-import type { AgentNoteProposalStatus } from '@shared/types';
+import type { AgentNoteProposalStatus, AgentProposalSavedFor } from '@shared/types';
 
 /**
  * The life of a Note Proposal (X31 §5.5) and what a `submit_notes` item does
@@ -13,6 +13,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** How many open Note Proposals one Agent may hold at once, counted apart from X28's. */
 export const MAX_OPEN_NOTE_PROPOSALS_PER_TOKEN = 20;
+
+/**
+ * How many lines one Note Proposal may hold, pending or not. A Proposal is
+ * one Database or Collection, so this is far more fields than a review can
+ * take in; past it the Agent is refused rather than growing the row set.
+ */
+export const MAX_LINES_PER_NOTE_PROPOSAL = 200;
 
 export const OPEN_NOTE_STATUSES = ['pending', 'later'] as const satisfies readonly AgentNoteProposalStatus[];
 
@@ -98,4 +105,37 @@ export function needsNewProposal(facts: { hasOpenForTarget: boolean; anyLine: bo
 /** Whether a new Proposal would pass the cap. Only a new one counts: lines added to an open one never do. */
 export function limitReached(openCount: number): boolean {
   return openCount >= MAX_OPEN_NOTE_PROPOSALS_PER_TOKEN;
+}
+
+/**
+ * Whether filing `added` lines for fields the Proposal does not hold yet
+ * would take it past its line cap. A line replaced in place adds nothing.
+ */
+export function linesLimitReached(heldLines: number, added: number): boolean {
+  return heldLines + added > MAX_LINES_PER_NOTE_PROPOSAL;
+}
+
+/**
+ * The `updated_at` a submit stamps on an open Proposal: now, or one
+ * millisecond past the last touch when the clock has not moved past it. The
+ * user's decide names the `updatedAt` it was shown, so every touch must
+ * change it, even two within the same millisecond.
+ */
+export function touchTime(nowMs: number, previousUpdatedAt: string): string {
+  return new Date(Math.max(nowMs, Date.parse(previousUpdatedAt) + 1)).toISOString();
+}
+
+/**
+ * Who a line is best saved for. A Family Note reaches every member, but a
+ * Connection that holds its own row for the target (its own Note, an
+ * Override, or a hidden Note) keeps showing that row, so saving for the
+ * Family would not change what the user reviewed it against.
+ */
+export function suggestSavedFor(facts: { inFamily: boolean; connectionHoldsRow: boolean }): AgentProposalSavedFor {
+  return facts.inFamily && !facts.connectionHoldsRow ? 'family' : 'connection';
+}
+
+/** A Proposal is best saved for the Family only when every line still waiting is. */
+export function suggestProposalSavedFor(inFamily: boolean, pendingLineSuggestions: readonly AgentProposalSavedFor[]): AgentProposalSavedFor {
+  return inFamily && pendingLineSuggestions.every((s) => s === 'family') ? 'family' : 'connection';
 }

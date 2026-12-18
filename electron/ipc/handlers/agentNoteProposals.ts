@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { IPC_CHANNELS } from '@shared/ipc';
 import type { Router } from '../router.ts';
 import { zodValidator } from '../validators.ts';
-import { MAX_NOTES_PER_CALL } from '../../agent/noteSubmitInput.ts';
+import { MAX_LINES_PER_NOTE_PROPOSAL } from '../../agent/noteProposalLifecycle.ts';
+import { MAX_TARGET_NAME } from '../../services/noteText.ts';
 import type { AgentNoteProposalService } from '../../services/AgentNoteProposalService.ts';
 
 const IdInput = z.strictObject({ id: z.string().uuid() });
@@ -11,10 +12,12 @@ const ListInput = z.strictObject({
   sessionId: z.string().uuid().optional(),
   tokenId: z.string().uuid().optional(),
 });
-// A Proposal holds at most one line per target, and a call adds at most MAX_NOTES_PER_CALL; the bound only stops an unbounded list.
+// A Proposal holds one line per field path, at most MAX_LINES_PER_NOTE_PROPOSAL of them, and a path is at most
+// MAX_TARGET_NAME characters: no real decide ticks more. `updatedAt` is the one the user was shown (ISO-8601).
 const DecideInput = z.strictObject({
   id: z.string().uuid(),
-  acceptFields: z.array(z.string().max(4096)).max(MAX_NOTES_PER_CALL * 20),
+  updatedAt: z.string().datetime(),
+  acceptFields: z.array(z.string().max(MAX_TARGET_NAME)).max(MAX_LINES_PER_NOTE_PROPOSAL),
   savedFor: z.enum(['connection', 'family']),
 });
 

@@ -187,6 +187,41 @@ describe('submit_notes input', () => {
       expect(err.message).not.toContain(UUID);
     });
 
+    it('finds a value cut across the names, joined as the dotted path they make', () => {
+      const names = refusal(() => scan(input({ database: 'ann@example', collection: 'com', notes: [{ text: 'Fine.' }] })));
+      expect(names.message).toBe(
+        'These Notes hold what looks like a value copied from the data: database + collection: an email address. Notes, and the names and field paths they sit on, describe data and must not contain it. Nothing was saved or proposed.',
+      );
+      const path = refusal(() => scan(input({ collection: 'ann@example', notes: [{ field: 'com', text: 'Fine.' }] })));
+      expect(path.message).toContain(': database + collection + notes[0].field: an email address. ');
+      for (const err of [names, path]) expect(err.message).not.toContain('ann@example');
+    });
+
+    it('joins the bare names for the note on the Collection and the dotted path for a field note', () => {
+      const err = refusal(() => scan(input({ database: 'ann@example', collection: 'com', notes: [{ text: 'One.' }, { field: 'status', text: 'Two.' }] })));
+      expect(err.message).toBe(
+        'These Notes hold what looks like a value copied from the data: database + collection: an email address; database + collection + notes[1].field: an email address. Notes, and the names and field paths they sit on, describe data and must not contain it. Nothing was saved or proposed.',
+      );
+    });
+
+    it('finds a value cut between a field path and its text, run together with no space', () => {
+      const email = refusal(() => scan(input({ notes: [{ field: 'owner.ann@example', text: '.com is who to ask.' }] })));
+      expect(email.message).toContain(': notes[0].field + notes[0].text: an email address. ');
+      const digits = refusal(() => scan(input({ notes: [{ field: 'card1234', text: '56789 is the test card.' }] })));
+      expect(digits.message).toContain(': notes[0].field + notes[0].text: a long number. ');
+      expect(digits.message).not.toContain('1234');
+    });
+
+    it('reports a join only for the kinds none of its pieces already showed', () => {
+      const err = refusal(() => scan(input({ notes: [{ field: `x.${EMAIL}`, text: 'Fine.' }, { field: 'ok', text: `call ${DIGITS}` }] })));
+      expect(err.message).toContain(': notes[0].field: an email address; notes[1].text: a long number. ');
+      expect(err.message).not.toContain(' + ');
+    });
+
+    it('joins nothing for a lone piece: a Database Note has no collection to join', () => {
+      expect(() => scan(dbOnly({ database: 'ann@example', notes: [{ text: 'com' }] }))).not.toThrow();
+    });
+
     it('lists the database, the collection, then each item field and text, in that order', () => {
       const err = refusal(() =>
         scan(input({ database: `d${DIGITS}`, collection: `c${DIGITS}`, notes: [{ field: `f${DIGITS}`, text: `t ${DIGITS}` }, { text: EMAIL }] })),

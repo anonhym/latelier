@@ -65,6 +65,8 @@ describe('submit_notes and Note Proposals (X31 §5.4, §5.5)', () => {
     return JSON.parse(envelopeBody(textOf(r))) as SubmitAnswer;
   };
   const codeOf = (r: ToolResult) => textOf(r).split(':')[0];
+  /** The Proposal's updatedAt as `list` shows it: what the user's decide carries. A made-up id has none. */
+  const seen = (id: string) => h.noteProposalRepo.findById(id)?.updatedAt ?? '2026-01-01T00:00:00.000Z';
   const count = (table: string) => (h.tmp.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
   const logRows = () =>
     h.tmp.db.prepare("SELECT tool, outcome, doc_count, token_id FROM agent_read_log WHERE tool = 'submit_notes' ORDER BY ts, rowid").all() as Array<{
@@ -191,6 +193,23 @@ describe('submit_notes and Note Proposals (X31 §5.4, §5.5)', () => {
       expect(count('agent_note_proposals')).toBe(0);
     });
 
+    it.each([
+      ['fullwidth digits', {}, 'Card \uFF14\uFF11\uFF11\uFF11\uFF11\uFF11\uFF11\uFF11\uFF11.', 'notes[0].text: a long number'],
+      ['a fullwidth @', {}, 'Ask ann\uFF20example.com.', 'notes[0].text: an email address'],
+      ['a one-dot leader as the dot', {}, 'Ask ann@example\u2024com.', 'notes[0].text: an email address'],
+      ['Arabic-Indic digits', {}, 'Phone \u0665\u0665\u0665\u0661\u0662\u0663\u0664\u0665\u0666.', 'notes[0].text: a long number'],
+      ['combining marks between digits', {}, 'Card 4\u03011\u03011\u03011\u03011\u03011\u03011\u03011\u03011.', 'notes[0].text: a long number'],
+      ['a Hangul filler between digits', {}, 'Card 4111\u316411111.', 'notes[0].text: a long number'],
+      ['a value split across the names', { database: 'ann@example', collection: 'com' }, 'Fine.', 'database + collection + notes[0].field: an email address'],
+      ['a value split across the path and the text', { notes: [{ field: 'owner.ann@example', text: '.com is who to ask.' }] }, null, 'notes[0].field + notes[0].text: an email address'],
+    ] as const)('4: refuses a value hidden by %s, quoting none of it', async (_name, over, text, finding) => {
+      const r = await submit(a, text === null ? over : { ...over, notes: [{ field: 'status', text }] });
+      expect(codeOf(r)).toBe('NOTE_HAS_VALUE');
+      expect(textOf(r)).toContain(`: ${finding}. `);
+      for (const piece of ['4111', 'ann', '5551']) expect(textOf(r)).not.toContain(piece);
+      expect(count('agent_note_proposals') + count('notes')).toBe(0);
+    });
+
     it('5: caps an Agent at 20 open Note Proposals, but still adds lines to an open one', async () => {
       for (let i = 0; i < 20; i++) answerOf(await submit(a, { collection: `c${i}` }));
       const refused = await submit(a, { collection: 'c20' });
@@ -203,9 +222,35 @@ describe('submit_notes and Note Proposals (X31 §5.4, §5.5)', () => {
       expect(h.noteProposals.list({ tokenId: tokenB })).toHaveLength(1);
       // A decided Proposal no longer counts.
       const decided = h.noteProposals.list({ tokenId: tokenA, status: 'open' })[0]!;
-      h.noteProposals.decide({ id: decided.id, acceptFields: [], savedFor: 'connection' });
+      h.noteProposals.decide({ id: decided.id, updatedAt: seen(decided.id), acceptFields: [], savedFor: 'connection' });
       answerOf(await submit(a, { collection: 'c20' }));
       expect(count('agent_note_proposals')).toBe(22);
+    });
+    it('5: caps a Note Proposal at 200 lines: a new field past it is refused, new text for a field it holds is not', async () => {
+      const fields = Array.from({ length: 200 }, (_, i) => `f${i}`);
+      for (let i = 0; i < 200; i += 50) {
+        answerOf(await submit(a, { notes: fields.slice(i, i + 50).map((field) => ({ field, text: 'About it.' })) }));
+      }
+      expect(count('agent_note_proposal_lines')).toBe(200);
+      const refused = await submit(a, { notes: [{ field: 'f0', text: 'Reworded.' }, { field: 'f200', text: 'One more.' }] });
+      expect(textOf(refused)).toBe(
+        'PROPOSAL_LIMIT: This Note Proposal already holds 200 lines, the most one can hold. Submit new text for fields it already has, or wait until the user decides it.',
+      );
+      // Refused whole: the line it would also have replaced keeps its text.
+      expect(h.noteProposals.list({})[0]!.lines.find((l) => l.field === 'f0')!.text).toBe('About it.');
+      expect(answerOf(await submit(a, { notes: [{ field: 'f199', text: 'Reworded.' }] })).results.map((r) => r.status)).toEqual(['waiting for the user']);
+      expect(count('agent_note_proposal_lines')).toBe(200);
+    });
+
+    it('expires only the submitting Agent\u2019s Proposals on the way: another Agent\u2019s waits for its own call or a listing', async () => {
+      const mine = answerOf(await submit(a, { collection: 'mine' })).proposalId!;
+      const theirs = answerOf(await submit(b, { collection: 'theirs' })).proposalId!;
+      clock += 31 * DAY;
+      answerOf(await submit(a, { collection: 'next' }));
+      expect(h.noteProposalRepo.findById(mine)!.status).toBe('expired');
+      expect(h.noteProposalRepo.findById(theirs)!.status).toBe('pending');
+      h.noteProposals.list({});
+      expect(h.noteProposalRepo.findById(theirs)!.status).toBe('expired');
     });
   });
 
@@ -278,6 +323,18 @@ describe('submit_notes and Note Proposals (X31 §5.4, §5.5)', () => {
       expect(h.noteProposalEvents).toEqual([{ id, status: 'pending' }]);
       insert.mockRestore();
     });
+
+    it('records a call whose write throws as INTERNAL on a row of its own, after the write rolled back', async () => {
+      const upsert = vi.spyOn(h.noteProposalRepo, 'upsertLine').mockImplementation(() => {
+        throw new Error('disk I/O error');
+      });
+      expect(codeOf(await submit(a))).toBe('INTERNAL');
+      upsert.mockRestore();
+      expect(count('agent_note_proposals') + count('agent_note_proposal_lines')).toBe(0);
+      expect(h.noteProposalEvents).toEqual([]);
+      const rows = h.readLogRepo.listCalls({ limit: 50, outcome: 'all', tool: 'submit_notes' });
+      expect(rows.map((r) => [r.outcome, r.docCount, r.resultSummary])).toEqual([['INTERNAL', 0, null]]);
+    });
   });
 
   describe('get_proposal', () => {
@@ -295,7 +352,7 @@ describe('submit_notes and Note Proposals (X31 §5.4, §5.5)', () => {
         ],
       });
       expect(textOf(r)).not.toContain('Distinctive');
-      h.noteProposals.decide({ id, acceptFields: ['status'], savedFor: 'connection' });
+      h.noteProposals.decide({ id, updatedAt: seen(id), acceptFields: ['status'], savedFor: 'connection' });
       expect(JSON.parse(envelopeBody(textOf(await call(a, 'get_proposal', { proposalId: id }))))).toMatchObject({
         status: 'decided',
         lines: [
@@ -324,7 +381,7 @@ describe('submit_notes and Note Proposals (X31 §5.4, §5.5)', () => {
       expect(h.noteProposals.list({})[0]!.familyId).toBe(familyId);
       h.noteProposalEvents.length = 0;
       h.notesEvents.length = 0;
-      expect(h.noteProposals.decide({ id, acceptFields: ['', 'status'], savedFor: 'family' })).toEqual({ accepted: 2, declined: 1 });
+      expect(h.noteProposals.decide({ id, updatedAt: seen(id), acceptFields: ['', 'status'], savedFor: 'family' })).toEqual({ accepted: 2, declined: 1 });
       const saved = notesOn();
       expect(saved.map((n) => [n.field, n.text, n.origin, n.reviewed, n.authorKind, n.authorTokenId, n.authorName])).toEqual([
         ['', 'Orders.', 'shared', true, 'agent', tokenA, 'laptop-claude'],
@@ -346,26 +403,123 @@ describe('submit_notes and Note Proposals (X31 §5.4, §5.5)', () => {
       const shared = h.notes.set({ owner: { familyId }, dbName: 'shop', collection: 'orders', field: 'status', text: 'Shared wording.' });
       const id = answerOf(await submit(a, { notes: [{ field: 'status', text: 'This Connection only.' }] })).proposalId!;
       expect(h.noteProposals.list({})[0]!.lines[0]!.current).toEqual({ text: 'Shared wording.', origin: 'shared', reviewed: true });
-      expect(h.noteProposals.decide({ id, acceptFields: ['status'], savedFor: 'connection' })).toEqual({ accepted: 1, declined: 0 });
+      expect(h.noteProposals.decide({ id, updatedAt: seen(id), acceptFields: ['status'], savedFor: 'connection' })).toEqual({ accepted: 1, declined: 0 });
       const [n] = notesOn();
       expect(n).toMatchObject({ text: 'This Connection only.', origin: 'override', sharedNoteId: shared.id, owner: { connectionId: conn } });
       expect(h.notes.listFamilyNotes(familyId).map((x) => x.text)).toEqual(['Shared wording.']);
     });
 
+    it('refuses a decide on a Proposal changed since the user saw it, even in the same millisecond, and writes nothing', async () => {
+      const id = answerOf(await submit(a, { notes: [{ field: 'status', text: 'What the user read.' }] })).proposalId!;
+      const shown = h.noteProposals.list({})[0]!;
+      // The Agent replaces the line's text after the listing; the clock has not moved.
+      answerOf(await submit(a, { notes: [{ field: 'status', text: 'Something the user never saw.' }] }));
+      expect(h.noteProposalRepo.findById(id)!.updatedAt).not.toBe(shown.updatedAt);
+      expect(() => h.noteProposals.decide({ id, updatedAt: shown.updatedAt, acceptFields: ['status'], savedFor: 'connection' })).toThrow(ConflictError);
+      expect(count('notes')).toBe(0);
+      const after = h.noteProposals.list({})[0]!;
+      expect([after.status, after.lines.map((l) => [l.text, l.status])]).toEqual(['pending', [['Something the user never saw.', 'pending']]]);
+      // Listed again, the user decides on what they now see.
+      expect(h.noteProposals.decide({ id, updatedAt: after.updatedAt, acceptFields: ['status'], savedFor: 'connection' })).toEqual({ accepted: 1, declined: 0 });
+      expect(notesOn().map((n) => n.text)).toEqual(['Something the user never saw.']);
+    });
+
+    describe('what each line shows beside the Family (X31 §5.5)', () => {
+      const lineOf = () => {
+        const [p] = h.noteProposals.list({});
+        return { proposal: p!.suggestedSavedFor, line: p!.lines[0]! };
+      };
+      const shape = (r: ReturnType<typeof lineOf>) => ({
+        proposal: r.proposal,
+        current: r.line.current,
+        familyCurrent: r.line.familyCurrent,
+        suggested: r.line.suggestedSavedFor,
+      });
+
+      it('a Connection in no Family: nothing beside it, saved for the Connection', async () => {
+        answerOf(await submit(a));
+        expect(shape(lineOf())).toEqual({ proposal: 'connection', current: null, familyCurrent: null, suggested: 'connection' });
+      });
+
+      it('a shared Note only: the Family is what the Connection shows, saved for the Family', async () => {
+        const familyId = families().create({ name: 'Shop', memberIds: [conn] }).id;
+        h.notes.set({ owner: { familyId }, dbName: 'shop', collection: 'orders', field: 'status', text: 'Shared wording.' });
+        answerOf(await submit(a));
+        expect(shape(lineOf())).toEqual({
+          proposal: 'family',
+          current: { text: 'Shared wording.', origin: 'shared', reviewed: true },
+          familyCurrent: null,
+          suggested: 'family',
+        });
+      });
+
+      it('an Override: the Family\u2019s text is shown beside the Connection\u2019s, saved for the Connection', async () => {
+        const familyId = families().create({ name: 'Shop', memberIds: [conn] }).id;
+        h.notes.set({ owner: { familyId }, dbName: 'shop', collection: 'orders', field: 'status', text: 'Shared wording.' });
+        h.notes.set({ owner: { connectionId: conn }, dbName: 'shop', collection: 'orders', field: 'status', text: 'Local wording.' });
+        answerOf(await submit(a));
+        expect(shape(lineOf())).toEqual({
+          proposal: 'connection',
+          current: { text: 'Local wording.', origin: 'override', reviewed: true },
+          familyCurrent: { text: 'Shared wording.', reviewed: true },
+          suggested: 'connection',
+        });
+      });
+
+      it('a hidden Note: nothing shows on the Connection, the Family\u2019s text is still shown, saved for the Connection', async () => {
+        const familyId = families().create({ name: 'Shop', memberIds: [conn] }).id;
+        const shared = h.notes.set({ owner: { familyId }, dbName: 'shop', collection: 'orders', field: 'status', text: 'Shared wording.' });
+        h.notes.override({ connectionId: conn, sharedNoteId: shared.id, patch: { hidden: true } });
+        answerOf(await submit(a));
+        expect(shape(lineOf())).toEqual({
+          proposal: 'connection',
+          current: null,
+          familyCurrent: { text: 'Shared wording.', reviewed: true },
+          suggested: 'connection',
+        });
+      });
+
+      it('a Connection\u2019s own Note with no Family Note: saved for the Connection, since a Family Note would not show there', async () => {
+        families().create({ name: 'Shop', memberIds: [conn] });
+        h.notes.set({ owner: { connectionId: conn }, dbName: 'shop', collection: 'orders', field: 'status', text: 'Mine.' });
+        answerOf(await submit(a));
+        expect(shape(lineOf())).toEqual({
+          proposal: 'connection',
+          current: { text: 'Mine.', origin: 'local', reviewed: true },
+          familyCurrent: null,
+          suggested: 'connection',
+        });
+      });
+
+      it('suggests the Family for the Proposal only when every pending line does', async () => {
+        families().create({ name: 'Shop', memberIds: [conn] });
+        h.notes.set({ owner: { connectionId: conn }, dbName: 'shop', collection: 'orders', field: 'status', text: 'Mine.' });
+        answerOf(await submit(a, { notes: [{ field: 'status', text: 'New.' }, { field: 'total', text: 'Cents.' }] }));
+        const [p] = h.noteProposals.list({});
+        expect([p!.suggestedSavedFor, p!.lines.map((l) => [l.field, l.suggestedSavedFor])]).toEqual([
+          'connection',
+          [
+            ['status', 'connection'],
+            ['total', 'family'],
+          ],
+        ]);
+      });
+    });
+
     it('declines every line on Decline all, and writes nothing', async () => {
       const id = answerOf(await submit(a, { notes: [{ field: 'a', text: 'A.' }, { field: 'b', text: 'B.' }] })).proposalId!;
-      expect(h.noteProposals.decide({ id, acceptFields: [], savedFor: 'connection' })).toEqual({ accepted: 0, declined: 2 });
+      expect(h.noteProposals.decide({ id, updatedAt: seen(id), acceptFields: [], savedFor: 'connection' })).toEqual({ accepted: 0, declined: 2 });
       expect(count('notes')).toBe(0);
     });
 
     it('refuses a Proposal no longer open, a field that is not a line, a Family the Connection is not in, and an unknown id', async () => {
       const id = answerOf(await submit(a)).proposalId!;
-      expect(() => h.noteProposals.decide({ id, acceptFields: ['nope'], savedFor: 'connection' })).toThrow(ValidationError);
-      expect(() => h.noteProposals.decide({ id, acceptFields: ['status'], savedFor: 'family' })).toThrow(ValidationError);
-      expect(() => h.noteProposals.decide({ id: randomUUID(), acceptFields: [], savedFor: 'connection' })).toThrow(NotFoundError);
+      expect(() => h.noteProposals.decide({ id, updatedAt: seen(id), acceptFields: ['nope'], savedFor: 'connection' })).toThrow(ValidationError);
+      expect(() => h.noteProposals.decide({ id, updatedAt: seen(id), acceptFields: ['status'], savedFor: 'family' })).toThrow(ValidationError);
+      expect(() => h.noteProposals.decide({ id: randomUUID(), updatedAt: seen(randomUUID()), acceptFields: [], savedFor: 'connection' })).toThrow(NotFoundError);
       expect(count('notes')).toBe(0);
-      h.noteProposals.decide({ id, acceptFields: ['status'], savedFor: 'connection' });
-      expect(() => h.noteProposals.decide({ id, acceptFields: ['status'], savedFor: 'connection' })).toThrow(ConflictError);
+      h.noteProposals.decide({ id, updatedAt: seen(id), acceptFields: ['status'], savedFor: 'connection' });
+      expect(() => h.noteProposals.decide({ id, updatedAt: seen(id), acceptFields: ['status'], savedFor: 'connection' })).toThrow(ConflictError);
       expect(count('notes')).toBe(1);
     });
 
@@ -378,7 +532,7 @@ describe('submit_notes and Note Proposals (X31 §5.4, §5.5)', () => {
       expect(() => h.noteProposals.reopen(id)).toThrow(ConflictError);
       clock += 31 * DAY;
       expect(h.noteProposals.list({})[0]!.status).toBe('expired');
-      expect(() => h.noteProposals.decide({ id, acceptFields: ['status'], savedFor: 'connection' })).toThrow(ConflictError);
+      expect(() => h.noteProposals.decide({ id, updatedAt: seen(id), acceptFields: ['status'], savedFor: 'connection' })).toThrow(ConflictError);
       expect(count('notes')).toBe(0);
     });
   });
