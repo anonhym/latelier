@@ -294,6 +294,7 @@ describe('a failed read of Agent Access state (X30 §5)', () => {
         activity={new Map()}
         onRetryActivity={() => {}}
         onOpenQuery={() => {}}
+        onOpenCollection={() => {}}
       />
     );
   }

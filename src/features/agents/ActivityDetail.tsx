@@ -4,6 +4,7 @@ import { themeVars } from '../../theme/themeVars';
 import { copyToClipboard } from '../../utils/clipboard';
 import { humanBytes } from '../../utils/humanBytes';
 import type { AgentCallRow } from '@shared/types';
+import { OpenCollectionLink } from './OpenCollectionLink';
 import { outcomeTint, outcomeWords, querySeed, requestText, rowKind, toldDetail, type QuerySeed } from './activityRow';
 
 const T = themeVars;
@@ -117,6 +118,14 @@ export function ActivityDetail({
           <Button size="compact-sm" leftSection={<IconExternalLink size={12} aria-hidden="true" />} onClick={() => onOpenQuery(seed)}>
             Open as query
           </Button>
+        )}
+        {row.connectionId && row.database && row.collection && (
+          <OpenCollectionLink
+            target={{ connectionId: row.connectionId, database: row.database, collection: row.collection }}
+            label="Open collection"
+            title={`Open ${row.database}.${row.collection}`}
+            look="button"
+          />
         )}
         {onOpenSession && (
           <Button size="compact-sm" variant="default" onClick={onOpenSession}>

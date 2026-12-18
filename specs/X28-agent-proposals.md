@@ -148,6 +148,7 @@ Every surface that shows a Proposal shows the same parts:
 
 ## 6. Deciding
 
+- **Open source collection** and **Open target collection**, links on the opened card (Needs you), open each side of the pair's collection tab without running anything. While the Connection is not open they stay in place with the title "Open the Connection first" and do nothing (X30 §5.2).
 - **Add Reference Rule** (`agentProposals:accept` `{ id, savedFor }`). Main loads the stored Proposal, checks again that it is open, that the Connection exists, and that the source field still has no effective rule, then calls `ReferenceRulesService.create` with the stored pair and default projection and template. The renderer chooses only `savedFor`; it cannot change the pair.
   - **"Save for" defaults to this Connection only.** This differs on purpose from X26 §5, which defaults to the Family: the Agent was given this one Connection, and a Family rule would reach Connections it never saw. When the Connection is in a Family, the Family is one choice away.
   - When the check found no resolving sample, the button reads **Add anyway**. It is never disabled by the check.

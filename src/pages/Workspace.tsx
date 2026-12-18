@@ -69,6 +69,7 @@ import { useHints } from '../hints/HintsContext';
 import { FeatureHint } from '../hints/FeatureHint';
 import { useAgentAccessRead } from '../features/agentAccess/useAgentAccessState';
 import { useSidebarMode, type SidebarMode } from '../features/agents/useSidebarMode';
+import type { CollectionTarget } from '../features/agents/collectionLinks';
 import { useAgentsTab } from '../features/agents/useAgentsTab';
 import { useNow } from '../features/agents/useNow';
 import { agentsBreadcrumb, agentsTabLabel, HOME_PAGE, needsYouOnScreen, type AgentsPage } from '../features/agents/agentsPage';
@@ -1856,6 +1857,15 @@ function WorkspaceInner() {
     },
     [tabsRef, setPendingSavedTick],
   );
+  // An Agent surface's "Open collection": the collection's tab, reused when it has one, never run.
+  const openAgentCollection = React.useCallback(
+    (target: CollectionTarget) => {
+      tabsRef.current
+        .openCollection({ connectionId: target.connectionId, dbName: target.database, collection: target.collection, reuseExisting: true })
+        .catch((e: unknown) => notify.error(getErrorMessage(e, String(e)), { title: 'Could not open the collection' }));
+    },
+    [tabsRef],
+  );
   // Rename… opens the collection's Saved list with the entry in its rename
   // input. A Connection that is not connected shows its Connect pane instead.
   const renameSaved = React.useCallback(
@@ -2040,6 +2050,7 @@ function WorkspaceInner() {
       activity={connectionActivity}
       onRetryActivity={retryConnectionActivity}
       onOpenQuery={(seed) => void openAgentQuery(seed)}
+      onOpenCollection={openAgentCollection}
     />
   ) : null;
 

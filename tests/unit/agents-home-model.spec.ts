@@ -264,7 +264,7 @@ describe('connectionRows', () => {
     { id: 'c-ana', name: 'analytics', status: 'connecting' as const },
   ];
 
-  const rowsOf = (list: typeof connections) =>
+  const rowsOf = (list: Parameters<typeof connectionRows>[0]['connections']) =>
     connectionRows({ connections: list, state: { privilege: {}, sessions: [], connectionRequests: [] }, activity: new Map(), now: NOW });
 
   it('lists shared first, then by name, with each status', () => {
