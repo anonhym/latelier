@@ -220,6 +220,7 @@ Behavior:
   never takes the floating-hint slot. The first pick dismisses it; Reset
   hints brings it back.
 - Highlight state is clamped at render time (no set-state-in-effect).
+- A field row shows the field's Note (X31 §7) as a muted second line, plain text clamped to one line with the full text in its `title`. `useSuggestions` fills `FieldSuggestion.note` from the Notes store, the same copy every other surface reads; a hidden Override is not shown.
 - **`keyboardRef` is required when the anchor is a zero-size caret marker**
   (textarea consumers) — otherwise the keys never fire because the span
   can't receive focus. See §7.

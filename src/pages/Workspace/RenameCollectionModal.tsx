@@ -2,6 +2,10 @@ import React from 'react';
 import { Alert, Button, Group, Modal, Stack, Text, TextInput } from '@mantine/core';
 import { api, getErrorMessage } from '../../api/atelier';
 import { invalidateSchemaEnumCache } from '../../features/fieldSuggestions/sources/schemaEnumSource';
+import { useConnectionNotes } from '../../features/notes/notesStore';
+import { COPY_NOTES_LABEL } from '../../features/notes/noteCopy';
+import { themeVars } from '../../theme/themeVars';
+import { notify } from '../../theme/notifications';
 import { useDialogFocusReturn } from '../../hooks/useDialogFocusReturn';
 import { SubmitButton } from '../../components/SubmitButton';
 
@@ -29,6 +33,11 @@ export function RenameCollectionModal({
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
+  // Notes are app state keyed by name, so a rename leaves them on the old name unless the user copies them.
+  const { notes } = useConnectionNotes(connectionId);
+  const hasNotes = notes.some((n) => !n.hidden && n.dbName === dbName && n.collection === collection);
+  const [copyNotes, setCopyNotes] = React.useState(true);
+
   const trimmed = newName.trim();
   const canSubmit = trimmed.length > 0 && trimmed !== collection;
 
@@ -49,6 +58,14 @@ export function RenameCollectionModal({
       // enum suggestions still hold.
       invalidateSchemaEnumCache(connectionId, dbName, collection);
       invalidateSchemaEnumCache(connectionId, dbName, trimmed);
+      if (hasNotes && copyNotes) {
+        try {
+          await api.notes.copyToCollection({ connectionId, dbName, from: collection, to: trimmed });
+        } catch (err) {
+          // The rename happened and the Notes on the old name are intact. The dialog closes with the rename, so the failure is said in a toast.
+          notify.error(`Renamed, but the notes were not copied: ${getErrorMessage(err, 'unknown error')}. They are still on ${collection}.`);
+        }
+      }
       finish();
     } catch (err) {
       setError(getErrorMessage(err, 'Rename failed'));
@@ -82,6 +99,12 @@ export function RenameCollectionModal({
             input: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' },
           }}
         />
+        {hasNotes && (
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: themeVars.gapXs, fontSize: themeVars.fsSm }}>
+            <input type="checkbox" checked={copyNotes} disabled={submitting} onChange={(e) => setCopyNotes(e.currentTarget.checked)} />
+            {COPY_NOTES_LABEL}
+          </label>
+        )}
         {error && (
           <Alert color="red" variant="light" role="alert">
             {error}

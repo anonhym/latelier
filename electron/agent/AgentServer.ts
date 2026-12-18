@@ -38,6 +38,29 @@ export interface AgentServerDeps {
   xdgRuntimeDir?: string | null;
 }
 
+/** How long a stop waits for running calls to send their answer before the sockets close. */
+export const ACCESS_OFF_DRAIN_MS = 3_000;
+/** The same at quit, where the app is waiting to exit. */
+export const APP_QUIT_DRAIN_MS = 500;
+
+/** How long a stop waits for sockets to finish closing before it destroys what is left: a client that never reads must not keep Agent Access from turning off. */
+export const CLOSE_GRACE_MS = 2_000;
+/** The same at quit, so this step stays well inside main's teardown race. */
+export const APP_QUIT_GRACE_MS = 500;
+/** After every socket was destroyed, how long the listener's own close may still take. */
+const FINAL_CLOSE_MS = 500;
+
+async function raceTimeout(done: Promise<void>, ms: number): Promise<'closed' | 'expired'> {
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<'expired'>((resolve) => {
+    timer = setTimeout(() => resolve('expired'), ms);
+    timer.unref();
+  });
+  const outcome = await Promise.race([done.then(() => 'closed' as const), expired]);
+  clearTimeout(timer);
+  return outcome;
+}
+
 /** A counted session opened, or a counted session closed (its `endReason` is set). */
 export interface AgentSessionEvent {
   kind: 'opened' | 'closed';
@@ -55,6 +78,8 @@ export class AgentServer {
   private endpoint: ResolvedEndpoint | null = null;
   private sessions = new Set<AgentSession>();
   private pending = new Set<net.Socket>();
+  /** Every accepted socket until it closes, whether or not its session is still tracked. */
+  private sockets = new Set<net.Socket>();
   private onSessionsChanged: ((event: AgentSessionEvent) => void) | null = null;
 
   constructor(deps: AgentServerDeps) {
@@ -123,9 +148,14 @@ export class AgentServer {
       if (endpoint.fallback) ensureOwnedPrivateDir(endpoint.dir, process.getuid?.() ?? -1);
       else ensurePrivateDir(endpoint.dir);
     }
-    if (endpoint.kind === 'unix' && !(await this.clearStaleSocket(endpoint.path))) {
-      this.deps.log.warn('agent', 'another process answers on the Agent socket; not starting');
-      return false;
+    if (endpoint.kind === 'unix') {
+      const probed = await this.clearStaleSocket(endpoint.path);
+      if (probed === 'answered') {
+        this.deps.log.warn('agent', 'another process answers on the Agent socket; not starting');
+        return false;
+      }
+      // The probe failed for a reason of its own (permissions, say): not "someone is listening".
+      if (probed !== 'free') throw Object.assign(new Error('could not probe the Agent socket'), { code: probed.errCode });
     }
 
     // A file left by a run that crashed names an endpoint nothing serves. On Windows another local process could create that pipe name and be handed the token by a bridge that read the file, so it goes before anything listens, not when the new name is written.
@@ -157,15 +187,36 @@ export class AgentServer {
     return true;
   }
 
-  /** Closes the listener and every session, recording why, and removes the socket and endpoint files. */
+  /**
+   * Stops listening, lets running calls send their answer (a call cut off by
+   * the stop is answered `ACCESS_OFF` or `CANCELLED`, and that answer must
+   * reach the client), then closes every session gracefully, recording why,
+   * and removes the socket and endpoint files.
+   */
   async stop(reason: AgentSessionEndReason): Promise<void> {
     const listener = this.listener;
     const endpoint = this.endpoint;
     this.listener = null;
     this.endpoint = null;
-    for (const session of [...this.sessions]) session.destroy(reason);
+    // `close` reports only once every connection is gone, so it is awaited last.
+    const listenerClosed = listener ? new Promise<void>((resolve) => listener.close(() => resolve())) : null;
     for (const socket of this.pending) socket.destroy();
-    if (listener) await new Promise<void>((resolve) => listener.close(() => resolve()));
+    const sessions = [...this.sessions];
+    const quitting = reason === 'app-quit';
+    const budget = quitting ? APP_QUIT_DRAIN_MS : ACCESS_OFF_DRAIN_MS;
+    await Promise.all(sessions.map((session) => session.drain(budget, quitting)));
+    for (const session of sessions) session.close(reason);
+    if (listenerClosed) {
+      if ((await raceTimeout(listenerClosed, quitting ? APP_QUIT_GRACE_MS : CLOSE_GRACE_MS)) === 'expired') {
+        this.deps.log.warn('agent', 'Agent sockets did not close in time; destroyed');
+        // A session closed earlier is no longer tracked, but its socket may still be open.
+        for (const session of sessions) session.destroy(reason);
+        for (const socket of this.sockets) socket.destroy();
+        if ((await raceTimeout(listenerClosed, FINAL_CLOSE_MS)) === 'expired') {
+          this.deps.log.error('agent', 'Agent listener did not report closed after its sockets were destroyed');
+        }
+      }
+    }
     if (endpoint?.kind === 'unix') fs.rmSync(endpoint.path, { force: true });
     fs.rmSync(endpointFile(this.deps.userData), { force: true });
   }
@@ -188,6 +239,8 @@ export class AgentServer {
     // A reset must never become an uncaught exception, here or inside the session.
     socket.on('error', () => socket.destroy());
     this.pending.add(socket);
+    this.sockets.add(socket);
+    socket.once('close', () => this.sockets.delete(socket));
     const outcome = await readHandshake(socket);
     this.pending.delete(socket);
     if (!outcome.ok) {
@@ -247,22 +300,22 @@ export class AgentServer {
     }
   }
 
-  /** True when the path is free: absent, or a leftover nothing answers on (which is then removed). */
-  private clearStaleSocket(socketPath: string): Promise<boolean> {
-    if (!fs.existsSync(socketPath)) return Promise.resolve(true);
+  /** `free`: absent, or a leftover nothing answers on (which is then removed). `answered`: something listens. Else the probe's own error code. */
+  private clearStaleSocket(socketPath: string): Promise<'free' | 'answered' | { errCode: string | undefined }> {
+    if (!fs.existsSync(socketPath)) return Promise.resolve('free');
     return new Promise((resolve) => {
       const probe = net.connect(socketPath);
       probe.once('connect', () => {
         probe.destroy();
-        resolve(false);
+        resolve('answered');
       });
       probe.once('error', (err: NodeJS.ErrnoException) => {
         if (err.code === 'ECONNREFUSED' || err.code === 'ENOENT') {
           fs.rmSync(socketPath, { force: true });
-          resolve(true);
+          resolve('free');
         } else {
           this.deps.log.warn('agent', 'could not probe the Agent socket', { errCode: err.code });
-          resolve(false);
+          resolve({ errCode: err.code });
         }
       });
     });

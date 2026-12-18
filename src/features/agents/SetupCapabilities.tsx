@@ -4,7 +4,7 @@ import { api, getErrorMessage } from '../../api/atelier';
 import { notify } from '../../theme/notifications';
 import { themeVars } from '../../theme/themeVars';
 import type { AgentAccessState } from '@shared/types';
-import { AGENT_ACCESS_COPY } from '../agentAccess/agentAccessCopy';
+import { AGENT_ACCESS_COPY, listenFailedText } from '../agentAccess/agentAccessCopy';
 import { homeStatusLine } from './homeModel';
 import { LIMITS, NEVER, PROMPTS, TOOL_GROUPS } from './capabilitiesCopy';
 
@@ -40,19 +40,26 @@ export function AgentAccessSwitch({ state }: { state: AgentAccessState }) {
     }
   };
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapMd }}>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: T.fsMd, fontWeight: 600 }}>{AGENT_ACCESS_COPY.switchLabel}</div>
-        <div data-testid="agent-access-status" style={{ fontSize: T.fsSm, color: T.textMuted }}>
-          {homeStatusLine(state)}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: themeVars.gapSm }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapMd }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: T.fsMd, fontWeight: 600 }}>{AGENT_ACCESS_COPY.switchLabel}</div>
+          <div data-testid="agent-access-status" style={{ fontSize: T.fsSm, color: T.textMuted }}>
+            {homeStatusLine(state)}
+          </div>
         </div>
+        <Switch
+          aria-label={AGENT_ACCESS_COPY.switchLabel}
+          checked={state.enabled}
+          disabled={busy}
+          onChange={(e) => void toggle(e.currentTarget.checked)}
+        />
       </div>
-      <Switch
-        aria-label={AGENT_ACCESS_COPY.switchLabel}
-        checked={state.enabled}
-        disabled={busy}
-        onChange={(e) => void toggle(e.currentTarget.checked)}
-      />
+      {state.enabled && state.listenError !== null && (
+        <div role="alert" data-testid="agent-access-listen-error" style={{ fontSize: T.fsSm, color: T.redText }}>
+          {listenFailedText(state.listenError)}
+        </div>
+      )}
     </div>
   );
 }

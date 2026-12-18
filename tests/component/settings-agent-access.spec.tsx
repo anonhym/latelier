@@ -55,6 +55,13 @@ describe('Settings: Agent Access', () => {
     expect((sw as HTMLInputElement).checked).toBe(false);
   });
 
+  it('on but not listening: the same one-line reason shows beside the switch', async () => {
+    mount({ ...ON, listenError: 'permission was denied on the socket folder' });
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      "Agent Access is on, but L'Atelier could not start listening: permission was denied on the socket folder.",
+    );
+  });
+
   it('on: one status line and nothing of what moved to Agents mode', async () => {
     const disable = vi.fn(async () => ({ enabled: false as const }));
     mount(ON, { disable });
