@@ -173,7 +173,7 @@ export function toastCards(state: ToastState, items: readonly NeedsYouItem[], ne
     const item = byKey.get(key);
     if (!item) continue;
     const card = cardFor(key, item);
-    if (card) cards.push(card);
+    if (card !== null) cards.push(card);
   }
   const requestsFolded = foldKind(cards, 'request', (singles) => ({ kind: 'fold', key: 'fold', count: singles.length }));
   const proposalsFolded = foldKind(requestsFolded, 'proposal', (singles) => ({
