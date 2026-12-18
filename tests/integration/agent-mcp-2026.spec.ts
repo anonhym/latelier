@@ -128,7 +128,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       expect(modern.client.getNegotiatedProtocolVersion()).toBe(MODERN);
       expect(legacy.client.getNegotiatedProtocolVersion()).not.toBe(MODERN);
       const modernTools = (await modern.client.listTools()).tools;
-      expect(modernTools).toHaveLength(21);
+      expect(modernTools).toHaveLength(22);
       expect(modernTools).toEqual((await legacy.client.listTools()).tools);
       expect(modern.client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
       // X28 §4 and X31 §5.4: the two tools that write say so, in both eras; every other one reads only.
@@ -201,7 +201,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       s.write(oversized());
       expect(await ended).toBe('');
       expect(s.destroyed || s.readableEnded).toBe(true);
-      expect((await other.client.listTools()).tools).toHaveLength(21);
+      expect((await other.client.listTools()).tools).toHaveLength(22);
     });
 
     it.each([
@@ -214,7 +214,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       await a.client.listTools();
       a.socket.write(oversized());
       await a.closed;
-      expect((await other.client.listTools()).tools).toHaveLength(21);
+      expect((await other.client.listTools()).tools).toHaveLength(22);
       expect(h.log.warn).toHaveBeenCalledWith('agent', 'Agent session closed: a message exceeded 1 MiB', { session: expect.any(String) });
       expect(h.log.warn).not.toHaveBeenCalledWith('agent', 'session transport error', expect.anything());
     });
@@ -569,6 +569,12 @@ describe('X29 pause on a real Connection', () => {
       const legacy = stable(await f.call('get_proposal', { proposalId }));
       expect(legacy).toEqual({ isError: false, text: JSON.stringify({ proposalId, status: 'pending' }) });
       expect(stable(await modern.client.callTool({ name: 'get_proposal', arguments: { proposalId } }))).toEqual(legacy);
+      // list_proposals reads the same Proposal back, in either era.
+      calls.push(['list_proposals', {}]);
+      const listedLegacy = stable(await f.call('list_proposals', {}));
+      expect(listedLegacy.isError).toBe(false);
+      expect(listedLegacy.text).toContain(proposalId);
+      expect(stable(await modern.client.callTool({ name: 'list_proposals', arguments: {} }))).toEqual(listedLegacy);
       expect(calls.map(([name]) => name)).toEqual(AGENT_TOOLS.map((t) => t.name));
     } finally {
       await modern.close();

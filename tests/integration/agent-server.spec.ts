@@ -557,6 +557,7 @@ describe('Agent server', () => {
         'server_info',
         'collection_stats',
         'get_proposal',
+        'list_proposals',
       ]);
       for (const tool of tools) {
         // X28 §4 and X31 §5.4: filing a Proposal or submitting Notes writes app state, never a database; every other tool reads only.

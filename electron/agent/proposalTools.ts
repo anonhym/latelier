@@ -1,6 +1,7 @@
-import { wrap } from './envelope.ts';
-import { assertTargetAllowed } from './namespaceGuard.ts';
-import { assertProposalFields, type GetProposalInput, type ProposeInput } from './proposalInput.ts';
+import { joinNotes, wrap } from './envelope.ts';
+import { assertTargetAllowed, cutName } from './namespaceGuard.ts';
+import { DEFAULT_RESPONSE_BYTES, formatBudget, takeWithinBudget, type AppliedLimit } from './resultBudget.ts';
+import { assertProposalFields, type GetProposalInput, type ListProposalsInput, type ProposeInput } from './proposalInput.ts';
 import type { ToolContext, ToolOutcome } from './tools.ts';
 
 /** X28 §4: the two Proposal tools. Neither reads a document. */
@@ -45,4 +46,41 @@ export function runGetProposal(input: GetProposalInput, ctx: ToolContext): ToolO
   const { status, savedFor } = ctx.proposals.statusFor(ctx.session.tokenId, input.proposalId);
   const body = status === 'accepted' && savedFor !== null ? { proposalId: input.proposalId, status, savedFor } : { proposalId: input.proposalId, status };
   return { text: JSON.stringify(body), count: 1 };
+}
+
+/**
+ * `list_proposals`: the Reference Rule Proposals this token backs, newest
+ * first. Like `get_proposal` it names no Connection to the gates, so a
+ * Proposal on a Connection since unshared, closed or deleted is still listed:
+ * it reads app state only, never a database. The names are the database's
+ * own, so the rows go inside the envelope, each name cut.
+ */
+export async function runListProposals(input: ListProposalsInput, ctx: ToolContext): Promise<ToolOutcome> {
+  // One past the limit tells "exactly limit" from "more exist".
+  const rows = ctx.proposals.listForToken(ctx.session.tokenId, { connectionId: input.connectionId, status: input.status, limit: input.limit + 1 });
+  const views = rows.map((r) => ({
+    proposalId: r.id,
+    connectionId: r.connectionId,
+    sourceDb: cutName(r.sourceDb),
+    sourceCollection: cutName(r.sourceCollection),
+    sourceField: cutName(r.sourceField),
+    targetDb: cutName(r.targetDb),
+    targetCollection: cutName(r.targetCollection),
+    targetField: cutName(r.targetField),
+    status: r.status,
+    decidedAt: r.decidedAt,
+    savedFor: r.savedFor,
+  }));
+  const result = await takeWithinBudget(views, { limit: input.limit });
+  const applied: AppliedLimit[] = [...result.appliedLimits];
+  const cuts: string[] = [];
+  if (applied.includes('limit')) cuts.push(`Showing the newest ${result.count} Proposals; more exist. Narrow with status or connectionId.`);
+  if (applied.includes('bytes')) cuts.push(`Stopped at the ${formatBudget(DEFAULT_RESPONSE_BYTES)} size limit after ${result.count} Proposals. Narrow with status or connectionId.`);
+  if (result.count === 0) cuts.push('You have filed no Proposal that matches.');
+  return {
+    text: wrap(`{"proposals":${result.json}}`, { truncationNote: joinNotes(...cuts) }),
+    count: result.count,
+    truncated: applied.length > 0,
+    appliedLimits: applied,
+  };
 }
