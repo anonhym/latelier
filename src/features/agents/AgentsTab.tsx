@@ -1,10 +1,10 @@
-import type { ReactNode } from 'react';
+import React, { type ReactNode } from 'react';
 import { Button } from '@mantine/core';
 import { themeVars } from '../../theme/themeVars';
 import type { AgentAccessState, ConnectionSummary } from '@shared/types';
 import type { QuerySeed } from './activityRow';
 import { AgentPage } from './AgentPage';
-import type { AgentsPage } from './agentsPage';
+import { viewKey, type AgentsPage, type AgentsPageView, type AgentsPageViews } from './agentsPage';
 import { AgentsHome } from './AgentsHome';
 import { AllActivityPage } from './AllActivityPage';
 import { ConnectAgentPanel } from './ConnectAgentPanel';
@@ -25,6 +25,9 @@ export function AgentsTab({
   onRetryState,
   connections,
   onNavigate,
+  onRefine,
+  views,
+  onViewChange,
   openConnection,
   connectDrafts,
   onConnectAction,
@@ -40,6 +43,11 @@ export function AgentsTab({
   onRetryState?: () => void;
   connections: ConnectionSummary[];
   onNavigate: (page: AgentsPage) => void;
+  /** All activity's own filter changes: the page it is on, changed in place. */
+  onRefine: (page: AgentsPage) => void;
+  /** How each page was left, and where a page records it (X30 §5). */
+  views: AgentsPageViews;
+  onViewChange: (key: string, patch: Partial<AgentsPageView>) => void;
   openConnection: (id: string) => void;
   /** Held above the tab: the Connect panels of this run, and what the Read Log says per Connection. */
   connectDrafts: ConnectDrafts;
@@ -51,6 +59,9 @@ export function AgentsTab({
   onOpenQuery: (seed: QuerySeed) => void;
 }) {
   let body: ReactNode;
+  const key = viewKey(page);
+  const view = views.get(key);
+  const onPageView = React.useCallback((patch: Partial<AgentsPageView>) => onViewChange(key, patch), [onViewChange, key]);
   if (!state && stateFailed) {
     body = (
       <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapSm, fontSize: T.fsMd, color: T.redText }}>
@@ -103,20 +114,53 @@ export function AgentsTab({
             openConnection={openConnection}
             onOpenQuery={onOpenQuery}
             onNavigate={onNavigate}
+            view={view}
+            onViewChange={onPageView}
           />
         );
         break;
       case 'agent':
-        body = <AgentPage key={page.tokenId} page={page} state={state} onNavigate={onNavigate} />;
+        body = <AgentPage key={page.tokenId} page={page} state={state} onNavigate={onNavigate} view={view} onViewChange={onPageView} />;
         break;
       case 'activity':
-        body = <AllActivityPage page={page} state={state} connections={connections} onNavigate={onNavigate} onOpenQuery={onOpenQuery} />;
+        body = (
+          <AllActivityPage
+            page={page}
+            state={state}
+            connections={connections}
+            onNavigate={onNavigate}
+            onRefine={onRefine}
+            onOpenQuery={onOpenQuery}
+            view={view}
+            onViewChange={onPageView}
+          />
+        );
     }
   }
   // All activity is a table that fills the page and scrolls itself; every other page scrolls the panel.
   const fills = state !== null && page.kind === 'activity';
+  const panel = React.useRef<HTMLDivElement>(null);
+  const ready = state !== null;
+  const savedTop = view?.scrollTop ?? 0;
+  // A page that scrolls the panel is put back where it was left. The scroll is recorded as the page is left (the
+  // tab unmounts when another tab comes forward, which runs this too), not on every wheel tick.
+  React.useLayoutEffect(() => {
+    const el = panel.current;
+    if (!el || fills || !ready) return;
+    el.scrollTop = savedTop;
+    let top = savedTop;
+    const track = () => {
+      top = el.scrollTop;
+    };
+    el.addEventListener('scroll', track);
+    return () => {
+      el.removeEventListener('scroll', track);
+      onViewChange(key, { scrollTop: top });
+    };
+  }, [key, fills, ready, onViewChange, savedTop]);
   return (
     <div
+      ref={panel}
       role="tabpanel"
       aria-label="Agents"
       data-testid="agents-tab-panel"

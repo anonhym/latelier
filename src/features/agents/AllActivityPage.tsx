@@ -4,7 +4,7 @@ import type { AgentAccessState, AgentCallOutcomeFilter, AgentCallRow, Connection
 import { agentOptions, connectionOptions, toolOptions } from './activityFilters';
 import { shortId, type QuerySeed } from './activityRow';
 import { ActivityTable } from './ActivityTable';
-import type { AgentsPage } from './agentsPage';
+import type { AgentsPage, AgentsPageView } from './agentsPage';
 import { asSinceWindow, SINCE_OPTIONS } from './agentsTime';
 import { useCallFacets } from './useCallFacets';
 
@@ -29,17 +29,24 @@ export function AllActivityPage({
   state,
   connections,
   onNavigate,
+  onRefine,
   onOpenQuery,
+  view,
+  onViewChange,
 }: {
   page: ActivityPage;
   state: AgentAccessState;
   connections: ConnectionSummary[];
   onNavigate: (page: AgentsPage) => void;
+  /** A filter changed: the same page, changed in place. */
+  onRefine?: (page: AgentsPage) => void;
   onOpenQuery: (seed: QuerySeed) => void;
+  view?: AgentsPageView;
+  onViewChange?: (patch: Partial<AgentsPageView>) => void;
 }) {
   const outcome = page.outcome ?? 'all';
   // The filters live in the page, so the tab keeps them for the run.
-  const set = (patch: Partial<ActivityPage>) => onNavigate({ ...page, ...patch });
+  const set = (patch: Partial<ActivityPage>) => (onRefine ?? onNavigate)({ ...page, ...patch });
   const facets = useCallFacets();
   const agentChoices = agentOptions(facets.agents, state.tokens, page.tokenId);
   const connectionChoices = connectionOptions(facets.connections, connections, page.connectionId);
@@ -123,6 +130,9 @@ export function AllActivityPage({
             ...(page.tool ? { tool: page.tool } : {}),
             ...(page.since ? { within: page.since } : {}),
           }}
+          initialOpenRowId={view?.openRowId}
+          initialScrollTop={view?.tableScrollTop}
+          onViewChange={onViewChange}
           onOpenQuery={onOpenQuery}
           onOpenSession={openSession}
           empty="No Agent call matches these filters."

@@ -3,6 +3,7 @@ import { Button } from '@mantine/core';
 import { List, useDynamicRowHeight, useListRef, type RowComponentProps } from 'react-window';
 import { themeVars } from '../../theme/themeVars';
 import { useRovingFocus } from '../../hooks/useRovingFocus';
+import { useLatest } from '../../commands/useLatest';
 import type { AgentCallRow } from '@shared/types';
 import { ActivityDetail } from './ActivityDetail';
 import { outcomeTint, resultText, rowKind, targetText, type ActivityFilter, type QuerySeed } from './activityRow';
@@ -173,6 +174,9 @@ export function ActivityTable({
   showAgent = false,
   fill = false,
   empty = 'No Agent calls yet.',
+  initialOpenRowId,
+  initialScrollTop,
+  onViewChange,
 }: {
   filter: ActivityFilter;
   onOpenQuery: (seed: QuerySeed) => void;
@@ -182,9 +186,16 @@ export function ActivityTable({
   showAgent?: boolean;
   fill?: boolean;
   empty?: string;
+  /** The call that was open, and how far the list was scrolled, when the page was left: put back on return. */
+  initialOpenRowId?: string;
+  initialScrollTop?: number;
+  /** Told when a call opens or closes, and the scroll as the table goes away. */
+  onViewChange?: (patch: { openRowId?: string; tableScrollTop?: number }) => void;
 }) {
   const { rows, pending, loading, exhausted, failed, olderFailed, loadOlder } = useActivityRows(filter);
-  const [openId, setOpenId] = React.useState<string | null>(null);
+  const [openId, setOpenId] = React.useState<string | null>(initialOpenRowId ?? null);
+  const viewChange = useLatest(onViewChange);
+  React.useEffect(() => viewChange.current?.({ openRowId: openId ?? undefined }), [openId, viewChange]);
   const now = useNow();
   const today = dayWord(new Date(now).toISOString(), now);
   // A different filter is a different list: its rows are measured afresh and the highlight starts at the top.
@@ -225,6 +236,26 @@ export function ActivityTable({
     firstRowId.current = rows[0]?.id ?? null;
     holdScrollOffset(listRef.current?.element ?? null, added * ROW_HEIGHT);
   }, [rows, listRef]);
+
+  // The list is put back where it was left once it has rows to scroll. Older rows are read as the end comes
+  // into view, so a position deeper than the first page is reached by trying again as rows arrive.
+  const leftAt = React.useRef(initialScrollTop ?? 0);
+  const restore = React.useRef(initialScrollTop !== undefined && initialScrollTop > 0);
+  React.useLayoutEffect(() => {
+    const scroller = listRef.current?.element;
+    if (!restore.current || !scroller || rows.length === 0) return;
+    const reached = scrollListTo(scroller, leftAt.current);
+    if (exhausted || reached) restore.current = false;
+  });
+  // A different filter is a different list, which starts at the top.
+  const lastFilter = React.useRef(filterKey);
+  React.useEffect(() => {
+    if (lastFilter.current === filterKey) return;
+    lastFilter.current = filterKey;
+    restore.current = false;
+    leftAt.current = 0;
+  }, [filterKey]);
+  React.useEffect(() => () => viewChange.current?.({ tableScrollTop: leftAt.current }), [viewChange]);
 
   const toggle = React.useCallback((id: string) => setOpenId((cur) => (cur === id ? null : id)), []);
 
@@ -325,6 +356,9 @@ export function ActivityTable({
             rowKey={rowKey}
             overscanCount={4}
             onRowsRendered={onRowsRendered}
+            onScroll={(e) => {
+              if (!restore.current) leftAt.current = e.currentTarget.scrollTop;
+            }}
             style={fill ? { flex: 1, minHeight: 0 } : { height: selfSizedHeight(rows.length, (i) => rowHeight.getRowHeight(i) ?? ROW_HEIGHT) }}
           />
         )}
@@ -343,6 +377,12 @@ export function ActivityTable({
       )}
     </div>
   );
+}
+
+/** Scrolls a list to `top`; whether it got there (a list shorter than that stops short). */
+function scrollListTo(scroller: HTMLElement, top: number): boolean {
+  scroller.scrollTop = top;
+  return scroller.scrollTop >= top;
 }
 
 /** Moves a scrolled list down by `by` pixels so what was in view stays; a list at the top keeps showing the newest rows. */

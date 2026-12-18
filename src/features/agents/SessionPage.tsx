@@ -6,7 +6,7 @@ import { themeVars } from '../../theme/themeVars';
 import type { AgentAccessState, AgentCallOutcomeFilter, AgentSessionEndReason } from '@shared/types';
 import { endReasonWords, reachedConnections, shortId, type QuerySeed } from './activityRow';
 import { ActivityTable } from './ActivityTable';
-import { sessionWhere, type AgentsPage } from './agentsPage';
+import { sessionWhere, type AgentsPage, type AgentsPageView } from './agentsPage';
 import { dayAndClock, elapsedShort } from './agentsTime';
 import { forSession, laterItems, needsYouItems, type ProposalItem } from './needsYou';
 import { NeedsYouList } from './NeedsYouList';
@@ -25,6 +25,9 @@ type SessionPageProps = {
   onOpenQuery: (seed: QuerySeed) => void;
   /** Moves to another page: Previous session and Next session, and the page's own details once read. */
   onNavigate: (page: AgentsPage) => void;
+  /** How the page was left, and where it records that (X30 §5). */
+  view?: AgentsPageView;
+  onViewChange?: (patch: Partial<AgentsPageView>) => void;
 };
 
 /** What the page knows of a session, live or ended. Every text came from the Agent's side. */
@@ -103,7 +106,7 @@ const when = dayAndClock;
  * from, the Connections it reached, what needs you from it, and its
  * Activity, live. An ended session's page shows the same, read-only.
  */
-export function SessionPage({ page, state, openConnection, onOpenQuery, onNavigate }: SessionPageProps) {
+export function SessionPage({ page, state, openConnection, onOpenQuery, onNavigate, view, onViewChange }: SessionPageProps) {
   const now = useNow();
   const live = state.sessions.find((s) => s.id === page.sessionId) ?? null;
   // A session that ends while shown is read again from the stored sessions;
@@ -149,7 +152,8 @@ export function SessionPage({ page, state, openConnection, onOpenQuery, onNaviga
   const items = forSession(needsYouItems(state, now, proposals, state.sessions), page.sessionId);
   const later = forSession(laterItems(proposals, now, state.sessions), page.sessionId);
   const [reviewing, setReviewing] = React.useState<string | null>(page.proposalId ?? null);
-  const [outcome, setOutcome] = React.useState<AgentCallOutcomeFilter>('all');
+  const [outcome, setOutcome] = React.useState<AgentCallOutcomeFilter>(view?.filters?.outcome ?? 'all');
+  React.useEffect(() => onViewChange?.({ filters: { outcome } }), [outcome, onViewChange]);
   const actions = useAgentTokenActions();
   const ended = !live;
   const token = known?.tokenId ? state.tokens.find((t) => t.id === known.tokenId) : undefined;
@@ -314,6 +318,9 @@ export function SessionPage({ page, state, openConnection, onOpenQuery, onNaviga
           </div>
           <ActivityTable
             filter={{ sessionId: page.sessionId, outcome }}
+            initialOpenRowId={view?.openRowId}
+            initialScrollTop={view?.tableScrollTop}
+            onViewChange={onViewChange}
             onOpenQuery={onOpenQuery}
             empty={NO_CALL_TEXT[outcome]}
           />
