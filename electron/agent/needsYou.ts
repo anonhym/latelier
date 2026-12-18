@@ -1,3 +1,4 @@
+import { displayName } from './safeText.ts';
 import type { AgentConnectionRequest, AgentProposal, AgentProposalBacker } from '@shared/types';
 
 /**
@@ -10,7 +11,7 @@ export interface NeedsYouEntry {
   /** `connection:{id}` or `proposal:{id}`: the same entry stays the same entry across pushes. */
   key: string;
   kind: 'connection' | 'proposal';
-  /** Who asked; never empty. Untrusted text. */
+  /** Who asked: the name the user gave the token, never empty. */
   agent: string;
   /** The Connection's name for a `connection` entry; empty for a Proposal. Untrusted text. */
   connectionName: string;
@@ -51,13 +52,22 @@ export interface NeedsYouNotice {
   body: string;
 }
 
-/** An Agent chooses its own name and a Connection's name is the user's: cut at a length a banner shows, and no control characters. */
+/** A name is cut here, by code point, so a banner shows a short line. */
 const NAME_MAX = 60;
 
+const MARKUP: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>': '&gt;' };
+
+/**
+ * A token name or a Connection name made fit for an OS notification: each run
+ * of control, format (zero-width, bidi override), separator and unassigned
+ * characters becomes one space (`displayName`), the rest is cut at 60 code
+ * points without splitting a surrogate pair, and `&`, `<` and `>` are
+ * escaped, since some desktops parse a notification body as markup.
+ */
 export function notificationText(raw: string): string {
-  // eslint-disable-next-line no-control-regex
-  const flat = raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
-  return flat.length > NAME_MAX ? `${flat.slice(0, NAME_MAX - 1)}…` : flat;
+  const points = [...displayName(raw, Number.MAX_SAFE_INTEGER)];
+  const cut = points.length > NAME_MAX ? `${points.slice(0, NAME_MAX - 1).join('')}\u2026` : points.join('');
+  return cut.replace(/[&<>]/g, (c) => MARKUP[c]!);
 }
 
 function bodyFor(entry: NeedsYouEntry): string {

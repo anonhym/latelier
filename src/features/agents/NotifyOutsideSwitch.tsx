@@ -3,11 +3,10 @@ import { Switch } from '@mantine/core';
 import { api, getErrorMessage } from '../../api/atelier';
 import { notify } from '../../theme/notifications';
 import { themeVars } from '../../theme/themeVars';
+import { NOTIFY_OUTSIDE_WINDOW_KEY } from '@shared/ipc';
 import { logFailure } from '../../utils/rendererLog';
 import { AGENT_ACCESS_COPY } from '../agentAccess/agentAccessCopy';
 
-/** The preference main reads when an Agent's request arrives while the window is in the background (X30 §8). */
-export const NOTIFY_OUTSIDE_WINDOW_KEY = 'agents.notifyOutsideWindow';
 
 /**
  * "Notify me when an Agent needs me and L'Atelier is in the background": off

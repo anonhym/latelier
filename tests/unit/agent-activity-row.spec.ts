@@ -45,13 +45,16 @@ describe('result text', () => {
     ['find', 'documents'],
     ['aggregate', 'documents'],
     ['distinct', 'values'],
-    ['collection_schema', 'fields'],
+    ['collection_schema', 'documents sampled'],
+    ['describe_collection', 'documents sampled'],
+    ['describe_database', 'collections'],
+    ['search_catalog', 'matches'],
     ['list_connections', 'Connections'],
     ['list_databases', 'databases'],
     ['list_collections', 'collections'],
     ['list_indexes', 'indexes'],
     ['list_references', 'rules'],
-    ['suggest_references', 'candidates'],
+    ['suggest_references', 'documents sampled'],
     ['propose_reference_rule', 'Proposals'],
     ['server_info', 'items'],
   ])('counts what %s returns as %s', (tool, noun) => {
@@ -62,13 +65,16 @@ describe('result text', () => {
     ['find', 'document'],
     ['aggregate', 'document'],
     ['distinct', 'value'],
-    ['collection_schema', 'field'],
+    ['collection_schema', 'document sampled'],
+    ['describe_collection', 'document sampled'],
+    ['describe_database', 'collection'],
+    ['search_catalog', 'match'],
     ['list_connections', 'Connection'],
     ['list_databases', 'database'],
     ['list_collections', 'collection'],
     ['list_indexes', 'index'],
     ['list_references', 'rule'],
-    ['suggest_references', 'candidate'],
+    ['suggest_references', 'document sampled'],
     ['propose_reference_rule', 'Proposal'],
     ['server_info', 'item'],
   ])('reads one result of %s as one %s', (tool, noun) => {
@@ -83,19 +89,23 @@ describe('result text', () => {
     expect(resultText(callRow({ truncated: true, docCount: 50, appliedLimits: ['limit'] }))).toBe('50 documents · cut at the limit (50)');
   });
 
-  it('says a result was cut at the default size, whatever size the answer came to', () => {
-    expect(resultText(callRow({ truncated: true, docCount: 12, bytes: 60_000, appliedLimits: ['bytes'] }))).toBe('12 documents · cut at 64 KiB');
-    expect(resultText(callRow({ truncated: true, docCount: 12, bytes: 65_536, appliedLimits: ['bytes'] }))).toBe('12 documents · cut at 64 KiB');
+  it('says a size cut without a number, whatever the stored size or cap', () => {
+    for (const bytes of [60_000, 65_536, 65_537, 1_048_576, 1_049_600]) {
+      expect(resultText(callRow({ truncated: true, docCount: 12, bytes, appliedLimits: ['bytes'] }))).toBe('12 documents · cut at the size limit');
+    }
   });
 
-  it('reads a size an Agent raised from the answer itself, in KiB and then MiB', () => {
-    expect(resultText(callRow({ truncated: true, bytes: 65_537, appliedLimits: ['bytes'] }))).toBe('50 documents · cut at 65 KiB');
-    expect(resultText(callRow({ truncated: true, bytes: 1_048_576, appliedLimits: ['bytes'] }))).toBe('50 documents · cut at 1 MiB');
-  });
+  it.each(['collection_schema', 'describe_collection', 'suggest_references', 'list_connections'])(
+    'words a limit cut of %s as the limit alone, since its count is not the cap',
+    (tool) => {
+      expect(resultText(callRow({ tool, truncated: true, docCount: 37, appliedLimits: ['limit'] }))).toMatch(/ · cut at the limit$/);
+      expect(resultText(callRow({ tool, truncated: true, docCount: 37, appliedLimits: ['limit', 'bytes'] }))).toMatch(/ · cut at the limit and the size limit$/);
+    },
+  );
 
   it('names both causes when both hit, limit first', () => {
     expect(resultText(callRow({ truncated: true, docCount: 200, bytes: 70_000, appliedLimits: ['limit', 'bytes'] }))).toBe(
-      '200 documents · cut at the limit (200) and 69 KiB',
+      '200 documents · cut at the limit (200) and the size limit',
     );
   });
 

@@ -80,43 +80,41 @@ export function targetText(row: Pick<AgentCallSummary, 'database' | 'collection'
   return connection ?? namespace ?? '';
 }
 
-/** What a tool counts, singular and plural; a tool not listed counts "items". The one place the nouns live. */
-const RESULT_NOUNS: Readonly<Record<string, { one: string; many: string }>> = {
+/**
+ * What a tool's stored count counts, singular and plural; a tool not listed counts "items". The one place the
+ * nouns live. `capped: false` marks a count that is not the row cap (documents sampled to build the answer, or
+ * a per-Connection cut), so a limit cut quotes no number for it.
+ */
+const RESULT_NOUNS: Readonly<Record<string, { one: string; many: string; capped?: false }>> = {
   find: { one: 'document', many: 'documents' },
   aggregate: { one: 'document', many: 'documents' },
   distinct: { one: 'value', many: 'values' },
-  collection_schema: { one: 'field', many: 'fields' },
-  list_connections: { one: 'Connection', many: 'Connections' },
+  collection_schema: { one: 'document sampled', many: 'documents sampled', capped: false },
+  describe_collection: { one: 'document sampled', many: 'documents sampled', capped: false },
+  suggest_references: { one: 'document sampled', many: 'documents sampled', capped: false },
+  list_connections: { one: 'Connection', many: 'Connections', capped: false },
   list_databases: { one: 'database', many: 'databases' },
   list_collections: { one: 'collection', many: 'collections' },
+  describe_database: { one: 'collection', many: 'collections' },
+  search_catalog: { one: 'match', many: 'matches' },
   list_indexes: { one: 'index', many: 'indexes' },
   list_references: { one: 'rule', many: 'rules' },
-  suggest_references: { one: 'candidate', many: 'candidates' },
   propose_reference_rule: { one: 'Proposal', many: 'Proposals' },
 };
 const ITEM_NOUN = { one: 'item', many: 'items' } as const;
 
-/** The size cap an answer is cut at unless the Agent raised it with maxKiB (X27 §4). */
-const DEFAULT_CAP_KIB = 64;
-
-/** `64 KiB`: the default cap when the answer fits under it, else the answer's own size rounded up, since a raised cap is not stored. */
-function cutBytesText(bytes: number): string {
-  const kib = bytes <= DEFAULT_CAP_KIB * 1024 ? DEFAULT_CAP_KIB : Math.ceil(bytes / 1024);
-  return kib >= 1024 ? `${kib / 1024} MiB` : `${kib} KiB`;
-}
-
-/** Why an answer was cut, in words: "cut at the limit (50)", "cut at 64 KiB", both, or just "cut" for a row that stored no reason. */
-function cutText(row: Pick<AgentCallSummary, 'docCount' | 'bytes' | 'appliedLimits'>): string {
+/** Why an answer was cut, in words: "cut at the limit (50)", "cut at the size limit", both, or just "cut" for a row that stored no reason. */
+function cutText(row: Pick<AgentCallSummary, 'docCount' | 'tool' | 'appliedLimits'>): string {
   const limits = row.appliedLimits ?? [];
   const parts: string[] = [];
-  if (limits.includes('limit')) parts.push(`the limit (${row.docCount})`);
-  if (limits.includes('bytes')) parts.push(cutBytesText(row.bytes));
+  if (limits.includes('limit')) parts.push(RESULT_NOUNS[row.tool]?.capped === false ? 'the limit' : `the limit (${row.docCount})`);
+  if (limits.includes('bytes')) parts.push('the size limit');
   return parts.length === 0 ? 'cut' : `cut at ${parts.join(' and ')}`;
 }
 
 /**
  * The result column: `50 documents · 38 ms`, `50 documents · cut at the limit (50)`,
- * `12 documents · cut at 64 KiB`, `refused · not open`, `failed · timed out`, or
+ * `12 documents · cut at the size limit`, `refused · not open`, `failed · timed out`, or
  * `asked you to open Shop` for a paused call's asking round (X29 §5). A `count`
  * is always one count: the number it holds is the answer, not rows read.
  */

@@ -121,4 +121,26 @@ describe('notificationText', () => {
     expect(notificationText('\u0000 a\u001fb\u007fc \n')).toBe('a b c');
     expect(notificationText('a\u0001\u0002\u0003b')).toBe('a b');
   });
+
+  it('drops bidi overrides and zero-width characters, which a plain control filter misses', () => {
+    expect(notificationText('a\u202Ebc\u200Bd\u2066e')).toBe('a bc d e');
+    expect(notificationText('x\u2028y\u2029z')).toBe('x y z');
+  });
+
+  it('never splits an emoji at the cut', () => {
+    const cut = notificationText(`${'x'.repeat(58)}😀😀😀`);
+    expect(cut).toBe(`${'x'.repeat(58)}😀…`);
+    expect([...cut]).toHaveLength(60);
+    expect(cut).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
+  });
+
+  it('keeps sixty emoji whole', () => {
+    expect(notificationText('😀'.repeat(60))).toBe('😀'.repeat(60));
+  });
+
+  it('escapes markup so a banner that parses it shows the text', () => {
+    expect(notificationText('<b>Tom & "Jerry"</b>')).toBe('&lt;b&gt;Tom &amp; "Jerry"&lt;/b&gt;');
+    const [n] = notificationsFor(new Set(), [{ key: 'k', kind: 'connection', agent: '<img src=x>', connectionName: 'a&b' }], false, true);
+    expect(n!.body).toBe('&lt;img src=x&gt; asks you to open a&amp;b');
+  });
 });

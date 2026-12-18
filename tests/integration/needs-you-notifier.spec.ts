@@ -18,6 +18,7 @@ describe('NeedsYouNotifier', () => {
   let clicks: number;
   let focused: boolean;
   let platform: NodeJS.Platform;
+  let warns: unknown[][];
   let socketPath: string;
   const agents: AgentConnection[] = [];
 
@@ -37,12 +38,18 @@ describe('NeedsYouNotifier', () => {
     clicks = 0;
     focused = false;
     platform = 'darwin';
+    warns = [];
   });
 
   afterEach(async () => {
     for (const a of agents.splice(0)) await a.close().catch(() => undefined);
     await h.cleanup();
   });
+
+  const closeHarness = async () => {
+    for (const a of agents.splice(0)) await a.close().catch(() => undefined);
+    await h.cleanup();
+  };
 
   const notifier = () =>
     new NeedsYouNotifier({
@@ -56,6 +63,7 @@ describe('NeedsYouNotifier', () => {
       requests: () => h.svc.openConnectionRequests(),
       proposals: () => h.proposals.list({ status: 'open', limit: 200 }),
       onClick: () => void (clicks += 1),
+      log: { warn: (...args) => void warns.push(args) },
       platform,
     });
 
@@ -223,6 +231,7 @@ describe('NeedsYouNotifier', () => {
           return out;
         },
         onClick: () => undefined,
+        log: { warn: () => undefined },
         platform: 'darwin',
       });
       n.refresh();
@@ -230,6 +239,73 @@ describe('NeedsYouNotifier', () => {
       n.refresh();
       expect(calls).toEqual([1, 2, 1]);
       expect(tellings).toEqual(['a proposes a Reference Rule']);
+    });
+  });
+
+  describe('a request that expires', () => {
+    it('is pushed, and the badge drops, when a state read finds it gone', async () => {
+      let clock = Date.now();
+      await closeHarness();
+      h = createAgentHarness({ now: () => clock });
+      const id = randomUUID();
+      h.addConnection(id, 'staging', { shared: true });
+      const t = h.svc.addToken('laptop-claude');
+      const path = await h.enable();
+      const a = await connectAgent(path, t.token, { name: 'cursor', version: '2.0' });
+      agents.push(a);
+      await a.client.callTool({ name: 'find', arguments: { connectionId: id, database: 'shop', collection: 'orders' } });
+      const n = new NeedsYouNotifier({
+        setBadgeCount: (c) => void badges.push(c),
+        notify: () => undefined,
+        isFocused: () => false,
+        notifyEnabled: () => false,
+        requests: () => h.svc.openConnectionRequests(),
+        proposals: () => [],
+        onClick: () => undefined,
+        log: { warn: () => undefined },
+        platform: 'darwin',
+      });
+      n.refresh();
+      expect(badges).toEqual([1]);
+
+      // Thirty minutes pass; the once-a-minute sweep has not run, but a read of the state finds the request gone.
+      clock += 31 * 60 * 1000;
+      const pushes = h.states.length;
+      expect(h.svc.getState().connectionRequests).toEqual([]);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(h.states.length).toBeGreaterThan(pushes);
+      expect(h.states.at(-1)!.connectionRequests).toEqual([]);
+      n.refresh();
+      expect(badges).toEqual([1, 0]);
+    });
+  });
+
+  describe('a look that throws', () => {
+    it('is logged by class and does not reach the caller, and the next look works', () => {
+      let fail = true;
+      const warned: unknown[][] = [];
+      const calls: number[] = [];
+      const n = new NeedsYouNotifier({
+        setBadgeCount: (c) => void calls.push(c),
+        notify: () => undefined,
+        isFocused: () => false,
+        notifyEnabled: () => false,
+        requests: () => [],
+        proposals: () => {
+          if (fail) throw new TypeError('secret detail');
+          return [{ id: 'p', status: 'pending' as const, backers: [] }];
+        },
+        onClick: () => undefined,
+        log: { warn: (...a) => void warned.push(a) },
+        platform: 'darwin',
+      });
+      expect(() => n.refresh()).not.toThrow();
+      expect(warned).toHaveLength(1);
+      expect(JSON.stringify(warned)).not.toContain('secret detail');
+      expect(JSON.stringify(warned)).toContain('TypeError');
+      fail = false;
+      n.refresh();
+      expect(calls).toEqual([1]);
     });
   });
 });

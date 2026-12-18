@@ -1,3 +1,4 @@
+import { BRIDGE_NOT_BUNDLED_REASON } from '@shared/ipc';
 import type { BridgeCopyOutcome } from './bridgeInstall.ts';
 
 /**
@@ -7,7 +8,7 @@ import type { BridgeCopyOutcome } from './bridgeInstall.ts';
  * OS's own message, so nothing the renderer shows came from outside.
  */
 export function bridgeFailureReason(outcome: Exclude<BridgeCopyOutcome, 'copied' | 'unchanged'>, errCode: string | undefined): string {
-  if (outcome === 'missing-source') return "this build of L'Atelier does not include it";
+  if (outcome === 'missing-source') return BRIDGE_NOT_BUNDLED_REASON;
   switch (errCode) {
     case 'EACCES':
     case 'EPERM':

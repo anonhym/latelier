@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { NOTIFY_OUTSIDE_WINDOW_KEY } from '@shared/ipc';
 
 /**
  * Keys the renderer may read or write through `prefs:get` / `prefs:set`.
@@ -27,11 +28,7 @@ export const AGENT_ACCESS_KEY = 'agentAccess.enabled';
  */
 export const AGENT_SERVER_NAMES_KEY = 'agentAccess.serverNames';
 
-/**
- * Notify me with an OS notification when an Agent needs me and the window is in
- * the background (X30 §8). Off by default; main reads it when a new item arrives.
- */
-export const NOTIFY_OUTSIDE_WINDOW_KEY = 'agents.notifyOutsideWindow';
+export { NOTIFY_OUTSIDE_WINDOW_KEY };
 
 const finite = z.number().finite();
 

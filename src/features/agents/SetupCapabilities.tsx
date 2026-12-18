@@ -1,5 +1,6 @@
 import React from 'react';
 import { Button, Code, Collapse, Switch, UnstyledButton } from '@mantine/core';
+import { BRIDGE_NOT_BUNDLED_REASON } from '@shared/ipc';
 import { api, getErrorMessage } from '../../api/atelier';
 import { notify } from '../../theme/notifications';
 import { themeVars } from '../../theme/themeVars';
@@ -132,7 +133,7 @@ export function SetupCapabilities({ state }: { state: AgentAccessState }) {
             <Button size="xs" variant="default" loading={removing} onClick={() => void removeBridge()}>
               {AGENT_ACCESS_COPY.removeBridge}
             </Button>
-          ) : (
+          ) : state.bridgeError === BRIDGE_NOT_BUNDLED_REASON ? null : (
             <Button size="xs" variant="default" loading={retrying} onClick={() => void retryBridge()}>
               {AGENT_ACCESS_COPY.retryBridge}
             </Button>

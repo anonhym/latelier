@@ -798,6 +798,18 @@ export interface IpcApi {
 }
 
 // Channel name registry.
+/**
+ * The preference behind the OS notification for a request while the window is in the background (X30 §8.1).
+ * One definition for main, which reads it, and the renderer, which writes it.
+ */
+export const NOTIFY_OUTSIDE_WINDOW_KEY = 'agents.notifyOutsideWindow';
+
+/**
+ * The `bridgeError` of a build that does not ship the Agent Bridge. Retrying copies nothing new, so Setup does
+ * not offer it; main writes this exact text and the renderer compares against it.
+ */
+export const BRIDGE_NOT_BUNDLED_REASON = "this build of L'Atelier does not include it";
+
 export const IPC_CHANNELS = {
   // Connection CRUD -----------------------------------------
   connList:      'conn:list',

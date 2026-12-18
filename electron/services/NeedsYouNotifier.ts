@@ -1,3 +1,4 @@
+import type { Logger } from '../log.ts';
 import { needsYouEntries, notificationsFor, type NeedsYouNotice, type ProposalFacts, type RequestFacts } from '../agent/needsYou.ts';
 
 export interface NeedsYouNotifierDeps {
@@ -15,6 +16,7 @@ export interface NeedsYouNotifierDeps {
   proposals: () => readonly ProposalFacts[];
   /** The user clicked a notification: focus the window and show Agents Home. */
   onClick: () => void;
+  log: Pick<Logger, 'warn'>;
   platform: NodeJS.Platform;
 }
 
@@ -52,6 +54,9 @@ export class NeedsYouNotifier {
         this.lookAgain = false;
         this.look();
       } while (this.lookAgain);
+    } catch (err) {
+      // Called from the Proposal sweep and a state push: a failure here must not break either.
+      this.deps.log.warn('agent', 'could not update the badge or notification for Needs you', { errName: err instanceof Error ? err.name : typeof err });
     } finally {
       this.looking = false;
     }

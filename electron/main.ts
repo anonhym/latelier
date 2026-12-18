@@ -107,6 +107,7 @@ import { registerAgentAccessChannels } from './ipc/handlers/agentAccess.ts';
 import { registerAgentProposalsChannels } from './ipc/handlers/agentProposals.ts';
 import { AgentProposalService } from './services/AgentProposalService.ts';
 import { NeedsYouNotifier } from './services/NeedsYouNotifier.ts';
+import { NeedsYouFocus } from './services/needsYouFocus.ts';
 import { AgentProposalRepo } from './db/repositories/AgentProposalRepo.ts';
 import { AgentReadLogRepo } from './db/repositories/AgentReadLogRepo.ts';
 import { AgentSessionRepo } from './db/repositories/AgentSessionRepo.ts';
@@ -226,6 +227,10 @@ let connExportSvc: ConnectionExportService | null = null;
 let importWizardSvc: ImportWizardService | null = null;
 let tabsSvc: WorkspaceStateService | null = null;
 let agentSvc: AgentAccessService | null = null;
+// A click on an OS notification, held until the window it needs is up (X30 §8.1).
+let needsYouFocus: NeedsYouFocus | null = null;
+// Electron frees a Notification when nothing holds it, and its click never fires; each is held until it ends.
+const liveNotifications = new Set<Notification>();
 let renderCrashesInWindow = 0;
 // What the renderer last reported as unsaved (`app:setUnsavedWork`). Reset
 // whenever the page that reported it goes (reload, crash, window closed), so
@@ -426,6 +431,8 @@ function createWindow(): void {
       preload: path.join(MAIN_DIST, 'preload.cjs'),
     },
   });
+
+  win.webContents.on('did-finish-load', () => needsYouFocus?.onPageLoaded());
 
   win.once('ready-to-show', () => {
     const w = win;
@@ -892,7 +899,14 @@ app.whenReady().then(() => {
     notify: ({ title, body }, onClick) => {
       if (!Notification.isSupported()) return;
       const notification = new Notification({ title, body });
-      notification.on('click', onClick);
+      liveNotifications.add(notification);
+      const release = () => void liveNotifications.delete(notification);
+      notification.on('click', () => {
+        release();
+        onClick();
+      });
+      notification.on('close', release);
+      notification.on('failed', release);
       notification.show();
     },
     isFocused: () => win !== null && !win.isDestroyed() && win.isFocused(),
@@ -900,15 +914,27 @@ app.whenReady().then(() => {
     // Read at call time: both services are built below, and nothing calls these before they are.
     requests: () => agentSvc?.openConnectionRequests() ?? [],
     proposals: () => agentProposalSvc.list({ status: 'open', limit: 200 }),
-    onClick: () => {
-      if (!win || win.isDestroyed()) return;
-      if (win.isMinimized()) win.restore();
-      win.show();
-      win.focus();
-      win.webContents.send(IPC_CHANNELS.agentAccessFocusNeedsYouEvent);
-    },
+    onClick: () => needsYouFocus?.request(),
+    log,
     platform: process.platform,
   });
+  needsYouFocus = new NeedsYouFocus({
+    window: () =>
+      win === null
+        ? null
+        : {
+            isDestroyed: () => win?.isDestroyed() ?? true,
+            isMinimized: () => win?.isMinimized() ?? false,
+            isLoading: () => win?.webContents.isLoading() ?? false,
+            restore: () => win?.restore(),
+            show: () => win?.show(),
+            focus: () => win?.focus(),
+            sendFocusRequest: () => win?.webContents.send(IPC_CHANNELS.agentAccessFocusNeedsYouEvent),
+          },
+    createWindow,
+  });
+  // The icon's number must not outlive the app on a platform that keeps it.
+  app.once('will-quit', () => app.setBadgeCount(0));
   // Agent Proposals (X28): the tools file them, the user's click accepts one through `refsSvc`.
   const agentProposalRepo = new AgentProposalRepo(db, cipher, log);
   const agentProposalSvc = new AgentProposalService({

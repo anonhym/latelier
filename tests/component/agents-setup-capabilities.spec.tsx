@@ -68,6 +68,12 @@ describe('Setup & capabilities', () => {
     await waitFor(() => expect(installBridge).toHaveBeenCalledTimes(1));
   });
 
+  it("offers no Retry when the build does not include the bridge, since a copy cannot help", () => {
+    mount(agentState({ bridgeInstalled: false, bridgeError: "this build of L'Atelier does not include it" }));
+    expect(screen.getByTestId('agents-bridge-state').textContent).toBe("The Agent Bridge is not installed: this build of L'Atelier does not include it.");
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
   it('shows no Retry once the bridge is installed', () => {
     mount(agentState());
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
