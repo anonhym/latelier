@@ -37,6 +37,32 @@ export function connectionOptions(
   return [...options].map(([value, label]) => ({ value, label })).sort(byLabel);
 }
 
+/**
+ * Every Agent that has a call or still exists, by name. One the log holds and
+ * the app no longer does reads "(revoked)", so its calls can still be isolated.
+ * A live Agent reads by its current name. `selected` is always offered.
+ */
+export function agentOptions(
+  facets: AgentCallFacets['agents'],
+  live: ReadonlyArray<{ id: string; name: string }>,
+  selected: string | undefined,
+): FilterOption[] {
+  const options = new Map<string, string>();
+  for (const t of live) options.set(t.id, t.name);
+  const liveIds = new Set(live.map((t) => t.id));
+  for (const f of facets) {
+    if (liveIds.has(f.id)) continue;
+    options.set(f.id, `${f.name ?? deletedAgentText(f.id)}${f.name ? ' (revoked)' : ''}`);
+  }
+  if (selected !== undefined && !options.has(selected)) options.set(selected, deletedAgentText(selected));
+  return [...options].map(([value, label]) => ({ value, label })).sort(byLabel);
+}
+
+/** What an Agent with no name on its rows reads as: its short id, marked revoked. */
+function deletedAgentText(id: string): string {
+  return `Agent ${id.slice(0, 8)} (revoked)`;
+}
+
 /** The tools the log holds, sorted, with `selected` always offered. */
 export function toolOptions(tools: AgentCallFacets['tools'], selected: string | undefined): FilterOption[] {
   const names = new Set(tools);
@@ -44,8 +70,9 @@ export function toolOptions(tools: AgentCallFacets['tools'], selected: string | 
   return [...names].map((name) => ({ value: name, label: name })).sort(byLabel);
 }
 
-/** Whether a call names a tool or a Connection the facets do not list yet, so the filters' options are out of date. */
-export function namesUnseenFacet(call: Pick<AgentCallSummary, 'tool' | 'connectionId'>, facets: AgentCallFacets): boolean {
+/** Whether a call names a tool or a Connection the facets do not list yet, so the filters' options are out of date. An Agent counts too. */
+export function namesUnseenFacet(call: Pick<AgentCallSummary, 'tool' | 'connectionId' | 'tokenId'>, facets: AgentCallFacets): boolean {
   if (!facets.tools.includes(call.tool)) return true;
-  return call.connectionId !== null && !facets.connections.some((c) => c.id === call.connectionId);
+  if (call.connectionId !== null && !facets.connections.some((c) => c.id === call.connectionId)) return true;
+  return call.tokenId !== null && !facets.agents.some((a) => a.id === call.tokenId);
 }

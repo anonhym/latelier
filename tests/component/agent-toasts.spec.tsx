@@ -69,13 +69,13 @@ function mount(initial: Props, opts: { later?: () => Promise<{ ok: true }> } = {
 const requestCards = () => screen.queryAllByTestId('agent-toast-request');
 
 describe('Agent toasts', () => {
-  it('shows a request as a status line in a labelled region, and never takes the focus', () => {
+  it('shows a request in a labelled region, and never takes the focus', () => {
     const m = mount({ state: agentState() });
     const run = screen.getByRole('button', { name: 'Run' });
     run.focus();
     m.update({ state: agentState({ connectionRequests: [request()] }) });
     const region = screen.getByRole('region', { name: 'Agent requests' });
-    const card = within(region).getByRole('status');
+    const card = within(region).getByTestId('agent-toast-request');
     expect(card.dataset.testid).toBe('agent-toast-request');
     expect(card.textContent).toContain('laptop-claude');
     expect(card.textContent).toContain('Shop (prod)');
@@ -99,7 +99,7 @@ describe('Agent toasts', () => {
   it('dismissing hides the toast only: it does not come back while the request stays open', () => {
     const state = agentState({ connectionRequests: [request()] });
     const m = mount({ state });
-    fireEvent.click(within(requestCards()[0]!).getByRole('button', { name: 'Dismiss' }));
+    fireEvent.click(within(requestCards()[0]!).getByRole('button', { name: 'Dismiss request for Shop (prod)' }));
     expect(requestCards()).toHaveLength(0);
     m.update({ state: agentState({ connectionRequests: [request({ count: 2, lastAt: minutesAgo(1) })] }) });
     expect(requestCards()).toHaveLength(0);
@@ -107,7 +107,7 @@ describe('Agent toasts', () => {
 
   it('toasts a request again once it has left and come back', () => {
     const m = mount({ state: agentState({ connectionRequests: [request()] }) });
-    fireEvent.click(within(requestCards()[0]!).getByRole('button', { name: 'Dismiss' }));
+    fireEvent.click(within(requestCards()[0]!).getByRole('button', { name: 'Dismiss request for Shop (prod)' }));
     m.update({ state: agentState({ connectionRequests: [] }) });
     m.update({ state: agentState({ connectionRequests: [request()] }) });
     expect(requestCards()).toHaveLength(1);
@@ -152,6 +152,43 @@ describe('Agent toasts', () => {
     expect(cards[0]!.textContent).toContain('proposes');
   });
 
+  it('is one polite live region, so a new toast is announced, and no card nests a second one', () => {
+    mount({ state: agentState({ connectionRequests: [request()] }) });
+    const region = screen.getByRole('region', { name: 'Agent requests' });
+    expect(region.getAttribute('aria-live')).toBe('polite');
+    expect(region.getAttribute('aria-relevant')).toBe('additions');
+    expect(region.querySelector('[role="status"], [aria-live]')).toBeNull();
+  });
+
+  it('names what each close button closes', () => {
+    const m = mount({ state: agentState({ connectionRequests: [request()] }), proposals: [], proposalsLoaded: true });
+    m.update({ state: agentState({ connectionRequests: [request()] }), proposals: [proposal({ id: 'p-new' })], proposalsLoaded: true });
+    expect(screen.getByRole('button', { name: 'Dismiss request for Shop (prod)' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Dismiss Proposal from laptop-claude' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
+  });
+
+  it('names the folded request card close button with its count', () => {
+    const four = ['a', 'b', 'c', 'd'].map((id, i) => request({ connectionId: id, connectionName: id, lastAt: minutesAgo(10 - i) }));
+    mount({ state: agentState({ connectionRequests: four }) });
+    expect(screen.getByRole('button', { name: 'Dismiss 4 Agent requests' })).toBeTruthy();
+  });
+
+  it('folds Proposal toasts from the fourth into "N Proposals from {Agent}", and Open shows them in Needs you', () => {
+    const m = mount({ state: agentState(), proposals: [], proposalsLoaded: true });
+    const props = (n: number) => Array.from({ length: n }, (_, i) => proposal({ id: `p${i}`, createdAt: minutesAgo(10 - i) }));
+    m.update({ state: agentState(), proposals: props(3), proposalsLoaded: true });
+    expect(screen.getAllByTestId('agent-toast-proposal')).toHaveLength(3);
+    m.update({ state: agentState(), proposals: props(4), proposalsLoaded: true });
+    expect(screen.queryAllByTestId('agent-toast-proposal')).toHaveLength(0);
+    const fold = screen.getByTestId('agent-toast-proposal-fold');
+    expect(fold.textContent).toContain('4 Proposals from laptop-claude');
+    expect(screen.getByRole('button', { name: 'Dismiss 4 Proposals from laptop-claude' })).toBeTruthy();
+    fireEvent.click(within(fold).getByRole('button', { name: 'Open' }));
+    expect(m.handlers.onOpenAgents).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('agent-toast-proposal-fold')).toBeNull();
+  });
+
   it('Review hands the Proposal over, and the toast goes', async () => {
     const m = mount({ state: agentState(), proposals: [], proposalsLoaded: true });
     m.update({ state: agentState(), proposals: [proposal({ id: 'p-new' })], proposalsLoaded: true });
@@ -161,12 +198,12 @@ describe('Agent toasts', () => {
     await act(async () => {});
   });
 
-  it('Later hides the toast at once, and says so when putting the Proposal off fails', async () => {
+  it('Not now hides the toast at once, and says so when putting the Proposal off fails', async () => {
     const error = vi.spyOn(notify, 'error').mockImplementation(() => undefined as never);
     let fail!: (e: Error) => void;
     const m = mount({ state: agentState(), proposals: [], proposalsLoaded: true }, { later: () => new Promise((_, reject) => (fail = reject)) });
     m.update({ state: agentState(), proposals: [proposal({ id: 'p-new' })], proposalsLoaded: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Later' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
     // Gone before main answers.
     expect(screen.queryAllByTestId('agent-toast-proposal')).toHaveLength(0);
     expect(m.later).toHaveBeenCalledWith({ id: 'p-new' });

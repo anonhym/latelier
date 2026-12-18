@@ -121,10 +121,10 @@ describe('the Agent proposal strip', () => {
     await waitFor(() => expect(m.accept).toHaveBeenCalledWith({ id: 'p1', savedFor: 'family' }));
   });
 
-  it('asks the app confirm before Never for this pair', async () => {
+  it('asks the app confirm before Decline', async () => {
     const m = mount([proposal()]);
-    fireEvent.click(inStrip('Never for this pair'));
-    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Never for this pair?' })).getByRole('button', { name: 'Never for this pair' }));
+    fireEvent.click(inStrip('Decline'));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Decline this Proposal?' })).getByRole('button', { name: 'Decline' }));
     await waitFor(() => expect(m.decline).toHaveBeenCalledWith({ id: 'p1' }));
     await waitFor(() => expect(strip()).toBeNull());
   });
@@ -161,7 +161,7 @@ describe('the Agent proposal strip', () => {
     await waitFor(() => expect(m.accept).toHaveBeenCalledTimes(1));
     fireEvent.keyDown(inStrip('Not now'), { key: 'Escape' });
     expect((inStrip('Not now') as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(inStrip('Never for this pair'));
+    fireEvent.click(inStrip('Decline'));
     await act(async () => {});
     expect(m.later).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).toBeNull();

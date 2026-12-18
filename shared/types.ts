@@ -1941,14 +1941,21 @@ export interface AgentCallsQuery {
 }
 
 /**
- * What `agentAccess:list-call-facets` answers (X27 §17.7): every Connection and
- * tool in the Agent Read Log, so a filter can offer a Connection deleted since.
+ * What `agentAccess:list-call-facets` answers (X27 §17.7): every Connection,
+ * tool and Agent in the Agent Read Log, so a filter can offer a Connection
+ * deleted since and an Agent revoked since.
  */
 export interface AgentCallFacets {
   /** At most 500, each with the name on its newest row: null when that row held none. Untrusted text. */
   connections: Array<{ id: string; name: string | null }>;
   /** At most 64. Untrusted text. */
   tools: string[];
+  /**
+   * At most 500: every Agent with a call in the log, newest first, with the name on its newest row.
+   * `revoked` is true when no Agent Token has that id any more, so a revoked Agent's calls can still be isolated.
+   * Untrusted text.
+   */
+  agents: Array<{ id: string; name: string | null; revoked: boolean }>;
 }
 
 /** How `agentAccess:list-sessions` orders: all descending, `id` descending breaking ties (X27 §17.7). */

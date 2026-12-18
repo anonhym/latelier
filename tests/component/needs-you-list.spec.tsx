@@ -1,6 +1,5 @@
 // X30 §8 and X28 §6: Needs you lists Proposals next to Connection requests;
-// Later ones wait under a collapsed Later; Decline is "Never for this pair"
-// and asks the app confirm first.
+// Set-aside ones wait under a collapsed Not now; Decline asks the app confirm first.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '../helpers/render';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
@@ -75,11 +74,11 @@ describe('Needs you', () => {
     expect(within(elsewhere!).getByRole('button', { name: 'Review' }).hasAttribute('aria-expanded')).toBe(false);
   });
 
-  it('keeps Later Proposals under a collapsed Later, apart from the count', () => {
+  it('keeps set-aside Proposals under a collapsed Not now, apart from the count', () => {
     mount([proposal({ id: 'p-later', status: 'later' })]);
     expect(screen.getByTestId('needs-you').textContent).toContain(NEEDS_YOU_EMPTY);
     const toggle = screen.getByTestId('needs-you-later-toggle');
-    expect(toggle.textContent).toBe('Later (1)');
+    expect(toggle.textContent).toBe('Not now (1)');
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByTestId('needs-you-later-proposal')).toBeNull();
     fireEvent.click(toggle);
@@ -87,13 +86,13 @@ describe('Needs you', () => {
     expect(screen.getByTestId('needs-you-later-proposal')).toBeTruthy();
   });
 
-  it('opens Later by itself when the Proposal under review waits there', () => {
+  it('opens Not now by itself when the Proposal under review waits there', () => {
     mount([proposal({ id: 'p-later', status: 'later' })], 'p-later');
     expect(screen.getByTestId('needs-you-later-toggle').getAttribute('aria-expanded')).toBe('true');
     expect(within(screen.getByTestId('needs-you-later-proposal')).getByTestId('proposal-card')).toBeTruthy();
   });
 
-  it('Move back returns a Later Proposal to the list', async () => {
+  it('Move back returns a set-aside Proposal to the list', async () => {
     const m = mount([proposal({ id: 'p-later', status: 'later' })]);
     fireEvent.click(screen.getByTestId('needs-you-later-toggle'));
     fireEvent.click(within(screen.getByTestId('needs-you-later-proposal')).getByRole('button', { name: 'Move back' }));
@@ -103,14 +102,14 @@ describe('Needs you', () => {
   it('Decline asks the app confirm first, and Cancel declines nothing', async () => {
     const m = mount([proposal()]);
     fireEvent.click(within(screen.getByTestId('needs-you-proposal')).getByRole('button', { name: 'Decline' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Never for this pair?' });
+    const dialog = await screen.findByRole('dialog', { name: 'Decline this Proposal?' });
     expect(dialog.textContent).toContain('will not be suggested again, by reference discovery or by any Agent');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(m.decline).not.toHaveBeenCalled();
 
     fireEvent.click(within(screen.getByTestId('needs-you-proposal')).getByRole('button', { name: 'Decline' }));
-    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Never for this pair?' })).getByRole('button', { name: 'Never for this pair' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Decline this Proposal?' })).getByRole('button', { name: 'Decline' }));
     await waitFor(() => expect(m.decline).toHaveBeenCalledWith({ id: 'p1' }));
   });
 });

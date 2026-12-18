@@ -536,7 +536,7 @@ describe('AgentReadLogRepo.callFacets', () => {
   afterEach(() => tmp.cleanup());
 
   it('is empty for an empty log', () => {
-    expect(repo.callFacets()).toEqual({ connections: [], tools: [] });
+    expect(repo.callFacets()).toEqual({ connections: [], tools: [], agents: [] });
   });
 
   it('lists each Connection once with the name on its newest row, so a renamed or deleted one reads as it last did', () => {
@@ -566,6 +566,20 @@ describe('AgentReadLogRepo.callFacets', () => {
     repo.insert(entry({ tool: 'aggregate', outcome: 'NOT_OPEN' }));
     repo.insert(entry({ tool: 'count', outcome: 'TIMEOUT' }));
     expect(repo.callFacets().tools).toEqual(['aggregate', 'count', 'find']);
+  });
+
+  it('lists each Agent once with the name on its newest row, marking one whose token is gone as revoked', () => {
+    const addToken = tmp.db.prepare('INSERT INTO agent_tokens (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)');
+    addToken.run('t-live', 'laptop', 'hash-live', '2026-11-27T09:00:00.000Z');
+    repo.insert(entry({ ts: '2026-11-27T10:00:00.000Z', tokenId: 't-live', tokenName: 'laptop (old name)' }));
+    repo.insert(entry({ ts: '2026-11-27T10:00:02.000Z', tokenId: 't-live', tokenName: 'laptop' }));
+    repo.insert(entry({ ts: '2026-11-27T10:00:03.000Z', tokenId: 't-gone', tokenName: 'ci-bot' }));
+    // A refusal before any token was known names no Agent.
+    repo.insert(entry({ ts: '2026-11-27T10:00:04.000Z', tokenId: null, tokenName: null }));
+    expect(repo.callFacets().agents).toEqual([
+      { id: 't-gone', name: 'ci-bot', revoked: true },
+      { id: 't-live', name: 'laptop', revoked: false },
+    ]);
   });
 
   it('answers at most 500 Connections, the most recently active ones, and at most 64 tools', () => {

@@ -1,6 +1,6 @@
 // X30 §19.6: the Connection and Tool options of All activity, from the log's facets and the Connections the app holds.
 import { describe, expect, it } from 'vitest';
-import { connectionOptions, namesUnseenFacet, toolOptions } from '../../src/features/agents/activityFilters';
+import { agentOptions, connectionOptions, namesUnseenFacet, toolOptions } from '../../src/features/agents/activityFilters';
 
 describe('connectionOptions', () => {
   it('offers each Connection the app holds, by its current name, sorted', () => {
@@ -62,24 +62,55 @@ describe('toolOptions', () => {
   });
 });
 
+describe('agentOptions', () => {
+  it('offers each live Agent by its current name, sorted', () => {
+    expect(agentOptions([{ id: 't1', name: 'Old name', revoked: false }], [{ id: 't1', name: 'zed' }, { id: 't2', name: 'alpha' }], undefined)).toEqual([
+      { value: 't2', label: 'alpha' },
+      { value: 't1', label: 'zed' },
+    ]);
+  });
+
+  it('offers an Agent the log holds and the app no longer does, by its last name, marked revoked', () => {
+    expect(agentOptions([{ id: 't9', name: 'ci-bot', revoked: true }], [{ id: 't1', name: 'laptop' }], undefined)).toEqual([
+      { value: 't9', label: 'ci-bot (revoked)' },
+      { value: 't1', label: 'laptop' },
+    ]);
+  });
+
+  it('reads a revoked Agent with no name by its short id', () => {
+    expect(agentOptions([{ id: '12345678-aaaa', name: null, revoked: true }], [], undefined)).toEqual([
+      { value: '12345678-aaaa', label: 'Agent 12345678 (revoked)' },
+    ]);
+  });
+
+  it('always offers the selected Agent', () => {
+    expect(agentOptions([], [], 'abcdefgh-1')).toEqual([{ value: 'abcdefgh-1', label: 'Agent abcdefgh (revoked)' }]);
+  });
+});
+
 describe('namesUnseenFacet', () => {
-  const facets = { connections: [{ id: 'c1', name: 'Shop' }], tools: ['find'] };
+  const facets = { connections: [{ id: 'c0', name: 'Other' }, { id: 'c1', name: 'Shop' }], tools: ['find'], agents: [{ id: 't0', name: 'other', revoked: false }, { id: 't1', name: 'laptop', revoked: false }] };
 
   it('is false for a call whose tool and Connection are listed', () => {
-    expect(namesUnseenFacet({ tool: 'find', connectionId: 'c1' }, facets)).toBe(false);
+    expect(namesUnseenFacet({ tool: 'find', connectionId: 'c1', tokenId: 't1' }, facets)).toBe(false);
   });
 
   it('is true for a tool that is not listed, or a Connection that is not', () => {
-    expect(namesUnseenFacet({ tool: 'count', connectionId: 'c1' }, facets)).toBe(true);
-    expect(namesUnseenFacet({ tool: 'find', connectionId: 'c2' }, facets)).toBe(true);
+    expect(namesUnseenFacet({ tool: 'count', connectionId: 'c1', tokenId: 't1' }, facets)).toBe(true);
+    expect(namesUnseenFacet({ tool: 'find', connectionId: 'c2', tokenId: 't1' }, facets)).toBe(true);
+  });
+
+  it('is true for an Agent that is not listed, and false for a call with no Agent', () => {
+    expect(namesUnseenFacet({ tool: 'find', connectionId: 'c1', tokenId: 't2' }, facets)).toBe(true);
+    expect(namesUnseenFacet({ tool: 'find', connectionId: 'c1', tokenId: null }, facets)).toBe(false);
   });
 
   it('does not count a call with no Connection as an unseen one', () => {
-    expect(namesUnseenFacet({ tool: 'find', connectionId: null }, facets)).toBe(false);
-    expect(namesUnseenFacet({ tool: 'count', connectionId: null }, facets)).toBe(true);
+    expect(namesUnseenFacet({ tool: 'find', connectionId: null, tokenId: 't1' }, facets)).toBe(false);
+    expect(namesUnseenFacet({ tool: 'count', connectionId: null, tokenId: 't1' }, facets)).toBe(true);
   });
 
   it('is true for everything while nothing is listed yet', () => {
-    expect(namesUnseenFacet({ tool: 'find', connectionId: 'c1' }, { connections: [], tools: [] })).toBe(true);
+    expect(namesUnseenFacet({ tool: 'find', connectionId: 'c1', tokenId: 't1' }, { connections: [], tools: [], agents: [] })).toBe(true);
   });
 });

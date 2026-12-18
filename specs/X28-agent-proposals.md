@@ -96,7 +96,7 @@ pending ──Add Reference Rule──▶ accepted
  Not now  (reopened by the user)
    ▼  │
  later
-pending / later ──Never for this pair──▶ declined
+pending / later ──Decline──▶ declined
 pending / later ──30 days after created──▶ expired
 pending / later ──the source field gains an effective rule──▶ obsolete
 ```
@@ -152,8 +152,8 @@ Every surface that shows a Proposal shows the same parts:
   - **"Save for" defaults to this Connection only.** This differs on purpose from X26 §5, which defaults to the Family: the Agent was given this one Connection, and a Family rule would reach Connections it never saw. When the Connection is in a Family, the Family is one choice away.
   - When the check found no resolving sample, the button reads **Add anyway**. It is never disabled by the check.
   - The Proposal becomes `accepted` with `rule_id` and `saved_for`, and a toast names the rule.
-- **Not now** (`agentProposals:later` `{ id }`): `pending` becomes `later`. It leaves the strip and toasts and stays in Needs you under Later until it expires. A `later` Proposal can be reopened to `pending` (`agentProposals:reopen` `{ id }`).
-- **Never for this pair** (`agentProposals:decline` `{ id }`): `declined`. Main appends the pair key to X26's `refs.discovery.never` (its caps and oldest-out rule apply), so neither discovery nor any Agent offers the pair again.
+- **Not now** (`agentProposals:later` `{ id }`): `pending` becomes `later`. It leaves the strip and toasts and stays in Needs you under Not now until it expires. A `later` Proposal can be reopened to `pending` (`agentProposals:reopen` `{ id }`).
+- **Decline** (`agentProposals:decline` `{ id }`): `declined`. Main appends the pair key to X26's `refs.discovery.never` (its caps and oldest-out rule apply), so neither discovery nor any Agent offers the pair again.
 
 What the Agent learns through `get_proposal` is the status: `pending`, `later`, `accepted`, `declined`, `expired` or `obsolete`.
 
@@ -161,7 +161,7 @@ What the Agent learns through `get_proposal` is the status: `pending`, `later`, 
 
 On a collection tab's Documents view, an open `pending` Proposal whose source namespace is that tab's, on the tab's Connection, shows in X26's strip under the Filter Bar:
 
-- "**laptop-claude** proposes a Reference Rule: **`orders.customerId` → `customers._id`**" ("**laptop-claude** and 1 other Agent propose …" when several back it), the reasons as in §5, the check, and **Add Reference Rule** (or Add anyway), **Not now**, **Never for this pair**. A Family member also gets **Save for the Family**.
+- "**laptop-claude** proposes a Reference Rule: **`orders.customerId` → `customers._id`**" ("**laptop-claude** and 1 other Agent propose …" when several back it), the reasons as in §5, the check, and **Add Reference Rule** (or Add anyway), **Not now**, **Decline**. A Family member also gets **Save for the Family**.
 - X26 allows one strip per tab. A discovery suggestion from the user's own copy takes it first; the Proposal waits in Needs you and comes back when the strip is free. Several Proposals for one tab show one at a time, oldest first.
 - Escape acts as Not now and calls `stopPropagation()`, as in X26.
 
@@ -184,7 +184,7 @@ No channel takes a secret. `agentProposals:accept` adds no power the renderer la
 - `propose_reference_rule` creates one `pending` row and never a Reference Rule. No path creates a rule from a Proposal except `agentProposals:accept`.
 - Each refusal in §4.1 returns its code. A Proposal on a shared Connection that is not open is refused `NOT_OPEN` and makes a Connection request (X27 §16.6).
 - A repeat of an open pair by the same token returns the same id and writes nothing. The same pair from another token adds that token as a backer and returns the same id, which `get_proposal` then answers for it. A token backing 20 open Proposals is refused `PROPOSAL_LIMIT` for a new or joined Proposal, and still gets the id back when it repeats a pair it already backs.
-- A pair on the Never list is refused `PROPOSAL_DECLINED`, and Never for this pair adds the key to `refs.discovery.never`.
+- A pair on the Never list is refused `PROPOSAL_DECLINED`, and Decline adds the key to `refs.discovery.never`.
 - Accept uses the stored pair, defaults to this Connection, and refuses a Proposal that is no longer open or whose source field gained a rule.
 - `get_proposal` reports the status to the Proposal's backers only.
 - Proposals expire after 30 days, become obsolete when a rule covers the source field, and are pruned 90 days after a decision.
