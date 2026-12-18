@@ -46,7 +46,7 @@ export const TOOL_GROUPS: ReadonlyArray<{ title: string; tools: ReadonlyArray<{ 
 
 export const LIMITS: ReadonlyArray<{ value: string; caption: string }> = [
   { value: '50 / 200', caption: 'documents by default / at most' },
-  { value: '1 MiB', caption: 'per answer, cut cleanly and labelled as truncated' },
+  { value: '64 KiB', caption: 'per answer by default (up to 1 MiB on request), cut cleanly and labelled' },
   { value: '10 s', caption: 'per operation' },
   { value: '2 + 4', caption: 'running + waiting per Connection, then BUSY' },
 ];

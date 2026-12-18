@@ -45,11 +45,11 @@ describe('Agent tools: distinct, server_info and collection_stats', () => {
     await f.db.collection('items').createIndex({ n: 1 }, { name: 'n_1' });
     await f.db.collection('items').createIndex({ kind: 1 }, { name: '__proto__' });
     await f.db.collection('wide').insertMany(Array.from({ length: 120 }, (_, i) => ({ _id: i, v: `value-${i}` })) as never);
-    await f.db.collection('big').insertMany(Array.from({ length: 30 }, (_, i) => ({ _id: i, v: `${i}`.padEnd(100_000, 'x') })) as never);
-    // One value over the whole 1 MiB budget between two small ones.
+    await f.db.collection('big').insertMany(Array.from({ length: 30 }, (_, i) => ({ _id: i, v: `${i}`.padEnd(20_000, 'x') })) as never);
+    // One value over the whole 64 KiB budget between two small ones.
     await f.db.collection('huge').insertMany([
       { _id: 1, v: 'a-small' },
-      { _id: 2, v: 'h'.repeat(1_200_000) },
+      { _id: 2, v: 'h'.repeat(70_000) },
       { _id: 3, v: 'z-small' },
     ] as never);
     await f.db.createCollection('empty');
@@ -81,7 +81,7 @@ describe('Agent tools: distinct, server_info and collection_stats', () => {
       expect(r.isError).toBeUndefined();
       expect(sorted(body<string[]>(r))).toEqual(['a', 'b', 'c']);
       expect(metaOf(r)).toMatchObject({ count: 3, truncated: false, appliedLimits: [] });
-      expect(outsideEnvelope(textOf(r))).toContain('Returned 3 distinct values.');
+      expect(outsideEnvelope(textOf(r))).not.toContain('Stopped at');
       expect(outsideEnvelope(textOf(r))).not.toContain(f.dbName);
     });
 
@@ -105,18 +105,18 @@ describe('Agent tools: distinct, server_info and collection_stats', () => {
       const r = await f.call('distinct', { ...f.on('wide'), field: 'v' });
       expect(body<string[]>(r)).toHaveLength(100);
       expect(metaOf(r)).toMatchObject({ count: 100, truncated: true, appliedLimits: ['limit'] });
-      expect(outsideEnvelope(textOf(r))).toContain('Returned 100 distinct values; stopped at the limit of 100, so more exist.');
+      expect(outsideEnvelope(textOf(r))).toContain('Stopped at the limit of 100, so more exist.');
       expect(f.rows().at(-1)).toMatchObject({ tool: 'distinct', outcome: 'ok', doc_count: 100, truncated: 1 });
     });
 
     it('takes a limit of its own, up to 1000, and sends nothing past it', async () => {
       const five = await f.call('distinct', { ...f.on('wide'), field: 'v', limit: 5 });
       expect(body<string[]>(five)).toHaveLength(5);
-      expect(outsideEnvelope(textOf(five))).toContain('Returned 5 distinct values; stopped at the limit of 5, so more exist.');
+      expect(outsideEnvelope(textOf(five))).toContain('Stopped at the limit of 5, so more exist.');
       const all = await f.call('distinct', { ...f.on('wide'), field: 'v', limit: 1_000 });
       expect(body<string[]>(all)).toHaveLength(120);
       expect(metaOf(all)).toMatchObject({ truncated: false, appliedLimits: [] });
-      expect(textOf(await f.call('distinct', { ...f.on('wide'), field: 'v', limit: 1_001 }))).toMatch(/^INVALID_INPUT: .*limit: must be at most 1000$/);
+      expect(textOf(await f.call('distinct', { ...f.on('wide'), field: 'v', limit: 1_001 }))).toMatch(/^INVALID_INPUT: limit: is too large\. A number at most 1000 is accepted\.$/);
     });
 
     it('does not call a list that has exactly the limit cut', async () => {
@@ -124,17 +124,18 @@ describe('Agent tools: distinct, server_info and collection_stats', () => {
       expect(metaOf(r)).toMatchObject({ count: 3, truncated: false, appliedLimits: [] });
     });
 
-    it('stops at the 1 MiB budget and says so', async () => {
+    it('stops at the 64 KiB budget and says so', async () => {
       const r = await f.call('distinct', { ...f.on('big'), field: 'v', limit: 1_000 });
       const meta = metaOf(r);
       expect(meta.truncated).toBe(true);
       expect(meta.appliedLimits).toEqual(['bytes']);
       expect(meta.count).toBeLessThan(30);
-      expect(outsideEnvelope(textOf(r))).toContain('stopped at the 1 MiB size limit.');
-      expect(Buffer.byteLength(envelopeBody(textOf(r)))).toBeLessThanOrEqual(1_048_576);
+      expect(outsideEnvelope(textOf(r))).toContain('Stopped at the 64 KiB size limit.');
+      expect(outsideEnvelope(textOf(r))).not.toContain('maxKiB');
+      expect(Buffer.byteLength(envelopeBody(textOf(r)))).toBeLessThanOrEqual(65_536);
     });
 
-    it('says a value over 1 MiB was replaced by a stub, not that reading stopped at the size limit', async () => {
+    it('says a value over 64 KiB was replaced by a stub, not that reading stopped at the size limit', async () => {
       const r = await f.call('distinct', { ...f.on('huge'), field: 'v' });
       expect(r.isError).toBeUndefined();
       const values = body<Array<string | { _latelierOmitted: { bytes: number } }>>(r);
@@ -142,8 +143,8 @@ describe('Agent tools: distinct, server_info and collection_stats', () => {
       expect(sorted(values.map((v) => (typeof v === 'string' ? v : 'stub')))).toEqual(['a-small', 'stub', 'z-small']);
       expect(metaOf(r)).toMatchObject({ count: 3, truncated: true, appliedLimits: ['bytes'] });
       const note = outsideEnvelope(textOf(r));
-      expect(note).toContain('Returned 3 distinct values; 1 value over 1 MiB was replaced by a stub (_latelierOmitted).');
-      expect(note).not.toContain('stopped at');
+      expect(note).toContain('1 value over 64 KiB was replaced by a stub (_latelierOmitted).');
+      expect(note).not.toContain('Stopped at');
     });
 
     it('sends the server command with the app-written options, and no more', async () => {
@@ -180,19 +181,19 @@ describe('Agent tools: distinct, server_info and collection_stats', () => {
     const refusals: Array<[string, Record<string, unknown>, string, RegExp]> = [
       ['$where in the filter', { field: 'kind', filter: { $where: 'true' } }, 'JS_NOT_ALLOWED', /^JS_NOT_ALLOWED: \$where runs JavaScript on the server and is not allowed\. Use \$expr instead\.$/],
       ['$function inside $expr', { field: 'kind', filter: { $expr: { $function: { body: 'return true', args: [], lang: 'js' } } } }, 'JS_NOT_ALLOWED', /^JS_NOT_ALLOWED: /],
-      ['a field that starts with $', { field: '$kind' }, 'INVALID_INPUT', /^INVALID_INPUT: field: no path segment may start with \$$/],
-      ['a path segment that starts with $', { field: 'nested.$city' }, 'INVALID_INPUT', /^INVALID_INPUT: field: no path segment may start with \$$/],
-      ['an empty segment between dots', { field: 'a..b' }, 'INVALID_INPUT', /^INVALID_INPUT: field: no path segment may be empty$/],
-      ['a leading dot', { field: '.b' }, 'INVALID_INPUT', /^INVALID_INPUT: field: no path segment may be empty$/],
-      ['a trailing dot', { field: 'a.' }, 'INVALID_INPUT', /^INVALID_INPUT: field: no path segment may be empty$/],
-      ['a lone dot', { field: '.' }, 'INVALID_INPUT', /^INVALID_INPUT: field: no path segment may be empty$/],
-      ['a null character in the field', { field: 'a\u0000b' }, 'INVALID_INPUT', /^INVALID_INPUT: field: must not contain a null character$/],
-      ['an empty field', { field: '' }, 'INVALID_INPUT', /^INVALID_INPUT: The input is invalid\. field: must be at least 1 character$/],
-      ['a field over 256 characters', { field: 'f'.repeat(257) }, 'INVALID_INPUT', /^INVALID_INPUT: The input is invalid\. field: must be at most 256 characters$/],
-      ['a missing field', {}, 'INVALID_INPUT', /^INVALID_INPUT: The input is invalid\. field: required string$/],
-      ['an unknown option', { field: 'kind', hint: 1 }, 'INVALID_INPUT', /^INVALID_INPUT: The input is invalid\. unknown field hint; allowed: connectionId, database, collection, field, filter, limit$/],
-      ['a filter that is not valid Extended JSON', { field: 'kind', filter: { d: { $date: { $numberLong: 'zzz' } } } }, 'INVALID_INPUT', /^INVALID_INPUT: filter is not valid Extended JSON\.$/],
-      ['a filter over 16 KiB', { field: 'kind', filter: { k: 'x'.repeat(17_000) } }, 'INVALID_INPUT', /^INVALID_INPUT: filter is larger than 16 KiB\.$/],
+      ['a field that starts with $', { field: '$kind' }, 'INVALID_INPUT', /^INVALID_INPUT: field: must not have a path segment that starts with \$\. A dotted path of 1 to 256 characters, with no empty segment and none that starts with \$, is accepted\.$/],
+      ['a path segment that starts with $', { field: 'nested.$city' }, 'INVALID_INPUT', /^INVALID_INPUT: field: must not have a path segment that starts with \$\. A dotted path of 1 to 256 characters, with no empty segment and none that starts with \$, is accepted\.$/],
+      ['an empty segment between dots', { field: 'a..b' }, 'INVALID_INPUT', /^INVALID_INPUT: field: must not have an empty path segment\. A dotted path of 1 to 256 characters, with no empty segment and none that starts with \$, is accepted\.$/],
+      ['a leading dot', { field: '.b' }, 'INVALID_INPUT', /^INVALID_INPUT: field: must not have an empty path segment\. A dotted path of 1 to 256 characters, with no empty segment and none that starts with \$, is accepted\.$/],
+      ['a trailing dot', { field: 'a.' }, 'INVALID_INPUT', /^INVALID_INPUT: field: must not have an empty path segment\. A dotted path of 1 to 256 characters, with no empty segment and none that starts with \$, is accepted\.$/],
+      ['a lone dot', { field: '.' }, 'INVALID_INPUT', /^INVALID_INPUT: field: must not have an empty path segment\. A dotted path of 1 to 256 characters, with no empty segment and none that starts with \$, is accepted\.$/],
+      ['a null character in the field', { field: 'a\u0000b' }, 'INVALID_INPUT', /^INVALID_INPUT: field: must not contain a null character\. A dotted path of 1 to 256 characters, with no empty segment and none that starts with \$, is accepted\.$/],
+      ['an empty field', { field: '' }, 'INVALID_INPUT', /^INVALID_INPUT: field: is too short\. A string of at least 1 character is accepted\.$/],
+      ['a field over 256 characters', { field: 'f'.repeat(257) }, 'INVALID_INPUT', /^INVALID_INPUT: field: is too long\. A string of at most 256 characters is accepted\.$/],
+      ['a missing field', {}, 'INVALID_INPUT', /^INVALID_INPUT: field: is required\. A string is accepted\.$/],
+      ['an unknown option', { field: 'kind', hint: 1 }, 'INVALID_INPUT', /^INVALID_INPUT: input: has the unknown field hint\. The fields accepted are: connectionId, database, collection, field, filter, limit\.$/],
+      ['a filter that is not valid Extended JSON', { field: 'kind', filter: { d: { $date: { $numberLong: 'zzz' } } } }, 'INVALID_INPUT', /^INVALID_INPUT: filter: is not valid Extended JSON\. An Extended JSON object such as \{"_id": \{"\$oid": "\.\.\."\}\} is accepted\.$/],
+      ['a filter over 16 KiB', { field: 'kind', filter: { k: 'x'.repeat(17_000) } }, 'INVALID_INPUT', /^INVALID_INPUT: filter: is larger than 16 KiB\. At most 16 KiB of Extended JSON is accepted\.$/],
       ['the admin database', { field: 'kind', database: 'admin' }, 'NAMESPACE_DENIED', /^NAMESPACE_DENIED: /],
       ['the local database', { field: 'kind', database: 'local' }, 'NAMESPACE_DENIED', /^NAMESPACE_DENIED: /],
       ['the config database', { field: 'kind', database: 'config' }, 'NAMESPACE_DENIED', /^NAMESPACE_DENIED: /],
@@ -223,7 +224,7 @@ describe('Agent tools: distinct, server_info and collection_stats', () => {
       expect(r.isError).toBeUndefined();
       expect(body<unknown[]>(r)).toEqual([]);
       expect(outsideEnvelope(textOf(r))).toContain(
-        'Returned 0 distinct values. No collection named this exists in this database; list_collections shows those that do.',
+        'No collection named this exists in this database; list_collections shows those that do.',
       );
       expect(textOf(r)).not.toContain('quux');
       expect(f.rows().at(-1)).toMatchObject({ tool: 'distinct', outcome: 'ok', doc_count: 0 });
@@ -323,10 +324,10 @@ describe('Agent tools: distinct, server_info and collection_stats', () => {
 
     it('takes a Connection id and nothing else', async () => {
       expect(textOf(await f.call('server_info', { connectionId: f.connectionId, database: f.dbName }))).toBe(
-        'INVALID_INPUT: The input is invalid. unknown field database; allowed: connectionId',
+        'INVALID_INPUT: input: has the unknown field database. The fields accepted are: connectionId.',
       );
       expect(textOf(await f.call('server_info', { connectionId: 'prod' }))).toBe(
-        'INVALID_INPUT: The input is invalid. connectionId: must be a Connection id from list_connections',
+        'INVALID_INPUT: connectionId: is not a Connection id. A Connection id from list_connections is accepted.',
       );
       expect(agentCommands()).toEqual([]);
     });
@@ -458,7 +459,7 @@ describe('Agent tools: distinct, server_info and collection_stats', () => {
 
     it('takes the target and nothing else', async () => {
       expect(textOf(await f.call('collection_stats', { ...f.on('items'), filter: {} }))).toBe(
-        'INVALID_INPUT: The input is invalid. unknown field filter; allowed: connectionId, database, collection',
+        'INVALID_INPUT: input: has the unknown field filter. The fields accepted are: connectionId, database, collection.',
       );
       expect(agentCommands()).toEqual([]);
     });

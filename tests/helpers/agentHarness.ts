@@ -21,6 +21,9 @@ import { AGENT_ACCESS_KEY } from '../../electron/ipc/prefKeys';
 import type { AgentAccessState, AgentCallSummary, AgentProposalEvent, ConnectionInput } from '@shared/types';
 import { createTempCipher, createTempDb, type TempDb } from './db';
 
+/** The version the harness's service reports as the MCP server's. */
+export const HARNESS_APP_VERSION = '7.8.9-test';
+
 export type PoolStatus = 'connected' | 'connecting' | 'disconnected' | 'error';
 
 /** What a harness hands a custom pool factory: the real repository and database the service uses. */
@@ -200,6 +203,7 @@ export function createAgentHarness(options: AgentHarnessOptions = {}): AgentHarn
     ...(options.proposalsNow ? { now: options.proposalsNow } : {}),
   });
   const svc = new AgentAccessService({
+    appVersion: HARNESS_APP_VERSION,
     appState,
     tokenRepo,
     readLogRepo,

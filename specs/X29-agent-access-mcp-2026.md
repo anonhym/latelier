@@ -137,7 +137,7 @@ None block implementation.
 
 ## Acceptance criteria
 
-- A client pinned to 2026-07-28 can discover the server, list every tool with its annotations, and call each one through the bridge, with results identical to the legacy era's.
+- A client pinned to 2026-07-28 can discover the server, list every tool with its title and annotations, and call each one through the bridge, with results identical to the legacy era's.
 - A 2025-era client (opening with `initialize`) is served exactly as before X29.
 - The server instructions reach a modern client through `server/discover`.
 - Agent Read Log rows carry the client's name and version in both eras, cut to 128 characters, and `null` when the client sends none.
@@ -154,7 +154,7 @@ None block implementation.
 ## Test cases
 
 - `tests/integration/agent-mcp-2026.spec.ts`, over the real socket:
-  - Era negotiation: `server/discover` returns the instructions and `supportedVersions` containing `2026-07-28`; a client pinned to `2026-07-28` lists the same tools, annotations included, as a 2025-era client, gets the instructions, and gets the same `list_connections` result. The existing suites keep exercising the 2025 era: the default test client opens with `initialize`.
+  - Era negotiation: `server/discover` returns the instructions and `supportedVersions` containing `2026-07-28`; a client pinned to `2026-07-28` lists the same tools, titles and annotations (`readOnlyHint`, `idempotentHint`, `openWorldHint`, and `propose_reference_rule`'s own, [X27 §8](./X27-agent-access.md)) included, as a 2025-era client, gets the instructions, and gets the same `list_connections` result. The existing suites keep exercising the 2025 era: the default test client opens with `initialize`.
   - A session that sends only `server/discover` and closes writes no Read Log row, logs nothing at info or above and never shows in presence; a modern session shows once it sends anything else.
   - An oversized first message, before any era is chosen, and an oversized message after each era is pinned, each end that socket while another session keeps working.
   - Client info: from the envelope in the modern era, cut to 128 characters; from `initialize` in the legacy era; `null` when a modern request carries none; a malformed envelope is refused by the SDK before any row.

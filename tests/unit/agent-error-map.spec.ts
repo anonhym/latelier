@@ -80,7 +80,8 @@ describe('toAgentError', () => {
     const mapped = toAgentError(refused);
     expect(mapped).toEqual({
       code: 'INVALID_INPUT',
-      message: 'The input holds a name or value the database cannot store or query, such as a field name that contains a null byte.',
+      message:
+        'input: holds a name or value the database cannot store or query, such as a field name that contains a null byte. Names and values the database can store are accepted.',
     });
     expect(JSON.stringify(mapped)).not.toContain('LEAK');
     expect(toAgentError(new Error('plain')).code).toBe('INTERNAL');
@@ -204,14 +205,14 @@ describe('toAgentError', () => {
       const mapped = toAgentError(result.error, { input, allowedKeys: ['limit', 'mode'] });
       expect(mapped.code).toBe('INVALID_INPUT');
       expect(mapped.message).toBe(
-        'The input is invalid. limit: must be a number; mode: invalid_value; unknown field extra; allowed: limit, mode',
+        'limit: is a string. A number is accepted. mode: is not an accepted value. One of a, b is accepted. input: has the unknown field extra. The fields accepted are: limit, mode.',
       );
       expect(mapped.message).not.toContain('secret-value-42');
     });
 
     it('still maps without a context, naming no allowed fields', () => {
       const bad = z.strictObject({}).safeParse({ extra: 1 });
-      expect(toAgentError(bad.error).message).toBe('The input is invalid. unknown field extra');
+      expect(toAgentError(bad.error).message).toBe('input: has the unknown field extra. No fields are accepted.');
     });
   });
 });

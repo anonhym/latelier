@@ -171,16 +171,16 @@ describe('walkStages', () => {
 
   it('refuses a pipeline that is not an array', () => {
     for (const bad of [undefined, null, {}, 'x', 1]) expect(codeOf(() => walkStages(bad, () => undefined))).toBe('INVALID_INPUT');
-    expect(() => walkStages({}, () => undefined)).toThrow('A pipeline must be an array of stages.');
+    expect(() => walkStages({}, () => undefined)).toThrow('pipeline: is not an array. A pipeline is an array of stages.');
   });
 
   it('refuses a stage that is not an object with exactly one key', () => {
     for (const bad of [null, 'x', 1, [], {}, { $match: {}, $sort: {} }]) {
       expect(codeOf(() => walkStages([bad], () => undefined))).toBe('INVALID_INPUT');
     }
-    expect(() => walkStages(['x'], () => undefined)).toThrow('Each pipeline stage must be an object.');
-    expect(() => walkStages([{}], () => undefined)).toThrow('Each pipeline stage must have exactly one operator.');
-    expect(() => walkStages([{ $match: {}, $sort: {} }], () => undefined)).toThrow('Each pipeline stage must have exactly one operator.');
+    expect(() => walkStages(['x'], () => undefined)).toThrow('pipeline[0]: is not an object. A stage is an object with exactly one operator.');
+    expect(() => walkStages([{}], () => undefined)).toThrow('pipeline[0]: does not have exactly one operator. A stage is an object with exactly one operator.');
+    expect(() => walkStages([{ $match: {}, $sort: {} }], () => undefined)).toThrow('pipeline[0]: does not have exactly one operator. A stage is an object with exactly one operator.');
   });
 
   it('only walks a pipeline key inside $lookup and $unionWith, not a field that happens to be named pipeline', () => {
@@ -193,7 +193,7 @@ describe('walkStages', () => {
   });
 
   it('refuses a malformed $facet, and a nested value that is not a pipeline', () => {
-    expect(() => walkStages([stage('$facet', [])], () => undefined)).toThrow('$facet takes an object of pipelines.');
+    expect(() => walkStages([stage('$facet', [])], () => undefined)).toThrow('pipeline[0]: has a $facet that is not an object of pipelines. A $facet takes an object whose values are pipelines.');
     expect(codeOf(() => walkStages([stage('$facet', [])], () => undefined))).toBe('INVALID_INPUT');
     expect(codeOf(() => walkStages([stage('$facet', null)], () => undefined))).toBe('INVALID_INPUT');
     expect(codeOf(() => walkStages([stage('$facet', { a: {} })], () => undefined))).toBe('INVALID_INPUT');
@@ -204,7 +204,7 @@ describe('walkStages', () => {
   it('allows MAX_PIPELINE_NESTING levels of nesting and refuses one more', () => {
     expect(() => walkStages(nested(MAX_PIPELINE_NESTING, stage('$match')), () => undefined)).not.toThrow();
     expect(codeOf(() => walkStages(nested(MAX_PIPELINE_NESTING + 1, stage('$match')), () => undefined))).toBe('INVALID_INPUT');
-    expect(() => walkStages(nested(MAX_PIPELINE_NESTING + 1, stage('$match')), () => undefined)).toThrow('The pipeline is nested too deeply.');
+    expect(() => walkStages(nested(MAX_PIPELINE_NESTING + 1, stage('$match')), () => undefined)).toThrow('is nested too deeply. Pipelines nested at most 16 levels deep are accepted.');
   });
 });
 
@@ -282,7 +282,7 @@ describe('assertDepth', () => {
 
   it('refuses one level more, for arrays and objects alike', () => {
     expect(codeOf(() => assertDepth(arrays(MAX_JSON_DEPTH + 1)))).toBe('INVALID_INPUT');
-    expect(() => assertDepth(arrays(MAX_JSON_DEPTH + 1))).toThrow('The input is nested too deeply.');
+    expect(() => assertDepth(arrays(MAX_JSON_DEPTH + 1))).toThrow('input: is nested too deeply. Nesting of at most 100 levels is accepted.');
     expect(codeOf(() => assertDepth(objects(MAX_JSON_DEPTH + 1)))).toBe('INVALID_INPUT');
   });
 

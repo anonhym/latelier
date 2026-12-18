@@ -52,7 +52,7 @@ describe('find input schema', () => {
       expect(result.success).toBe(false);
       expect(parseCode(findInputSchema, input)).toBe('INVALID_INPUT');
       expect(toAgentError(result.error, { input, allowedKeys: Object.keys(findInputSchema.shape) }).message).toBe(
-        `The input is invalid. unknown field ${option}; allowed: connectionId, database, collection, filter, projection, sort, limit, skip`,
+        `input: has the unknown field ${option}. The fields accepted are: connectionId, database, collection, filter, projection, sort, limit, skip, maxKiB.`,
       );
     },
   );
@@ -154,7 +154,7 @@ describe('guardFilterShape', () => {
     expect(JSON.stringify(sized(LIMITS.filterBytes)).length).toBe(LIMITS.filterBytes);
     expect(() => guardFilterShape({ ...base, [field]: sized(LIMITS.filterBytes) })).not.toThrow();
     expect(codeOf(() => guardFilterShape({ ...base, [field]: sized(LIMITS.filterBytes + 1) }))).toBe('INVALID_INPUT');
-    expect(() => guardFilterShape({ ...base, [field]: sized(LIMITS.filterBytes + 1) })).toThrow(`${field} is larger than 16 KiB.`);
+    expect(() => guardFilterShape({ ...base, [field]: sized(LIMITS.filterBytes + 1) })).toThrow(`${field}: is larger than 16 KiB. At most 16 KiB of Extended JSON is accepted.`);
   });
 
   it('measures bytes, not characters', () => {
@@ -198,7 +198,7 @@ describe('guardPipeline', () => {
     expect(JSON.stringify(sized(LIMITS.pipelineBytes)).length).toBe(LIMITS.pipelineBytes);
     expect(() => guardPipeline({ ...base, pipeline: sized(LIMITS.pipelineBytes) })).not.toThrow();
     expect(codeOf(() => guardPipeline({ ...base, pipeline: sized(LIMITS.pipelineBytes + 1) }))).toBe('INVALID_INPUT');
-    expect(() => guardPipeline({ ...base, pipeline: sized(LIMITS.pipelineBytes + 1) })).toThrow('pipeline is larger than 64 KiB.');
+    expect(() => guardPipeline({ ...base, pipeline: sized(LIMITS.pipelineBytes + 1) })).toThrow('pipeline: is larger than 64 KiB. At most 64 KiB of Extended JSON is accepted.');
   });
 
   it('refuses each failure with its own code', () => {
@@ -248,8 +248,9 @@ describe('metadata tool input schemas', () => {
     expect(parseCode(collectionSchemaInputSchema, { ...target(), values: true })).toBe('INVALID_INPUT');
   });
 
-  it('explain_find takes exactly what find takes', () => {
-    expect(explainFindInputSchema).toBe(findInputSchema);
+  it('explain_find takes what find takes, bar maxKiB: a plan is one item, never cut to a budget', () => {
+    expect(Object.keys(explainFindInputSchema.shape)).toEqual(Object.keys(findInputSchema.shape).filter((key) => key !== 'maxKiB'));
+    expect(parseCode(explainFindInputSchema, { ...target(), maxKiB: 128 })).toBe('INVALID_INPUT');
     expect(parseCode(explainFindInputSchema, { ...target(), executionStats: true })).toBe('INVALID_INPUT');
     expect(parseCode(explainFindInputSchema, { ...target(), verbosity: 'executionStats' })).toBe('INVALID_INPUT');
   });
@@ -293,7 +294,7 @@ describe('distinct input schema', () => {
     const input = { ...target(), field: 'f'.repeat(300), limit: 5_000 };
     const result = distinctInputSchema.safeParse(input);
     expect(toAgentError(result.error, { input, allowedKeys: Object.keys(distinctInputSchema.shape) }).message).toBe(
-      'The input is invalid. field: must be at most 256 characters; limit: must be at most 1000',
+      'field: is too long. A string of at most 256 characters is accepted. limit: is too large. A number at most 1000 is accepted.',
     );
   });
 
@@ -302,7 +303,7 @@ describe('distinct input schema', () => {
     const result = distinctInputSchema.safeParse(input);
     expect(result.success).toBe(false);
     expect(toAgentError(result.error, { input, allowedKeys: Object.keys(distinctInputSchema.shape) }).message).toBe(
-      `The input is invalid. unknown field ${option}; allowed: connectionId, database, collection, field, filter, limit`,
+      `input: has the unknown field ${option}. The fields accepted are: connectionId, database, collection, field, filter, limit.`,
     );
   });
 
@@ -312,6 +313,8 @@ describe('distinct input schema', () => {
     expect(distinctInputSchema.parse({ ...ok(), filter: withProto }).filter).toBe(withProto);
   });
 });
+
+const FIELD_ACCEPTED = 'A dotted path of 1 to 256 characters, with no empty segment and none that starts with $, is accepted';
 
 describe('assertDistinctField', () => {
   const messageOf = (field: string): string => {
@@ -329,15 +332,15 @@ describe('assertDistinctField', () => {
   });
 
   it.each(['$a', 'a.$b', 'a.b.$c', '$', 'a.$'])('refuses a segment that starts with $ in %s, without echoing it', (field) => {
-    expect(messageOf(field)).toBe('field: no path segment may start with $');
+    expect(messageOf(field)).toBe(`field: must not have a path segment that starts with $. ${FIELD_ACCEPTED}.`);
   });
 
   it.each(['a..b', '.b', 'a.', '.', '..', 'a.b..c', '$.'])('refuses an empty path segment in %j, without echoing it', (field) => {
-    expect(messageOf(field)).toBe('field: no path segment may be empty');
+    expect(messageOf(field)).toBe(`field: must not have an empty path segment. ${FIELD_ACCEPTED}.`);
   });
 
   it.each(['a\u0000b', '\u0000', 'a.\u0000'])('refuses a null character in %j', (field) => {
-    expect(messageOf(field)).toBe('field: must not contain a null character');
+    expect(messageOf(field)).toBe(`field: must not contain a null character. ${FIELD_ACCEPTED}.`);
   });
 });
 
@@ -359,5 +362,47 @@ describe('server_info and collection_stats input schemas', () => {
     }
     expect(parseCode(collectionStatsInputSchema, { ...target(), filter: {} })).toBe('INVALID_INPUT');
     expect(parseCode(collectionStatsInputSchema, { ...target(), collection: 'c'.repeat(257) })).toBe('INVALID_INPUT');
+  });
+});
+
+describe('maxKiB, the opt-in result budget of find and aggregate', () => {
+  const pipeline = [{ $match: {} }];
+
+  it('is 64 when omitted, and the limits are 64 and 1024', () => {
+    expect(LIMITS.resultKiBDefault).toBe(64);
+    expect(LIMITS.resultKiBMax).toBe(1_024);
+    expect(findInputSchema.parse(target()).maxKiB).toBe(64);
+    expect(aggregateInputSchema.parse({ ...target(), pipeline }).maxKiB).toBe(64);
+  });
+
+  it.each([1, 64, 512, 1_024])('accepts %s KiB', (kib) => {
+    expect(findInputSchema.parse({ ...target(), maxKiB: kib }).maxKiB).toBe(kib);
+    expect(aggregateInputSchema.parse({ ...target(), pipeline, maxKiB: kib }).maxKiB).toBe(kib);
+  });
+
+  it.each([0, -1, 1_025, 1.5, '64', null])('refuses %j, naming the input and what is accepted', (kib) => {
+    for (const [schema, extra] of [
+      [findInputSchema, {}],
+      [aggregateInputSchema, { pipeline }],
+    ] as const) {
+      const input = { ...target(), ...extra, maxKiB: kib };
+      const result = schema.safeParse(input);
+      expect(result.success).toBe(false);
+      expect(toAgentError(result.error, { input, allowedKeys: [] }).message).toMatch(/^maxKiB: .+\. .+ is accepted\.$/);
+    }
+  });
+
+  it('says what it is for in its description', () => {
+    const json = z.toJSONSchema(findInputSchema, { target: 'draft-7', io: 'input', unrepresentable: 'any' }) as unknown as { properties: { maxKiB: { description: string } } };
+    expect(json.properties.maxKiB.description).toBe(
+      'Most KiB of results to return; 64 when omitted, at most 1024 (1 MiB). Ask for more only when you need it.',
+    );
+  });
+
+  it('is not an input of count, distinct, the other explain or any listing', () => {
+    expect(parseCode(countInputSchema, { ...target(), maxKiB: 64 })).toBe('INVALID_INPUT');
+    expect(parseCode(distinctInputSchema, { ...target(), field: 'a', maxKiB: 64 })).toBe('INVALID_INPUT');
+    expect(parseCode(explainAggregateInputSchema, { ...target(), pipeline, maxKiB: 64 })).toBe('INVALID_INPUT');
+    expect(parseCode(collectionSchemaInputSchema, { ...target(), maxKiB: 64 })).toBe('INVALID_INPUT');
   });
 });
