@@ -11,8 +11,8 @@ const prose = fc.array(word, { maxLength: 6 }).map((w) => w.join(' '));
 const wrap = (value: string) =>
   fc.tuple(prose, prose).map(([before, after]) => `${before} ${value} ${after}`);
 
-// An address with alphanumeric parts only, so no generated wrapper character
-// can end up on the local part's edge and be stripped as punctuation.
+// An address with alphanumeric parts only, so no generated part can contain a
+// separator and split the address.
 const alnum = fc.stringMatching(/^[a-z0-9]{1,10}$/);
 const email = fc
   .tuple(alnum, alnum, fc.stringMatching(/^[a-z]{2,6}$/))
@@ -23,6 +23,28 @@ describe('scanNoteValues: a value is always reported, wherever it sits in the te
     fc.assert(
       fc.property(email.chain(wrap), (text) => {
         expect(scanNoteValues(text)).toContain('email');
+      }),
+    );
+  });
+
+  // Punctuation that follows or joins addresses in prose, with no whitespace around it.
+  const separator = fc.constantFrom(',', ';', ':', '?', '|', '/', '<', '>', '(', ')', '"', '\\', '[', ']');
+  const notAnEmail = fc.tuple(alnum, alnum).map(([local, host]) => `${local}@${host}`);
+
+  it('reports an address that follows a candidate that is not one, joined by punctuation alone', () => {
+    fc.assert(
+      fc.property(fc.tuple(notAnEmail, separator, email), ([first, sep, second]) => {
+        expect(scanNoteValues(`${first}${sep}${second}`)).toContain('email');
+        expect(scanNoteValues(`${second}${sep}${first}`)).toContain('email');
+      }),
+    );
+  });
+
+  it('does not report a package name and a version', () => {
+    const version = fc.stringMatching(/^[0-9]{1,3}(\.[0-9]{1,3}){1,3}$/);
+    fc.assert(
+      fc.property(fc.tuple(alnum, version).chain(([name, v]) => wrap(`${name}@${v}`)), (text) => {
+        expect(scanNoteValues(text)).not.toContain('email');
       }),
     );
   });

@@ -75,6 +75,30 @@ describe('scanNoteValues: each kind is found', () => {
     expect(scanNoteValues('{a@b.co}:')).toEqual(['email']);
   });
 
+  it.each([
+    ['joined by a comma', 'a@b.com,c@d.com'],
+    ['joined by a semicolon', 'a@b.com;c@d.com'],
+    ['after a label and a colon', 'to:a@b.com;c@d.com'],
+    ['joined by a question mark', 'a@b.com?x@y.org'],
+    ['joined by a pipe', 'a@b.com|c@d.com'],
+    ['joined by a slash', 'a@b.com/c@d.com'],
+    ['after a mailto prefix', 'mailto:a@b.com'],
+    ['inside a url query', 'https://x.org/?u=a@b.com&v=1'],
+    ['behind an unquoted apostrophe name', "o'brien@b.com"],
+    ['behind an emoji', 'mail\u{1F4E7}a@b.com'],
+  ])('finds an email %s', (_name, text) => {
+    expect(scanNoteValues(text)).toEqual(['email']);
+  });
+
+  it('finds the second address when the first candidate is not one', () => {
+    expect(scanNoteValues('ping@here,a@b.com')).toEqual(['email']);
+    expect(scanNoteValues('a@b.com,ping@here')).toEqual(['email']);
+  });
+
+  it('finds an email with a non-ASCII letter in the domain label', () => {
+    expect(scanNoteValues('a@b.\u00e9t\u00e9')).toEqual(['email']);
+  });
+
   it('finds an email split across lines and tabs from other words', () => {
     expect(scanNoteValues('line one\na@b.co\tline')).toEqual(['email']);
   });
@@ -116,12 +140,28 @@ describe('scanNoteValues: near misses pass', () => {
     ['digits broken by a dash', '1234-5678-9'],
     ['a UUID with a segment too short', 'abcdef12-3456-7890-abcd-ef12ab34cd5'],
     ['a UUID whose first segment is 7 characters', 'abcdef1-3456-7890-abcd-ef12ab34cd56'],
+    ['a package and version', 'upgrade react@18.2'],
+    ['a package and a three-part version', 'pin lodash@4.17.21 for now'],
+    ['a version with a trailing sentence dot', 'we run node@22.1.'],
+    ['an address whose last label is a number', 'a@b.123'],
     ['an @ with only a wrapper before it', '(@b.co)'],
     ['an address cut short by the closing parenthesis', '(a@b.)'],
     ['an address whose only dot ends it, quoted', '"a@b."'],
     ['an address whose domain starts with a dot, in angle brackets', '<a@.b>'],
     ['plain prose', 'The status of an order: shipped, paid or cancelled.'],
   ])('%s', (_name, text) => {
+    expect(scanNoteValues(text)).toEqual([]);
+  });
+});
+
+describe('scanNoteValues: what the scan does not try to find', () => {
+  // A card number or a social security number with its separators has no run of
+  // 9 digits, so it passes. X31 section 3 states this limit.
+  it.each([
+    ['a grouped card number', '4111 1111 1111 1111'],
+    ['a dashed card number', '4111-1111-1111-1111'],
+    ['a social security number', '123-45-6789'],
+  ])('%s passes', (_name, text) => {
     expect(scanNoteValues(text)).toEqual([]);
   });
 });

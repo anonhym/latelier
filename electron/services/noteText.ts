@@ -19,8 +19,14 @@ const LAYOUT = /[\n\t]/g;
 /** A path segment that is all digits is an array index, which names no field. */
 const ALL_DIGITS = /^\d+$/;
 
-/** Characters an email address in prose is often wrapped in or followed by. */
-const EMAIL_WRAPPERS = '<>()[]{},;:"\'';
+/**
+ * What separates one email candidate from the next: anything that is not a
+ * letter, a digit or one of `. _ % + - @`. Whitespace, brackets, quotes and
+ * the `, ; : ?` that follow an address in prose all end a candidate, so
+ * `a@b.com,c@d.com` is two. One class under one quantifier: linear.
+ */
+const EMAIL_SEPARATORS = /[^\p{L}\p{M}\p{N}._%+@-]+/u;
+const LETTER = /\p{L}/u;
 
 const OBJECT_ID_RUN = /[0-9a-f]{24}/i;
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
@@ -40,26 +46,21 @@ export function noteTextProblem(text: string): string | null {
   return null;
 }
 
-function stripWrappers(token: string): string {
-  let start = 0;
-  let end = token.length;
-  while (start < end && EMAIL_WRAPPERS.includes(token.charAt(start))) start += 1;
-  while (end > start && EMAIL_WRAPPERS.includes(token.charAt(end - 1))) end -= 1;
-  return token.slice(start, end);
-}
-
 /**
- * One whitespace-separated token with exactly one `@`, something before it
- * and, after it, a `.` that is neither first nor last. Hand-written because a
+ * One candidate with exactly one `@`, something before it and, after it, a
+ * dotted domain whose last label has a letter: `react@18.2` is a version, not
+ * an address. Trailing dots are sentence punctuation. Hand-written because a
  * single email pattern with two adjacent open-ended classes backtracks.
  */
-function looksLikeEmail(rawToken: string): boolean {
-  const token = stripWrappers(rawToken);
+function looksLikeEmail(token: string): boolean {
   const at = token.indexOf('@');
   if (at < 1 || at !== token.lastIndexOf('@')) return false;
-  const domain = token.slice(at + 1);
-  const dot = domain.indexOf('.', 1);
-  return dot !== -1 && dot < domain.length - 1;
+  let end = token.length;
+  // The `@` at `at` stops the loop: no bound is needed.
+  while (token.charAt(end - 1) === '.') end -= 1;
+  const domain = token.slice(at + 1, end);
+  if (domain.indexOf('.', 1) === -1) return false;
+  return LETTER.test(domain.slice(domain.lastIndexOf('.') + 1));
 }
 
 /**
@@ -71,7 +72,7 @@ function looksLikeEmail(rawToken: string): boolean {
  */
 export function scanNoteValues(text: string): NoteValueKind[] {
   const kinds: NoteValueKind[] = [];
-  if (text.split(/\s+/).some(looksLikeEmail)) kinds.push('email');
+  if (text.split(EMAIL_SEPARATORS).some(looksLikeEmail)) kinds.push('email');
   if (OBJECT_ID_RUN.test(text)) kinds.push('objectId');
   if (UUID.test(text)) kinds.push('uuid');
   if (DIGIT_RUN.test(text)) kinds.push('digits');
