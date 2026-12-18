@@ -83,7 +83,8 @@ import { useStoredTabsFront } from '../features/agents/useStoredTabsFront';
 import { useConnectionActivity } from '../features/agents/useConnectionActivity';
 import { useAgentReading } from '../features/agents/useAgentReading';
 import { agentsStatusText } from '../features/agents/homeModel';
-import { useOpenProposals, useProposalSync } from '../features/agents/proposalStore';
+import { readOpenProposals, useOpenProposals, useProposalSync } from '../features/agents/proposalStore';
+import { landAppLink, type AppLinkLanding } from '../features/appLinks/landAppLink';
 import { useNoteProposalSync, useOpenNoteProposals } from '../features/agents/noteProposalStore';
 import { useUnreviewedNotesSync } from '../features/agents/unreviewedNotesStore';
 import { findSeedPayload, type QuerySeed } from '../features/agents/activityRow';
@@ -1876,6 +1877,49 @@ function WorkspaceInner() {
     },
     [tabsRef],
   );
+  // X32 §6: a `latelier://` link lands once Connections and tabs have loaded.
+  // Main holds the link; the mount and each ping take it, so it lands once.
+  // Landing only navigates: no path here connects, runs or changes anything.
+  const linkLanding = useLatest<AppLinkLanding>({
+    connections,
+    revealConnection: (id) => {
+      changeSidebarMode('databases');
+      // A Saved Connection (closed, no tab) has no root to reveal (X16 §4.2): its server
+      // overview tab gives it one, and shows it as not connected with its own Connect.
+      const status = connectionsRef.current.find((c) => c.id === id)?.status;
+      const hasRoot = status === 'connected' || status === 'connecting' || status === 'error' || connectionsWithTabs.has(id);
+      if (hasRoot) {
+        revealConnectionRoot(id);
+        return;
+      }
+      tabsRef.current.openServer({ connectionId: id }).then(
+        () => revealConnectionRoot(id),
+        (err: unknown) => notify.error(getErrorMessage(err, String(err)), { title: 'Could not open the server overview' }),
+      );
+    },
+    openCollection: (target) => {
+      changeSidebarMode('databases');
+      openAgentCollection(target);
+    },
+    showAgentsPage,
+    findSession: async (id) => {
+      const detail = await api.agentAccess.getSession({ id });
+      return detail === null ? null : { tokenId: detail.session.tokenId, tokenName: detail.session.tokenName };
+    },
+    proposalIsOpen: async (id) => (await readOpenProposals()).some((p) => p.id === id),
+    info: (message) => notify.info(message),
+    error: (message) => notify.error(message),
+  });
+  const [linkPings, setLinkPings] = React.useState(0);
+  React.useEffect(() => api.app.onOpenLink(() => setLinkPings((n) => n + 1)), []);
+  React.useEffect(() => {
+    if (connectionsLoading || tabs.loading) return;
+    api.app
+      .takePendingLink()
+      .then((link) => (link === null ? undefined : landAppLink(link, linkLanding.current)))
+      .catch((err: unknown) => notify.error(getErrorMessage(err, 'The link could not be followed.'), { title: "Could not follow the L'Atelier link" }));
+  }, [linkPings, connectionsLoading, tabs.loading, linkLanding]);
+
   // Rename… opens the collection's Saved list with the entry in its rename
   // input. A Connection that is not connected shows its Connect pane instead.
   const renameSaved = React.useCallback(

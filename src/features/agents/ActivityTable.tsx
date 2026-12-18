@@ -178,6 +178,7 @@ export function ActivityTable({
   initialOpenRowId,
   initialScrollTop,
   onViewChange,
+  seekCallId,
 }: {
   filter: ActivityFilter;
   onOpenQuery: (seed: QuerySeed) => void;
@@ -192,9 +193,11 @@ export function ActivityTable({
   initialScrollTop?: number;
   /** Told when a call opens or closes, and the scroll as the table goes away. */
   onViewChange?: (patch: { openRowId?: string; tableScrollTop?: number }) => void;
+  /** A call a link named (X32 §6): opened, and brought into view once it is among the loaded rows. */
+  seekCallId?: string;
 }) {
   const { rows, pending, loading, exhausted, failed, olderFailed, loadOlder } = useActivityRows(filter);
-  const [openId, setOpenId] = React.useState<string | null>(initialOpenRowId ?? null);
+  const [openId, setOpenId] = React.useState<string | null>(seekCallId ?? initialOpenRowId ?? null);
   const viewChange = useLatest(onViewChange);
   React.useEffect(() => viewChange.current?.({ openRowId: openId ?? undefined }), [openId, viewChange]);
   const now = useNow();
@@ -260,6 +263,17 @@ export function ActivityTable({
   React.useEffect(() => () => viewChange.current?.({ tableScrollTop: restorer.position }), [viewChange, restorer]);
 
   const toggle = React.useCallback((id: string) => setOpenId((cur) => (cur === id ? null : id)), []);
+
+  // The linked call is brought into view once, the first time it is among the rows: older rows may have to load first.
+  const seekIndex = seekCallId === undefined ? -1 : rowIndexOf(rows, seekCallId);
+  const sought = React.useRef(false);
+  React.useEffect(() => {
+    if (sought.current || seekIndex < 0) return;
+    sought.current = true;
+    roving.setActiveIndex(seekIndex);
+    listRef.current?.scrollToRow({ index: seekIndex, align: 'center' });
+  }, [seekIndex, roving, listRef]);
+  const seekMissing = seekCallId !== undefined && seekIndex < 0 && !loading && !failed;
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     roving.onKeyDown(e);
@@ -364,6 +378,11 @@ export function ActivityTable({
           />
         )}
       </div>
+      {seekMissing && (
+        <p role="status" data-testid="activity-seek-missing" style={{ margin: 0, padding: '8px 14px', borderTop: `1px solid ${T.border}`, fontSize: T.fsSm, color: T.textMuted }}>
+          {exhausted ? 'This call is not in the Agent Read Log.' : 'This call is not in the loaded rows.'}
+        </p>
+      )}
       {rows.length > 0 && !exhausted && (
         <div style={{ padding: '8px 14px', borderTop: `1px solid ${T.border}`, display: 'flex', alignItems: 'center', gap: themeVars.gapSm }}>
           {olderFailed && (

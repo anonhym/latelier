@@ -11,6 +11,7 @@ import {
   folderLastSegment,
   needsYouOnScreen,
   sessionWhere,
+  type AgentsPage,
   type AgentsPageNames,
 } from '../../src/features/agents/agentsPage';
 
@@ -191,9 +192,18 @@ describe('restoreActivityFilters', () => {
   });
 });
 
+describe('restoreActivityFilters with a call to open', () => {
+  it('puts back no saved filter, so none can hide the call', () => {
+    const page: AgentsPage = { kind: 'activity', callId: 'call-1' };
+    expect(restoreActivityFilters(page, { outcome: 'refused', tokenId: 't1' })).toBe(page);
+  });
+});
+
 describe('activityFiltersOf', () => {
   it('keeps only the filters that are set', () => {
     expect(activityFiltersOf({ kind: 'activity', tokenId: 't1', tool: undefined, since: 'hour' })).toEqual({ tokenId: 't1', since: 'hour' });
+    // The call a link opened is not a filter, so it is not remembered as one.
+    expect(activityFiltersOf({ kind: 'activity', callId: 'call-1', tool: 'find' })).toEqual({ tool: 'find' });
     expect(activityFiltersOf({ kind: 'activity' })).toEqual({});
   });
 });

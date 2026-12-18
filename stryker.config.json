@@ -233,6 +233,7 @@
     "electron/agent/serverInfo.ts",
     "electron/agent/collectionStats.ts",
     "electron/agent/misspeltOperator.ts",
-    "electron/links/appLink.ts"
+    "electron/links/appLink.ts",
+    "src/features/appLinks/landAppLink.ts"
   ]
 }
