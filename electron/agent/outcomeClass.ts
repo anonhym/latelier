@@ -18,6 +18,7 @@ const KIND: Record<AgentRefusedCode, 'refused'> & Record<AgentFailedCode, 'faile
   PROPOSAL_DECLINED: 'refused',
   ALREADY_CONFIGURED: 'refused',
   PROPOSAL_LIMIT: 'refused',
+  NOTE_HAS_VALUE: 'refused',
   TIMEOUT: 'failed',
   DB_ERROR: 'failed',
   UNREACHABLE: 'failed',

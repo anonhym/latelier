@@ -20,7 +20,7 @@ import {
 import { layoutResult, metaLine } from './envelope.ts';
 import { openConnectionMessage, type OpenConnectionAnswer } from './openConnectionPause.ts';
 import type { ZodDescribeContext } from './zodDescribe.ts';
-import type { AgentNotes, AgentProposals, AgentReferenceRules, AgentTool, ToolOutcome } from './tools.ts';
+import type { AgentNoteProposals, AgentNotes, AgentProposals, AgentReferenceRules, AgentTool, ToolOutcome } from './tools.ts';
 
 export interface AgentCallResult {
   [key: string]: unknown;
@@ -42,6 +42,8 @@ export interface AgentToolRunnerDeps {
   notes: AgentNotes;
   /** The Proposals the X28 tools file and read. */
   proposals: AgentProposals;
+  /** The Note Proposals `submit_notes` files and `get_proposal` reads (X31 §5.4). */
+  noteProposals: AgentNoteProposals;
   /**
    * Called once per Agent Read Log row written, with the row as stored minus
    * its request: for the read counts and the live call feed. `call` holds what
@@ -159,7 +161,16 @@ export class AgentToolRunner {
         this.deps.markOpenDeclined?.(session.sessionId, input.connectionId);
         throw new AgentToolError('NOT_OPEN', NOT_OPEN_DECLINED_MESSAGE);
       }
-      const ran = tool.run(input, { gate: this.deps.gate, session, signal, log: this.deps.log, refs: this.deps.refs, notes: this.deps.notes, proposals: this.deps.proposals });
+      const ran = tool.run(input, {
+        gate: this.deps.gate,
+        session,
+        signal,
+        log: this.deps.log,
+        refs: this.deps.refs,
+        notes: this.deps.notes,
+        proposals: this.deps.proposals,
+        noteProposals: this.deps.noteProposals,
+      });
       // A synchronous tool is not awaited: from its checks to its row nothing else runs, so a write it plans cannot be raced.
       outcome = ran instanceof Promise ? await ran : ran;
     } catch (err) {
@@ -229,6 +240,8 @@ export class AgentToolRunner {
         outcome: rowOutcome,
         requestJson: requestJsonOf(rawArgs),
         errorMessage: detail ? text : null,
+        // What a writing call did, on its row only: the live feed's summary never carries it.
+        resultSummary: failure ? null : (outcome!.resultSummary ?? null),
       });
     };
     try {

@@ -128,10 +128,10 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       expect(modern.client.getNegotiatedProtocolVersion()).toBe(MODERN);
       expect(legacy.client.getNegotiatedProtocolVersion()).not.toBe(MODERN);
       const modernTools = (await modern.client.listTools()).tools;
-      expect(modernTools).toHaveLength(20);
+      expect(modernTools).toHaveLength(21);
       expect(modernTools).toEqual((await legacy.client.listTools()).tools);
       expect(modern.client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
-      // X28 §4: the one tool that writes says so, in both eras; every other one reads only.
+      // X28 §4 and X31 §5.4: the two tools that write say so, in both eras; every other one reads only.
       expect(modernTools.find((t) => t.name === 'propose_reference_rule')!.annotations).toEqual({
         title: 'Propose Reference Rule',
         readOnlyHint: false,
@@ -139,7 +139,14 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
         idempotentHint: true,
         openWorldHint: false,
       });
-      for (const tool of modernTools.filter((t) => t.name !== 'propose_reference_rule')) {
+      expect(modernTools.find((t) => t.name === 'submit_notes')!.annotations).toEqual({
+        title: 'Submit Notes',
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      });
+      for (const tool of modernTools.filter((t) => t.name !== 'propose_reference_rule' && t.name !== 'submit_notes')) {
         expect(tool.annotations, tool.name).toEqual({ title: tool.title, readOnlyHint: true, idempotentHint: true, openWorldHint: false });
       }
       // The same title on the tool and in its annotations: a client reads whichever its protocol version has.
@@ -194,7 +201,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       s.write(oversized());
       expect(await ended).toBe('');
       expect(s.destroyed || s.readableEnded).toBe(true);
-      expect((await other.client.listTools()).tools).toHaveLength(20);
+      expect((await other.client.listTools()).tools).toHaveLength(21);
     });
 
     it.each([
@@ -207,7 +214,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       await a.client.listTools();
       a.socket.write(oversized());
       await a.closed;
-      expect((await other.client.listTools()).tools).toHaveLength(20);
+      expect((await other.client.listTools()).tools).toHaveLength(21);
       expect(h.log.warn).toHaveBeenCalledWith('agent', 'Agent session closed: a message exceeded 1 MiB', { session: expect.any(String) });
       expect(h.log.warn).not.toHaveBeenCalledWith('agent', 'session transport error', expect.anything());
     });
@@ -510,6 +517,8 @@ describe('X29 pause on a real Connection', () => {
       ['suggest_references', on],
       // The same token in both eras: the second call is a repeat and answers the same id (X28 §4.1 step 6).
       ['propose_reference_rule', { connectionId: f.connectionId, sourceDb: f.dbName, sourceCollection: 'orders', sourceField: 'g', targetDb: f.dbName, targetCollection: 'groups', reason: 'g names a group' }],
+      // The same token in both eras: the second call replaces the line it filed and answers the same Note Proposal.
+      ['submit_notes', { ...on, notes: [{ field: 'g', text: 'The group the order belongs to.' }] }],
       ['distinct', { ...on, field: 'g' }],
       ['server_info', { connectionId: f.connectionId }],
       ['collection_stats', on],
@@ -533,7 +542,7 @@ describe('X29 pause on a real Connection', () => {
       return { ...listed, connections: listed.connections.map((c) => ({ ...c, databases: c.databases?.filter((db) => keep.has(db)) ?? null })) };
     };
     try {
-      expect(calls).toHaveLength(19);
+      expect(calls).toHaveLength(20);
       for (const [name, args] of calls) {
         const legacyRaw = await f.call(name, args);
         const currentRaw = await modern.client.callTool({ name, arguments: args });

@@ -26,6 +26,8 @@ export const AGENT_ERROR_CODES = [
   'PROPOSAL_DECLINED',
   'ALREADY_CONFIGURED',
   'PROPOSAL_LIMIT',
+  // X31 §5.4: submit_notes refuses a Note the value scan flags.
+  'NOTE_HAS_VALUE',
 ] as const;
 
 export type AgentErrorCode = (typeof AGENT_ERROR_CODES)[number];
@@ -59,6 +61,7 @@ const DEFAULT_MESSAGES: Record<AgentErrorCode, string> = {
   // Names no rule: an Agent learns that the field is covered, not by what.
   ALREADY_CONFIGURED: 'A Reference Rule already covers this source field.',
   PROPOSAL_LIMIT: 'This Agent already has 20 open Proposals. Wait until the user decides some of them.',
+  NOTE_HAS_VALUE: 'A Note holds what looks like a value copied from the data. Notes describe data and must not contain it.',
 };
 
 /** A call that waited its whole turn for a slot and was not run. */

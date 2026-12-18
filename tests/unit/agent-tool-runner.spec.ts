@@ -19,6 +19,14 @@ const NO_PROPOSALS = {
   },
 };
 
+/** No test here files or reads a Note Proposal: a call that reaches one is a bug in the test. */
+const NO_NOTE_PROPOSALS = {
+  submit: (): never => {
+    throw new Error('no Note Proposals in this test');
+  },
+  statusFor: () => null,
+};
+
 const session: AgentSessionIdentity = {
   sessionId: 's',
   tokenId: 't',
@@ -46,6 +54,7 @@ function runner(rows: AgentReadLogEntry[]) {
     log: { warn: () => undefined, error: () => undefined },
     refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
+      noteProposals: NO_NOTE_PROPOSALS,
   });
 }
 
@@ -127,6 +136,7 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
       log: { warn: () => undefined, error: () => undefined },
       refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
+      noteProposals: NO_NOTE_PROPOSALS,
       onRowWritten: (row, call) => {
         summaries.push(row);
         written.push(row.outcome);
@@ -330,6 +340,7 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
       log: { warn: () => undefined, error: () => undefined },
       refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
+      noteProposals: NO_NOTE_PROPOSALS,
     });
     const reply = await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'none' });
     expect(reply.kind).toBe('result');
@@ -338,11 +349,12 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
 });
 
 describe('AgentToolRunner tool context', () => {
-  it('hands a tool the Reference Rules, the Notes and the Proposals it was built with', async () => {
+  it('hands a tool the Reference Rules, the Notes, the Proposals and the Note Proposals it was built with', async () => {
     const refs = { effective: () => [] };
     const notes = { effective: () => [] };
     const proposals = { ...NO_PROPOSALS };
-    let seen: { refs: unknown; notes: unknown; proposals: unknown } | null = null;
+    const noteProposals = { ...NO_NOTE_PROPOSALS };
+    let seen: { refs: unknown; notes: unknown; proposals: unknown; noteProposals: unknown } | null = null;
     const r = new AgentToolRunner({
       gate: { checkToken: () => 'ok' } as unknown as AgentGate,
       tools: [
@@ -353,7 +365,7 @@ describe('AgentToolRunner tool context', () => {
           inputSchema: z.strictObject({}),
           annotations: { readOnlyHint: true, openWorldHint: false },
           run: (_input, ctx) => {
-            seen = { refs: ctx.refs, notes: ctx.notes, proposals: ctx.proposals };
+            seen = { refs: ctx.refs, notes: ctx.notes, proposals: ctx.proposals, noteProposals: ctx.noteProposals };
             return { text: 'x', count: 0 };
           },
         },
@@ -365,12 +377,14 @@ describe('AgentToolRunner tool context', () => {
       refs,
       notes,
       proposals,
+      noteProposals,
     });
     await r.call(session, 'probe', {}, new AbortController().signal);
-    expect(seen).toEqual({ refs, notes, proposals });
+    expect(seen).toEqual({ refs, notes, proposals, noteProposals });
     expect(seen!.refs).toBe(refs);
     expect(seen!.notes).toBe(notes);
     expect(seen!.proposals).toBe(proposals);
+    expect(seen!.noteProposals).toBe(noteProposals);
   });
 
   it('refuses a Proposal ACCESS_OFF once the token is no longer valid, and never reaches the Proposals', async () => {
@@ -384,6 +398,7 @@ describe('AgentToolRunner tool context', () => {
       log: { warn: () => undefined, error: () => undefined },
       refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
+      noteProposals: NO_NOTE_PROPOSALS,
     });
     const args = {
       connectionId: '2b1f6a3e-6f0e-4c1e-9b7a-0d6f7b5e9a11',
@@ -413,6 +428,7 @@ describe('AgentToolRunner tool context', () => {
       log: { warn: () => undefined, error: () => undefined },
       refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: { ...NO_PROPOSALS, propose: () => ({ id: '9b2f5c0e-8c1d-4b8e-9a39-1c3f9d2e7a10' }) },
+      noteProposals: NO_NOTE_PROPOSALS,
     });
     const args = {
       connectionId: CONNECTION,
@@ -462,6 +478,7 @@ describe('AgentToolRunner committing a tool write with its row', () => {
       log: { warn: (_s: string, _m: string, ctx?: unknown) => void warned.push(ctx), error: () => undefined },
       refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
+      noteProposals: NO_NOTE_PROPOSALS,
     });
     return { events, warned, call: () => r.call(session, 'write', {}, new AbortController().signal) };
   }
@@ -538,6 +555,7 @@ describe('AgentToolRunner error answers', () => {
       log: { warn: (_t: string, msg: string, data?: unknown) => void warned.push({ msg, data }), error: () => undefined },
       refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
+      noteProposals: NO_NOTE_PROPOSALS,
     });
     const text = async (name: string, args: unknown): Promise<string> => {
       const reply = await r.call(session, name, args, new AbortController().signal);
@@ -679,6 +697,7 @@ describe('AgentToolRunner error detail on the row (X27 §17.3)', () => {
       log: { warn: () => undefined, error: () => undefined },
       refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
+      noteProposals: NO_NOTE_PROPOSALS,
       ...(opts.onRowWritten === false ? {} : { onRowWritten: (row: AgentCallSummary) => void pushed.push(row) }),
     });
     const call = async (ask?: { canAsk: boolean; answer: 'none' | 'accept' | 'refused' }): Promise<string> => {
@@ -782,6 +801,7 @@ describe('AgentToolRunner footer count', () => {
       log: { warn: () => undefined, error: () => undefined },
       refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
+      noteProposals: NO_NOTE_PROPOSALS,
     });
     return { rows, call: () => r.call(session, 'sampler', {}, new AbortController().signal) };
   }

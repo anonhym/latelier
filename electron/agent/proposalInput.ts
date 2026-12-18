@@ -37,7 +37,7 @@ export const proposeInputSchema = z.strictObject({
 });
 
 export const getProposalInputSchema = z.strictObject({
-  proposalId: z.uuid().meta({ description: 'The proposalId that propose_reference_rule returned.' }),
+  proposalId: z.uuid().meta({ description: 'The proposalId that propose_reference_rule or submit_notes returned.' }),
 });
 
 export type ProposeInput = z.infer<typeof proposeInputSchema>;

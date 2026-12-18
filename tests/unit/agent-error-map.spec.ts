@@ -408,11 +408,11 @@ describe('the default messages', () => {
 });
 
 describe('the code list', () => {
-  it('is the sixteen stable codes and every one has a default message', () => {
+  it('is the seventeen stable codes and every one has a default message', () => {
     expect([...AGENT_ERROR_CODES].sort((a, b) => a.localeCompare(b))).toEqual(
       [
         'ACCESS_OFF', 'ALREADY_CONFIGURED', 'BUSY', 'CANCELLED', 'DB_ERROR', 'INTERNAL', 'INVALID_INPUT', 'JS_NOT_ALLOWED',
-        'NAMESPACE_DENIED', 'NOT_OPEN', 'NOT_SHARED', 'PROPOSAL_DECLINED', 'PROPOSAL_LIMIT', 'STAGE_NOT_ALLOWED', 'TIMEOUT',
+        'NAMESPACE_DENIED', 'NOT_OPEN', 'NOT_SHARED', 'NOTE_HAS_VALUE', 'PROPOSAL_DECLINED', 'PROPOSAL_LIMIT', 'STAGE_NOT_ALLOWED', 'TIMEOUT',
         'UNREACHABLE',
       ],
     );
