@@ -43,6 +43,12 @@ export class ConnectionRequests {
   private entries = new Map<string, Entry>();
   /** Pairs the user dismissed, per session: they make no new request until the session ends. */
   private dismissed = new Map<string, Set<string>>();
+  /**
+   * Pairs the user turned down in the Agent's host (declined or cancelled the
+   * question), per session. Unlike a dismissal the request stays on screen and
+   * keeps counting: the user answered the Agent, not the app.
+   */
+  private declinedInHost = new Map<string, Set<string>>();
   private now: () => number;
 
   constructor(now: () => number = Date.now) {
@@ -125,6 +131,21 @@ export class ConnectionRequests {
     return this.dismissed.get(sessionId)?.has(connectionId) === true;
   }
 
+  /** The user declined or cancelled the question in the Agent's host: later calls for the pair do not ask again this session. */
+  declineInHost(sessionId: string, connectionId: string): void {
+    let pairs = this.declinedInHost.get(sessionId);
+    if (!pairs) {
+      pairs = new Set();
+      this.declinedInHost.set(sessionId, pairs);
+    }
+    pairs.add(connectionId);
+  }
+
+  /** Whether the user turned this pair down, in the app or in the Agent's host: the Agent is then told not to retry and is not asked again. */
+  isOpenDeclined(sessionId: string, connectionId: string): boolean {
+    return this.isDismissed(sessionId, connectionId) || this.declinedInHost.get(sessionId)?.has(connectionId) === true;
+  }
+
   /** The session's Agent was renamed: its requests show the new name. Returns whether one changed. */
   renameSession(sessionId: string, tokenName: string): boolean {
     let renamed = false;
@@ -140,6 +161,7 @@ export class ConnectionRequests {
   /** The session ended: its requests go, and so do its dismissals. Returns whether a request went. */
   endSession(sessionId: string): boolean {
     this.dismissed.delete(sessionId);
+    this.declinedInHost.delete(sessionId);
     return this.removeWhere((r) => r.sessionId === sessionId);
   }
 

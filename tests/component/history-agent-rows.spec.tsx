@@ -119,6 +119,21 @@ describe('History with Agent rows', () => {
     expect(m.onRunHere).not.toHaveBeenCalled();
   });
 
+  it('Load hands over the limit the Agent sent', async () => {
+    const m = mount({ calls: [agentFind('k1', 5, { status: 'shipped' }, { request: JSON.stringify({ filter: { status: 'shipped' }, limit: 7 }) })] });
+    const row = (await screen.findAllByTestId('recent-agent-row'))[0]!;
+    fireEvent.click(within(row).getByRole('button', { name: /^Load / }));
+    expect(m.onLoad).toHaveBeenCalledWith(expect.objectContaining({ builder: expect.objectContaining({ limit: '7' }) }));
+  });
+
+  it('tells an Agent row\'s age the Agents way, never as a UTC date', async () => {
+    const old = new Date(Date.now() - 60 * 24 * 3_600_000);
+    mount({ calls: [agentFind('k-old', 0, {}, { ts: old.toISOString() })] });
+    const row = (await screen.findAllByTestId('recent-agent-row'))[0]!;
+    expect(row.textContent).toContain(old.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }));
+    expect(row.textContent).not.toContain(old.toISOString().slice(0, 10));
+  });
+
   it('offers Copy only on a refused call and on a cut one', async () => {
     mount({
       calls: [

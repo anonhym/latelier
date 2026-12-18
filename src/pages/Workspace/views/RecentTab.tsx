@@ -11,6 +11,8 @@ import { logFailure } from '../../../utils/rendererLog';
 import type { AgentCallRow, RecentQuery } from '@shared/types';
 import type { LegacySavedFindPayload } from '../legacyBuilder';
 import { findSeedPayload, requestText, resultText } from '../../../features/agents/activityRow';
+import { ago } from '../../../features/agents/agentsTime';
+import { useNow } from '../../../features/agents/useNow';
 import {
   DOCUMENTS_HISTORY_TOOLS,
   HISTORY_FILTERS,
@@ -472,6 +474,7 @@ function AgentRow({
 }) {
   const T = themeVars;
   const { call, seed, preview } = row;
+  const now = useNow();
   const request = requestText(call);
   const tooltip = agentChipTooltip(call);
   return (
@@ -508,7 +511,7 @@ function AgentRow({
             </span>
           </Tooltip>
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {relativeTime(call.ts, call.ts)} — {call.tool} · {resultText(call)}
+            {ago(call.ts, now, call.ts)} — {call.tool} · {resultText(call)}
           </span>
         </Text>
       </Box>

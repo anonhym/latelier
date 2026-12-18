@@ -92,6 +92,9 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
       name?: string | null;
       insert?: (row: AgentReadLogEntry) => void;
       declined?: (sessionId: string, connectionId: string) => boolean;
+      marked?: (sessionId: string, connectionId: string) => void;
+      opening?: boolean;
+      accessOn?: () => boolean;
     } = {},
   ) {
     const rows: AgentReadLogEntry[] = [];
@@ -102,6 +105,7 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
     const gate = {
       checkToken: opts.token ?? (() => 'ok'),
       listShared: () => [],
+      isOpening: () => opts.opening === true,
       acquire: async () => {
         acquired += 1;
         throw new AgentToolError('NOT_OPEN');
@@ -128,6 +132,8 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
         answered.push(call.answered);
       },
       ...(opts.declined ? { openDeclined: opts.declined } : {}),
+      ...(opts.marked ? { markOpenDeclined: opts.marked } : {}),
+      ...(opts.accessOn ? { accessOn: opts.accessOn } : {}),
     });
     return { r, rows, written, summaries, answered, acquired: () => acquired };
   }
@@ -218,6 +224,37 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
     expect(rows[0]!.bytes).toBe(Buffer.byteLength(reply.result.content[0]!.text));
   });
 
+  it('does not ask about a pair the user dismissed, and tells the Agent not to retry', async () => {
+    const { r, rows, written } = pausing({ declined: () => true });
+    const reply = await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'none' });
+    if (reply.kind !== 'result') throw new Error('expected a result, not a question');
+    expect(reply.result.content[0]!.text).toBe(`NOT_OPEN: ${NOT_OPEN_DECLINED_MESSAGE}`);
+    expect(rows.map((row) => row.outcome)).toEqual(['NOT_OPEN']);
+    expect(written).toEqual(['NOT_OPEN']);
+  });
+
+  it('records the pair as declined when the host answers decline or cancel, and only then', async () => {
+    const marked: Array<[string, string]> = [];
+    const { r } = pausing({ marked: (s, c) => void marked.push([s, c]) });
+    await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'none' });
+    await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'accept' });
+    await r.call(session, 'list_connections', {}, signal, { canAsk: true, answer: 'refused' });
+    expect(marked).toEqual([]);
+    await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'refused' });
+    expect(marked).toEqual([['s', CONNECTION]]);
+  });
+
+  it('says the Connection is still opening on an accepted retry while it connects, without asking or waiting', async () => {
+    const { r, rows } = pausing({ opening: true });
+    const reply = await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'accept' });
+    if (reply.kind !== 'result') throw new Error('expected a result');
+    expect(reply.result.content[0]!.text).toBe('NOT_OPEN: This Connection is still opening. Call the tool again in a few seconds.');
+    expect(rows.map((row) => row.outcome)).toEqual(['NOT_OPEN']);
+    // Only an accepted retry gets this text: a plain refusal while it connects still says the user was asked.
+    const plain = await r.call(session, 'find', findArgs, signal);
+    if (plain.kind === 'result') expect(plain.result.content[0]!.text).toBe(`NOT_OPEN: ${defaultAgentMessage('NOT_OPEN')}`);
+  });
+
   it('keeps the asked text when the pair was not dismissed, and never consults dismissal for another refusal', async () => {
     const seen: string[] = [];
     const { r } = pausing({ declined: (_s, c) => (seen.push(c), false) });
@@ -234,6 +271,22 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
     const reply = await r.call(session, 'list_connections', {}, signal, { canAsk: true, answer: 'refused' });
     expect(reply.kind === 'result' && reply.result.isError).toBeFalsy();
     expect(rows.map((row) => row.outcome)).toEqual(['ok']);
+  });
+
+  it.each([
+    [true, "ACCESS_OFF: Agent Access is turned off in L'Atelier. Ask the user to turn it on, then reconnect this MCP server."],
+    [false, "ACCESS_OFF: This Agent's token was revoked. Ask the user to copy the setup again from L'Atelier's Agents page, then reconnect this MCP server."],
+  ])('tells the Agent why a call was refused ACCESS_OFF (access off: %s)', async (off, text) => {
+    const { r } = pausing({ token: () => 'ACCESS_OFF', accessOn: () => !off });
+    const reply = await r.call(session, 'find', findArgs, signal);
+    if (reply.kind !== 'result') throw new Error('expected a result');
+    expect(reply.result.content[0]!.text).toBe(text);
+  });
+
+  it('keeps the generic ACCESS_OFF text when the runner cannot tell why', async () => {
+    const { r } = pausing({ token: () => 'ACCESS_OFF' });
+    const reply = await r.call(session, 'find', findArgs, signal);
+    if (reply.kind === 'result') expect(reply.result.content[0]!.text).toBe(`ACCESS_OFF: ${defaultAgentMessage('ACCESS_OFF')}`);
   });
 
   it('refuses a revoked token before it reads the answer, and ends the session', async () => {
@@ -699,5 +752,52 @@ describe('AgentToolRunner error detail on the row (X27 §17.3)', () => {
     expect(b.pushed[0]).toMatchObject({ outcome: 'DB_ERROR', serverCode: 292, codeName: 'QueryExceededMemoryLimitNoDiskUseAllowed' });
     expect(b.pushed[0]).not.toHaveProperty('errorMessage');
     expect(b.pushed[0]).not.toHaveProperty('requestJson');
+  });
+});
+
+describe('AgentToolRunner footer count', () => {
+  function runWith(outcome: { count: number; returned?: number }) {
+    const rows: AgentReadLogEntry[] = [];
+    const tool = {
+      name: 'sampler',
+      description: 'x',
+      inputSchema: z.strictObject({}),
+      annotations: { readOnlyHint: true, openWorldHint: false as const },
+      run: () => ({ text: 'body', ...outcome }),
+    };
+    const r = new AgentToolRunner({
+      gate: { checkToken: () => 'ok' } as unknown as AgentGate,
+      tools: [tool],
+      readLog: { insert: (row) => (rows.push(row), 'id') },
+      tokens: { touchLastUsed: () => undefined },
+      connections: { findById: () => null },
+      log: { warn: () => undefined, error: () => undefined },
+      refs: { effective: () => [] },
+      proposals: NO_PROPOSALS,
+    });
+    return { rows, call: () => r.call(session, 'sampler', {}, new AbortController().signal) };
+  }
+
+  it('shows the items in the answer in the footer and the documents read in the Read Log', async () => {
+    const { rows, call } = runWith({ count: 50, returned: 3 });
+    const reply = await call();
+    if (reply.kind !== 'result') throw new Error('expected a result');
+    expect(reply.result.content[0]!.text).toMatch(/\nReturned 3 items\. truncated: false\./);
+    expect(rows[0]!.docCount).toBe(50);
+  });
+
+  it('shows the counted total when the tool sets no separate figure', async () => {
+    const { rows, call } = runWith({ count: 7 });
+    const reply = await call();
+    if (reply.kind !== 'result') throw new Error('expected a result');
+    expect(reply.result.content[0]!.text).toMatch(/\nReturned 7 items\. /);
+    expect(rows[0]!.docCount).toBe(7);
+  });
+
+  it('shows a returned count of zero, not the counted total', async () => {
+    const { call } = runWith({ count: 9, returned: 0 });
+    const reply = await call();
+    if (reply.kind !== 'result') throw new Error('expected a result');
+    expect(reply.result.content[0]!.text).toMatch(/\nReturned 0 items\. /);
   });
 });

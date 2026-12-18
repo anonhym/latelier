@@ -123,7 +123,7 @@ From top to bottom:
 - **Needs you** for this session.
 - **Activity**: `agentAccess:list-calls` for the session, newest first, appended live from `agentAccess:call-event`. Columns: time, tool, target, result (`50 docs · 38 ms`, `refused · not open`, `truncated · bytes`, and `asked you to open {Connection}` for an `INPUT_REQUIRED` asking round, [X29 §5](./X29-agent-access-mcp-2026.md)). A refused row has the warning tint. **Refused only** filters; paging loads older rows on scroll. A row opens a detail panel:
   - the request as sent, as JSON text, with the limits applied and the outcome;
-  - **Open as query** on an `ok` row of `find`, `count` or `aggregate` whose request was not cut at 16 KiB. It opens a collection tab with the filter, sort and projection, or the pipeline, in place and **does not run it**: it would run with the user's permissions, so the user reads it and presses Run. A find or count marks the tab Agent-seeded in its stored state (`agentSeeded`), and an Agent-seeded query never runs automatically: not on landing, not when its Connection connects later, and not after a relaunch as the tab restored in front (W01 §14.10). The user's first Run in that tab clears the mark, and the tab restores as any other from then on. A pipeline opens on the Aggregation view, which never runs by itself;
+  - **Open as query** on an `ok` row of `find`, `count` or `aggregate` whose request was not cut at 16 KiB. It opens a collection tab with the filter, sort, projection and limit (a count's filter only), or the pipeline, in place; the Agent's `skip` is not carried, since a tab's skip is its page times its page size. It **does not run it**: it would run with the user's permissions, so the user reads it and presses Run. A find or count marks the tab Agent-seeded in its stored state (`agentSeeded`), and an Agent-seeded query never runs automatically: not on landing, not when its Connection connects later, and not after a relaunch as the tab restored in front (W01 §14.10). The user's first Run in that tab clears the mark, and the tab restores as any other from then on. A pipeline opens on the Aggregation view, which never runs by itself;
   - **Copy** on every row. A refused or cut request gets Copy only, because a document can steer an Agent into asking for `$out` or `$merge`, and that must never be one click from running.
 - An ended session's page shows the same sections, read-only.
 
@@ -156,7 +156,7 @@ The gear in the Agents sidebar header opens it in the Agents tab:
 - **Agent Access**: the switch (X27 §3.1's main dialog to turn on; off is immediate) and one status line.
 - **Bridge**: installed or not, its path, and **Remove bridge** (refused while Agent Access is on, as today).
 - **Troubleshooting**, collapsed: the socket path and, on Windows, X27 §4.3's pipe caveat in plain words.
-- **What an Agent can do**: the tools in groups. Explore: list Connections, databases, collections and indexes, collection schema, collection stats, server info. Read: find, count, distinct values, aggregate. Check: explain. Relations: list and suggest references. Propose: a Reference Rule. Then the limits from X27 §6.4 and §9.2 as a short table.
+- **What an Agent can do**: the tools in groups. Explore: list Connections, databases, collections and indexes, collection schema, collection stats, server info. Read: find, count, distinct values, aggregate. Check: explain. Relations: list and suggest references. Propose: a Reference Rule, and reading the status of a Proposal it filed. Then the limits from X27 §6.4 and §9.2 as a short table.
 - **What an Agent never does**: write to a database, see a host, URI or credential, open a Connection, run `$out` or `$merge`, read `admin`, `local`, `config` or `system.*`.
 - **Prompts that work**: three examples ("Which collections in Local dev reference customers?", "How many orders failed yesterday on Local dev?", "Propose Reference Rules for shop.orders").
 
@@ -173,7 +173,7 @@ One list model, used on Home, on a session page and by the toasts:
 
 - Newest first. Later Proposals sit under a collapsed **Later ({n})**, each with **Review** and **Move back**.
 - The badge counts Connection requests and `pending` Proposals only.
-- An empty list says "Nothing needs you. Agents never write; when one needs something, it shows here."
+- An empty list says "Nothing needs you. Agents never change your data; when one needs something, it shows here."
 
 ## 9. In a collection's History
 
@@ -195,7 +195,8 @@ Agent calls on a collection appear in its Saved | History popover ([W10 §6](./W
   - Proposal: **Review** (switches to Agents mode on it), **Later** (hides the toast; the item stays in Needs you).
 - A request toast **stays until acted on or dismissed** (✕). Dismissing hides the toast only; the badge keeps the item.
 - From the fourth open request toast, they fold into one: "{n} Agent requests" with **Open Agents**.
-- In Agents mode no toast is shown: the item appears in the list in place.
+- No toast is shown while the Needs you list is on screen: the Agents tab in front, on Home. The item appears in the list in place. Agents mode alone does not suppress it: with a collection tab in front, or on another Agents page, the toast shows as in Databases mode.
+- **Open {Connection}** on a toast, in Needs you or on Home is the user's ordinary connect action. If it fails, a notification says "Could not open {Connection}. {reason}", since the Connection pane that would show the error is not on screen.
 - The region is `role="region"` with `aria-label="Agent requests"`; each toast is `role="status"` and never takes focus.
 
 ### 10.2 What moves out of Databases mode
@@ -260,7 +261,7 @@ Settled for §19 on 2026-12-10, inside the approved layout, with no new canvas r
 - Open as query fills a tab without running, only for an `ok`, uncut `find`, `count` or `aggregate`. Refused and cut requests offer Copy only.
 - An Agent-seeded query (Open as query, History Load) never runs automatically: not on landing, not on a later connect, not after a relaunch. The user's first Run clears the mark.
 - Connect an Agent reports "copied" only after main resolves, never shows a token, and turns to "Connected" on the token's first session.
-- In Databases mode each new request toasts once, stays until acted on or dismissed, and folds into one from the fourth. In Agents mode nothing toasts.
+- Each new request toasts once, stays until acted on or dismissed, and folds into one from the fourth. While the Needs you list is on screen (the Agents tab in front, on Home) nothing toasts.
 - The status-bar Agents control is gone. The Switcher, Connections table and Server Tab have no Share entries. The navigator root keeps them, and the marker sits before the name.
 - A collection's History lists that collection's Agent calls with a chip, filters All · Mine · Agents, and Agent rows Load without running.
 - Every Agent-supplied string renders as text only.

@@ -38,10 +38,10 @@ const request = (sessionId: string, over: Partial<AgentConnectionRequest> = {}):
 const items = (requests: AgentConnectionRequest[], proposals = [] as ReturnType<typeof proposal>[]): NeedsYouItem[] =>
   needsYouItems({ connectionRequests: requests }, NOW, proposals, []);
 
-const step = (prev: ToastState, list: NeedsYouItem[], over: { agentsMode?: boolean; proposalsLoaded?: boolean } = {}) =>
-  stepToasts(prev, { items: list, agentsMode: over.agentsMode ?? false, proposalsLoaded: over.proposalsLoaded ?? true });
+const step = (prev: ToastState, list: NeedsYouItem[], over: { needsYouVisible?: boolean; proposalsLoaded?: boolean } = {}) =>
+  stepToasts(prev, { items: list, needsYouVisible: over.needsYouVisible ?? false, proposalsLoaded: over.proposalsLoaded ?? true });
 
-const keysOf = (state: ToastState, list: NeedsYouItem[], agentsMode = false) => toastCards(state, list, agentsMode).map((c) => c.key);
+const keysOf = (state: ToastState, list: NeedsYouItem[], needsYouVisible = false) => toastCards(state, list, needsYouVisible).map((c) => c.key);
 
 describe('stepToasts', () => {
   it('starts with no toast up, nothing seen, and no Proposal baseline', () => {
@@ -91,28 +91,28 @@ describe('stepToasts', () => {
     expect(updated).toHaveLength(1);
   });
 
-  it('shows nothing in Agents mode, and an item that arrived there never toasts afterwards', () => {
+  it('shows nothing while the Needs you list is on screen, and an item that arrived then never toasts afterwards', () => {
     const one = items([request('s1')]);
-    let s = step(INITIAL_TOASTS, one, { agentsMode: true });
+    let s = step(INITIAL_TOASTS, one, { needsYouVisible: true });
     expect(keysOf(s, one, true)).toEqual([]);
     expect(s.seen.has('s1\u0000c-shop')).toBe(true);
-    s = step(s, one, { agentsMode: false });
+    s = step(s, one, { needsYouVisible: false });
     expect(keysOf(s, one)).toEqual([]);
   });
 
-  it('hides open toasts in Agents mode and shows them again back in Databases mode', () => {
+  it('hides open toasts while the Needs you list is on screen and shows them again after', () => {
     const one = items([request('s1')]);
     const s = step(INITIAL_TOASTS, one);
     expect(toastCards(s, one, true)).toEqual([]);
     expect(keysOf(s, one, false)).toEqual(['s1\u0000c-shop']);
   });
 
-  it('keeps an item forgotten in Agents mode when it leaves there too', () => {
+  it('keeps an item forgotten while the list is on screen when it leaves there too', () => {
     const one = items([request('s1')]);
-    let s = step(INITIAL_TOASTS, one, { agentsMode: true });
+    let s = step(INITIAL_TOASTS, one, { needsYouVisible: true });
     // One leaves and another arrives in the same step: the state still changes.
     const other = items([request('s2')]);
-    s = step(s, other, { agentsMode: true });
+    s = step(s, other, { needsYouVisible: true });
     expect([...s.seen]).toEqual(['s2\u0000c-shop']);
   });
 

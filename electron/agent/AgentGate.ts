@@ -149,6 +149,11 @@ export class AgentGate {
     });
   }
 
+  /** Whether the Connection is on its way to open: a user who accepted a request has acted, and the pool has not finished. */
+  isOpening(connectionId: string): boolean {
+    return this.deps.pool.status(connectionId).status === 'connecting';
+  }
+
   /** Throws the refusal for a Connection that fails a gate. */
   assertConnection(connectionId: string): void {
     const verdict = this.checkConnection(connectionId);

@@ -285,7 +285,9 @@ describe('Agent Proposals (X28)', () => {
       open.push(c);
       const stranger = textOf(await call(c, 'get_proposal', { proposalId: id }));
       const unknown = textOf(await call(c, 'get_proposal', { proposalId: randomUUID() }));
-      expect(stranger).toBe('INVALID_INPUT: The input is invalid. proposalId: unknown');
+      expect(stranger).toBe(
+        'INVALID_INPUT: No Proposal with this proposalId was filed by this Agent. Use the proposalId that propose_reference_rule returned.',
+      );
       expect(unknown).toBe(stranger);
     });
 

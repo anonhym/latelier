@@ -282,7 +282,9 @@ describe('Agent metadata tools', () => {
     it('samples sampleSize documents, defaulting to 50, with $sample, comment, maxTimeMS and allowDiskUse false', async () => {
       const dflt = await f.call('collection_schema', f.on('orders'));
       expect(body<SchemaBody>(dflt).sampled).toBe(50);
-      expect(metaOf(dflt)).toMatchObject({ count: 50 });
+      // The footer counts the field paths in the answer; the Read Log keeps the documents sampled.
+      expect(metaOf(dflt)).toMatchObject({ count: body<SchemaBody>(dflt).fields.length });
+      expect(f.rows().at(-1)).toMatchObject({ tool: 'collection_schema', doc_count: 50 });
       const sent = f.m.commands.find((c) => c.name === 'aggregate');
       expect(sent?.command).toMatchObject({ pipeline: [{ $sample: { size: 50 } }], comment: 'latelier-agent', maxTimeMS: 10_000, allowDiskUse: false });
 
@@ -324,7 +326,7 @@ describe('Agent metadata tools', () => {
       const schema = body<SchemaBody>(r);
       expect(schema.sampled).toBeGreaterThan(90);
       expect(schema.sampled).toBeLessThan(130);
-      expect(metaOf(r)).toMatchObject({ truncated: true, appliedLimits: ['bytes'], count: schema.sampled });
+      expect(metaOf(r)).toMatchObject({ truncated: true, appliedLimits: ['bytes'], count: schema.fields.length });
       expect(textOf(r)).toMatch(/Incomplete: the sample hit its size limit\.\nReturned \d+ items\. truncated: true\. limits: bytes\. \d+ ms\.$/);
       expect(textOf(r)).not.toContain('xxxxxxxx');
     });

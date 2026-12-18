@@ -5,6 +5,7 @@ import {
   agentsPageCrumbs,
   agentsTabLabel,
   folderLastSegment,
+  needsYouOnScreen,
   sessionWhere,
   type AgentsPageNames,
 } from '../../src/features/agents/agentsPage';
@@ -136,5 +137,22 @@ describe('crumbs carry the page they open', () => {
 
   it('prefers the live session\'s token over the one the link carried', () => {
     expect(agentsPageCrumbs({ kind: 'session', sessionId: 's1', tokenId: 'stale' }, names)[0]?.page).toEqual({ kind: 'agent', tokenId: 't1' });
+  });
+});
+
+describe('needsYouOnScreen', () => {
+  it('is true only for the Agents tab in front on Home', () => {
+    expect(needsYouOnScreen(true, HOME_PAGE)).toBe(true);
+    expect(needsYouOnScreen(true, { kind: 'home', proposalId: 'p1' })).toBe(true);
+  });
+
+  it('is false with another tab in front, whatever page the Agents tab last showed', () => {
+    expect(needsYouOnScreen(false, HOME_PAGE)).toBe(false);
+  });
+
+  it('is false on every other Agents page', () => {
+    for (const page of [{ kind: 'connect' }, { kind: 'setup' }, { kind: 'activity' }, { kind: 'agent', tokenId: 't1' }, { kind: 'session', sessionId: 's1' }] as const) {
+      expect(needsYouOnScreen(true, page)).toBe(false);
+    }
   });
 });

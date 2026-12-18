@@ -38,7 +38,8 @@ const DEFAULT_MESSAGES: Record<AgentErrorCode, string> = {
   // The same text for an unknown id and an unshared Connection, so an Agent cannot learn that an id exists.
   NOT_SHARED: 'No shared Connection has this id. Call list_connections for the ids you can use.',
   // X27 §16.6: the refusal raised a Connection request the user sees in L'Atelier.
-  NOT_OPEN: "This Connection is not open. L'Atelier has asked the user to open it; try again after they do.",
+  NOT_OPEN:
+    "This Connection is not open. L'Atelier has asked the user to open it. Call list_connections to see when its state is \"available\", or ask the user to tell you when it is open.",
   ACCESS_OFF: 'This Agent Token is no longer valid, or Agent Access is off.',
   NAMESPACE_DENIED: 'The admin, local and config databases and system.* collections are never readable by Agents.',
   STAGE_NOT_ALLOWED: 'This pipeline stage is not allowed.',
@@ -78,6 +79,17 @@ export const RECORD_FAILED_MESSAGE =
  */
 export const NOT_OPEN_DECLINED_MESSAGE =
   'The Connection is shared but not open, and the user chose not to open it now. Do not retry unless the user asks you to.';
+
+/** The user accepted the question and the Connection has not finished opening: waiting briefly is the whole remedy. */
+export const NOT_OPEN_OPENING_MESSAGE = 'This Connection is still opening. Call the tool again in a few seconds.';
+
+/** The token is gone: revoked or regenerated while Agent Access is on. */
+export const ACCESS_OFF_TOKEN_REVOKED_MESSAGE =
+  "This Agent's token was revoked. Ask the user to copy the setup again from L'Atelier's Agents page, then reconnect this MCP server.";
+
+/** The Agent Access switch is off. */
+export const ACCESS_OFF_SWITCHED_OFF_MESSAGE =
+  "Agent Access is turned off in L'Atelier. Ask the user to turn it on, then reconnect this MCP server.";
 
 export function defaultAgentMessage(code: AgentErrorCode): string {
   return DEFAULT_MESSAGES[code];

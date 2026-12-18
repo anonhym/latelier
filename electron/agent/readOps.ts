@@ -192,7 +192,7 @@ export async function runCount(input: CountInput, ctx: ToolContext): Promise<Too
       : await collection.countDocuments(filter, { ...options, allowDiskUse: false });
     lease.assertStill();
     const missing = total === 0 ? await missingCollectionNote(lease, ctx, input.database, input.collection) : null;
-    return { text: wrap(JSON.stringify({ count: total, estimate }), { truncationNote: missing ?? undefined }), count: total, estimate };
+    return { text: wrap(JSON.stringify({ count: total, estimate }), { truncationNote: missing ?? undefined }), count: total, returned: 1, estimate };
   });
 }
 
@@ -344,6 +344,8 @@ export function runCollectionSchema(input: CollectionSchemaInput, ctx: ToolConte
       text: wrap(body.json.slice(1, -1), { truncationNote: joinNotes(note, missing) }),
       // What was read from the database, which is what the Agent Read Log counts.
       count: result.sampled,
+      // The footer counts what the answer holds, not the documents sampled to build it.
+      returned: result.fields.length,
       truncated: applied.length > 0,
       appliedLimits: applied,
     };

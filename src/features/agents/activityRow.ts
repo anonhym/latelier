@@ -135,7 +135,11 @@ export interface QueryTarget {
   collection: string;
 }
 
-/** What a find or count opens as: the filter, sort and projection as the Filter Bar holds them. */
+/**
+ * What a find or count opens as: the filter, sort, projection and limit as the
+ * Filter Bar holds them. The Agent's `skip` has no field of its own in a tab,
+ * where it is the page times the page size, so it is not carried.
+ */
 export interface FindSeed extends QueryTarget {
   kind: 'find';
   queryRaw: string;
@@ -143,6 +147,8 @@ export interface FindSeed extends QueryTarget {
   sort: string;
   /** Blank when the Agent sent none. */
   projectionRaw: string;
+  /** The Agent's `limit` as the Limit field holds it; blank when it sent none, and always for a count. */
+  limit: string;
 }
 
 /** What an aggregate opens as: its stages. */
@@ -180,6 +186,20 @@ function pipelineStages(value: unknown): Stage[] | null {
   return stages;
 }
 
+/** The number types `ejsonParse` revives a canonical `$numberInt`, `$numberLong` and `$numberDouble` to. */
+const BSON_NUMBERS: ReadonlySet<string> = new Set(['Int32', 'Long', 'Double']);
+
+/**
+ * An Agent's `limit` (an integer, at most 200) as text for the Limit field;
+ * blank for anything else. The request may hold it as a plain number or as a
+ * canonical `$numberInt`, which parses to a BSON number object.
+ */
+function limitText(value: unknown): string {
+  const bsonNumber = typeof value === 'object' && value !== null && BSON_NUMBERS.has((value as { _bsontype: string })._bsontype);
+  const n = typeof value === 'number' ? value : bsonNumber ? Number(String(value)) : Number.NaN;
+  return Number.isInteger(n) && n >= 1 ? String(n) : '';
+}
+
 /**
  * What Open as query (and History's Load) fills a tab with, or null when the
  * row offers Copy only: anything but an `ok` find, count or aggregate, a
@@ -209,7 +229,8 @@ export function querySeed(row: AgentCallRow): QuerySeed | null {
   const sort = row.tool === 'find' ? documentText(own('sort'), '') : '';
   const projectionRaw = row.tool === 'find' ? documentText(own('projection'), '') : '';
   if (queryRaw === null || sort === null || projectionRaw === null) return null;
-  return { kind: 'find', ...target, queryRaw, sort, projectionRaw };
+  const limit = row.tool === 'find' ? limitText(own('limit')) : '';
+  return { kind: 'find', ...target, queryRaw, sort, projectionRaw, limit };
 }
 
 /** Open as query is offered only where `querySeed` has something to open. */
@@ -219,8 +240,9 @@ export function canOpenAsQuery(row: AgentCallRow): boolean {
 
 /**
  * A find seed as a saved find, so it loads through the one path a saved
- * query takes (`hydrateFindPayload`): the filter, sort and projection, and
- * nothing else of the tab's builder kept, since the Agent sent nothing else.
+ * query takes (`hydrateFindPayload`): the filter, sort, projection and limit
+ * the Agent sent. The rest of the tab's builder is cleared: the Agent has no
+ * collation, hint or read preference to carry.
  */
 export function findSeedPayload(seed: FindSeed): LegacySavedFindPayload {
   return {
@@ -230,7 +252,7 @@ export function findSeedPayload(seed: FindSeed): LegacySavedFindPayload {
       conditions: [],
       logic: 'AND',
       sort: seed.sort,
-      limit: '',
+      limit: seed.limit,
       projection: [],
       projectionRaw: seed.projectionRaw,
     } as LegacySavedFindPayload['builder'],

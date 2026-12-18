@@ -70,6 +70,13 @@ describe('list_connections bounds', () => {
     expect(out.text).toContain('databasesTruncated');
   });
 
+  it('adds an app-written note after the envelope when no Connection is shared, and only then', async () => {
+    const empty = await tool.run({}, context({ shared: [], databases: () => [] }));
+    expect(empty.text.split('\n').at(-1)).toBe("No Connection is shared with Agents yet. Ask the user to share one in L'Atelier (Agents page).");
+    const some = await tool.run({}, context({ shared: [{ id: 'a', name: 'one' }], databases: () => ['d'] }));
+    expect(some.text).not.toContain('No Connection is shared');
+  });
+
   it('leaves a Connection at exactly the limit whole', async () => {
     const out = await tool.run({}, context({ shared: [{ id: 'a', name: 'edge' }], databases: () => names(LISTING_LIMIT) }));
     const [row] = parse(out.text).connections;

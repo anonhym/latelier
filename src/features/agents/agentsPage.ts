@@ -41,6 +41,15 @@ export type AgentsPage =
 
 export const HOME_PAGE: AgentsPage = { kind: 'home' };
 
+/**
+ * Whether the Needs you list is on screen (X30 §10.1): the Agents tab in front
+ * on Home. Agents mode alone is not enough: a collection tab, or another
+ * Agents page, can be in front of it.
+ */
+export function needsYouOnScreen(agentsTabFocused: boolean, page: AgentsPage): boolean {
+  return agentsTabFocused && page.kind === 'home';
+}
+
 /** Just what the label needs of a live session. */
 export interface AgentsPageSession {
   id: string;

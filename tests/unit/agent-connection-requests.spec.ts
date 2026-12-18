@@ -220,6 +220,34 @@ describe('ConnectionRequests', () => {
     expect(reqs.list()[0]).toMatchObject({ count: 2, lastOutcome: 'refused' });
   });
 
+  it('remembers a pair the host turned down for the session, keeps its request and keeps counting', () => {
+    reqs.observe(row(), null);
+    expect(reqs.isOpenDeclined('s1', 'c1')).toBe(false);
+    reqs.declineInHost('s1', 'c1');
+    expect(reqs.isOpenDeclined('s1', 'c1')).toBe(true);
+    expect(reqs.isOpenDeclined('s1', 'c2')).toBe(false);
+    expect(reqs.isOpenDeclined('s2', 'c1')).toBe(false);
+    // Not a dismissal: the request stays and a further refusal still updates it.
+    expect(reqs.isDismissed('s1', 'c1')).toBe(false);
+    expect(reqs.observe(row({ tool: 'count' }), null)).toBe('updated');
+    expect(reqs.list()).toEqual([expect.objectContaining({ count: 2, lastTool: 'count' })]);
+    reqs.endSession('s1');
+    expect(reqs.isOpenDeclined('s1', 'c1')).toBe(false);
+  });
+
+  it('keeps two Connections declined in the host by one session both declined', () => {
+    reqs.declineInHost('s1', 'c1');
+    reqs.declineInHost('s1', 'c2');
+    expect(reqs.isOpenDeclined('s1', 'c1')).toBe(true);
+    expect(reqs.isOpenDeclined('s1', 'c2')).toBe(true);
+    expect(reqs.isOpenDeclined('s1', 'c3')).toBe(false);
+  });
+
+  it('counts a dismissal as turned down too', () => {
+    reqs.dismiss('s1', 'c1');
+    expect(reqs.isOpenDeclined('s1', 'c1')).toBe(true);
+  });
+
   it('says whether a pair was dismissed, until its session ends', () => {
     expect(reqs.isDismissed('s1', 'c1')).toBe(false);
     reqs.dismiss('s1', 'c1');

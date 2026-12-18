@@ -201,23 +201,23 @@ describe('Agent read tools', () => {
   describe('count', () => {
     it('counts exactly with a filter', async () => {
       const r = await f.call('count', { ...f.on('orders'), filter: { group: 0 } });
-      expect(metaOf(r)).toMatchObject({ count: 20, estimate: false });
+      expect(metaOf(r)).toMatchObject({ count: 1, estimate: false });
       expect(textOf(r)).toContain('{"count":20,"estimate":false}');
     });
 
     it('treats an empty filter like an absent one: a labelled estimate from the metadata, not a scan', async () => {
       const r = await f.call('count', { ...f.on('orders'), filter: {} });
-      expect(metaOf(r)).toMatchObject({ count: 60, estimate: true });
+      expect(metaOf(r)).toMatchObject({ count: 1, estimate: true });
       expect(textOf(r)).toContain('{"count":60,"estimate":true}');
       expect(f.m.commands.map((c) => c.name)).toEqual(['count']);
       // A filter that merely holds a key is not empty.
       const exact = await f.call('count', { ...f.on('orders'), filter: { n: { $gt: 0 } } });
-      expect(metaOf(exact)).toMatchObject({ count: 60, estimate: false });
+      expect(metaOf(exact)).toMatchObject({ count: 1, estimate: false });
     });
 
     it('uses the collection metadata without a filter and labels it an estimate', async () => {
       const r = await f.call('count', f.on('orders'));
-      expect(metaOf(r)).toMatchObject({ count: 60, truncated: false, appliedLimits: [], estimate: true });
+      expect(metaOf(r)).toMatchObject({ count: 1, truncated: false, appliedLimits: [], estimate: true });
       const sent = f.m.commands.find((c) => c.name === 'count');
       expect(sent?.command).toMatchObject({ comment: 'latelier-agent', maxTimeMS: 10_000 });
     });
@@ -652,6 +652,8 @@ describe('Agent relation tools (X27 §16.7)', () => {
       for (const c of sent) expect(c.command).toMatchObject({ comment: 'latelier-agent', maxTimeMS: 10_000 });
       expect(sent.find((c) => c.name === 'find')!.command).toMatchObject({ limit: 25 });
       expect(f.rows().at(-1)).toMatchObject({ tool: 'suggest_references', outcome: 'ok', doc_count: 25 });
+      // The footer counts the candidates in the answer, not the documents read to find them.
+      expect(metaOf(r)).toMatchObject({ count: 2 });
     });
 
     it('reads up to sampleSize documents, at most 200', async () => {
@@ -698,7 +700,7 @@ describe('Agent relation tools (X27 §16.7)', () => {
           ['suggest_references', closed.on('refs_orders')],
         ] as const) {
           expect(textOf(await closed.call(tool, args))).toBe(
-            "NOT_OPEN: This Connection is not open. L'Atelier has asked the user to open it; try again after they do.",
+            "NOT_OPEN: This Connection is not open. L'Atelier has asked the user to open it. Call list_connections to see when its state is \"available\", or ask the user to tell you when it is open.",
           );
         }
       } finally {

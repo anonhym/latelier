@@ -1,7 +1,7 @@
 import type { ConnectionRequestItem, NeedsYouItem, ProposalItem } from './needsYou';
 
 /**
- * Agent toasts in Databases mode (X30 §10.1), as a pure state step. Each new
+ * Agent toasts (X30 §10.1), as a pure state step. Each new
  * Needs you item toasts once; a later refusal of the same pair has the same
  * key, so its toast is drawn from the newer item in place and never added
  * again. A toast stays until it is acted on or dismissed, and either only
@@ -27,8 +27,12 @@ export const FOLD_AT = 4;
 export interface ToastInput {
   /** Every open Connection request and `pending` Proposal. */
   items: readonly NeedsYouItem[];
-  /** In Agents mode the item shows in the list in place: it is seen, never toasted. */
-  agentsMode: boolean;
+  /**
+   * True only while the Needs you list is on screen: the Agents tab in front on
+   * its Home page. The item shows in the list in place, so it is seen, never
+   * toasted. A collection tab in front, or another Agents page, does not count.
+   */
+  needsYouVisible: boolean;
   /** False until the first list of Proposals has been read. */
   proposalsLoaded: boolean;
 }
@@ -48,7 +52,7 @@ export function stepToasts(prev: ToastState, input: ToastInput): ToastState {
     // A Proposal waits for the first list: it is the baseline, or a new one.
     if (item.kind === 'proposal' && !input.proposalsLoaded) continue;
     seen.add(item.key);
-    if (input.agentsMode) continue;
+    if (input.needsYouVisible) continue;
     if (item.kind === 'proposal' && baselining) continue;
     added.push(item.key);
   }
@@ -87,12 +91,12 @@ export type ToastCard =
   | { kind: 'fold'; key: 'fold'; count: number };
 
 /**
- * The cards to draw, newest on top, each from the item as it is now. None in
- * Agents mode. From the fourth request toast the request toasts are one
+ * The cards to draw, newest on top, each from the item as it is now. None while
+ * the Needs you list is on screen. From the fourth request toast the request toasts are one
  * "{n} Agent requests" card, where the newest of them stood.
  */
-export function toastCards(state: ToastState, items: readonly NeedsYouItem[], agentsMode: boolean): ToastCard[] {
-  if (agentsMode) return [];
+export function toastCards(state: ToastState, items: readonly NeedsYouItem[], needsYouVisible: boolean): ToastCard[] {
+  if (needsYouVisible) return [];
   const byKey = new Map(items.map((i) => [i.key, i]));
   const cards: ToastCard[] = [];
   for (const key of state.open) {

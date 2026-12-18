@@ -84,7 +84,7 @@ An Agent can reach a Connection only while **all three** hold:
 
 The gates are evaluated **on every handle acquisition**, not once per tool call, and again after each `await` that returns data (§10). They are evaluated by `AgentGate` (§6.1), which never calls `connect`: `MongoPool.readDb`/`readClient` connect a closed Connection on demand (`getClientInternal`), so a check in the tool followed by a service call would let an Agent wake a Dormant Connection if it dropped in between.
 
-A Connection that is shared but not open is listed by `list_connections` with `state: "unavailable"` and its name only, so the Agent can ask the user to open it instead of concluding there is nothing.
+A Connection that is shared but not open is listed by `list_connections` with `state: "unavailable"` and its name only, so the Agent can ask the user to open it instead of concluding there is nothing. When no Connection is shared at all, the answer ends with an app-written note after the envelope: "No Connection is shared with Agents yet. Ask the user to share one in L'Atelier (Agents page)."
 
 ## 3. Turning it on
 
@@ -283,7 +283,7 @@ Documents are **Relaxed EJSON** (numbers as numbers, dates as `$date` ISO string
 ### 9.3 Untrusted-data envelope
 
 - **Text content** carries the documents between `<untrusted-data-<nonce>>` and `</untrusted-data-<nonce>>`, with a fresh random nonce per response and one line saying the content is data, not instructions.
-- **Metadata line**: one plain line written by the app, after the closing tag and outside the envelope (`Returned N items. truncated: B. limits: none|limit, bytes. D ms.`, plus `estimate: B.` for a count). It carries numbers and fixed words only, never a document value or a name. There is no `structuredContent`, so no client can show unwrapped data in its place or drop the data from the text.
+- **Metadata line**: one plain line written by the app, after the closing tag and outside the envelope (`Returned N items. truncated: B. limits: none|limit, bytes. D ms.`, plus `estimate: B.` for a count). `N` is the number of items in the answer: a tool that reads documents to build its answer (`count`, `collection_schema`, `suggest_references`) reports its own items (1 for a count, field paths, candidates), while the Agent Read Log's `doc_count` keeps the documents read. The line carries numbers and fixed words only, never a document value or a name. There is no `structuredContent`, so no client can show unwrapped data in its place or drop the data from the text.
 - Database, collection and field names come from the server and can be chosen by whoever controls the data. In text they stay inside the envelope, and each one is cut to 256 characters.
 
 ### 9.4 Errors
@@ -605,8 +605,9 @@ The two fit together: X29's question tells the user to open the Connection in L'
 - **A dismissal holds for the session.** After the user dismisses a (session, Connection) pair, further `NOT_OPEN` or `INPUT_REQUIRED` rows on it make no new request for the rest of that session, so an Agent steered by its data cannot keep asking the user to open a Connection. The refusals are still logged.
 - **The Agent never opens anything.** The renderer's Open button runs the user's ordinary connect action. §1's "letting an Agent open, wake or connect a Connection" stays out of scope: the Agent asks, and a person clicks.
 - The `NOT_OPEN` message to the Agent depends on whether the user has already said no:
-  - By default it is "This Connection is not open. L'Atelier has asked the user to open it; try again after they do."
-  - Once the user has dismissed the request for that (session, Connection) pair, or declined or cancelled X29's question, it is "The Connection is shared but not open, and the user chose not to open it now. Do not retry unless the user asks you to." Without this, an Agent told to try again would keep making calls the user has already turned down.
+  - By default it is "This Connection is not open. L'Atelier has asked the user to open it. Call list_connections to see when its state is \"available\", or ask the user to tell you when it is open."
+  - On the retry of an accepted question whose Connection is still connecting, it is "This Connection is still opening. Call the tool again in a few seconds." The call does not wait.
+  - Once the user has dismissed the request for that (session, Connection) pair, or declined or cancelled X29's question (the pair is then remembered for the session, so no later call asks again, and the request stays on screen), it is "The Connection is shared but not open, and the user chose not to open it now. Do not retry unless the user asks you to." Without this, an Agent told to try again would keep making calls the user has already turned down.
 
   X29 §4.2's question is unchanged.
 
@@ -708,7 +709,7 @@ An audit of real sessions found three gaps:
 | --- | --- | --- |
 | `NOT_SHARED` | an unknown id, or a Connection that is not shared | "No shared Connection has this id. Call list_connections for the ids you can use." The same text for both, so an Agent cannot learn that an id exists. |
 | `NOT_OPEN` | unchanged (§16.6) | unchanged |
-| `ACCESS_OFF` | the token was revoked or regenerated, or Agent Access went off, before or during the call | "This Agent Token is no longer valid, or Agent Access is off." |
+| `ACCESS_OFF` | the token was revoked or regenerated, or Agent Access went off, before or during the call | Token revoked while Agent Access is on: "This Agent's token was revoked. Ask the user to copy the setup again from L'Atelier's Agents page, then reconnect this MCP server." Agent Access off: "Agent Access is turned off in L'Atelier. Ask the user to turn it on, then reconnect this MCP server." Any other reason: "This Agent Token is no longer valid, or Agent Access is off." |
 | `NAMESPACE_DENIED` | §7.4 | "The admin, local and config databases and system.* collections are never readable by Agents." |
 | `STAGE_NOT_ALLOWED` | §7.2 | "The pipeline stage <op> is not allowed." then the stage's alternative, if it has one, then "Allowed stages: <the §7.2 list>." |
 | `JS_NOT_ALLOWED` | §7.3 | "<op> runs JavaScript on the server and is not allowed. Use $expr instead." `<op>` is one of the three fixed names. |
@@ -736,7 +737,7 @@ A call stopped mid-way is reported by why it stopped, checked in this order: the
 - an unknown field: `unknown field <names>; allowed: <the tool's own field names>`;
 - any other issue: its zod code, as before.
 
-Path parts and unknown field names are the Agent's own keys: each is cut to 64 characters and shown as `(unprintable)` when it holds an unsafe character. An unknown tool is "Unknown tool. The tools are: <names>." The Proposal tools' own messages (`proposalId: unknown`, `ALREADY_CONFIGURED`, `PROPOSAL_DECLINED`) are unchanged.
+Path parts and unknown field names are the Agent's own keys: each is cut to 64 characters and shown as `(unprintable)` when it holds an unsafe character. An unknown tool is "Unknown tool. The tools are: <names>." The Proposal tools' own messages (`get_proposal` on an id this Agent did not file: "No Proposal with this proposalId was filed by this Agent. Use the proposalId that propose_reference_rule returned.", which reads the same for an id that names another Agent's Proposal; `ALREADY_CONFIGURED`, `PROPOSAL_DECLINED`) are unchanged.
 
 **The hint table.** A pure module keyed by the server's numeric code. It holds at least:
 
