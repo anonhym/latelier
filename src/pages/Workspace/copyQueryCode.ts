@@ -24,7 +24,7 @@ export function copyQueryAsCode(lang: CodeLang, state: CollectionTabState, colle
     return;
   }
   const opts = compileFindOptions(state.builder);
-  const { skip, limit } = effectivePageLimit(opts.limit, state.page, state.pageSize);
+  const { skip, limit } = effectivePageLimit(opts.limit, state.page, state.pageSize, opts.skip);
   // A `limit` of 0 means the page is past the user's cap and the runner
   // short-circuits to an empty result (`useQueryRunner.ts:143`) — there is
   // no `find` that reproduces that, so there is nothing to copy.

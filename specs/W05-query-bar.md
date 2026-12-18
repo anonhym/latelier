@@ -110,7 +110,7 @@ Above the result area; matches mock.
    - `sort = state.builder.sort || undefined`.
    - `projection = buildProjection(state.builder.projection)` if any.
    - `limit = state.builder.limit ? Number(state.builder.limit) : pageSize`.
-   - `skip = page * pageSize`.
+   - `skip = builder.skip + page * pageSize`, `builder.skip` being the Skip field (blank = 0; W15 §4.4). The limit counts from it.
 2. Validate `filter` is EJSON. If not, abort: the rows stay, dimmed, and the reason shows beside Run.
 3. `setPending(true);`
 4. `const res = await api.query.find(FindInput)`.

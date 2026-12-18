@@ -435,6 +435,12 @@ export interface BuilderState {
   hint?: string;
   maxTimeMS?: string;
   readPreference?: string;
+  /**
+   * Where the first page starts, as the Skip field holds it (blank = 0).
+   * Optional and additive like the options above. The pager's page times
+   * the page size is added to it.
+   */
+  skip?: string;
 }
 
 // ─── Query runner types (W03) ────────────────────────────────────────────────

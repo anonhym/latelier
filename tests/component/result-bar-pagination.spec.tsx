@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { notifications } from '@mantine/notifications';
-import { render, screen, fireEvent, waitFor, emptyWorkspaceActions, emptyWorkspaceMeta } from '../helpers/render';
+import { cleanup, render, screen, fireEvent, waitFor, emptyWorkspaceActions, emptyWorkspaceMeta } from '../helpers/render';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { ResultBar } from '../../src/pages/Workspace/ResultBar';
 import { StatusBar } from '../../src/pages/Workspace/StatusBar';
@@ -9,6 +9,7 @@ import type { CollectionTabState } from '@shared/types';
 
 interface BarStateOverride {
   limit?: string;
+  skip?: string;
   page?: number;
   pageSize?: number;
   docCount?: number | null;
@@ -27,6 +28,7 @@ function makeState(o: BarStateOverride): CollectionTabState {
       projection: [],
       sort: '',
       limit: o.limit ?? '',
+      skip: o.skip,
     },
     queryRaw: '{}',
     page: o.page ?? 0,
@@ -77,6 +79,32 @@ describe('ResultBar - page label', () => {
   ])('reads %j as "%s"', (props, text) => {
     renderBar(props);
     expect(screen.getByTestId('page-label').textContent).toBe(text);
+  });
+});
+
+describe('ResultBar - the Skip option moves the range and the page count', () => {
+  it.each([
+    // Skip 30 of 100 matches: 70 are reachable, two pages of 50.
+    [{ skip: '30', page: 0, pageSize: 50, totalCount: 100, docCount: 50 }, '31–80 of 100'],
+    [{ skip: '30', page: 1, pageSize: 50, totalCount: 100, docCount: 20 }, '81–100 of 100'],
+    [{ skip: '', page: 1, pageSize: 50, totalCount: 100, docCount: 50 }, '51–100 of 100'],
+  ])('reads %j as "%s"', (props, text) => {
+    renderBar(props);
+    expect(screen.getByTestId('page-label').textContent).toBe(text);
+  });
+
+  it('counts pages from the skip: the last reachable page has no Next, and the one before it has', () => {
+    renderBar({ skip: '30', page: 1, pageSize: 50, totalCount: 100, hasMore: true, docCount: 20 });
+    expect(screen.getByLabelText('Next page').getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByLabelText('Last page').getAttribute('aria-disabled')).toBe('true');
+    cleanup();
+    renderBar({ skip: '30', page: 0, pageSize: 50, totalCount: 100, hasMore: true, docCount: 50 });
+    expect(screen.getByLabelText('Next page').getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('a skip past every match leaves one empty page with no Next', () => {
+    renderBar({ skip: '500', page: 0, pageSize: 50, totalCount: 100, docCount: 0 });
+    expect(screen.getByLabelText('Next page').getAttribute('aria-disabled')).toBe('true');
   });
 });
 

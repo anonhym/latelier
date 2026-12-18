@@ -415,6 +415,7 @@ function WorkspaceInner() {
       compiled.limit,
       activeCollection.state.page,
       activeCollection.state.pageSize,
+      compiled.skip,
     );
     return queryRunKey({
       connectionId: activeCollection.connectionId,
