@@ -183,7 +183,7 @@ export function ActivityTable({
   fill?: boolean;
   empty?: string;
 }) {
-  const { rows, pending, loading, exhausted, failed, loadOlder } = useActivityRows(filter);
+  const { rows, pending, loading, exhausted, failed, olderFailed, loadOlder } = useActivityRows(filter);
   const [openId, setOpenId] = React.useState<string | null>(null);
   const now = useNow();
   const today = dayWord(new Date(now).toISOString(), now);
@@ -330,9 +330,14 @@ export function ActivityTable({
         )}
       </div>
       {rows.length > 0 && !exhausted && (
-        <div style={{ padding: '8px 14px', borderTop: `1px solid ${T.border}` }}>
-          <Button size="compact-xs" variant="subtle" color="gray" onClick={() => void loadOlder()}>
-            Load older
+        <div style={{ padding: '8px 14px', borderTop: `1px solid ${T.border}`, display: 'flex', alignItems: 'center', gap: themeVars.gapSm }}>
+          {olderFailed && (
+            <span role="alert" style={{ fontSize: T.fsSm, color: T.redText }}>
+              Could not load older calls.
+            </span>
+          )}
+          <Button size="compact-xs" variant={olderFailed ? 'default' : 'subtle'} color="gray" onClick={() => void loadOlder()}>
+            {olderFailed ? 'Retry' : 'Load older'}
           </Button>
         </div>
       )}

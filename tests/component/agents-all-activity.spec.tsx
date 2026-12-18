@@ -725,6 +725,21 @@ describe('All activity: older rows', () => {
     expect(m.queries[1]).toMatchObject({ before: { id: 'k0049' } });
   });
 
+  it('says it could not load older calls, keeps what is shown, and Retry reads them again', async () => {
+    let failing = true;
+    const m = mount({ rows: log, gate: (q) => (q.before && failing ? Promise.reject(new Error('database is locked')) : undefined) });
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51'));
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Could not load older calls.');
+    // The rows already read stay, and the failure is no empty page: the log is not taken for exhausted.
+    expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51');
+    failing = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('101'));
+    expect(screen.queryByText('Could not load older calls.')).toBeNull();
+    expect(m.queries.filter((q) => q.before)).toHaveLength(2);
+  });
+
   it('stops reading older rows once a page comes back empty', async () => {
     const m = mount({ rows: calls(3) });
     await waitFor(() => expect(gridRows()).toHaveLength(3));

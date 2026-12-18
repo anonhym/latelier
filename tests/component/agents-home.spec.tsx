@@ -71,12 +71,12 @@ const call = (over: Partial<AgentCallSummary>): AgentCallSummary => ({
 });
 
 /** Home as the Workspace draws it: the activity is read above it, for the run. */
-function HomeWithActivity(props: Omit<React.ComponentProps<typeof AgentsHome>, 'activity'>) {
-  const activity = useConnectionActivity(
+function HomeWithActivity(props: Omit<React.ComponentProps<typeof AgentsHome>, 'activity' | 'onRetryActivity'>) {
+  const { activity, retry } = useConnectionActivity(
     React.useMemo(() => props.connections.map((c) => c.id), [props.connections]),
     true,
   );
-  return <AgentsHome {...props} activity={activity} />;
+  return <AgentsHome {...props} activity={activity} onRetryActivity={retry} />;
 }
 
 function mount(
@@ -243,6 +243,66 @@ describe('Agents Home', () => {
       // No call yet: nothing to open.
       expect(within(row('Reports replica')).getByText('never')).toBeTruthy();
       expect(within(row('Reports replica')).queryByRole('button', { name: /never/ })).toBeNull();
+    });
+
+    it('says "could not read" for a Connection whose log failed, with a Retry that reads it again', async () => {
+      let failing = true;
+      const listCalls = vi.fn(async (q: { connectionId?: string }) => {
+        if (q.connectionId === 'c-shop' && failing) throw new Error('database is locked');
+        return q.connectionId === 'c-shop' ? [call({ id: 'k9', connectionId: 'c-shop', ts: minutesAgo(3) })] : [];
+      });
+      mount({ state: agentState(), agentAccess: { listCalls: listCalls as never } });
+      const shop = row('Shop (prod)');
+      expect(await within(shop).findByText('could not read')).toBeTruthy();
+      // It is not "never": nothing is known, and the cell is no link to an activity page.
+      expect(within(shop).queryByText('never')).toBeNull();
+      expect(within(shop).queryByRole('button', { name: /show Shop \(prod\) in All activity/ })).toBeNull();
+      // A Connection that read fine is unaffected.
+      expect(within(row('Reports replica')).getByText('never')).toBeTruthy();
+      failing = false;
+      fireEvent.click(within(shop).getByRole('button', { name: /retry/i }));
+      expect(await within(shop).findByRole('button', { name: /[23]m ago/ })).toBeTruthy();
+      expect(within(shop).queryByText('could not read')).toBeNull();
+      expect(within(shop).queryByRole('button', { name: /retry/i })).toBeNull();
+    });
+
+    it('keeps saying could not read while a Retry is out, and a second press is no second read', async () => {
+      let release!: () => void;
+      let failing = true;
+      const held = new Promise<void>((r) => (release = r));
+      const listCalls = vi.fn(async (q: { connectionId?: string }) => {
+        if (q.connectionId !== 'c-shop') return [];
+        if (failing) throw new Error('database is locked');
+        await held;
+        return [];
+      });
+      mount({ state: agentState(), agentAccess: { listCalls: listCalls as never } });
+      const shop = row('Shop (prod)');
+      await within(shop).findByText('could not read');
+      failing = false;
+      const before = listCalls.mock.calls.length;
+      fireEvent.click(within(shop).getByRole('button', { name: /retry/i }));
+      fireEvent.click(within(shop).getByRole('button', { name: /retry/i }));
+      await waitFor(() => expect(listCalls.mock.calls.length).toBe(before + 1));
+      // Nothing is known yet: never "never".
+      expect(within(shop).getByText('could not read')).toBeTruthy();
+      expect(within(shop).queryByText('never')).toBeNull();
+      await act(async () => release());
+      // Only a read that found no calls may say never.
+      expect(await within(shop).findByText('never')).toBeTruthy();
+      expect(listCalls.mock.calls.length).toBe(before + 1);
+    });
+
+    it('a live call replaces a failed read with the call it saw', async () => {
+      const listCalls = vi.fn(async (q: { connectionId?: string }) => {
+        if (q.connectionId === 'c-shop') throw new Error('database is locked');
+        return [];
+      });
+      const { pushCall } = mount({ state: agentState(), agentAccess: { listCalls: listCalls as never } });
+      expect(await within(row('Shop (prod)')).findByText('could not read')).toBeTruthy();
+      pushCall(call({ id: 'live', connectionId: 'c-shop', ts: minutesAgo(0) }));
+      expect(await within(row('Shop (prod)')).findByRole('button', { name: /just now/ })).toBeTruthy();
+      expect(within(row('Shop (prod)')).queryByText('could not read')).toBeNull();
     });
 
     it('reads past a short page while calls are still inside the window', async () => {

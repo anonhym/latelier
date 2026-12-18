@@ -29,6 +29,8 @@ export const AGENT_ACCESS_OFF: AgentAccessState = {
   bridgePath: '',
   claudeCodeCommand: '',
   snippetTemplates: { 'claude-code-cli': '', 'claude-code': '', 'claude-desktop': '', cursor: '' },
+  agentSetups: {},
+  newAgentSetup: { serverName: 'latelier', templates: { 'claude-code-cli': '', 'claude-code': '', 'claude-desktop': '', cursor: '' } },
   platformCaveat: null,
   privilege: {},
   connectionRequests: [],

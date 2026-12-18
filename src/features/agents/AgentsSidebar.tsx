@@ -279,7 +279,7 @@ export function AgentsSidebar({
             token={token}
             opened={menuFor === token.id}
             onChange={(o) => setMenuFor(o ? token.id : null)}
-            onCopy={() => actions.askCopySetup(token)}
+            onCopy={() => onNavigate({ kind: 'connect', tokenId: token.id })}
             onRename={() => actions.askRename(token)}
             onRevoke={() => void actions.revoke(token)}
           />

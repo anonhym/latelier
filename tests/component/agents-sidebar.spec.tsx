@@ -502,16 +502,15 @@ describe("an Agent row's menu", () => {
     expect(onNavigate).not.toHaveBeenCalled();
   });
 
-  it('copies the setup again for the chosen client', async () => {
+  it('opens the guided Connect panel for that Agent, and copies nothing itself', async () => {
     const copySetup = vi.fn(async ({ id }: { id: string }) => ({ tokenId: id, copiedAt: new Date().toISOString() }));
     installAtelierMock({ agentAccess: { copySetup } });
-    render(<AgentsSidebar state={STATE} page={null} onNavigate={() => {}} />);
+    const onNavigate = vi.fn();
+    render(<AgentsSidebar state={STATE} page={null} onNavigate={onNavigate} />);
     fireEvent.click(within(await openMenu('cursor-work')).getByRole('menuitem', { name: 'Copy setup again…' }));
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('Client'), { target: { value: 'cursor' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Copy setup' }));
-    await waitFor(() => expect(copySetup).toHaveBeenCalledWith({ id: 't2', client: 'cursor' }));
-    expect(await screen.findByText('Cursor setup copied')).toBeTruthy();
+    expect(onNavigate).toHaveBeenCalledWith({ kind: 'connect', tokenId: 't2' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(copySetup).not.toHaveBeenCalled();
   });
 
   it('revokes only after the app confirm', async () => {

@@ -85,7 +85,7 @@ export function AgentPage({
           </div>
         </div>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: themeVars.gapXs, flexWrap: 'wrap' }}>
-          <Button size="xs" variant="default" onClick={() => actions.askCopySetup(token)}>
+          <Button size="xs" variant="default" onClick={() => onNavigate({ kind: 'connect', tokenId: token.id })}>
             Copy setup again…
           </Button>
           <Button size="xs" variant="default" onClick={() => actions.askRename(token)}>

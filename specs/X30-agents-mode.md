@@ -82,6 +82,7 @@ From top to bottom:
 
 - One tab, labelled "Agents · {page}" (Home, the Agent's name, or "{Agent} · {folder or client}" for a session), with the plug as its kind icon. The breadcrumb ([W01 §14.2](./W01-workspace-shell.md)) reads `Agents › {page}`, or `Agents › {Agent} › {session}`.
 - Opening any sidebar item shows it in this tab. There is never a second Agents tab.
+- While the first read of Agent Access state is out the tab says "Loading…". If that read fails it says "Could not read Agent Access state." with a **Retry**, never "Loading…" for good.
 - It is a **renderer-only tab**. It is never sent to `tabs:*` or stored in `workspace_tabs`: every row there belongs to a Connection by foreign key, and the Agents tab has none. So:
   - it is always **last** in the strip and cannot be dragged; the stored tabs keep their own `position` values, unaffected by it;
   - it answers to ⌘W and ⌘⌥←/→ like any tab, and ⌘1–⌘9 count it where it is drawn, last;
@@ -102,7 +103,7 @@ From top to bottom:
   - **Shared**, a switch. Turning it on calls `agentAccess:set-shared`, so main's dialog and privilege check run as today. Turning it off is immediate;
   - **Status**: "Open · reachable", "Not open", "Open · not shared" or "Closed · not shared";
   - **Used now by**: the live sessions that called it in the last five minutes;
-  - **Last Agent call**: a relative time, or "refused · {relative}";
+  - **Last Agent call**: a relative time, "refused · {relative}", or "never". When that Connection's Read Log could not be read it says "could not read" instead of "never", is no link, and carries **Retry**, which reads that Connection again. A call that arrives live replaces the failed read with itself;
   - an action: **Open** on a shared Connection that is not open.
 
   A row with an open Connection request is tinted with the warning colour and names the Agent that asked. Under the table: "An Agent sees a Connection only while it is shared and open."
@@ -132,7 +133,7 @@ From top to bottom:
 > Amended on 2026-12-10 by §19.3: sort, folder filter, hidden empty sessions, a count, live updates that keep the loaded pages, and Clear ended sessions.
 
 - The token's name, when it was created and last used, and its sessions, live and ended, with **Show more** paging through `agentAccess:list-sessions`.
-- **Copy setup again…** runs X27 §16.8's `copy-setup` for a chosen client. The confirm says the token will be regenerated and live sessions will end.
+- **Copy setup again…** opens the Connect panel (§6) bound to this Agent, in its reconnect wording, instead of a dialog of its own. If the Agent is revoked while the panel is open, it says "This Agent no longer exists: it was revoked." with a way back to Home. A new Agent's preview shows `latelier`, or `latelier-AGENT_NAME` once `latelier` is taken, since the name derives from the name typed (`AgentAccessState.newAgentSetup`). Pressing Copy there runs X27 §16.8's `copy-setup`; the confirm says the token will be regenerated and live sessions will end.
 - **Rename…** (`agentAccess:rename-token` `{ id, name }`, 1 to 64 characters, as `agent_tokens.name`). The Read Log keeps the name each row was written with.
 - **Revoke…**, as on the session page.
 
@@ -142,10 +143,14 @@ A panel in the Agents tab, from + Connect an Agent, the checklist, or the palett
 
 1. **Name and client.** A name ("Work laptop") and a client: Claude Code (command), Claude Code (JSON), Claude Desktop, Cursor. These are the `SnippetClient` values main already builds (`electron/agent/snippets.ts`).
 2. **Copy the setup.** One button calls `agentAccess:connect-client`. Main asks its one-question confirm, creates the token and writes the setup to the clipboard (X27 §16.8). Only when the call resolves does step 1 turn green, with "Copied to your clipboard at 11:02", and a toast says "{client} setup copied. It contains the Agent Token for “{name}”. Paste it into {client} now." Cancel leaves the step as it was. After a first success the panel holds the new token's id, and pressing Copy again calls `agentAccess:copy-setup` on it (a regenerate), so a second press never creates a second Agent with the same name.
-3. **Paste it.** Where the setup goes for that client, and the setup itself with `YOUR_TOKEN` in place of the token, from `AgentAccessState.snippetTemplates` (main builds one per client with the placeholder, as it builds `claudeCodeCommand` today; never a token).
+3. **Paste it.** Where the setup goes for that client, and the setup itself with `YOUR_TOKEN` in place of the token. A new Agent shows `AgentAccessState.snippetTemplates` (main builds one per client with the placeholder, as it builds `claudeCodeCommand` today; never a token). An existing Agent shows its own, from `AgentAccessState.agentSetups[tokenId].templates`, under its own server name (X27 §16.8). For Claude Code (command) three lines follow: "Check it: `claude mcp list` should show {name} connected.", "Remove it: `claude mcp remove {name} --scope user`." and the bridge's `--doctor` (while `--doctor` only checks that the bridge can reach the app, the line says just that; once it checks the token, it says to run it with `LATELIER_AGENT_TOKEN` set). For the JSON clients, "merge its {name} entry" names the derived key.
 4. **Wait for the connection.** "Waiting for {client} to connect…" turns into "Connected: {client name} {version}", with a link to the session, when the first session with that token arrives.
 
 The wording of where to paste for Claude Desktop and Cursor is checked against the current clients when this is built (manual test). Until then it names the client's MCP settings without a menu path.
+
+**Copy is blocked** while Agent Access is off ("Agent Access is off") or the bridge is not installed ("The Agent Bridge is not installed"): the button is disabled and one line of red text below it gives the reason, since a setup copied then would wait for a first call that cannot arrive. Agent Access is checked first.
+
+**Reconnecting.** An Agent's **Copy setup again…** (the sidebar menu, the Agent page) opens this panel bound to that Agent, always fresh: the heading is "Reconnect {name}", step 1 reads "Copy the setup again (this replaces the old token; its live sessions end)", there is no name field to fill, and the last step reads "Waiting for {name} to reconnect…" until a session of that token starts **after** the copy, since copying ended the ones before it. Then it turns to "Connected" with the link to the session, as for a first connect.
 
 Losing the clipboard means **Copy setup again**: the token is never on screen and never in the renderer.
 
@@ -221,6 +226,7 @@ On top of X27 §16.9 and X28 §8, through the 5-file contract:
 - `agentAccess:end-session` `{ sessionId }`: closes one live session, recorded with X27 §16.2's `end_reason` `user-ended`.
 - `agentAccess:rename-token` `{ id, name }`.
 - `AgentAccessState.snippetTemplates`: `Record<SnippetClient, string>`, each built by main with `YOUR_TOKEN`. Never a token.
+- `AgentAccessState.agentSetups`: per Agent id, its MCP `serverName` and the same four setups built under it. Never a token.
 - The `sidebar.mode` preference on the existing `prefs` channels.
 
 No channel carries a secret, and the `SECRET_INPUT` allowlist is unchanged.
@@ -261,6 +267,8 @@ Settled for §19 on 2026-12-10, inside the approved layout, with no new canvas r
 - Open as query fills a tab without running, only for an `ok`, uncut `find`, `count` or `aggregate`. Refused and cut requests offer Copy only.
 - An Agent-seeded query (Open as query, History Load) never runs automatically: not on landing, not on a later connect, not after a relaunch. The user's first Run clears the mark.
 - Connect an Agent reports "copied" only after main resolves, never shows a token, and turns to "Connected" on the token's first session.
+- Connect an Agent cannot copy while Agent Access is off or the bridge is missing, and says why. Copy setup again… opens it bound to that Agent and completes on a session that starts after the copy. A second Agent's setup registers `latelier-<slug>`, and the paste text says how to check and remove it.
+- A failed read of Agent Access state, of a Connection's last call, or of older calls says so with a Retry, and is logged.
 - Each new request toasts once, stays until acted on or dismissed, and folds into one from the fourth. While the Needs you list is on screen (the Agents tab in front, on Home) nothing toasts.
 - The status-bar Agents control is gone. The Switcher, Connections table and Server Tab have no Share entries. The navigator root keeps them, and the marker sits before the name.
 - A collection's History lists that collection's Agent calls with a chip, filters All · Mine · Agents, and Agent rows Load without running.
@@ -342,7 +350,7 @@ A real profile had 61 sessions, 59 of them with no call. The Agent page blanked 
 - **Columns**: Time, **Agent** (the Agent's name and the client, opening the session; only on tables that span sessions), Tool, **Target** (the Connection, then `db.collection`; the Connection is always shown), Result.
 - **Filters**: Agent, Connection, Tool, Outcome (All · OK · Refused · Failed), **Time** (Any time, Last hour, Last 24 hours, Last 7 days, Last 30 days), and a **Session** chip when the page was opened for one session, removable like the namespace chip. The Connection and Tool options come from `agentAccess:list-call-facets`, so a Connection deleted since still filters by its last name.
 - The detail panel gains **View session** when the row has one.
-- The table fills the page and is virtualized with `react-window`. It is a `role="grid"` with a header row screen readers read and `aria-rowcount`. Arrow keys move between rows, Enter or Space opens a row's detail, and older rows load as the end comes into view.
+- The table fills the page and is virtualized with `react-window`. It is a `role="grid"` with a header row screen readers read and `aria-rowcount`. Arrow keys move between rows, Enter or Space opens a row's detail, and older rows load as the end comes into view. When an older read fails, the rows already shown stay, and "Could not load older calls." appears beside a **Retry** button that reads the same page again; a failure is never taken for the end of the log.
 - The time cell's tooltip is the local date and time, never the stored UTC text.
 
 ### 19.7 Needs you

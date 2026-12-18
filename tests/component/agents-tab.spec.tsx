@@ -5,6 +5,10 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '../helpers/render';
 import { collectionTabFixture, uninstallAtelierMock } from '../helpers/atelierMock';
 import { agentState, liveSession, mountAgentsWorkspace, token } from '../helpers/agentsWorkspace';
+import { installAtelierMock } from '../helpers/atelierMock';
+import { render } from '../helpers/render';
+import { AgentsTab } from '../../src/features/agents/AgentsTab';
+import { useAgentAccessRead } from '../../src/features/agentAccess/useAgentAccessState';
 import { requestAgentsPage, takeAgentsPageRequest } from '../../src/features/agents/agentsNav';
 import type { IpcApi } from '@shared/ipc';
 import type { WorkspaceTab } from '@shared/types';
@@ -266,3 +270,50 @@ function storedRows() {
     },
   };
 }
+
+describe('a failed read of Agent Access state (X30 §5)', () => {
+  /** The Agents tab fed the way the Workspace feeds it. */
+  function Fed() {
+    const { state, failed, retry } = useAgentAccessRead();
+    return (
+      <AgentsTab
+        page={{ kind: 'home' }}
+        state={state}
+        stateFailed={failed}
+        onRetryState={retry}
+        connections={[]}
+        onNavigate={() => {}}
+        openConnection={() => {}}
+        connectDrafts={new Map()}
+        onConnectAction={() => {}}
+        activity={new Map()}
+        onRetryActivity={() => {}}
+        onOpenQuery={() => {}}
+      />
+    );
+  }
+
+  it('says so with a Retry, never "Loading…" forever, and reads again on Retry', async () => {
+    let failing = true;
+    const getState = vi.fn(async () => {
+      if (failing) throw new Error('ipc closed');
+      return agentState();
+    });
+    installAtelierMock({ agentAccess: { getState, onState: () => () => {}, listSessions: async () => [] } });
+    render(<Fed />);
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not read Agent Access state.');
+    expect(screen.queryByText('Loading…')).toBeNull();
+    failing = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await screen.findByTestId('agents-home');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(getState).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows Loading… while the first read is still out', async () => {
+    installAtelierMock({ agentAccess: { getState: () => new Promise(() => {}), onState: () => () => {} } });
+    render(<Fed />);
+    expect(screen.getByText('Loading…')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});

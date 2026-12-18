@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import {
+  assignServerNames,
   claudeCodeCommandTemplate,
   configSnippet,
   shellQuotePath,
+  slugOf,
   SNIPPET_CLIENTS,
   snippetLabel,
   snippetTemplates,
@@ -138,5 +140,105 @@ describe('shellQuotePath', () => {
   it('always double-quotes on Windows', () => {
     expect(shellQuotePath('C:\\plain', 'win32')).toBe('"C:\\plain"');
     expect(shellQuotePath(WIN, 'win32')).toBe(`"${WIN}"`);
+  });
+});
+
+describe('MCP server names', () => {
+  const token = generateToken();
+  const agent = (id: string, name: string, createdAt: string) => ({ id, name, createdAt });
+  const NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+  it('gives one Agent the name latelier', () => {
+    const names = assignServerNames([agent('a', 'Work laptop', '2026-11-01T00:00:00.000Z')]);
+    expect(names.get('a')).toBe('latelier');
+  });
+
+  it('keeps latelier for the oldest and names the others after themselves', () => {
+    const names = assignServerNames([
+      agent('b', 'Cursor on the Mac Mini', '2026-11-02T00:00:00.000Z'),
+      agent('a', 'Work laptop', '2026-11-01T00:00:00.000Z'),
+    ]);
+    expect(names.get('a')).toBe('latelier');
+    expect(names.get('b')).toBe('latelier-cursor-on-the-mac-mini');
+  });
+
+  it('numbers Agents whose names slug the same, and never reuses latelier', () => {
+    const names = assignServerNames([
+      agent('a', 'first', '2026-11-01T00:00:00.000Z'),
+      agent('b', 'Work Laptop', '2026-11-02T00:00:00.000Z'),
+      agent('c', 'work-laptop!', '2026-11-03T00:00:00.000Z'),
+      agent('d', 'WORK  LAPTOP', '2026-11-04T00:00:00.000Z'),
+    ]);
+    expect([...names.values()]).toEqual(['latelier', 'latelier-work-laptop', 'latelier-work-laptop-2', 'latelier-work-laptop-3']);
+  });
+
+  it('is stable when two Agents share a creation time: the id breaks the tie', () => {
+    const at = '2026-11-01T00:00:00.000Z';
+    const one = assignServerNames([agent('b', 'x', at), agent('a', 'y', at)]);
+    const two = assignServerNames([agent('a', 'y', at), agent('b', 'x', at)]);
+    expect(one).toEqual(two);
+    expect(one.get('a')).toBe('latelier');
+  });
+
+  it('falls back to the start of the id when a name leaves no slug (non-ASCII, symbols)', () => {
+    const names = assignServerNames([
+      agent('a', 'first', '2026-11-01T00:00:00.000Z'),
+      agent('1234abcd-0000-4000-8000-000000000000', 'ラップトップ', '2026-11-02T00:00:00.000Z'),
+      agent('ffff9999-0000-4000-8000-000000000000', '---', '2026-11-03T00:00:00.000Z'),
+    ]);
+    expect(names.get('1234abcd-0000-4000-8000-000000000000')).toBe('latelier-1234abcd');
+    expect(names.get('ffff9999-0000-4000-8000-000000000000')).toBe('latelier-ffff9999');
+  });
+
+  it('keeps a stored name, and a new Agent avoids every stored name of a live Agent', () => {
+    const agents = [
+      agent('b', 'Mac Mini', '2026-11-02T00:00:00.000Z'),
+      agent('c', 'Mac Mini', '2026-11-03T00:00:00.000Z'),
+    ];
+    // The oldest Agent was revoked: b keeps the name it was given, and latelier is free again for a new one.
+    const names = assignServerNames(agents, { b: 'latelier-mac-mini' });
+    expect(names.get('b')).toBe('latelier-mac-mini');
+    expect(names.get('c')).toBe('latelier');
+    // While a live Agent holds latelier, a new one never takes it, nor any other stored name.
+    const held = assignServerNames(agents, { b: 'latelier' });
+    expect(held.get('c')).toBe('latelier-mac-mini');
+    expect(assignServerNames(agents, { b: 'latelier', c: 'latelier-x' }).get('c')).toBe('latelier-x');
+    expect(assignServerNames([agent('z', 'Mac Mini', '2026-11-04T00:00:00.000Z'), ...agents], { b: 'latelier', c: 'latelier-mac-mini' }).get('z')).toBe('latelier-mac-mini-2');
+  });
+
+  it('with nothing stored, one existing Agent resolves to latelier', () => {
+    expect(assignServerNames([agent('a', 'Anything', '2026-11-01T00:00:00.000Z')], {}).get('a')).toBe('latelier');
+  });
+
+  it('slugs by folding runs, trimming dashes and cutting at 40 characters', () => {
+    expect(slugOf("  Mac's  M4 -- Pro  ")).toBe('mac-s-m4-pro');
+    expect(slugOf('Café')).toBe('caf');
+    expect(slugOf('a'.repeat(60))).toBe('a'.repeat(40));
+    // A cut that lands on a separator leaves no trailing dash.
+    expect(slugOf(`${'a'.repeat(39)} b`)).toBe('a'.repeat(39));
+    // The edges of each class are in, and the characters next to them are out.
+    expect(slugOf('az09')).toBe('az09');
+    expect(slugOf('`a{z/0:9@')).toBe('a-z-0-9');
+    expect(slugOf('日本語')).toBe('');
+    expect(slugOf('')).toBe('');
+  });
+
+  it('every name is one the CLI and a JSON key accept', () => {
+    const agents = [
+      agent('a', 'x', '2026-11-01T00:00:00.000Z'),
+      agent('b', 'a'.repeat(64), '2026-11-02T00:00:00.000Z'),
+      agent('c', 'Zoë ☃ <script>"; rm -rf', '2026-11-03T00:00:00.000Z'),
+      agent('d', '', '2026-11-04T00:00:00.000Z'),
+    ];
+    for (const name of assignServerNames(agents).values()) expect(name).toMatch(NAME_RE);
+  });
+
+  it('the command and the JSON entry carry the derived name; no name means latelier', () => {
+    expect(configSnippet('claude-code-cli', BRIDGE, token, 'darwin', 'latelier-work-laptop')).toContain('claude mcp add latelier-work-laptop --scope user');
+    const json = JSON.parse(configSnippet('cursor', BRIDGE, token, 'darwin', 'latelier-work-laptop'));
+    expect(Object.keys(json.mcpServers)).toEqual(['latelier-work-laptop']);
+    expect(Object.keys(JSON.parse(configSnippet('cursor', BRIDGE, token, 'darwin')).mcpServers)).toEqual(['latelier']);
+    expect(snippetTemplates(BRIDGE, 'darwin', 'latelier-x')['claude-code-cli']).toContain('claude mcp add latelier-x ');
+    expect(claudeCodeCommandTemplate(BRIDGE, 'darwin', 'latelier-x')).toContain('claude mcp add latelier-x ');
   });
 });

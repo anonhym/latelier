@@ -100,14 +100,12 @@ describe('the Agent page', () => {
     await waitFor(() => expect(m.renameToken).toHaveBeenCalledWith({ id: 't1', name: 'ci-runner' }));
   });
 
-  it('copies the setup again for a chosen client', async () => {
+  it('opens the guided Connect panel for that Agent instead of copying in a dialog', async () => {
     const m = mountAgent([[]]);
     fireEvent.click(screen.getByRole('button', { name: 'Copy setup again…' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Copy setup again for “laptop-claude”' });
-    expect(dialog.textContent).toContain('ends its live sessions');
-    fireEvent.change(within(dialog).getByLabelText('Client'), { target: { value: 'cursor' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Copy setup' }));
-    await waitFor(() => expect(m.copySetup).toHaveBeenCalledWith({ id: 't1', client: 'cursor' }));
+    expect(m.onNavigate).toHaveBeenCalledWith({ kind: 'connect', tokenId: 't1' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(m.copySetup).not.toHaveBeenCalled();
   });
 
   it('revokes only after the app confirm', async () => {
