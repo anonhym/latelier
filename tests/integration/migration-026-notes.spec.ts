@@ -6,7 +6,7 @@ import BetterSqlite3 from 'better-sqlite3';
 import { runMigrations } from '../../electron/db/migrationRunner';
 import { loadMigrationsFromDisk } from '../helpers/db';
 
-describe('migration 025: notes', () => {
+describe('migration 026: notes', () => {
   let db: BetterSqlite3.Database | null = null;
   let dir: string | null = null;
 
@@ -18,7 +18,7 @@ describe('migration 025: notes', () => {
   });
 
   function open(): BetterSqlite3.Database {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mongolab-mig25-'));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mongolab-mig26-'));
     db = new BetterSqlite3(path.join(dir, 'test.db'));
     db.pragma('foreign_keys = ON');
     return db;
@@ -80,16 +80,16 @@ describe('migration 025: notes', () => {
 
   function seeded(): BetterSqlite3.Database {
     const d = open();
-    upTo(d, 25);
+    upTo(d, 26);
     addConnection(d, 'c1');
     addConnection(d, 'c2');
     addFamily(d, 'f1');
     return d;
   }
 
-  it('migrates a populated version 24 database without touching its data and lands on 25', () => {
+  it('migrates a populated version 25 database without touching its data and lands on 26', () => {
     const d = open();
-    upTo(d, 24);
+    upTo(d, 25);
     addConnection(d, 'c1');
     addFamily(d, 'f1');
     d.prepare("UPDATE connections SET family_id = 'f1' WHERE id = 'c1'").run();
@@ -98,9 +98,9 @@ describe('migration 025: notes', () => {
        VALUES ('r1', 'c1', 'shop', 'orders', 'customer_id', 'shop', 'customers', 'x', 'x')`,
     ).run();
 
-    upTo(d, 25);
+    upTo(d, 26);
 
-    expect((d.prepare('SELECT version FROM schema_version').get() as { version: number }).version).toBe(25);
+    expect((d.prepare('SELECT version FROM schema_version').get() as { version: number }).version).toBe(26);
     expect(d.prepare('SELECT id FROM reference_rules').all()).toEqual([{ id: 'r1' }]);
     expect(d.prepare("SELECT family_id FROM connections WHERE id = 'c1'").get()).toEqual({ family_id: 'f1' });
     expect(d.prepare('SELECT COUNT(*) AS n FROM notes').get()).toEqual({ n: 0 });

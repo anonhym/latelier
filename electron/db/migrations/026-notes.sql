@@ -1,4 +1,4 @@
--- Migration 025: Notes (X31 §2).
+-- Migration 026: Notes (X31 §2).
 -- Append-only; never edit after merge. Fixes go in a new migration.
 
 -- A short plain text on a Database, a Collection or a field path, owned by a
@@ -41,4 +41,4 @@ CREATE UNIQUE INDEX uq_notes_family_target
 CREATE INDEX idx_notes_unreviewed_author ON notes(author_token_id) WHERE reviewed = 0;
 
 -- schema_version is a one-row table by design, so no WHERE.
-UPDATE schema_version SET version = 25;
+UPDATE schema_version SET version = 26;
