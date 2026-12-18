@@ -84,6 +84,8 @@ import { useConnectionActivity } from '../features/agents/useConnectionActivity'
 import { useAgentReading } from '../features/agents/useAgentReading';
 import { agentsStatusText } from '../features/agents/homeModel';
 import { useOpenProposals, useProposalSync } from '../features/agents/proposalStore';
+import { useNoteProposalSync, useOpenNoteProposals } from '../features/agents/noteProposalStore';
+import { useUnreviewedNotesSync } from '../features/agents/unreviewedNotesStore';
 import { findSeedPayload, type QuerySeed } from '../features/agents/activityRow';
 import { consumeLaunchRestore, isLaunchRestoreConsumed, readLaunchTabCount, settleRestoreHint } from '../hints/launchRestore';
 import { queryRunKey } from '../utils/queryRunKey';
@@ -373,7 +375,10 @@ function WorkspaceInner() {
   const agentReading = useAgentReading();
   // X28: the open Proposals, read once here for every surface that shows one.
   useProposalSync();
+  useNoteProposalSync();
+  useUnreviewedNotesSync();
   const openProposals = useOpenProposals();
+  const openNoteProposals = useOpenNoteProposals();
   const agentsShareHint = useFeatureHint(
     'agents.share',
     activeCollection !== null &&
@@ -2022,7 +2027,7 @@ function WorkspaceInner() {
   const agentsShell = {
     mode: sidebarMode,
     onMode: (mode: SidebarMode) => changeSidebarMode(mode),
-    needsYou: needsYouCount(agentAccess, openProposals.list),
+    needsYou: needsYouCount(agentAccess, openProposals.list, openNoteProposals.list),
     sidebar: (
       <AgentsSidebar state={agentAccess} page={agentsTab.open ? agentsTab.page : null} onNavigate={agentsTab.show} />
     ),
@@ -2175,6 +2180,8 @@ function WorkspaceInner() {
         state={agentAccess}
         proposals={openProposals.list}
         proposalsLoaded={openProposals.loaded}
+        noteProposals={openNoteProposals.list}
+        noteProposalsLoaded={openNoteProposals.loaded}
         needsYouVisible={needsYouOnScreen(agentsFocused, agentsTab.page)}
         handlers={{
           onOpenConnection: openConnectionFromAgents,
