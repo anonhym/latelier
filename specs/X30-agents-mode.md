@@ -253,6 +253,7 @@ On top of X27 §16.9 and X28 §8, through the 5-file contract:
 - `AgentAccessState.snippetTemplates`: `Record<SnippetClient, string>`, each built by main with `YOUR_TOKEN`. Never a token.
 - `AgentAccessState.agentSetups`: per Agent id, its MCP `serverName` and the same four setups built under it. Never a token.
 - The `sidebar.mode` preference on the existing `prefs` channels.
+- [X31 §9](./X31-catalog.md)'s `agentNoteProposals:list`, `:decide`, `:later`, `:reopen` and `:changed-event`, and `agentAccess:set-note-trust`. `AgentTokenInfo` gains `saveNotesUnreviewed` and `unreviewedNoteCount`, and a call row gains `resultSummary`.
 
 No channel carries a secret, and the `SECRET_INPUT` allowlist is unchanged.
 
