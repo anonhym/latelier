@@ -257,9 +257,12 @@ export class MetaService {
       });
       return [];
     };
-    const docs = blendSample(take(recent, 'newest-first'), take(random, 'random'), n);
+    const recentDocs = take(recent, 'newest-first');
+    const randomDocs = take(random, 'random');
+    // Blending keys each document by its EJSON form, so it can throw on the
+    // same document the encoding would: both stay inside the guard.
     try {
-      return { docs: ejsonEncodeArray(docs, false) };
+      return { docs: ejsonEncodeArray(blendSample(recentDocs, randomDocs, n), false) };
     } catch (err) {
       this.log?.warn('meta', 'schema sample: a sampled document could not be encoded', {
         db: input.dbName,

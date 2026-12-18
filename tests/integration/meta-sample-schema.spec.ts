@@ -96,6 +96,29 @@ describe('meta:sampleSchema aggregation (recent + random reads)', () => {
     expect(withEmail.length).toBeGreaterThanOrEqual(10);
   });
 
+  it('answers an empty sample, not an error, when a sampled document cannot be encoded', async () => {
+    const db = (await openPool().write('c1').client()).db('schema_test');
+    await db.collection('sample_unencodable_base').deleteMany({});
+    await db.collection('sample_unencodable_base').insertOne({ idx: 1 });
+    await db.dropCollection('sample_unencodable').catch(() => undefined);
+    // An ordinary field the EJSON serializer reads as a BSON type tag. The
+    // driver refuses to send one as a key, so a view adds it on the server
+    // with the name passed as a string.
+    await db.createCollection('sample_unencodable', {
+      viewOn: 'sample_unencodable_base',
+      pipeline: [{ $replaceWith: { $setField: { field: '_bsontype', input: '$$ROOT', value: 'NotAType' } } }],
+    });
+    const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const { docs } = await new MetaService(pool, log).sampleSchema({
+      connectionId: 'c1',
+      dbName: 'schema_test',
+      collection: 'sample_unencodable',
+      size: 10,
+    });
+    expect(docs).toEqual([]);
+    expect(log.warn).toHaveBeenCalledTimes(1);
+  });
+
   describe('when one of the two reads fails', () => {
     async function seeded(collName: string) {
       const client = await openPool().write('c1').client();
