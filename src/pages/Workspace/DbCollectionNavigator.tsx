@@ -1407,6 +1407,7 @@ export function DbCollectionNavigator({
       handleCollClick,
       onRowContextMenu,
       notes: connectionNotes,
+      notesConnectionId: isConnected ? connectionId : null,
     }),
     [
       displayedRows,
@@ -1430,6 +1431,7 @@ export function DbCollectionNavigator({
       handleCollClick,
       onRowContextMenu,
       connectionNotes,
+      connectionId,
     ],
   );
 
@@ -1705,6 +1707,8 @@ interface NavRowProps {
   onRowContextMenu: (e: React.MouseEvent, row: TreeRow) => void;
   /** The expanded Connection's effective Notes, read through the shared store. */
   notes: readonly EffectiveNote[];
+  /** The Connection those Notes belong to; a row of any other Connection shows none. */
+  notesConnectionId: string | null;
 }
 
 function NavRowImpl({
@@ -1732,6 +1736,7 @@ function NavRowImpl({
   handleCollClick,
   onRowContextMenu,
   notes,
+  notesConnectionId,
 }: RowComponentProps<NavRowProps>) {
   const row = rows[index]!;
   // #66 — guarded by `isNavigableRow` too: only these three kinds carry the
@@ -1791,7 +1796,7 @@ function NavRowImpl({
         onContextMenu={(e) => onRowContextMenu(e, row)}
         onRefresh={() => refreshDb(row.connectionId, row.db.name)}
         onCreateCollection={() => onCreateCollection(row.connectionId, row.db.name)}
-        note={noteFor(notes, row.db.name)?.text}
+        note={row.connectionId === notesConnectionId ? noteFor(notes, row.db.name)?.text : undefined}
       />
     );
   } else if (row.kind === 'skeleton') {
@@ -1835,7 +1840,7 @@ function NavRowImpl({
         dimmed={!isConnected}
         onClick={(e) => handleCollClick(e, row)}
         onContextMenu={(e) => onRowContextMenu(e, row)}
-        note={noteFor(notes, row.dbName, row.coll.name)?.text}
+        note={row.connectionId === notesConnectionId ? noteFor(notes, row.dbName, row.coll.name)?.text : undefined}
       />
     );
   }

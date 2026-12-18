@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import React from 'react';
-import { render, screen, fireEvent, waitFor, within, renderHook, emptyWorkspaceActions, emptyWorkspaceMeta } from '../helpers/render';
+import { act, render, screen, fireEvent, waitFor, within, renderHook, emptyWorkspaceActions, emptyWorkspaceMeta } from '../helpers/render';
 import userEvent from '@testing-library/user-event';
 import type { EffectiveNote } from '@shared/types';
 import { DbCollectionNavigator } from '../../src/pages/Workspace/DbCollectionNavigator';
@@ -9,7 +9,7 @@ import { CollectionWorkspaceProvider } from '../../src/pages/Workspace/Collectio
 import { SuggestionPopover } from '../../src/features/fieldSuggestions/SuggestionPopover';
 import { useSuggestions } from '../../src/features/fieldSuggestions/useSuggestions';
 import type { FieldSource, Suggestion } from '../../src/features/fieldSuggestions/types';
-import { resetNotesStore } from '../../src/features/notes/notesStore';
+import { refreshNotes, resetNotesStore } from '../../src/features/notes/notesStore';
 import { connectionFixture, installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 
 function note(over: Partial<EffectiveNote> & Pick<EffectiveNote, 'dbName' | 'text'>): EffectiveNote {
@@ -68,12 +68,56 @@ describe('Notes on the navigator', () => {
       note({ dbName: 'shop', text: 'The storefront.' }),
       note({ dbName: 'shop', collection: 'orders', text: 'One row per order.' }),
       note({ dbName: 'shop', collection: 'logs', text: 'Audit trail.' }),
-      note({ dbName: 'shop', collection: 'hid', text: 'Hidden one.', hidden: true }),
     ]);
 
     await waitFor(() => expect(screen.getByTestId('nav-db-shop').getAttribute('title')).toBe('The storefront.'));
     expect((await screen.findByTestId('nav-coll-shop-orders')).getAttribute('title')).toBe('One row per order.');
     expect(screen.getByTestId('nav-coll-shop-logs').getAttribute('title')).toBe('Capped collection\nAudit trail.');
+  });
+
+  it('shows no tooltip for a hidden Override on a rendered Database or Collection', async () => {
+    mount([
+      note({ dbName: 'shop', text: 'Hidden db.', hidden: true }),
+      note({ dbName: 'shop', collection: 'orders', text: 'Hidden coll.', hidden: true }),
+    ]);
+    await screen.findByTestId('nav-coll-shop-orders');
+    // The list has settled once Structure-free surfaces would have read it; give the store a tick.
+    await waitFor(() => expect(screen.getByTestId('nav-db-shop')).toBeTruthy());
+
+    expect(screen.getByTestId('nav-db-shop').getAttribute('title')).toBeNull();
+    expect(screen.getByTestId('nav-coll-shop-orders').getAttribute('title')).toBeNull();
+  });
+
+  it('updates a row tooltip when the Notes change and are listed again', async () => {
+    let listed: EffectiveNote[] = [note({ dbName: 'shop', collection: 'orders', text: 'Before.' })];
+    installAtelierMock({
+      meta: {
+        listDatabases: async () => [{ name: 'shop', sizeOnDisk: 1, empty: false }],
+        listCollections: async () => [
+          { name: 'orders', type: 'collection' as const, documentCount: 0, sizeBytes: 0, indexCount: 0, capped: false },
+        ],
+      },
+      notes: { list: async () => listed } as never,
+    });
+    render(
+      <DbCollectionNavigator
+        connectionsWithTabs={new Set()}
+        connections={[connectionFixture({ id: 'c1', name: 'Prod', color: '#1A6835' })]}
+        focusedConnectionId="c1"
+        activeDbName="shop"
+        activeCollection="orders"
+        onOpenCollection={vi.fn()}
+        onOpenAggregation={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId('nav-coll-shop-orders').getAttribute('title')).toBe('Before.'));
+
+    listed = [note({ dbName: 'shop', collection: 'orders', text: 'After.' })];
+    await act(async () => {
+      await refreshNotes('c1');
+    });
+
+    await waitFor(() => expect(screen.getByTestId('nav-coll-shop-orders').getAttribute('title')).toBe('After.'));
   });
 
   it('"Edit note…" on a Database row opens a dialog that saves the Database Note', async () => {
@@ -174,6 +218,22 @@ describe('Notes in field suggestions', () => {
       );
       expect(byPath).toEqual({ amount: 'Gross, in cents.', status: undefined });
     });
+  });
+
+  it('ignores a hidden Override', async () => {
+    const list = vi.fn(async () => [
+      note({ dbName: 'db', collection: 'coll', field: 'amount', text: 'Hidden.', hidden: true }),
+    ]);
+    installAtelierMock({ notes: { list } as never });
+    const { result } = renderHook(() =>
+      useSuggestions({ connectionId: 'c1', dbName: 'db', collection: 'coll' }, '', { fieldSources: [src], valueSources: [] }),
+    );
+
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.items.map((i) => (i as { note?: string }).note)).toEqual([undefined, undefined]);
   });
 
   it('renders the Note as a muted second line with the full text in its title', () => {

@@ -7,12 +7,14 @@ import { expectConsoleClean } from './helpers/uiAsserts';
 test.afterAll(stopAllMemoryServers);
 
 const DOCS_ORDERS = [{ _id: 'o1', amount: 10, status: 'paid' }];
+const COLLECTION_NOTE = 'One row per order.';
 const NOTE_TEXT = 'Gross amount in cents, before tax.';
 
 /**
  * X31 — two Connections to two servers that hold the same `shop.orders` join a
  * Family. The user notes `orders.amount` on one member; the Note shows in
- * Structure on the other, and the same Note is the field's table header tooltip.
+ * Structure on the other, then in that member's table header tooltip. The
+ * Collection Note is checked on the navigator row's tooltip.
  */
 test('a Note written on one member of a Family shows in Structure on a second member', async () => {
   const serverA = await startMemoryServer();
@@ -64,6 +66,18 @@ test('a Note written on one member of a Family shows in Structure on a second me
       await ws.openCollectionFromNavigator('shop', 'orders');
       await ws.tablist.getByRole('tab', { name: /Schema & indexes/ }).click();
       await expect(win.getByText(NOTE_TEXT)).toBeVisible({ timeout: 10_000 });
+
+      // --- the same Note is B's table header tooltip --------------------------
+      await ws.tablist.getByRole('tab', { name: /Documents/ }).click();
+      await ws.viewTableButton.click();
+      await expect(ws.tableHeader('amount')).toHaveAttribute('title', new RegExp(`Note: ${NOTE_TEXT}`), { timeout: 10_000 });
+
+      // --- a Collection Note is the navigator row's tooltip -------------------
+      await ws.tablist.getByRole('tab', { name: /Schema & indexes/ }).click();
+      await win.getByRole('button', { name: 'Add a note: shop.orders' }).click();
+      await win.getByRole('textbox', { name: 'Note on shop.orders' }).fill(COLLECTION_NOTE);
+      await win.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(ws.collectionRow('shop', 'orders')).toHaveAttribute('title', COLLECTION_NOTE, { timeout: 10_000 });
     });
   });
 });

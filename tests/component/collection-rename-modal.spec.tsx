@@ -3,6 +3,7 @@ import { render, screen, waitFor, cleanup } from '../helpers/render';
 import userEvent from '@testing-library/user-event';
 import { RenameCollectionModal } from '../../src/pages/Workspace/RenameCollectionModal';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
+import { notify } from '../../src/theme/notifications';
 import { resetNotesStore } from '../../src/features/notes/notesStore';
 import { invalidateSchemaEnumCache } from '../../src/features/fieldSuggestions/sources/schemaEnumSource';
 
@@ -187,7 +188,8 @@ describe('RenameCollectionModal — copying notes', () => {
     expect(copy).not.toHaveBeenCalled();
   });
 
-  it('still finishes the rename when the copy fails', async () => {
+  it('still finishes the rename when the copy fails, saying the notes are still on the old name', async () => {
+    const toast = vi.spyOn(notify, 'error').mockImplementation(() => '');
     const { copy, onRenamed } = await renameWith({
       notes: [aNote],
       copy: async () => {
@@ -200,5 +202,7 @@ describe('RenameCollectionModal — copying notes', () => {
 
     await waitFor(() => expect(onRenamed).toHaveBeenCalledWith('purchases'));
     expect(copy).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast.mock.calls[0]![0]).toMatch(/disk full.*still on orders/);
   });
 });
