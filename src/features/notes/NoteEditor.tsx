@@ -153,7 +153,8 @@ export function NoteEditor({
       setError(`A note takes 1 to ${NOTE_MAX_CHARS} characters. To remove it, cancel and use Delete.`);
       return;
     }
-    if (edit !== 'new' && note && draft.trim() === note.text) {
+    // Overriding is the user's act even with the text unchanged: it takes the Note off the Family's updates.
+    if (edit !== 'new' && edit !== 'newOverride' && note && draft.trim() === note.text) {
       stopEdit();
       return;
     }

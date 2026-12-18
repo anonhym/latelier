@@ -478,6 +478,18 @@ describe('Structure — badges and the actions of each origin', () => {
     expect(within(row('amount')).getByText('Shared')).toBeTruthy();
   });
 
+  it('creates the override when the prefilled text is saved unchanged', async () => {
+    const shared = fieldRow('amount', { familyId: FAMILY.id }, 'Shared text.');
+    const b = makeBackend({ family: true, rows: [shared] });
+    render(<Stateful />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Override on this connection: amount' }));
+    await saveWithKeys();
+
+    expect(await within(row('amount')).findByText('Overridden here')).toBeTruthy();
+    expect(b.override).toHaveBeenCalledWith({ connectionId: CONN, sharedNoteId: shared.id, patch: { text: 'Shared text.' } });
+  });
+
   it('hides an Override here and offers Reset to shared on the hidden one', async () => {
     const shared = fieldRow('amount', { familyId: FAMILY.id }, 'Shared text.');
     const over = fieldRow('amount', { connectionId: CONN }, 'Mine.');
