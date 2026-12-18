@@ -227,6 +227,23 @@ describe('Save Notes without asking (X31 §6)', () => {
       expect(storedNotes()).toEqual([]);
     });
 
+    it('falls back to a line over a stored Note whose text cannot be opened, in the Family or on the Connection, and never replaces it', async () => {
+      const familyId = families().create({ name: 'Shop', memberIds: [conn] }).id;
+      const family = h.notes.set({ owner: { familyId }, dbName: 'shop', collection: 'orders', field: 'status', text: 'Family wording.' });
+      const own = h.notes.set({ owner: { connectionId: conn }, dbName: 'shop', collection: 'orders', field: 'total', text: 'Own wording.' });
+      // A cell sealed under a key that is gone: the resolver cannot show it, but the row is still the user's.
+      h.tmp.db.prepare("UPDATE notes SET body = x'00' WHERE id IN (?, ?)").run(family.id, own.id);
+      expect(h.notes.effective(conn, 'shop', 'orders')).toEqual([]);
+      trust(tokenA);
+      expect(statuses(await submit(a, { notes: [{ field: 'status', text: 'Agent.' }, { field: 'total', text: 'Agent.' }] }))).toEqual([
+        'waiting for the user',
+        'waiting for the user',
+      ]);
+      const bodies = h.tmp.db.prepare('SELECT hex(body) AS b FROM notes ORDER BY id').all() as Array<{ b: string }>;
+      expect(bodies).toEqual([{ b: '00' }, { b: '00' }]);
+      expect(storedNotes()).toEqual([]);
+    });
+
     it('falls back to a line once its own Connection Note would be left behind by a Family the Connection joined', async () => {
       trust(tokenA);
       expect(statuses(await submit(a))).toEqual(['saved']);

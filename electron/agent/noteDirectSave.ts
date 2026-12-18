@@ -27,10 +27,10 @@ export interface DirectSaveFacts {
   /** The Note in effect on the target, hidden Overrides included; null when there is none. */
   effective: EffectiveFacts | null;
   /**
-   * A stored row exists for the target that is not the very row being
-   * replaced: the Family's (a hidden Override over it counts, as the Family
-   * holds a Note), or one under the owner the save would write whose text
-   * cannot be opened, so `effective` never showed it.
+   * A stored row exists for the target, on the Connection or in its Family,
+   * that is not the very row being replaced: a hidden Override and a row
+   * whose text cannot be opened (which `effective` never shows) count, since
+   * each is a Note the user holds.
    */
   otherNoteStored: boolean;
   /** This Agent's Unreviewed Notes now, counting the ones this call already plans to save. */

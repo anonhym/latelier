@@ -124,7 +124,7 @@ export class AgentNoteProposalService implements AgentNoteProposals {
           effective === null
             ? null
             : { reviewed: effective.reviewed, authorTokenId: effective.authorTokenId, sameOwnerAsSave: sameOwner(effective.owner, saveOwner) },
-        otherNoteStored: this.otherNoteStored(target, familyId, saveOwner, effective),
+        otherNoteStored: this.otherNoteStored(target, connectionId, familyId, effective),
         unreviewedCount: unreviewed,
       };
       const action = submitItemAction({
@@ -352,16 +352,17 @@ export class AgentNoteProposalService implements AgentNoteProposals {
   }
 
   /**
-   * Whether a row is stored for the target besides the one the save would
-   * replace: the Family's, or one under the save's owner that `effective`
-   * could not show because its text cannot be opened.
+   * Whether a row is stored for the target, on the Connection or in its
+   * Family, besides the one the save would replace. `effective` shows most of
+   * them; this also finds a row whose text cannot be opened, which the
+   * resolver leaves out but which is still a Note the user holds.
    */
-  private otherNoteStored(target: NoteTarget, familyId: string | null, saveOwner: SettingOwner, effective: EffectiveNote | null): boolean {
-    const stored = [
-      familyId === null ? null : this.deps.notesRepo.findIdByTarget({ familyId }, target.dbName, target.collection, target.field),
-      this.deps.notesRepo.findIdByTarget(saveOwner, target.dbName, target.collection, target.field),
-    ];
-    return stored.some((id) => id !== null && id !== effective?.id);
+  private otherNoteStored(target: NoteTarget, connectionId: string, familyId: string | null, effective: EffectiveNote | null): boolean {
+    const owners: SettingOwner[] = familyId === null ? [{ connectionId }] : [{ connectionId }, { familyId }];
+    return owners.some((owner) => {
+      const id = this.deps.notesRepo.findIdByTarget(owner, target.dbName, target.collection, target.field);
+      return id !== null && id !== effective?.id;
+    });
   }
 
   private notifyNotes(owner: SettingOwner): void {
