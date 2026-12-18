@@ -40,6 +40,23 @@ export const getProposalInputSchema = z.strictObject({
   proposalId: z.uuid().meta({ description: 'The proposalId that propose_reference_rule or submit_notes returned.' }),
 });
 
+export const PROPOSAL_STATUSES = ['pending', 'later', 'accepted', 'declined', 'expired', 'obsolete'] as const;
+export const LIST_PROPOSALS_DEFAULT = 50;
+export const LIST_PROPOSALS_MAX = 200;
+
+export const listProposalsInputSchema = z.strictObject({
+  connectionId: connectionIdField().optional(),
+  status: z.enum(PROPOSAL_STATUSES).optional().meta({ description: 'Only the Proposals in this status.' }),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(LIST_PROPOSALS_MAX)
+    .default(LIST_PROPOSALS_DEFAULT)
+    .meta({ description: `The most Proposals to return; at most ${LIST_PROPOSALS_MAX}, ${LIST_PROPOSALS_DEFAULT} when omitted.` }),
+});
+
+export type ListProposalsInput = z.infer<typeof listProposalsInputSchema>;
 export type ProposeInput = z.infer<typeof proposeInputSchema>;
 export type GetProposalInput = z.infer<typeof getProposalInputSchema>;
 

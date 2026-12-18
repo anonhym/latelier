@@ -183,6 +183,16 @@ export class AgentProposalService {
     return { status: shown.status, savedFor: shown.savedFor };
   }
 
+  /**
+   * `list_proposals`: the Proposals this token backs, newest first, after
+   * expiry and the obsolete rule are applied so a status is never stale.
+   * Another Agent's Proposal never appears.
+   */
+  listForToken(tokenId: string, filters: { connectionId?: string; status?: AgentProposalStatus; limit: number }): StoredProposal[] {
+    this.sweep();
+    return this.deps.repo.listBackedBy(tokenId, filters);
+  }
+
   /** Proposals with their backers, after expiry and the obsolete rule are applied. */
   list(query: AgentProposalsQuery): AgentProposal[] {
     this.sweep();

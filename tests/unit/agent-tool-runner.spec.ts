@@ -17,6 +17,9 @@ const NO_PROPOSALS = {
   statusFor: (): never => {
     throw new Error('no Proposals in this test');
   },
+  listForToken: (): never => {
+    throw new Error('no Proposals in this test');
+  },
 };
 
 /** No test here files or reads a Note Proposal: a call that reaches one is a bug in the test. */
@@ -676,7 +679,7 @@ describe('AgentToolRunner error answers', () => {
     });
     const text = await f.text('nope', {});
     expect(text).toMatch(/^INVALID_INPUT: name: no tool has this name\. The tools are: boom, list_connections, describe_database, describe_collection, search_catalog, list_databases, /);
-    expect(text).toMatch(/get_proposal\.$/);
+    expect(text).toMatch(/get_proposal, list_proposals\.$/);
   });
 
   it('answers a schema failure field by field, listing the tool’s own fields for an unknown one', async () => {

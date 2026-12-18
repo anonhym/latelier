@@ -315,6 +315,95 @@ describe('Agent Proposals (X28)', () => {
     });
   });
 
+  describe('list_proposals', () => {
+    type Row = { proposalId: string; connectionId: string; sourceField: string; status: string; decidedAt: string | null; savedFor: string | null };
+    const listed = async (agent: AgentConnection, args: Record<string, unknown> = {}) => {
+      const text = textOf(await call(agent, 'list_proposals', args));
+      const body = /<untrusted-data-[0-9a-f]+>\n?([\s\S]*?)\n?<\/untrusted-data-/.exec(text)?.[1];
+      expect(body, text).toBeDefined();
+      return (JSON.parse(body!) as { proposals: Row[] }).proposals;
+    };
+
+    it('lists the Agent’s own Proposals newest first with the pair, status, decided date and what it was saved for', async () => {
+      const first = idOf(await propose(a, { sourceField: 'f0' }));
+      clock += 1000;
+      const second = idOf(await propose(a, { sourceField: 'f1' }));
+      clock += 1000;
+      const third = idOf(await propose(a, { sourceField: 'f2' }));
+      h.proposals.accept(first, 'connection');
+      h.proposals.decline(second);
+      const rows = await listed(a);
+      expect(rows.map((r) => r.proposalId)).toEqual([third, second, first]);
+      expect(rows[0]).toEqual({
+        proposalId: third,
+        connectionId: conn,
+        sourceDb: 'shop',
+        sourceCollection: 'orders',
+        sourceField: 'f2',
+        targetDb: 'shop',
+        targetCollection: 'customers',
+        targetField: '_id',
+        status: 'pending',
+        decidedAt: null,
+        savedFor: null,
+      });
+      expect(rows[1]).toMatchObject({ status: 'declined', decidedAt: new Date(clock).toISOString(), savedFor: null });
+      expect(rows[2]).toMatchObject({ status: 'accepted', savedFor: 'connection' });
+    });
+
+    it('never lists another Agent’s Proposal, even on a pair this Agent proposed without backing', async () => {
+      const mine = idOf(await propose(a, { sourceField: 'mine' }));
+      const theirs = idOf(await propose(b, { sourceField: 'theirs' }));
+      expect((await listed(a)).map((r) => r.proposalId)).toEqual([mine]);
+      expect((await listed(b)).map((r) => r.proposalId)).toEqual([theirs]);
+      // b joins a's open Proposal and so backs it; a still sees it once, and b sees both.
+      await propose(b, { sourceField: 'mine' });
+      expect((await listed(a)).map((r) => r.proposalId)).toEqual([mine]);
+      expect((await listed(b)).map((r) => r.proposalId).sort((x, y) => x.localeCompare(y))).toEqual([mine, theirs].sort((x, y) => x.localeCompare(y)));
+      // A third Agent with nothing filed reads an empty list with a note, not another's rows.
+      const c = await connectAgent(socketPath, h.svc.addToken('third').token);
+      open.push(c);
+      expect(await listed(c)).toEqual([]);
+    });
+
+    it('filters by status and Connection, and limits the rows with a note that more exist', async () => {
+      const other = randomUUID();
+      h.addConnection(other, 'staging', { shared: true, status: 'connected' });
+      const x = idOf(await propose(a, { sourceField: 'f0' }));
+      clock += 1000;
+      const y = idOf(await propose(a, { sourceField: 'f1', connectionId: other }));
+      clock += 1000;
+      const z = idOf(await propose(a, { sourceField: 'f2' }));
+      h.proposals.decline(x);
+      expect((await listed(a, { status: 'declined' })).map((r) => r.proposalId)).toEqual([x]);
+      expect((await listed(a, { status: 'pending' })).map((r) => r.proposalId)).toEqual([z, y]);
+      expect((await listed(a, { connectionId: other })).map((r) => r.proposalId)).toEqual([y]);
+      expect((await listed(a, { connectionId: conn, status: 'pending' })).map((r) => r.proposalId)).toEqual([z]);
+      expect((await listed(a, { limit: 2 })).map((r) => r.proposalId)).toEqual([z, y]);
+      const cut = textOf(await call(a, 'list_proposals', { limit: 2 }));
+      expect(cut).toContain('Showing the newest 2 Proposals; more exist.');
+      expect(textOf(await call(a, 'list_proposals', { limit: 3 }))).not.toContain('more exist');
+    });
+
+    it('applies expiry first, works with the Connection closed or unshared, and refuses a bad status or limit', async () => {
+      const id = idOf(await propose(a));
+      h.statuses.set(conn, 'disconnected');
+      h.connRepo.setShared(conn, false);
+      expect((await listed(a)).map((r) => r.status)).toEqual(['pending']);
+      clock += 30 * DAY;
+      expect((await listed(a)).map((r) => [r.proposalId, r.status])).toEqual([[id, 'expired']]);
+      expect(codeOf(await call(a, 'list_proposals', { status: 'open' }))).toBe('INVALID_INPUT');
+      expect(codeOf(await call(a, 'list_proposals', { limit: 201 }))).toBe('INVALID_INPUT');
+    });
+
+    it('keeps every name inside the envelope', async () => {
+      await propose(a);
+      const text = textOf(await call(a, 'list_proposals', {}));
+      expect(text).toMatch(/<untrusted-data-[0-9a-f]+>/);
+      expect(text.indexOf('"sourceCollection"')).toBeGreaterThan(text.indexOf('<untrusted-data-'));
+    });
+  });
+
   describe('deciding', () => {
     it('accept creates the stored pair as a rule for this Connection by default', async () => {
       const id = idOf(await propose(a));

@@ -136,7 +136,15 @@ X27 §8 says every tool is `readOnlyHint: true`. `propose_reference_rule` is the
 
 > Amended by [X31](./X31-catalog.md) §5.4: `get_proposal` also answers for a Note Proposal filed by `submit_notes`, with `kind: "notes"`, its status and each line's field path and status, only to the token that filed it. Its `proposalId` description and its refusal name both tools.
 
-Both calls write an Agent Read Log row like any tool call, with the arguments, the reason included, in the sealed `request_json`. The server's `instructions` describe both tools and say that a Proposal is a suggestion the user may decline.
+### 4.3 `list_proposals`
+
+- **Input**: `connectionId?`, `status?` (`pending`, `later`, `accepted`, `declined`, `expired` or `obsolete`) and `limit?` (default 50, at most 200). Read-only, with the same annotation as every read tool.
+- **Returns** the Reference Rule Proposals this token backs, newest first on filing time: per row `proposalId`, `connectionId`, the pair (`sourceDb`, `sourceCollection`, `sourceField`, `targetDb`, `targetCollection`, `targetField`), `status`, `decidedAt` (null while open) and `savedFor` (null unless accepted). Nothing else: no reason, no other backer, no rule id. An Agent that lost a `proposalId` in a new conversation reads it here, and sees which pairs the user accepted or declined, so it does not propose them again.
+- **Only this token's rows.** The query joins on the backers table, so a Proposal another Agent filed never appears, even on a pair this token proposed and did not back. A token that joined an existing Proposal backs it and sees it. Note Proposals (X31 §5.4) are not listed.
+- Like `get_proposal` it names no Connection to the gates and reads no database, so it works with the Connection closed, and a Proposal on a Connection since unshared or deleted is still listed. Before listing, main applies expiry and the obsolete rule (§3), so a status is never stale.
+- Names are the Agent's own and the database's, so the rows sit inside X27 §9.3's envelope, each name cut to 64 characters. The answer keeps 64 KiB and the `limit`; a cut is stated in the note ("Showing the newest {n} Proposals; more exist. Narrow with status or connectionId.") with `truncated` and `appliedLimits`.
+
+Both Proposal tools and `list_proposals` write an Agent Read Log row like any tool call, with the arguments, the reason included, in the sealed `request_json`. The server's `instructions` describe the tools, say that a Proposal is a suggestion the user may decline, and tell the Agent to call `list_proposals` before it proposes, to see what it already proposed and what the user decided, and not to propose a declined pair again.
 
 ## 5. Showing a Proposal
 

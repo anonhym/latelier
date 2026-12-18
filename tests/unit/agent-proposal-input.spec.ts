@@ -4,6 +4,10 @@ import {
   assertProposalFields,
   fieldPathProblem,
   getProposalInputSchema,
+  listProposalsInputSchema,
+  LIST_PROPOSALS_DEFAULT,
+  LIST_PROPOSALS_MAX,
+  PROPOSAL_STATUSES,
   MAX_FIELD_PATH,
   MAX_REASON,
   proposeInputSchema,
@@ -167,5 +171,31 @@ describe('getProposalInputSchema', () => {
     expect(getProposalInputSchema.safeParse({ proposalId: CONN }).success).toBe(true);
     expect(getProposalInputSchema.safeParse({ proposalId: 'x' }).success).toBe(false);
     expect(getProposalInputSchema.safeParse({ proposalId: CONN, more: true }).success).toBe(false);
+  });
+});
+
+describe('listProposalsInputSchema', () => {
+  it('takes no argument, defaults the limit to 50 and bounds it to 1..200', () => {
+    expect(LIST_PROPOSALS_DEFAULT).toBe(50);
+    expect(LIST_PROPOSALS_MAX).toBe(200);
+    expect(listProposalsInputSchema.parse({})).toEqual({ limit: 50 });
+    expect(listProposalsInputSchema.safeParse({ limit: 200 }).success).toBe(true);
+    expect(listProposalsInputSchema.safeParse({ limit: 201 }).success).toBe(false);
+    expect(listProposalsInputSchema.safeParse({ limit: 0 }).success).toBe(false);
+    expect(listProposalsInputSchema.safeParse({ limit: 1.5 }).success).toBe(false);
+  });
+
+  it('accepts the six statuses and a Connection id, and nothing else', () => {
+    expect(PROPOSAL_STATUSES).toEqual(['pending', 'later', 'accepted', 'declined', 'expired', 'obsolete']);
+    for (const status of PROPOSAL_STATUSES) expect(listProposalsInputSchema.safeParse({ status }).success).toBe(true);
+    expect(listProposalsInputSchema.safeParse({ status: 'open' }).success).toBe(false);
+    expect(listProposalsInputSchema.safeParse({ connectionId: CONN }).success).toBe(true);
+    expect(listProposalsInputSchema.safeParse({ connectionId: 'x' }).success).toBe(false);
+    expect(listProposalsInputSchema.safeParse({ more: true }).success).toBe(false);
+  });
+
+  it('describes every field', () => {
+    const props = (listProposalsInputSchema.toJSONSchema() as { properties: Record<string, { description?: string }> }).properties;
+    for (const key of ['connectionId', 'status', 'limit']) expect(props[key]?.description, key).toEqual(expect.any(String));
   });
 });

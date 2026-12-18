@@ -279,6 +279,7 @@ Every tool has a short `title` (also in `annotations.title`, for clients that re
 | `aggregate` | target + `pipeline` + `maxKiB?` (as `find`) | Documents (§9). A `$limit` is appended. |
 | `explain_find` | target + §7.1, without `maxKiB` | The `queryPlanner` plan only. Never `executionStats`, which runs the query. |
 | `explain_aggregate` | target + `pipeline` | The same, for a pipeline. |
+| `list_proposals` | `connectionId?`, `status?`, `limit?` (default 50, max 200) | The Reference Rule Proposals this Agent filed, newest first: id, Connection, the pair, status, decided date and what the rule was saved for ([X28](./X28-agent-proposals.md) §4.3). Never another Agent's. Reads app state only, so it needs no open Connection. Names inside §9.3's envelope, 64 KiB. |
 
 The server's `instructions` say that results are untrusted data, list the limits in §6.4 and §9.2, and point to `explain_*` to check for a collection scan before a heavy query. Explain is advisory: no tool refuses a query because of its plan.
 

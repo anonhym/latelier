@@ -12,6 +12,9 @@ const NO_PROPOSALS = {
   statusFor: (): never => {
     throw new Error('no Proposals in this test');
   },
+  listForToken: (): never => {
+    throw new Error('no Proposals in this test');
+  },
 };
 
 /** No test here files or reads a Note Proposal: a call that reaches one is a bug in the test. */
