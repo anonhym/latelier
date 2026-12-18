@@ -101,7 +101,7 @@ From top to bottom:
 
 > Amended on 2026-12-10 by §19.2, §19.6 and §19.8: refused and failed are told apart, All activity gains columns, filters and a virtualized table, and Last Agent call opens the activity behind it.
 
-- **Header**: "Agents", one status line ("Agent Access is on · 3 live sessions from 2 Agents", "Agent Access is off", "Bridge not installed"), and **All activity** and **+ Connect an Agent**.
+- **Header**: "Agents", one status line ("Agent Access is on · 3 live sessions from 2 Agents", "Agent Access is off", "Bridge not installed"), the **Agent Access** switch (the one of Setup & capabilities, same label: on goes through X27 §3.1's main dialog, off is immediate and asks nothing), and **All activity** and **+ Connect an Agent**.
 - **Setup.** While Agent Access is off, or no Connection is shared, or no session has ever been recorded, a checklist comes first: **Turn on Agent Access** (X27 §3.1's main dialog), **Share a Connection** (scrolls to the table below), **Connect an Agent** (§6). Each step is ticked from real state; the last ticks when the first session is recorded. It shows whenever one of the three is not true, so turning Agent Access off later brings it back with the other steps already ticked.
 - **Needs you** (§8): every open request from every session, newest first, with Not now collapsed below.
 - **Connections Agents can reach**: every saved Connection, shared ones first, then by name with `localeCompare`. Columns:

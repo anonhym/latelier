@@ -131,6 +131,33 @@ describe('Agents Home', () => {
     expect(screen.getByTestId('agents-status-line').textContent).toBe('Agent Access is on · 2 live sessions from 2 Agents');
   });
 
+  describe('the Agent Access switch', () => {
+    it('is in the header with the same label as Setup, and turning it off asks nothing', async () => {
+      const disable = vi.fn(async () => ({ enabled: false as const }));
+      const requestEnable = vi.fn(async () => ({ enabled: true }));
+      mount({ agentAccess: { disable, requestEnable } });
+      const header = screen.getByTestId('agents-home-access');
+      const sw = within(header).getByRole('switch', { name: 'Agent Access' }) as HTMLInputElement;
+      expect(sw.checked).toBe(true);
+      fireEvent.click(sw);
+      await waitFor(() => expect(disable).toHaveBeenCalledTimes(1));
+      expect(requestEnable).not.toHaveBeenCalled();
+      // No confirmation of ours: the only dialog is main's, and it is not asked for here.
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('turns on through the existing enable path, which main confirms', async () => {
+      const disable = vi.fn(async () => ({ enabled: false as const }));
+      const requestEnable = vi.fn(async () => ({ enabled: true }));
+      mount({ state: agentState({ enabled: false }), agentAccess: { disable, requestEnable } });
+      const sw = within(screen.getByTestId('agents-home-access')).getByRole('switch', { name: 'Agent Access' }) as HTMLInputElement;
+      expect(sw.checked).toBe(false);
+      fireEvent.click(sw);
+      await waitFor(() => expect(requestEnable).toHaveBeenCalledTimes(1));
+      expect(disable).not.toHaveBeenCalled();
+    });
+  });
+
   describe('the setup checklist', () => {
     it('ticks each step from real state, and its buttons act', async () => {
       const requestEnable = vi.fn(async () => ({ enabled: true }));
