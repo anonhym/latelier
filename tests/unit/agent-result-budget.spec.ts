@@ -341,8 +341,38 @@ describe('describeResult: the next page', () => {
     );
   });
 
-  it('adds no paging when the cut was not the limit, or nothing was cut, or no page was asked about', () => {
-    expect(describeResult({ count: 3, appliedLimits: ['bytes'] }, 50, MAX_OPT_IN_BYTES, { skip: 0 })).toBe('Stopped at the 1 MiB size limit.');
+  it('gives a cut by size the same way on as a cut by count, before the maxKiB offer', () => {
+    expect(describeResult({ count: 3, appliedLimits: ['bytes'] }, 50, KIB_64, { skip: 10 })).toBe(
+      'Stopped at the 64 KiB size limit. Call again with skip: 13 for the next page. Pass maxKiB (at most 1024) to read more in one call.',
+    );
+    expect(describeResult({ count: 3, appliedLimits: ['bytes'] }, 50, KIB_64, 'aggregate')).toBe(
+      'Stopped at the 64 KiB size limit. For the next page, add $skip, or a $match on _id greater than the last _id. Pass maxKiB (at most 1024) to read more in one call.',
+    );
+  });
+
+  it('keeps the maxKiB offer only while maxKiB can still be raised, and the way on at the most', () => {
+    expect(describeResult({ count: 3, appliedLimits: ['bytes'] }, 50, MAX_OPT_IN_BYTES, { skip: 0 })).toBe(
+      'Stopped at the 1 MiB size limit. Call again with skip: 3 for the next page.',
+    );
+  });
+
+  it('says skip stops at 10000 when a size cut lands past it', () => {
+    expect(describeResult({ count: 3, appliedLimits: ['bytes'] }, 50, MAX_OPT_IN_BYTES, { skip: 9_999 })).toBe(
+      'Stopped at the 1 MiB size limit. skip stops at 10000: sort on _id and filter on _id greater than the last _id returned for later pages.',
+    );
+  });
+
+  it('gives a stub no way on, since reading went past it', () => {
+    expect(describeResult({ count: 3, appliedLimits: ['bytes'], omitted: 1, stoppedAtSize: false }, 50, KIB_64, { skip: 0 })).not.toContain('next page');
+  });
+
+  it('says the way on once when both the limit and the size cut it', () => {
+    const note = describeResult({ count: 2, appliedLimits: ['limit', 'bytes'], stoppedAtSize: true }, 2, KIB_64, { skip: 0 })!;
+    expect(note.match(/Call again with skip/g)).toHaveLength(1);
+  });
+
+  it('adds no paging when nothing was cut, or no page was asked about', () => {
+    expect(describeResult({ count: 3, appliedLimits: ['bytes'] }, 50, MAX_OPT_IN_BYTES)).toBe('Stopped at the 1 MiB size limit.');
     expect(describeResult({ count: 3, appliedLimits: [] }, 50, KIB_64, { skip: 0 })).toBeNull();
     expect(describeResult({ count: 3, appliedLimits: [] }, 50, KIB_64, 'aggregate')).toBeNull();
     expect(describeResult({ count: 50, appliedLimits: ['limit'] }, 50, KIB_64)).toBe(CUT);

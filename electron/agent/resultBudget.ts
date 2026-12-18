@@ -133,7 +133,7 @@ export type SizedResult = Pick<BudgetResult, 'count' | 'appliedLimits'> & Partia
  * stub and reading goes on, so it is not "stopped at the size limit": the note
  * says which item was replaced.
  */
-function sizeReasons(result: SizedResult, noun: 'document' | 'value', maxBytes: number): string[] {
+function sizeReasons(result: SizedResult, noun: 'document' | 'value', maxBytes: number): { reasons: string[]; stopped: boolean } {
   const omitted = result.omitted ?? 0;
   const stopped = result.stoppedAtSize ?? (result.appliedLimits.includes('bytes') && omitted === 0);
   const budget = formatBudget(maxBytes);
@@ -142,7 +142,7 @@ function sizeReasons(result: SizedResult, noun: 'document' | 'value', maxBytes: 
   if (omitted > 0) {
     reasons.push(`${omitted} ${noun}${omitted === 1 ? '' : 's'} over ${budget} ${omitted === 1 ? 'was' : 'were'} replaced by a stub (_latelierOmitted).`);
   }
-  return reasons;
+  return { reasons, stopped };
 }
 
 /** Where a cut result's next page starts: a `find` pages by `skip`, an `aggregate` by its own `$skip` or an `_id` filter. */
@@ -160,8 +160,8 @@ function nextPageHint(next: NextPage, count: number): string {
 /**
  * The note for a result of documents: why it stopped when it did, or null when
  * nothing was cut (the `Returned` line says how many came back, X27 §9.3). A
- * result cut at its limit also says how to ask for the next page (X27 §17.4);
- * one cut by size says that `maxKiB` raises the budget while it is below the
+ * result cut at its limit, or by size, also says how to ask for the next page (X27 §17.4);
+ * one cut by size also says that `maxKiB` raises the budget while it is below the
  * most a call may ask for.
  */
 export function describeResult(result: SizedResult, limit: number, maxBytes: number, next?: NextPage): string | null {
@@ -171,8 +171,10 @@ export function describeResult(result: SizedResult, limit: number, maxBytes: num
     if (next !== undefined) reasons.push(nextPageHint(next, result.count));
   }
   const sizeCut = sizeReasons(result, 'document', maxBytes);
-  reasons.push(...sizeCut);
-  if (sizeCut.length > 0 && maxBytes < MAX_OPT_IN_BYTES) {
+  reasons.push(...sizeCut.reasons);
+  // A cut by size alone leaves documents unread just as a cut by count does, so it gets the same way on.
+  if (sizeCut.stopped && !result.appliedLimits.includes('limit') && next !== undefined) reasons.push(nextPageHint(next, result.count));
+  if (sizeCut.reasons.length > 0 && maxBytes < MAX_OPT_IN_BYTES) {
     reasons.push(`Pass maxKiB (at most ${MAX_OPT_IN_BYTES / KIB}) to read more in one call.`);
   }
   return reasons.length === 0 ? null : reasons.join(' ');
@@ -186,6 +188,6 @@ export function describeResult(result: SizedResult, limit: number, maxBytes: num
 export function describeValues(result: SizedResult, limit: number, maxBytes: number): string | null {
   const reasons: string[] = [];
   if (result.appliedLimits.includes('limit')) reasons.push(`Stopped at the limit of ${limit}, so more exist.`);
-  reasons.push(...sizeReasons(result, 'value', maxBytes));
+  reasons.push(...sizeReasons(result, 'value', maxBytes).reasons);
   return reasons.length === 0 ? null : reasons.join(' ');
 }

@@ -240,6 +240,19 @@ describe('Agent metadata tools', () => {
   });
 
   describe('collection_schema', () => {
+    it('keeps 1 MiB for the schema, so one over 64 KiB comes back whole', async () => {
+      const wide = Object.fromEntries(Array.from({ length: 1_500 }, (_, i) => [`${'p'.repeat(100)}_${i}`, i]));
+      await f.db.collection('wide_schema').insertOne(wide as never);
+      const r = await f.call('collection_schema', f.on('wide_schema'));
+      expect(r.isError).toBeUndefined();
+      const bytes = Buffer.byteLength(envelopeBody(textOf(r)));
+      expect(bytes).toBeGreaterThan(65_536);
+      expect(bytes).toBeLessThanOrEqual(1_048_576);
+      expect(metaOf(r)).toMatchObject({ truncated: false, appliedLimits: [] });
+      expect(JSON.stringify(body(r))).not.toContain('_latelierOmitted');
+      expect(body<SchemaBody>(r).fields.length).toBeGreaterThan(1_500);
+    });
+
     it('reports every BSON type by its $type name, and never a value', async () => {
       const r = await f.call('collection_schema', f.on('types'));
       expect(r.isError).toBeUndefined();
@@ -374,6 +387,36 @@ describe('Agent metadata tools', () => {
       expect(r.isError).toBeUndefined();
       expect(JSON.stringify(body(r))).toContain('queryPlanner');
       expect(metaOf(r)).toMatchObject({ count: 1, truncated: false, appliedLimits: [] });
+    });
+
+    // Thirty indexed fields under a filter of about 8 KiB: the planner keeps a candidate plan per index and each repeats the filter it still has to apply, so the plan lands between the 64 KiB a listing gets and the 1 MiB an explain keeps.
+    const wideFilter = () => ({ $and: Array.from({ length: 300 }, (_, i) => ({ [`ix_${i % 30}`]: { $gt: i } })) });
+    const wideColl = async () => {
+      const c = f.db.collection('explain_wide');
+      await c.updateOne({ _id: 1 } as never, { $set: { ix_0: 1 } }, { upsert: true });
+      for (let i = 0; i < 30; i++) await c.createIndex({ [`ix_${i}`]: 1 });
+      return 'explain_wide';
+    };
+
+    it('keeps 1 MiB for an explain_find plan, so one over 64 KiB comes back whole', async () => {
+      const r = await f.call('explain_find', { ...f.on(await wideColl()), filter: wideFilter() });
+      expect(r.isError).toBeUndefined();
+      const bytes = Buffer.byteLength(envelopeBody(textOf(r)));
+      expect(bytes).toBeGreaterThan(65_536);
+      expect(bytes).toBeLessThanOrEqual(1_048_576);
+      expect(metaOf(r)).toMatchObject({ count: 1, truncated: false, appliedLimits: [] });
+      expect(JSON.stringify(body(r))).not.toContain('_latelierOmitted');
+      expect(JSON.stringify(body(r))).toContain('queryPlanner');
+    });
+
+    it('keeps 1 MiB for an explain_aggregate plan, so one over 64 KiB comes back whole', async () => {
+      const r = await f.call('explain_aggregate', { ...f.on(await wideColl()), pipeline: [{ $match: wideFilter() }] });
+      expect(r.isError).toBeUndefined();
+      const bytes = Buffer.byteLength(envelopeBody(textOf(r)));
+      expect(bytes).toBeGreaterThan(65_536);
+      expect(bytes).toBeLessThanOrEqual(1_048_576);
+      expect(metaOf(r)).toMatchObject({ count: 1, truncated: false, appliedLimits: [] });
+      expect(JSON.stringify(body(r))).not.toContain('_latelierOmitted');
     });
 
     it('asks only for queryPlanner, so the query is never executed', async () => {

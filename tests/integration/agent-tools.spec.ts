@@ -125,7 +125,7 @@ describe('Agent read tools', () => {
       const r = await f.call('find', { ...f.on('big'), sort: { _id: 1 } });
       expect(docsIn(r).map((d) => d._id)).toEqual([1, 2, 3]);
       expect(metaOf(r)).toMatchObject({ count: 3, truncated: true, appliedLimits: ['bytes'] });
-      expect(outsideEnvelope(textOf(r))).toContain('Stopped at the 64 KiB size limit. Pass maxKiB (at most 1024) to read more in one call.');
+      expect(outsideEnvelope(textOf(r))).toContain('Stopped at the 64 KiB size limit. Call again with skip: 3 for the next page. Pass maxKiB (at most 1024) to read more in one call.');
       expect(Buffer.byteLength(envelopeBody(textOf(r)))).toBeLessThanOrEqual(65_536);
     });
 
@@ -146,6 +146,16 @@ describe('Agent read tools', () => {
       expect(docsIn(r)).toHaveLength(200);
       expect(Buffer.byteLength(envelopeBody(textOf(r)))).toBeGreaterThan(65_536);
       expect(Buffer.byteLength(envelopeBody(textOf(r)))).toBeLessThanOrEqual(1_048_576);
+    });
+
+    it('gives a find cut by size the skip to continue from, and stops offering maxKiB at the most', async () => {
+      const r = await f.call('find', { ...f.on('kib'), sort: { _id: 1 }, limit: 200 });
+      const { count } = metaOf(r);
+      expect(outsideEnvelope(textOf(r))).toContain(`Call again with skip: ${count} for the next page.`);
+      const big = await f.call('find', { ...f.on('huge'), sort: { _id: 1 }, maxKiB: 1 });
+      expect(outsideEnvelope(textOf(big))).toContain('Pass maxKiB');
+      const most = await f.call('find', { ...f.on('kib'), sort: { _id: 1 }, limit: 200, maxKiB: 1_024, skip: 0 });
+      expect(outsideEnvelope(textOf(most))).not.toContain('maxKiB');
     });
 
     it('takes a budget in between, and cuts at it', async () => {
@@ -169,6 +179,9 @@ describe('Agent read tools', () => {
       const pipeline = [{ $sort: { _id: 1 } }];
       const cut = await f.call('aggregate', { ...f.on('kib'), pipeline, limit: 200 });
       expect(metaOf(cut)).toMatchObject({ truncated: true, appliedLimits: ['bytes'] });
+      expect(outsideEnvelope(textOf(cut))).toContain(
+        'For the next page, add $skip, or a $match on _id greater than the last _id. Pass maxKiB (at most 1024) to read more in one call.',
+      );
       const all = await f.call('aggregate', { ...f.on('kib'), pipeline, limit: 200, maxKiB: 1_024 });
       expect(metaOf(all)).toMatchObject({ count: 200, truncated: false });
     });
