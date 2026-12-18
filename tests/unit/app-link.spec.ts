@@ -1,7 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   buildAppLink,
   linkFromArgv,
+  registerAppLinkScheme,
   MAX_APP_LINK_LENGTH,
   MAX_APP_LINK_NAME,
   parseAppLink,
@@ -139,8 +140,9 @@ describe('parseAppLink: what it refuses', () => {
     expect(parseAppLink(`latelier://collection/${ID}/db/${encodeURIComponent(past)}`)).toEqual(INVALID);
   });
 
-  it('keeps dot segments as names instead of resolving them', () => {
-    expect(parseAppLink(`latelier://collection/${ID}/../..`)).toEqual({ kind: 'collection', connectionId: ID, database: '..', collection: '..' });
+  it('does not resolve dot segments, and refuses a name that is only dots', () => {
+    expect(parseAppLink(`latelier://collection/${ID}/../..`)).toEqual(INVALID);
+    expect(parseAppLink(`latelier://collection/${ID}/..a/a..`)).toEqual({ kind: 'collection', connectionId: ID, database: '..a', collection: 'a..' });
   });
 });
 
@@ -172,6 +174,73 @@ describe('buildAppLink', () => {
   });
 });
 
+describe('names that name nothing', () => {
+  it('refuses a name of only dots or only whitespace, to read and to write', () => {
+    for (const bad of ['.', '..', '...', ' ', '   ', '\u00a0', '\u00a0\u00a0', '\u2003']) {
+      const encoded = encodeURIComponent(bad);
+      expect(parseAppLink(`latelier://collection/${ID}/${encoded}/orders`)).toEqual(INVALID);
+      expect(parseAppLink(`latelier://collection/${ID}/shop/${encoded}`)).toEqual(INVALID);
+      expect(buildAppLink({ kind: 'collection', connectionId: ID, database: bad, collection: 'orders' })).toBeNull();
+      expect(buildAppLink({ kind: 'collection', connectionId: ID, database: 'shop', collection: bad })).toBeNull();
+    }
+  });
+
+  it('still takes a name that merely holds dots or spaces', () => {
+    for (const ok of ['a.b', '.hidden', 'a b', ' a', '..a', 'a..']) {
+      const text = buildAppLink({ kind: 'collection', connectionId: ID, database: ok, collection: 'c' });
+      expect(parseAppLink(text)).toEqual({ kind: 'collection', connectionId: ID, database: ok, collection: 'c' });
+    }
+  });
+});
+
+describe('buildAppLink: the length cap', () => {
+  it('answers null for a link the parser would refuse as too long, and writes one at the cap', () => {
+    // CJK letters encode to nine characters each: two 256-letter names are far past the cap.
+    const long = '\u540d'.repeat(200);
+    expect(buildAppLink({ kind: 'collection', connectionId: ID, database: long, collection: long })).toBeNull();
+    // A name at the 256 limit is itself too long to encode into one link.
+    expect(buildAppLink({ kind: 'collection', connectionId: ID, database: '\u540d'.repeat(MAX_APP_LINK_NAME), collection: 'c' })).toBeNull();
+    const text = buildAppLink({ kind: 'collection', connectionId: ID, database: long, collection: 'c' });
+    expect(text).not.toBeNull();
+    expect(text!.length).toBeLessThanOrEqual(MAX_APP_LINK_LENGTH);
+    expect(parseAppLink(text)).toEqual({ kind: 'collection', connectionId: ID, database: long, collection: 'c' });
+  });
+
+  it('writes a link of exactly the cap and refuses one longer by a character', () => {
+    const fixed = `latelier://collection/${ID}//`.length;
+    const room = MAX_APP_LINK_LENGTH - fixed - 1; // what the database name may take once the collection is `c`
+    const n = Math.floor(room / 9);
+    const database = '\u540d'.repeat(n) + 'a'.repeat(room - 9 * n);
+    const at = buildAppLink({ kind: 'collection', connectionId: ID, database, collection: 'c' });
+    expect(at!.length).toBe(MAX_APP_LINK_LENGTH);
+    expect(parseAppLink(at)).toEqual({ kind: 'collection', connectionId: ID, database, collection: 'c' });
+    expect(buildAppLink({ kind: 'collection', connectionId: ID, database: database + 'a', collection: 'c' })).toBeNull();
+  });
+});
+
+describe('registerAppLinkScheme', () => {
+  const app = (isPackaged: boolean, result = true) => ({ isPackaged, setAsDefaultProtocolClient: vi.fn(() => result) });
+
+  it('never asks the OS for the scheme from a dev build or a test instance', () => {
+    for (const [isPackaged, isTest] of [
+      [false, false],
+      [false, true],
+      [true, true],
+    ] as const) {
+      const a = app(isPackaged);
+      expect(registerAppLinkScheme(a, isTest)).toBe('skipped');
+      expect(a.setAsDefaultProtocolClient).not.toHaveBeenCalled();
+    }
+  });
+
+  it('registers the scheme for an installed build, and reports a refusal', () => {
+    const ok = app(true);
+    expect(registerAppLinkScheme(ok, false)).toBe('registered');
+    expect(ok.setAsDefaultProtocolClient).toHaveBeenCalledWith('latelier');
+    expect(registerAppLinkScheme(app(true, false), false)).toBe('failed');
+  });
+});
+
 describe('linkFromArgv', () => {
   it('finds the first latelier: argument, without case', () => {
     expect(linkFromArgv(['/app/latelier', '--flag', `LATELIER://session/${ID}`, `latelier://call/${ID}`])).toBe(`LATELIER://session/${ID}`);
@@ -184,5 +253,13 @@ describe('linkFromArgv', () => {
 
   it('takes a bare scheme as a link, for the parser to refuse', () => {
     expect(linkFromArgv(['latelier:'])).toBe('latelier:');
+  });
+
+  it('prefers the first argument that parses over an earlier one that does not', () => {
+    expect(linkFromArgv(['latelier://nothing/here', `latelier://call/${ID}`, `latelier://session/${ID}`])).toBe(`latelier://call/${ID}`);
+  });
+
+  it('falls back to the first latelier: argument so a bad link still reports as bad', () => {
+    expect(linkFromArgv(['--x', 'latelier://nothing/here', 'latelier://also/bad'])).toBe('latelier://nothing/here');
   });
 });

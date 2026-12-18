@@ -1,5 +1,6 @@
 import type { ConnectionSummary, ReceivedAppLink } from '@shared/types';
 import type { AgentsPage } from '../agents/agentsPage';
+import { isLinkableNamespace } from './linkNamespace';
 
 /** What a link that points at nothing here says, whatever it named (X32 §6). Fixed text: nothing of the link is repeated. */
 export const NOWHERE_MESSAGE = "This L'Atelier link does not point to anything here.";
@@ -14,7 +15,7 @@ export interface AppLinkLanding {
   connections: readonly ConnectionSummary[];
   /** Databases mode, with the Connection expanded and revealed in the navigator. Never connects. */
   revealConnection: (connectionId: string) => void;
-  /** Databases mode and the collection's tab, reused when it has one. */
+  /** Databases mode and the collection's tab, reused when it has one, shown and not run. */
   openCollection: (target: { connectionId: string; database: string; collection: string }) => void;
   /** Agents mode, on a page. */
   showAgentsPage: (page: AgentsPage) => void;
@@ -38,6 +39,8 @@ export async function landAppLink(link: ReceivedAppLink, to: AppLinkLanding): Pr
       return to.revealConnection(link.connectionId);
     }
     case 'collection': {
+      // A namespace no Agent may read is not one a link may show, open Connection or not.
+      if (!isLinkableNamespace(link.database, link.collection)) return to.error(NOWHERE_MESSAGE);
       const conn = to.connections.find((c) => c.id === link.connectionId);
       if (conn === undefined) return to.error(NOWHERE_MESSAGE);
       if (conn.status === 'connected') {

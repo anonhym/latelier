@@ -393,7 +393,7 @@ export class AgentToolRunner {
     if (ask.answer !== 'none' || connectionId === null || connectionName === null || declined) return null;
     const url = ask.canAskUrl === true ? buildAppLink({ kind: 'connection', connectionId }) : null;
     if (url === null && !ask.canAsk) return null;
-    return { message: openConnectionMessage(connectionName), url };
+    return { message: openConnectionMessage(connectionName, url !== null), url };
   }
 
   /** The Connection, database and collection an Agent named, whether or not the call was allowed. */

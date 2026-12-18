@@ -87,7 +87,12 @@ export function openConnectionAnswer(
   return isRecord(answer) && answer.action === 'accept' ? 'accept' : 'refused';
 }
 
-/** The question, in the app's words. Only the name the user gave the Connection goes in: nothing from the database. */
-export function openConnectionMessage(connectionName: string): string {
-  return `The Connection "${connectionName.slice(0, MAX_PROMPT_NAME)}" is closed. Open it in L'Atelier, then accept to continue.`;
+/**
+ * The question, in the app's words. Only the name the user gave the Connection goes in: nothing from the
+ * database. A URL-mode question carries a link the user follows, so its words send them there first.
+ */
+export function openConnectionMessage(connectionName: string, viaLink = false): string {
+  const name = connectionName.slice(0, MAX_PROMPT_NAME);
+  if (viaLink) return `The Connection "${name}" is closed. Follow the link to see it in L'Atelier, open it there, then accept to continue.`;
+  return `The Connection "${name}" is closed. Open it in L'Atelier, then accept to continue.`;
 }

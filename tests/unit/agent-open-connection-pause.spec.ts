@@ -105,6 +105,13 @@ describe('openConnectionMessage', () => {
     expect(openConnectionMessage('prod')).toBe(`The Connection "prod" is closed. Open it in L'Atelier, then accept to continue.`);
   });
 
+  it('words a URL-mode question for following the link first, then accepting', () => {
+    expect(openConnectionMessage('prod', true)).toBe(
+      `The Connection "prod" is closed. Follow the link to see it in L'Atelier, open it there, then accept to continue.`,
+    );
+    expect(openConnectionMessage('a'.repeat(300), true)).toContain(`"${'a'.repeat(256)}" is closed`);
+  });
+
   it('cuts the name at 256 characters', () => {
     expect(MAX_PROMPT_NAME).toBe(256);
     expect(openConnectionMessage('a'.repeat(300))).toBe(`The Connection "${'a'.repeat(256)}" is closed. Open it in L'Atelier, then accept to continue.`);

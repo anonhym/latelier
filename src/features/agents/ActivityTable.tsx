@@ -267,6 +267,15 @@ export function ActivityTable({
   // The linked call is brought into view once, the first time it is among the rows: older rows may have to load first.
   const seekIndex = seekCallId === undefined ? -1 : rowIndexOf(rows, seekCallId);
   const sought = React.useRef(false);
+  // A link that lands while this table is already showing is a new ask: it opens its call and is sought afresh.
+  const [lastSeek, setLastSeek] = React.useState(seekCallId);
+  if (seekCallId !== lastSeek) {
+    setLastSeek(seekCallId);
+    if (seekCallId !== undefined) setOpenId(seekCallId);
+  }
+  React.useEffect(() => {
+    sought.current = false;
+  }, [seekCallId]);
   React.useEffect(() => {
     if (sought.current || seekIndex < 0) return;
     sought.current = true;

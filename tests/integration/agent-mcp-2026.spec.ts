@@ -461,11 +461,12 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       const modern = await agentFor(socketPath, token, { modern: true, capabilities: { elicitation }, onElicit });
       // Accepting a link only means the user followed it: the retry reads the Connection's real state.
       expect(textOf(await modern.client.callTool(findOn(CLOSED_ID)))).toBe(`NOT_OPEN: ${notOpenAskedMessage(CLOSED_ID)}`);
-      const message = `The Connection "prod" is closed. Open it in L'Atelier, then accept to continue.`;
+      const formMessage = `The Connection "prod" is closed. Open it in L'Atelier, then accept to continue.`;
+      const urlMessage = `The Connection "prod" is closed. Follow the link to see it in L'Atelier, open it there, then accept to continue.`;
       expect(seen).toEqual([
         mode === 'url'
-          ? expect.objectContaining({ mode: 'url', message, url: `latelier://connection/${CLOSED_ID}` })
-          : expect.objectContaining({ message, requestedSchema: expect.anything() }),
+          ? expect.objectContaining({ mode: 'url', message: urlMessage, url: `latelier://connection/${CLOSED_ID}` })
+          : expect.objectContaining({ message: formMessage, requestedSchema: expect.anything() }),
       ]);
       if (mode === 'form') expect(seen[0]).not.toHaveProperty('url');
       expect(rows().map((r) => r.outcome)).toEqual(['INPUT_REQUIRED', 'NOT_OPEN']);

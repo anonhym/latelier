@@ -71,20 +71,20 @@ Every id is the app's own lowercase UUID (`crypto.randomUUID()`). `<database>` a
 4. The scheme, compared without case, must be `latelier://`. `latelier:connection/…`, with no `//`, is invalid.
 5. The rest is split on `/`. The first segment is the target, compared without case. The number of segments must be exactly the target's: two for `connection`, `proposal`, `session` and `call`, four for `collection`. A trailing `/` makes an empty segment and is invalid.
 6. An id must match `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, lowercase only.
-7. A name is `decodeURIComponent`d inside a `try`; a decoding error is invalid. The decoded name has 1 to 256 characters and no control, format, private-use, unassigned or surrogate code point, and no line or paragraph separator (the `hasUnsafeChars` rule from `electron/agent/safeText.ts`, which also refuses NUL).
+7. A name is `decodeURIComponent`d inside a `try`; a decoding error is invalid. The decoded name has 1 to 256 characters and no control, format, private-use, unassigned or surrogate code point, and no line or paragraph separator (the `hasUnsafeChars` rule from `electron/agent/safeText.ts`, which also refuses NUL). A name made only of dots (`.`, `..`) or only of whitespace (a space, a no-break space) is invalid too: it names nothing a person could read back.
 
 `new URL()` is not used. For a non-special scheme it removes `.` and `..` path segments, decoded or not, and silently drops tabs and line breaks inside the string, so the place it reads can differ from the one the link spells. A split on `/` reads exactly what the link says. No regular expression has a nested quantifier.
 
-`buildAppLink` is the inverse. It answers the link text, or `null` when an id or a name fails the rules above, so a link the app writes always parses back to the same target.
+`buildAppLink` is the inverse. It answers the link text, or `null` when an id or a name fails the rules above, or when the finished link would be longer than the 2,048-character cap (a name of CJK letters encodes to nine characters each, so two long ones pass the name rule and still do not fit), so a link the app writes always parses back to the same target. A caller that gets `null` writes no link.
 
-`linkFromArgv(argv)` finds the first argument that starts with `latelier:`, compared without case. Windows and Linux pass the link as a command-line argument.
+`linkFromArgv(argv)` finds, among the arguments that start with `latelier:` (compared without case), the first one that parses as a valid link, and falls back to the first such argument when none does, so a bad link still reports as bad. Windows and Linux pass the link as a command-line argument.
 
 ## 4. Delivery in main
 
-- **Registration.** `app.setAsDefaultProtocolClient('latelier')` runs only when `app.isPackaged` is true and the app is not an e2e test instance. A dev build or a test run never takes the scheme over from the installed app. On macOS the packaged app's `Info.plist` declares the scheme (§5), so registration there is a formality; on Windows it is what writes the protocol key.
+- **Registration.** `registerAppLinkScheme(app, isTestInstance)` calls `app.setAsDefaultProtocolClient('latelier')` only when `app.isPackaged` is true and the app is not an e2e test instance; otherwise it never asks the OS. A dev build or a test run never takes the scheme over from the installed app. On macOS the packaged app's `Info.plist` declares the scheme (§5), so registration there is a formality; on Windows it is what writes the protocol key.
 - **macOS.** `app.on('open-url')` is registered at the top of `electron/main.ts`, before `ready`, so the link that launches the app is not missed. It calls `event.preventDefault()`.
 - **Windows and Linux.** A cold start reads `linkFromArgv(process.argv)` once the app is ready. A running app gets the second launch's arguments in `second-instance`, which already brings the window forward, and reads `linkFromArgv` from them too. The second instance itself exits before the boot body, as before.
-- **The inbox.** `electron/links/appLinkInbox.ts` holds one pending link, parsed, the last one received. On a link it brings the window forward (restoring a minimised one). With no window, which macOS allows while the app keeps running, it opens one. Before the app is ready it only holds the link. It then pushes `app:open-link-event`, a ping that carries nothing.
+- **The inbox.** `electron/links/appLinkInbox.ts` holds one pending link, parsed, the last one received. On a link it brings the window forward (restoring a minimised one, and showing it, except in an e2e test instance, whose windows stay hidden). With no window, which macOS allows while the app keeps running, it opens one. Before the app is ready it only holds the link. It then pushes `app:open-link-event`, a ping that carries nothing.
 - **The pull.** The renderer answers the ping, and also asks once when the Workspace mounts, with `app:takePendingLink`. The channel answers the held link and clears it, so each link lands once. A cold start, a reload or a window opened for the link all read the link the same way, whether or not anything listened to the ping.
 - **Logging.** Main logs the target kind of each link it receives, never the link text.
 
@@ -100,11 +100,12 @@ The renderer's `AppLinkRoute` (mounted in `RootLayout`) brings the Workspace to 
 
 - **Connection:** Databases mode, the sidebar opened if it was collapsed, and the Connection expanded and revealed in the navigator. It is not connected: a closed Connection stays closed. A Saved Connection (closed, with no tab) has no root in the navigator ([X16](./X16-multi-connection.md) §4.2), so it first gets its server overview tab ([C05](./C05-connection-manager-shell.md) §11.3), which shows it as not connected with its own Connect, and then its root is revealed.
 - **Collection:**
-  - On an open Connection: Databases mode and the collection's tab, reused when it has one, as an Agent surface's Open collection does ([X30](./X30-agents-mode.md) §5.2). The tab shows its first page as any opened tab does. The link carries no query, so nothing an Agent wrote runs.
+  - A namespace an Agent may not read ([X27](./X27-agent-access.md) §7.4: the `admin`, `local` and `config` databases, compared without case, and any `system.*` collection) is refused whether or not the Connection is open: the bad-link notification, nothing else. The renderer holds its own copy of those two rules, and a unit test keeps it equal to main's guard.
+  - On an open Connection: Databases mode and the collection's tab, reused when it has one. The tab opens **unrun**, held back from the automatic first find that a plain opened tab gets, as Open as query holds back a seeded tab ([X30](./X30-agents-mode.md) §5.2): the link carries no query, and the user's own Run is what reads the collection. Unlike an Agent-seeded query it carries no Agent mark, since a link need not come from an Agent. Nothing is sent to the database by the landing.
   - On a Connection that is not open: the Connection revealed, as for a Connection link, and the notice "Open the Connection to see {database}.{collection}." Nothing connects.
 - **Proposal:** Agents mode, Home, with the Proposal open for review in Needs you (X30 §8). A Proposal that is not open, because it was decided or never existed, gets the bad-link notification.
 - **Session:** Agents mode and the session's page. A session the Agent Read Log does not have gets the bad-link notification.
-- **Call:** Agents mode and All activity with no filters, so no saved filter can hide the call, with that call's detail open. A call that is not among the rows loaded so far shows "This call is not in the loaded rows." above the table's Load older.
+- **Call:** Agents mode and All activity with no filters, so no saved filter can hide the call, with that call's detail open and its row highlighted. A second link, or a different one, that arrives while All activity is already showing does the same again: the table drops the call it had open and opens the new one. The filters the user had are not forgotten by this: a later bare visit to All activity brings them back. A call that is not among the rows loaded so far shows an inline note under the table, above its Load older: "This call is not in the loaded rows.", or "This call is not in the Agent Read Log." once every older row has loaded.
 - **A Connection id that matches no saved Connection, an invalid link, or any other miss:** the error notification "This L'Atelier link does not point to anything here." Nothing else changes.
 
 Each check reads only app state: the Connection list, the open Proposals, the stored sessions. None reaches a database.
@@ -119,7 +120,7 @@ Only links that hold ids alone go into a tool result, and they go outside the un
 
 ## 8. URL-mode elicitation
 
-When a modern-era request declares `elicitation.url`, the open-Connection question ([X29](./X29-agent-access-mcp-2026.md) §4.2) is a URL-mode elicitation instead of a form: `mode: "url"`, the same message, and `url: latelier://connection/<connectionId>`. SDK 2.4.0 builds it with `inputRequired.elicitUrl({ message, url })`, and its outbound check requires exactly `elicitation: { url: {} }` for it. A request that declares both modes gets the URL. One that declares only form gets the form, as before. Accepting a URL-mode question means the user agreed to follow the link; the retry then reads the Connection's real state, as X29 §4.3 says. The link itself still only shows the Connection, so the user opens it with their own click.
+When a modern-era request declares `elicitation.url`, the open-Connection question ([X29](./X29-agent-access-mcp-2026.md) §4.2) is a URL-mode elicitation instead of a form: `mode: "url"`, the same message, and `url: latelier://connection/<connectionId>`. SDK 2.4.0 builds it with `inputRequired.elicitUrl({ message, url })`, and its outbound check requires exactly `elicitation: { url: {} }` for it. A request that declares both modes gets the URL. One that declares only form gets the form, as before. The message words it for following the link: `The Connection "<name>" is closed. Follow the link to see it in L'Atelier, open it there, then accept to continue.` Accepting a URL-mode question means the user agreed to follow the link; the retry then reads the Connection's real state, as X29 §4.3 says. The link itself still only shows the Connection, so the user opens it with their own click.
 
 ## 9. Alternatives considered
 
@@ -130,6 +131,8 @@ When a modern-era request declares `elicitation.url`, the open-Connection questi
 ## Acceptance criteria
 
 - Each of the five targets lands where §6 says, from a running app and from a cold start.
+- A collection link opens its tab without running a query, and a link to an `admin`, `local` or `config` database or a `system.*` collection shows the bad-link notification.
+- A call link that lands while All activity is showing opens that call, even after an earlier call link or a filter change.
 - A link to a closed Connection reveals it without connecting it. A collection link on a closed Connection reveals the Connection, shows the notice and does not connect.
 - An invalid link, an unknown target and an unknown id each show "This L'Atelier link does not point to anything here." and change nothing else.
 - No link connects a Connection, runs an Agent's query, or changes a setting.
@@ -147,10 +150,11 @@ When a modern-era request declares `elicitation.url`, the open-Connection questi
 
 ## Test cases
 
-- `tests/unit/app-link.spec.ts`: every target parses; each rule in §3 rejects; scheme and target case; `buildAppLink` refuses bad ids and names; `linkFromArgv`.
-- `tests/unit/app-link.property.spec.ts`: any string, any `unknown`, never throws; `parseAppLink(buildAppLink(x))` equals `x` for generated targets with arbitrary names.
-- `tests/unit/app-link-inbox.spec.ts`: hold before ready, focus and ping with a window, open a window with none, take clears, the last link wins.
+- `tests/unit/app-link.spec.ts`: every target parses; each rule in §3 rejects, dot-only and whitespace-only names included; scheme and target case; `buildAppLink` refuses bad ids and names and a link past the cap; `linkFromArgv` prefers a link that parses; `registerAppLinkScheme` never asks the OS from a dev build or a test instance.
+- `tests/unit/app-link-namespace-parity.spec.ts`: the renderer's namespace rule equals main's guard.
+- `tests/unit/app-link.property.spec.ts`: any string, any `unknown`, never throws; `parseAppLink(buildAppLink(x))` equals `x` for generated targets with arbitrary names, up to 256 UTF-16 units and CJK included (a link too long to write is `null`, never one the parser refuses).
+- `tests/unit/app-link-inbox.spec.ts`: hold before ready, focus and ping with a window, no `show` for a test instance, open a window with none, take clears, the last link wins.
 - `tests/integration/app-link-channels.spec.ts`: `app:takePendingLink` through the router answers the held link once, then `null`; refuses a payload with a value.
-- `tests/component/workspace-app-link.spec.tsx`: one case per target, a closed Connection for both Connection and collection links with a `mongo.connect` spy that is never called, an unknown id and an invalid link.
-- `tests/unit/agent-open-connection-pause.spec.ts`, `tests/integration/agent-mcp-2026.spec.ts`: URL mode chosen when declared, form when only form is declared.
+- `tests/component/workspace-app-link.spec.tsx`: one case per target, a closed Connection for both Connection and collection links with a `mongo.connect` spy that is never called, an unknown id and an invalid link, a collection link whose tab is not run and one to a refused namespace, and a call link while All activity is showing (a second call, after a filter, and with the remembered filters kept).
+- `tests/unit/agent-open-connection-pause.spec.ts`, `tests/integration/agent-mcp-2026.spec.ts`: URL mode chosen when declared, form when only form is declared, each with its own wording.
 - `tests/e2e/x32-app-links.e2e.ts`: a link on the launch command line (a cold start), a link through `second-instance` and a link through `open-url` each reach the running app; a Connection link reveals a closed Connection without connecting it, and a garbage link shows the nowhere message. The session, Proposal and call landings are covered by the Workspace component tests. OS registration is the human checklist's.

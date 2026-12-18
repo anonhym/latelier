@@ -29,8 +29,11 @@ function isId(segment: string): boolean {
   return UUID.test(segment);
 }
 
+/** A name of only dots (`.`, `..`) or only whitespace (a space, a no-break space) names nothing a person could read back. */
+const BLANK_NAME = /^(?:\.+|\s+)$/u;
+
 function isName(name: string): boolean {
-  return name.length >= 1 && name.length <= MAX_APP_LINK_NAME && !hasUnsafeChars(name);
+  return name.length >= 1 && name.length <= MAX_APP_LINK_NAME && !hasUnsafeChars(name) && !BLANK_NAME.test(name);
 }
 
 /** A percent-encoded name, or null when it does not decode or is not a name a link may carry. */
@@ -80,14 +83,18 @@ export function parseAppLink(raw: unknown): ReceivedAppLink {
   }
 }
 
-/** The link to a place, or null when an id or a name is one a link may not carry. */
+/** The link to a place, or null when an id or a name is one a link may not carry, or the link would be longer than the parser reads. */
 export function buildAppLink(link: AppLink): string | null {
   switch (link.kind) {
     case 'connection':
       return isId(link.connectionId) ? `${PREFIX}connection/${link.connectionId}` : null;
     case 'collection':
       if (!isId(link.connectionId) || !isName(link.database) || !isName(link.collection)) return null;
-      return `${PREFIX}collection/${link.connectionId}/${encodeURIComponent(link.database)}/${encodeURIComponent(link.collection)}`;
+      {
+        // A name of CJK letters encodes to nine characters each, so two long ones can pass the name rule and still exceed the cap.
+        const text = `${PREFIX}collection/${link.connectionId}/${encodeURIComponent(link.database)}/${encodeURIComponent(link.collection)}`;
+        return text.length <= MAX_APP_LINK_LENGTH ? text : null;
+      }
     case 'proposal':
       return isId(link.proposalId) ? `${PREFIX}proposal/${link.proposalId}` : null;
     case 'session':
@@ -97,8 +104,27 @@ export function buildAppLink(link: AppLink): string | null {
   }
 }
 
-/** The first command-line argument that is a `latelier:` link: how Windows and Linux hand one over. */
+/**
+ * The command-line argument that is a `latelier:` link, how Windows and Linux hand one over: the first that
+ * parses as a valid link, else the first that merely starts with the scheme, so a bad link still reports as bad.
+ */
 export function linkFromArgv(argv: readonly string[]): string | null {
   const prefix = `${APP_LINK_SCHEME}:`;
-  return argv.find((arg) => arg.slice(0, prefix.length).toLowerCase() === prefix) ?? null;
+  const candidates = argv.filter((arg) => arg.slice(0, prefix.length).toLowerCase() === prefix);
+  return candidates.find((arg) => parseAppLink(arg).kind !== 'invalid') ?? candidates[0] ?? null;
+}
+
+/** What `registerAppLinkScheme` needs of Electron's `app`. */
+export interface SchemeRegistrar {
+  isPackaged: boolean;
+  setAsDefaultProtocolClient(scheme: string): boolean;
+}
+
+/**
+ * Takes the scheme from the OS, only for an installed build: a dev build or an e2e run would take it over
+ * from the installed app, and links would open the wrong one. `skipped` means the OS was never asked.
+ */
+export function registerAppLinkScheme(app: SchemeRegistrar, isTestInstance: boolean): 'skipped' | 'registered' | 'failed' {
+  if (!app.isPackaged || isTestInstance) return 'skipped';
+  return app.setAsDefaultProtocolClient(APP_LINK_SCHEME) ? 'registered' : 'failed';
 }
