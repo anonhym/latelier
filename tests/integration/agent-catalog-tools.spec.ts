@@ -68,6 +68,7 @@ describe('Agent Catalog tools (X31 §5.1 to §5.3)', () => {
   let f: ReadFixture;
   let manyDb: string;
   let caseDb: string;
+  let tsDb: string;
 
   const own = () => ({ connectionId: f.connectionId });
   const target = (collection = '', field = '', dbName = f.dbName) => ({ dbName, collection, field });
@@ -85,6 +86,7 @@ describe('Agent Catalog tools (X31 §5.1 to §5.3)', () => {
     f = await createReadFixture({ mongoUri: server.getUri() });
     manyDb = `${f.dbName}_many`;
     caseDb = `${f.dbName}_case`;
+    tsDb = `${f.dbName}_ts`;
 
     await f.db.collection('orders').insertMany(
       Array.from({ length: 12 }, (_, i) => ({ _id: i, amount: i * 10, customer_id: i % 3, items: [{ sku: `s${i}` }], secret: 'CANARY-DOC-VALUE' })) as never,
@@ -124,6 +126,16 @@ describe('Agent Catalog tools (X31 §5.1 to §5.3)', () => {
     await admin.db(caseDb).createCollection('MixedCase');
     await admin.db(caseDb).createCollection('other');
 
+    // A time-series collection, a view and a plain collection: neither of the first two may be scanned.
+    await admin.db(tsDb).createCollection('series', { timeseries: { timeField: 't' } });
+    await admin.db(tsDb).collection('series').insertMany([{ t: new Date(), m: 1 }, { t: new Date(), m: 2 }] as never);
+    await admin.db(tsDb).collection('plain').insertMany([{ _id: 1, a: 1 }, { _id: 2, a: 2 }] as never);
+    await admin.db(tsDb).createCollection('plain_view', { viewOn: 'plain', pipeline: [{ $match: {} }] });
+    for (const [collection, text] of [['series', 'Readings from the sensor.'], ['plain_view', 'Everything in plain.']] as const) {
+      f.h.notes.write(own(), target(collection, '', tsDb), text, USER);
+    }
+    f.h.refs.create({ owner: own(), sourceDb: tsDb, sourceCollection: 'plain_view', sourceField: 'a', targetDb: tsDb, targetCollection: 'plain' });
+
     // 205 collections in a database of its own, for the 200 and 50 cuts.
     for (let i = 0; i < 205; i += 1) await admin.db(manyDb).createCollection(`col_${String(i).padStart(3, '0')}`);
   }, 180_000);
@@ -131,6 +143,7 @@ describe('Agent Catalog tools (X31 §5.1 to §5.3)', () => {
   afterAll(async () => {
     await admin?.db(manyDb).dropDatabase();
     await admin?.db(caseDb).dropDatabase();
+    await admin?.db(tsDb).dropDatabase();
     await f?.cleanup();
     await admin?.close();
     await server?.stop();
@@ -233,8 +246,63 @@ describe('Agent Catalog tools (X31 §5.1 to §5.3)', () => {
       expect(agentCommands().map((c) => c.name)).not.toContain('count');
     });
 
-    it('reads a count the server could not answer as unknown and says how many', async () => {
+    it('reads a count that hit the server\u2019s time limit as ran out of time', async () => {
       await failpoint('count', 50);
+      const r = await f.call('describe_database', { connectionId: f.connectionId, database: f.dbName });
+      expect(outsideEnvelope(textOf(r))).toContain("1 count read unknown: the call's time ran out.");
+      expect(outsideEnvelope(textOf(r))).not.toContain('could not answer');
+    });
+
+    it('reads a count a time-series collection would scan as unknown, tries none, and says so', async () => {
+      const r = await f.call('describe_database', { connectionId: f.connectionId, database: tsDb });
+      const d = body<DescribedDatabase>(r);
+      const byName = Object.fromEntries(d.collections.map((c) => [c.name, c]));
+      expect(byName.series).toMatchObject({ type: 'timeseries', estimatedCount: 'unknown', note: { text: 'Readings from the sensor.' } });
+      expect(byName.plain).toMatchObject({ estimatedCount: 2 });
+      expect(byName.plain_view).toMatchObject({ type: 'view', estimatedCount: null });
+      expect(outsideEnvelope(textOf(r))).toContain('1 time-series collection read unknown');
+      const counted = agentCommands().filter((c) => c.name === 'count').map((c) => (c.command as { count?: string }).count);
+      expect(counted).toEqual(['plain']);
+    });
+
+    it('starts the count budget once the lease is held, not when the call arrived', async () => {
+      // A clock that reads late exactly when the Agent client has opened: the wait for admission is spent before the counts begin.
+      const late = await createReadFixture({ connect: true, mongoUri: server.getUri() });
+      try {
+        await late.db.collection('c').insertOne({ _id: 1 } as never);
+        expect(late.m.agentClients.opened).toBe(0);
+        const real = catalogTiming.now;
+        catalogTiming.now = () => (late.m.agentClients.opened === 0 ? 0 : 100_000);
+        try {
+          const r = await late.call('describe_database', { connectionId: late.connectionId, database: late.dbName });
+          expect(body<DescribedDatabase>(r).collections[0]!.estimatedCount).toBe(1);
+        } finally {
+          catalogTiming.now = real;
+        }
+      } finally {
+        await late.cleanup();
+      }
+    });
+
+    it('keeps the whole answer within 64 KiB, the database name and its Note included', async () => {
+      const ids: string[] = [];
+      for (let i = 0; i < 200; i += 1) ids.push(f.h.notes.write(own(), target(`col_${String(i).padStart(3, '0')}`, '', manyDb), `${i % 10}`.repeat(400), USER).id);
+      try {
+        // The Note of the database moves the edge of the budget: whatever its length, the whole body stays under it.
+        for (const length of [1, 120, 240, 360, 500]) {
+          const dbNote = f.h.notes.write(own(), target('', '', manyDb), 'n'.repeat(length), USER);
+          ids.push(dbNote.id);
+          const r = await f.call('describe_database', { connectionId: f.connectionId, database: manyDb });
+          expect(Buffer.byteLength(envelopeBody(textOf(r))), `Note of ${length}`).toBeLessThanOrEqual(65_536);
+          expect(metaOf(r).appliedLimits, `Note of ${length}`).toContain('bytes');
+        }
+      } finally {
+        for (const id of new Set(ids)) f.h.notes.delete(id);
+      }
+    });
+
+    it('reads a count the server could not answer as unknown and says how many', async () => {
+      await failpoint('count', 13);
       const r = await f.call('describe_database', { connectionId: f.connectionId, database: f.dbName });
       expect(r.isError).toBeUndefined();
       const counts = body<DescribedDatabase>(r).collections.filter((c) => c.type !== 'view').map((c) => c.estimatedCount);
@@ -320,6 +388,27 @@ describe('Agent Catalog tools (X31 §5.1 to §5.3)', () => {
       expect(d.indexes).toStrictEqual([]);
       expect(d.stats).toStrictEqual({});
       expect(outsideEnvelope(textOf(r))).toContain('No collection named this exists in this database');
+    });
+
+    it.each([
+      ['a view', 'plain_view', 'Everything in plain.'],
+      ['a time-series collection', 'series', 'Readings from the sensor.'],
+    ])('does not sample %s, and says so, with the rest as usual', async (_label, collection, noteText) => {
+      const r = await call({ database: tsDb, collection });
+      expect(r.isError).toBeUndefined();
+      const d = body<DescribedCollection>(r);
+      expect(d.sample).toStrictEqual({ sampled: 0, fields: [] });
+      expect(d.note).toStrictEqual({ text: noteText });
+      expect(outsideEnvelope(textOf(r))).toContain('Fields are not sampled for a view or a time-series collection.');
+      expect(outsideEnvelope(textOf(r))).not.toContain('Fields inferred');
+      expect(agentCommands().filter((c) => c.name === 'aggregate' && JSON.stringify(c.command).includes('$sample'))).toEqual([]);
+      expect(f.rows().at(-1)).toMatchObject({ tool: 'describe_collection', outcome: 'ok', doc_count: 0 });
+    });
+
+    it('returns a view\u2019s references and its Notes, and reads the missing parts as unavailable', async () => {
+      const d = body<DescribedCollection>(await call({ database: tsDb, collection: 'plain_view' }));
+      expect(d.references.out.map((x) => x.sourceField)).toEqual(['a']);
+      expect(d.indexes).toHaveProperty('unavailable');
     });
 
     it('refuses a denied target', async () => {
@@ -410,6 +499,30 @@ describe('Agent Catalog tools (X31 §5.1 to §5.3)', () => {
         expect(textOf(r), query).not.toContain('must-not-leave');
       }
       expect(textOf(await search('anything', { database: 'admin' }))).toMatch(/^NAMESPACE_DENIED: /);
+    });
+
+    it('still searches Notes and rules when the call has no time left to list collections, and says so', async () => {
+      catalogTiming.budgetMs = 0;
+      const r = await search('cents', { database: f.dbName });
+      expect(r.isError).toBeUndefined();
+      expect(body<Match[]>(r)).toHaveLength(1);
+      expect(outsideEnvelope(textOf(r))).toContain('Collection names of 1 database could not be read in time or at all');
+      expect(agentCommands().map((c) => c.name)).not.toContain('listCollections');
+    });
+
+    it('does not fail the call when one database cannot be listed', async () => {
+      await failpoint('listCollections', 13);
+      const r = await search('cents', { database: f.dbName });
+      expect(r.isError).toBeUndefined();
+      expect(body<Match[]>(r)).toHaveLength(1);
+      expect(outsideEnvelope(textOf(r))).toContain('Collection names of 1 database could not be read in time or at all');
+    });
+
+    it('finds a Collection Note\u2019s collection by its name when nobody listed it', async () => {
+      const matches = body<Match[]>(await search(CANARY_COLLECTION.slice(0, 12), { database: 'nonexistent_db_for_search' }));
+      expect(matches).toEqual([]);
+      const named = body<Match[]>(await search('Readings', { database: tsDb }));
+      expect(named.map((m) => [m.kind, m.collection, m.matchedIn])).toEqual([['collection', 'series', 'note']]);
     });
 
     it('refuses a query under 2 characters and one over 100', async () => {

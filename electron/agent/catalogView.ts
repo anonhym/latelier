@@ -180,7 +180,9 @@ export function searchCatalog(input: SearchCatalogInput): { matches: CatalogMatc
     if (!inScope(n.dbName)) continue;
     const kind = n.field !== '' ? 'field' : n.collection !== '' ? 'collection' : 'database';
     if (has(n.text)) add(kind, n.dbName, n.collection, n.field, 'note');
-    // A Collection or Database is matched by name above; a field has no other way in.
+    // A Collection Note whose collection nobody listed (a database past the first 20, or a Family Note on a collection this member lacks) is still found by its name.
+    if (kind === 'collection' && has(n.collection)) add('collection', n.dbName, n.collection, '', 'name');
+    // A field has no other way in than its own Note.
     if (kind === 'field' && has(n.field)) add('field', n.dbName, n.collection, n.field, 'name');
   }
   for (const r of input.rules) {

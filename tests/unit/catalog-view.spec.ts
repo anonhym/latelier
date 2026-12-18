@@ -201,10 +201,29 @@ describe('searchCatalog', () => {
     ]);
   });
 
-  it('matches a field Note by its field path too, as a name match, and not a Collection Note by its collection', () => {
+  it('finds a Collection Note by its collection name when nobody listed the collection', () => {
+    // A database past the first 20, and a Family Note on a collection this member lacks: neither is in collectionsByDatabase.
+    const notes = [
+      note({ id: 'far', dbName: 'far_db', collection: 'orders_archive', text: 'plain' }),
+      note({ id: 'fam', collection: 'order_lines', text: 'plain', origin: 'shared' }),
+    ];
+    const { matches } = searchCatalog(base({ notes, databases: [], collectionsByDatabase: new Map() }));
+    expect(matches.map((m) => [m.database, m.collection, m.matchedIn, m.note?.text])).toEqual([
+      ['far_db', 'orders_archive', 'name', 'plain'],
+      ['shop', 'order_lines', 'name', 'plain'],
+    ]);
+  });
+
+  it('does not find a Collection Note by a field name that only its fields have', () => {
+    const notes = [note({ collection: 'customers', text: 'plain' })];
+    expect(searchCatalog(base({ notes, query: 'xyz', databases: [], collectionsByDatabase: new Map() })).total).toBe(0);
+  });
+
+  it('matches a field Note by its field path too, as a name match', () => {
     const notes = [note({ collection: 'customers', field: 'order.total', text: 'sum' }), note({ id: 'x', collection: 'ordering', text: 'sum' })];
     const { matches } = searchCatalog(base({ notes, collectionsByDatabase: new Map(), databases: [] }));
     expect(matches).toStrictEqual([
+      { kind: 'collection', database: 'shop', collection: 'ordering', matchedIn: 'name', note: { text: 'sum' } },
       { kind: 'field', database: 'shop', collection: 'customers', field: 'order.total', matchedIn: 'name', note: { text: 'sum' } },
     ]);
   });

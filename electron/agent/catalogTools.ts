@@ -18,7 +18,7 @@ import {
   AGENT_MAX_TIME_MS,
   EMPTY_DATABASE_NOTE,
   MAX_SAMPLE_BYTES,
-  missingCollectionNote,
+  MISSING_COLLECTION_NOTE,
   readCollStats,
   readIndexes,
   readOptions,
@@ -33,6 +33,9 @@ import type { AgentLease } from './AgentGate.ts';
 /** X31 §5.1 to §5.3: the three read tools of the Catalog. Read-only; Notes are read through `ctx.notes`, never from the table. */
 
 const name = (description: string) => z.string().min(1).max(256).meta({ description });
+
+/** The server's code for an operation that ran past its `maxTimeMS`. */
+const MAX_TIME_EXPIRED = 50;
 
 /** `describe_database` lists at most this many collections. */
 export const DESCRIBE_DATABASE_LIMIT = 200;
@@ -82,8 +85,9 @@ function plural(count: number, noun: string): string {
 
 export function runDescribeDatabase(input: DescribeDatabaseInput, ctx: ToolContext): Promise<ToolOutcome> {
   assertTargetAllowed(input.database);
-  const deadline = catalogTiming.now() + catalogTiming.budgetMs;
   return withLease(input, ctx, async (lease) => {
+    // Started once the lease is held: opening the client and waiting for a slot are not the counts' time.
+    const deadline = catalogTiming.now() + catalogTiming.budgetMs;
     const listed = await lease.client
       .db(input.database)
       .listCollections({}, { ...readOptions, nameOnly: true, authorizedCollections: true, signal: lease.signal })
@@ -97,6 +101,7 @@ export function runDescribeDatabase(input: DescribeDatabaseInput, ctx: ToolConte
 
     let timedOut = 0;
     let failed = 0;
+    let noCount = 0;
     const rows: CollectionRow[] = [];
     // One at a time on the one lease: the counts must not crowd the Connection's two slots.
     for (const c of shown) {
@@ -111,6 +116,12 @@ export function runDescribeDatabase(input: DescribeDatabaseInput, ctx: ToolConte
       rows.push(row);
       // A view has no count of its own.
       if (c.type === 'view') continue;
+      // A time-series collection answers a count by scanning its buckets, which is the cost this tool promises not to take.
+      if (c.type === 'timeseries') {
+        row.estimatedCount = 'unknown';
+        noCount += 1;
+        continue;
+      }
       const plan = countPlan(deadline, catalogTiming.now(), AGENT_MAX_TIME_MS);
       if (plan.skip) {
         row.estimatedCount = 'unknown';
@@ -129,16 +140,23 @@ export function runDescribeDatabase(input: DescribeDatabaseInput, ctx: ToolConte
         if (lease.signal.aborted || ctx.signal.aborted || err instanceof AgentToolError) throw err;
         ctx.log.debug?.('agent', 'a collection count failed', { errName: err instanceof Error ? err.name : typeof err });
         row.estimatedCount = 'unknown';
-        failed += 1;
+        // The server's own time limit (code 50) is the call running out of time, not a fault.
+        if ((err as { code?: unknown } | null)?.code === MAX_TIME_EXPIRED) timedOut += 1;
+        else failed += 1;
       }
     }
 
-    const result = await takeWithinBudget(rows, { limit: Number.POSITIVE_INFINITY });
     const databaseNote = notes.find((n) => n.collection === '' && n.field === '');
-    const body =
+    const head =
       `{"database":${JSON.stringify(cutName(input.database))},` +
-      `"note":${JSON.stringify(databaseNote === undefined ? null : agentNoteView(databaseNote))},` +
-      `"collections":${result.json},"totalCollections":${visible.length}}`;
+      `"note":${JSON.stringify(databaseNote === undefined ? null : agentNoteView(databaseNote))},"collections":`;
+    const tail = `,"totalCollections":${visible.length}}`;
+    // The budget covers the whole body: the name and the Note are inside it too.
+    const result = await takeWithinBudget(rows, {
+      limit: Number.POSITIVE_INFINITY,
+      maxBytes: DEFAULT_RESPONSE_BYTES - Buffer.byteLength(head) - Buffer.byteLength(tail),
+    });
+    const body = `${head}${result.json}${tail}`;
 
     const applied: AppliedLimit[] = [];
     const cuts: string[] = [];
@@ -150,6 +168,7 @@ export function runDescribeDatabase(input: DescribeDatabaseInput, ctx: ToolConte
       applied.push('bytes');
       cuts.push(`Stopped at the ${formatBudget(DEFAULT_RESPONSE_BYTES)} size limit after ${result.count} of ${shown.length} collections; narrow with nameContains.`);
     }
+    if (noCount > 0) cuts.push(`${plural(noCount, 'time-series collection')} read unknown: a count would scan them, so none is tried.`);
     if (timedOut > 0) cuts.push(`${plural(timedOut, 'count')} read unknown: the call's time ran out.`);
     if (failed > 0) cuts.push(`${plural(failed, 'count')} read unknown: the server could not answer.`);
     return {
@@ -182,8 +201,13 @@ async function orUnavailable<T>(read: () => Promise<T>, lease: AgentLease, ctx: 
 export function runDescribeCollection(input: CollectionSchemaInput, ctx: ToolContext): Promise<ToolOutcome> {
   assertTargetAllowed(input.database, input.collection);
   return withLease(input, ctx, async (lease) => {
+    // A view or a time-series collection answers `$sample` by reading all of its underlying data, so it is not sampled.
+    const kind = await collectionKind(lease, input);
     // A failed sample fails the call: an empty one would read as an empty collection.
-    const { result, cutByBytes } = await sampleSchema(lease, ctx, input.database, input.collection, input.sampleSize);
+    const { result, cutByBytes } =
+      kind === 'sampled'
+        ? await sampleSchema(lease, ctx, input.database, input.collection, input.sampleSize)
+        : { result: { sampled: 0, fields: [], pathsTruncated: false }, cutByBytes: false };
     const indexes = await orUnavailable(async () => (await readIndexes(lease, input.database, input.collection)).indexes, lease, ctx);
     const stats = await orUnavailable(async () => (await readCollStats(lease, ctx, input.database, input.collection)).stats, lease, ctx);
 
@@ -226,15 +250,17 @@ export function runDescribeCollection(input: CollectionSchemaInput, ctx: ToolCon
     if (result.pathsTruncated) cuts.push('more field paths exist than are shown');
     if (cutByBytes) cuts.push(`the sample hit its ${formatBudget(MAX_SAMPLE_BYTES)} size limit`);
     if (body.appliedLimits.includes('bytes')) cuts.push(`the answer hit the ${formatBudget(MAX_OPT_IN_BYTES)} size limit`);
-    const missing = result.sampled === 0 ? await missingCollectionNote(lease, ctx, input.database, input.collection) : null;
     const noun = result.sampled === 1 ? 'document' : 'documents';
+    const sampleSentence =
+      kind === 'unsampled'
+        ? NOT_SAMPLED_NOTE
+        : `Fields inferred from a random sample of ${result.sampled} ${noun} (up to ${input.sampleSize} requested): ${result.fields.length} field paths. Types and frequencies only, no values.`;
     const note =
-      `Fields inferred from a random sample of ${result.sampled} ${noun} (up to ${input.sampleSize} requested): ${result.fields.length} field paths. ` +
-      'Types and frequencies only, no values.' +
+      sampleSentence +
       (notSeen.length === 0 ? '' : ` ${plural(notSeen.length, 'Note')} name a field this sample did not hold (notedNotSeen).`) +
       (cuts.length === 0 ? '' : ` Incomplete: ${cuts.join(' and ')}.`);
     return {
-      text: wrap(body.json.slice(1, -1), { truncationNote: joinNotes(note, missing) }),
+      text: wrap(body.json.slice(1, -1), { truncationNote: joinNotes(note, kind === 'missing' ? MISSING_COLLECTION_NOTE : null) }),
       // What was read from the database, which is what the Agent Read Log counts.
       count: result.sampled,
       returned: result.fields.length,
@@ -244,25 +270,54 @@ export function runDescribeCollection(input: CollectionSchemaInput, ctx: ToolCon
   });
 }
 
+/** What `describe_collection` says in place of a sample for a view or a time-series collection. */
+export const NOT_SAMPLED_NOTE = 'Fields are not sampled for a view or a time-series collection.';
+
+/** Whether to sample the collection, or why not: it does not exist, or reading a sample of it would scan its underlying data. */
+async function collectionKind(lease: AgentLease, input: CollectionSchemaInput): Promise<'sampled' | 'unsampled' | 'missing'> {
+  const found = await lease.client
+    .db(input.database)
+    .listCollections({ name: input.collection }, { ...readOptions, nameOnly: true, authorizedCollections: true, signal: lease.signal })
+    .toArray();
+  lease.assertStill();
+  if (found.length === 0) return 'missing';
+  return found[0]!.type === 'view' || found[0]!.type === 'timeseries' ? 'unsampled' : 'sampled';
+}
+
 /** What `search_catalog` says it did not look at, every time. */
 export const SEARCH_SCOPE_NOTE = 'Only names, Notes and Reference Rules are searched. A field nobody noted is not found here; use describe_collection.';
 
 export function runSearchCatalog(input: SearchCatalogInput, ctx: ToolContext): Promise<ToolOutcome> {
   if (input.database !== undefined) assertTargetAllowed(input.database);
   return withLease(input, ctx, async (lease) => {
+    // Started once the lease is held, like describe_database's.
+    const deadline = catalogTiming.now() + catalogTiming.budgetMs;
     const databases = await visibleDatabases(lease);
     const scope = input.database === undefined ? databases.slice(0, SEARCH_DATABASES) : [input.database];
     const collectionsByDatabase = new Map<string, string[]>();
+    let unread = 0;
     for (const db of scope) {
-      const listed = await lease.client
-        .db(db)
-        .listCollections({}, { ...readOptions, nameOnly: true, authorizedCollections: true, signal: lease.signal })
-        .toArray();
-      lease.assertStill();
-      collectionsByDatabase.set(
-        db,
-        visibleCollections(listed).map((c) => c.name),
-      );
+      // Out of time: the names, Notes and rules already in hand are still searched.
+      if (catalogTiming.now() >= deadline) {
+        unread += 1;
+        continue;
+      }
+      try {
+        const listed = await lease.client
+          .db(db)
+          .listCollections({}, { ...readOptions, nameOnly: true, authorizedCollections: true, signal: lease.signal })
+          .toArray();
+        lease.assertStill();
+        collectionsByDatabase.set(
+          db,
+          visibleCollections(listed).map((c) => c.name),
+        );
+      } catch (err) {
+        // A stop ends the call; one database that cannot be listed is only left unread.
+        if (lease.signal.aborted || ctx.signal.aborted || err instanceof AgentToolError) throw err;
+        ctx.log.debug?.('agent', 'a database could not be listed for search_catalog', { errName: err instanceof Error ? err.name : typeof err });
+        unread += 1;
+      }
     }
     const { matches, total } = searchCatalog({
       query: input.query,
@@ -286,6 +341,7 @@ export function runSearchCatalog(input: SearchCatalogInput, ctx: ToolContext): P
     if (input.database === undefined && databases.length > SEARCH_DATABASES) {
       cuts.push(`Collection names were read for the first ${SEARCH_DATABASES} of ${databases.length} databases; pass database to search another.`);
     }
+    if (unread > 0) cuts.push(`Collection names of ${plural(unread, 'database')} could not be read in time or at all, so those names were not searched.`);
     return {
       text: wrap(result.json, { truncationNote: joinNotes(SEARCH_SCOPE_NOTE, ...cuts) }),
       // Nothing was read from a document: the log counts what the answer holds.
