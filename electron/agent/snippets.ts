@@ -36,28 +36,41 @@ export interface ServerNameAgent {
 
 /**
  * The MCP server name of each Agent. `claude mcp add` refuses a name that
- * already exists in its scope, so a second Agent on one machine needs its own:
- * the oldest Agent keeps `latelier`, every later one is `latelier-<slug>` (the
- * first characters of its id when its name leaves no slug), and a name two
- * Agents share gets `-2`, `-3` and so on. Names stay inside letters, digits,
- * `-` and `_`, the rule of a JSON key and of the CLI.
+ * already exists in its scope, so a second Agent on one machine needs its own.
+ * A name is fixed at an Agent's first copy and then kept (`stored`): a
+ * setup already pasted must keep matching what the app says to check or
+ * remove. An Agent with none yet takes `latelier` when no live Agent holds it,
+ * else `latelier-<slug>` (the first characters of its id when its name leaves
+ * no slug), with `-2`, `-3` and so on past every name a live Agent holds.
+ * Agents are taken oldest first, so on a first run with nothing stored the
+ * oldest keeps `latelier`. Names stay inside letters, digits, `-` and `_`.
  */
-export function assignServerNames(agents: ReadonlyArray<ServerNameAgent>): Map<string, string> {
+export function assignServerNames(
+  agents: ReadonlyArray<ServerNameAgent>,
+  stored: Readonly<Record<string, string>> = {},
+): Map<string, string> {
   const ordered = [...agents].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   const out = new Map<string, string>();
   const taken = new Set<string>();
-  ordered.forEach((agent, index) => {
-    if (index === 0) {
-      out.set(agent.id, MCP_SERVER_NAME);
-      return;
+  for (const agent of ordered) {
+    const keep = Object.hasOwn(stored, agent.id) ? stored[agent.id] : undefined;
+    if (keep !== undefined) {
+      out.set(agent.id, keep);
+      taken.add(keep);
     }
-    const slug = slugOf(agent.name) || agent.id.replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
-    const base = `${MCP_SERVER_NAME}-${slug}`;
-    let candidate = base;
-    for (let n = 2; taken.has(candidate); n += 1) candidate = `${base}-${n}`;
-    taken.add(candidate);
-    out.set(agent.id, candidate);
-  });
+  }
+  for (const agent of ordered) {
+    if (out.has(agent.id)) continue;
+    let name = MCP_SERVER_NAME;
+    if (taken.has(name)) {
+      const slug = slugOf(agent.name) || agent.id.replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
+      const base = `${MCP_SERVER_NAME}-${slug}`;
+      name = base;
+      for (let n = 2; taken.has(name); n += 1) name = `${base}-${n}`;
+    }
+    taken.add(name);
+    out.set(agent.id, name);
+  }
   return out;
 }
 

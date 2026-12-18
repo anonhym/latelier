@@ -190,6 +190,26 @@ describe('MCP server names', () => {
     expect(names.get('ffff9999-0000-4000-8000-000000000000')).toBe('latelier-ffff9999');
   });
 
+  it('keeps a stored name, and a new Agent avoids every stored name of a live Agent', () => {
+    const agents = [
+      agent('b', 'Mac Mini', '2026-11-02T00:00:00.000Z'),
+      agent('c', 'Mac Mini', '2026-11-03T00:00:00.000Z'),
+    ];
+    // The oldest Agent was revoked: b keeps the name it was given, and latelier is free again for a new one.
+    const names = assignServerNames(agents, { b: 'latelier-mac-mini' });
+    expect(names.get('b')).toBe('latelier-mac-mini');
+    expect(names.get('c')).toBe('latelier');
+    // While a live Agent holds latelier, a new one never takes it, nor any other stored name.
+    const held = assignServerNames(agents, { b: 'latelier' });
+    expect(held.get('c')).toBe('latelier-mac-mini');
+    expect(assignServerNames(agents, { b: 'latelier', c: 'latelier-x' }).get('c')).toBe('latelier-x');
+    expect(assignServerNames([agent('z', 'Mac Mini', '2026-11-04T00:00:00.000Z'), ...agents], { b: 'latelier', c: 'latelier-mac-mini' }).get('z')).toBe('latelier-mac-mini-2');
+  });
+
+  it('with nothing stored, one existing Agent resolves to latelier', () => {
+    expect(assignServerNames([agent('a', 'Anything', '2026-11-01T00:00:00.000Z')], {}).get('a')).toBe('latelier');
+  });
+
   it('slugs by folding runs, trimming dashes and cutting at 40 characters', () => {
     expect(slugOf("  Mac's  M4 -- Pro  ")).toBe('mac-s-m4-pro');
     expect(slugOf('Café')).toBe('caf');

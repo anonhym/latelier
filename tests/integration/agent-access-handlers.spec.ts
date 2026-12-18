@@ -677,6 +677,31 @@ describe('agentAccess:* channels', () => {
       expect(JSON.parse(h.clipboard.at(-1)!).mcpServers).toHaveProperty('latelier-mac-mini');
     });
 
+    it('keeps an Agent\'s server name after the oldest Agent is revoked, and frees latelier for a new one', async () => {
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 3));
+      h.answers.push(COPY, COPY);
+      await ok(IPC_CHANNELS.agentAccessConnectClient, { name: 'Work laptop', client: 'claude-code-cli' });
+      await wait();
+      await ok(IPC_CHANNELS.agentAccessConnectClient, { name: 'Mac Mini', client: 'claude-code-cli' });
+      const [first, second] = h.tokenRepo.list();
+      await ok(IPC_CHANNELS.agentAccessRevokeToken, { id: first!.id });
+      // The state and a fresh copy both keep the name the Agent was first given.
+      const state = await ok<AgentAccessState>(IPC_CHANNELS.agentAccessGetState, {});
+      expect(state.agentSetups[second!.id]!.serverName).toBe('latelier-mac-mini');
+      h.answers.push(COPY);
+      await ok(IPC_CHANNELS.agentAccessCopySetup, { id: second!.id, client: 'claude-code-cli' });
+      expect(h.clipboard.at(-1)).toContain('claude mcp add latelier-mac-mini --scope user');
+      // latelier is free again: a new Agent may take it.
+      await wait();
+      h.answers.push(COPY);
+      await ok(IPC_CHANNELS.agentAccessConnectClient, { name: 'Third', client: 'claude-code-cli' });
+      expect(h.clipboard.at(-1)).toContain('claude mcp add latelier --scope user');
+      // Revoking drops the stored name, so it cannot haunt a later Agent.
+      const third = h.tokenRepo.list().find((r) => r.name === 'Third')!;
+      await ok(IPC_CHANNELS.agentAccessRevokeToken, { id: third.id });
+      expect(h.appState.get('agentAccess.serverNames')).not.toHaveProperty(third.id);
+    });
+
     it('leaves no token behind and says so when the clipboard write fails', async () => {
       h.clipboardFails = true;
       h.answers.push(COPY);

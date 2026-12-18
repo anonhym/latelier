@@ -20,7 +20,7 @@ import type {
   PrivilegeResult,
   SnippetClient,
 } from '@shared/types';
-import { AGENT_ACCESS_KEY } from '../ipc/prefKeys.ts';
+import { AGENT_ACCESS_KEY, AGENT_SERVER_NAMES_KEY } from '../ipc/prefKeys.ts';
 import type { Logger } from '../log.ts';
 import { ConflictError, NotFoundError, SystemError, ValidationError } from '../errors.ts';
 import { classifyMongoOpError } from '../mongo/errors.ts';
@@ -437,14 +437,22 @@ export class AgentAccessService {
     return this.deps.tokenRepo.list().map((row) => toInfo(row, counts.get(row.id)));
   }
 
-  /** The MCP server name each Agent's setup registers: the oldest keeps `latelier`, the others get their own. */
-  private serverNames(): Map<string, string> {
-    return assignServerNames(this.deps.tokenRepo.list().map((r) => ({ id: r.id, name: r.name, createdAt: r.created_at })));
+  private storedServerNames(): Record<string, string> {
+    return this.deps.appState.get<Record<string, string>>(AGENT_SERVER_NAMES_KEY) ?? {};
   }
 
-  private serverNameOf(id: string): string {
+  /** The MCP server name each Agent's setup registers: the stored one, or the one its first copy would give it. */
+  private serverNames(): Map<string, string> {
+    const agents = this.deps.tokenRepo.list().map((r) => ({ id: r.id, name: r.name, createdAt: r.created_at }));
+    return assignServerNames(agents, this.storedServerNames());
+  }
+
+  /** The Agent's name for its server, stored now so it never changes after this copy. */
+  private commitServerName(id: string): string {
     const name = this.serverNames().get(id);
     if (!name) throw new NotFoundError(`agent token ${id} not found`);
+    const stored = this.storedServerNames();
+    if (stored[id] !== name) this.deps.appState.set(AGENT_SERVER_NAMES_KEY, { ...stored, [id]: name });
     return name;
   }
 
@@ -481,6 +489,11 @@ export class AgentAccessService {
 
   revokeToken(id: string): void {
     if (!this.deps.tokenRepo.deleteById(id)) throw new NotFoundError(`agent token ${id} not found`);
+    const stored = this.storedServerNames();
+    if (Object.hasOwn(stored, id)) {
+      const { [id]: _gone, ...rest } = stored;
+      this.deps.appState.set(AGENT_SERVER_NAMES_KEY, rest);
+    }
     this.gate.revokeToken(id);
     this.server.closeSessionsForToken(id);
   }
@@ -667,7 +680,7 @@ export class AgentAccessService {
     // The app may have begun quitting while the question was open: nothing is created after that.
     if (answer.response !== COPY_CONFIRMED || this.stopped) return { cancelled: true };
     const { info, token } = this.addToken(name);
-    const text = configSnippet(client, this.deps.bridge.installedPath, token, this.deps.platform, this.serverNameOf(info.id));
+    const text = configSnippet(client, this.deps.bridge.installedPath, token, this.deps.platform, this.commitServerName(info.id));
     try {
       await this.deps.dialogs.writeClipboard(text);
     } catch (err) {
@@ -695,7 +708,7 @@ export class AgentAccessService {
     if (answer.response !== COPY_CONFIRMED || this.stopped) return { cancelled: true };
     const { info, token } = this.regenerateToken(id);
     this.emitState();
-    const text = configSnippet(client, this.deps.bridge.installedPath, token, this.deps.platform, this.serverNameOf(info.id));
+    const text = configSnippet(client, this.deps.bridge.installedPath, token, this.deps.platform, this.commitServerName(info.id));
     try {
       await this.deps.dialogs.writeClipboard(text);
     } catch (err) {
