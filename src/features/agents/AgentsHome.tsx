@@ -11,7 +11,9 @@ import type { AgentsPage } from './agentsPage';
 import { connectionRows, homeStatusLine, privilegePill, setupSteps, showSetup, type ConnectionActivity, type ConnectionRow, type SetupStep, type StatusTone } from './homeModel';
 import { dismissRequests } from './dismissRequests';
 import { laterItems, needsYouItems, type ProposalItem } from './needsYou';
+import { useOpenNoteProposals } from './noteProposalStore';
 import { useOpenProposals } from './proposalStore';
+import { useUnreviewedNotes } from './unreviewedNotesStore';
 import { NeedsYouList } from './NeedsYouList';
 import { AgentAccessToggle } from './SetupCapabilities';
 import { useAnySessionEver } from './useAnySessionEver';
@@ -258,8 +260,10 @@ export function AgentsHome({
   });
   const rows = connectionRows({ connections, state, activity, now });
   const proposals = useOpenProposals().list;
-  const items = needsYouItems(state, now, proposals, state.sessions);
-  const later = laterItems(proposals, now, state.sessions);
+  const noteProposals = useOpenNoteProposals().list;
+  const unreviewedNotes = useUnreviewedNotes().list;
+  const items = needsYouItems(state, now, proposals, state.sessions, { noteProposals, unreviewedNotes });
+  const later = laterItems(proposals, now, state.sessions, noteProposals);
   // Review opens a Proposal in its first backer's session page; one whose session was not kept opens here.
   const [reviewing, setReviewing] = React.useState<string | null>(reviewProposalId);
   const review = (item: ProposalItem) => {

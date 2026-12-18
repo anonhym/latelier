@@ -7,7 +7,9 @@ import { backer, proposal } from '../helpers/agentProposalFixture';
 import { NEEDS_YOU_EMPTY, NeedsYouList, type NeedsYouHandlers } from '../../src/features/agents/NeedsYouList';
 import { laterItems, needsYouItems } from '../../src/features/agents/needsYou';
 import { resetProposalStore } from '../../src/features/agents/proposalStore';
-import type { AgentConnectionRequest, AgentProposal } from '@shared/types';
+import { noteProposal, unreviewedNote } from '../helpers/noteProposalFixture';
+import { refreshUnreviewedNotes, resetUnreviewedNotesStore } from '../../src/features/agents/unreviewedNotesStore';
+import type { AgentConnectionRequest, AgentNoteProposal, AgentNoteProposalDecideInput, AgentNoteProposalDecideResult, AgentProposal, Note } from '@shared/types';
 
 afterEach(() => {
   uninstallAtelierMock();
@@ -259,5 +261,105 @@ describe('Needs you, grouped by Connection', () => {
     expect(screen.getAllByTestId('needs-you-request-group')).toHaveLength(1);
     expect(screen.getAllByTestId('needs-you-request')).toHaveLength(1);
     expect(screen.getByTestId('needs-you').querySelector('h2')?.textContent).toContain('2');
+  });
+});
+
+// X31 §7: Note Proposals and an Agent's Unreviewed Notes in Needs you.
+describe('Needs you, Notes', () => {
+  const mountNotes = (opts: { noteProposals?: AgentNoteProposal[]; unreviewed?: Note[]; proposals?: AgentProposal[]; decide?: (input: AgentNoteProposalDecideInput) => Promise<AgentNoteProposalDecideResult> } = {}) => {
+    const decide = vi.fn(opts.decide ?? (async () => ({ accepted: 0, declined: 2 })));
+    const reopen = vi.fn(async () => ({ ok: true as const }));
+    const later = vi.fn(async () => ({ ok: true as const }));
+    const keep = vi.fn(async ({ id }: { id: string }) => unreviewedNote({ id, reviewed: true }));
+    const remove = vi.fn(async () => undefined);
+    const deleteUnreviewed = vi.fn(async () => ({ deleted: 2 }));
+    installAtelierMock({
+      agentNoteProposals: { decide, reopen, later, list: async () => [] },
+      notes: { listUnreviewed: async () => opts.unreviewed ?? [], review: keep, delete: remove, deleteUnreviewed },
+    });
+    resetUnreviewedNotesStore();
+    const noteProposals = opts.noteProposals ?? [];
+    const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(async () => {}), onReview: vi.fn(), reviewsInPlace: () => false };
+    const more = { noteProposals, unreviewedNotes: opts.unreviewed ?? [] };
+    render(
+      <NeedsYouList
+        items={needsYouItems(null, NOW, opts.proposals ?? [], [], more)}
+        later={laterItems(opts.proposals ?? [], NOW, [], noteProposals)}
+        handlers={handlers}
+      />,
+    );
+    return { decide, reopen, later, keep, remove, deleteUnreviewed };
+  };
+
+  it('lists a pending Note Proposal in words, with Review and Decline', () => {
+    mountNotes({ noteProposals: [noteProposal()] });
+    const row = screen.getByTestId('needs-you-note-proposal');
+    expect(row.textContent).toContain('laptop-claude proposes 2 notes on shop.orders');
+    expect(within(row).getByRole('button', { name: 'Review' })).toBeTruthy();
+    expect(within(row).getByRole('button', { name: 'Decline: laptop-claude shop.orders' })).toBeTruthy();
+  });
+
+  it('counts the Note Proposal in the list heading, and not the Unreviewed group', () => {
+    mountNotes({ noteProposals: [noteProposal()], unreviewed: [unreviewedNote()] });
+    const heading = screen.getByRole('heading', { name: /Needs you/ });
+    expect(heading.textContent).toContain('1 Agent request');
+    expect(screen.getByTestId('needs-you-unreviewed')).toBeTruthy();
+  });
+
+  it('shows only the Unreviewed group, with no badge, when nothing waits for a decision', () => {
+    mountNotes({ unreviewed: [unreviewedNote(), unreviewedNote({ id: 'n2', field: 'total' })] });
+    expect(screen.getByTestId('needs-you-unreviewed').textContent).toContain('laptop-claude saved 2 notes you have not reviewed');
+    // The row says when the newest of the Notes was saved, as every other row does.
+    expect(screen.getByTestId('needs-you-unreviewed').textContent).toMatch(/ago|just now|\d{4}/);
+    expect(screen.getByRole('heading', { name: /Needs you/ }).textContent?.trim()).toBe('Needs you');
+    expect(screen.queryByText(NEEDS_YOU_EMPTY)).toBeNull();
+  });
+
+  it('Review opens the review dialog over the list', async () => {
+    mountNotes({ noteProposals: [noteProposal()] });
+    fireEvent.click(within(screen.getByTestId('needs-you-note-proposal')).getByRole('button', { name: 'Review' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('laptop-claude proposes 2 notes on shop.orders');
+    expect(within(dialog).getByRole('button', { name: 'Save ticked' })).toBeTruthy();
+  });
+
+  it('Decline asks "Decline all {n} proposed notes?" first, and declines with nothing ticked once confirmed', async () => {
+    const m = mountNotes({ noteProposals: [noteProposal()] });
+    fireEvent.click(within(screen.getByTestId('needs-you-note-proposal')).getByRole('button', { name: /^Decline: / }));
+    const dialog = await screen.findByRole('dialog', { name: 'Decline all 2 proposed notes?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(m.decide).not.toHaveBeenCalled();
+
+    fireEvent.click(within(screen.getByTestId('needs-you-note-proposal')).getByRole('button', { name: /^Decline: / }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Decline all 2 proposed notes?' })).getByRole('button', { name: 'Decline all' }));
+    await waitFor(() => expect(m.decide).toHaveBeenCalledWith(expect.objectContaining({ id: 'np1', acceptFields: [] })));
+  });
+
+  it('keeps a set-aside Note Proposal under Not now with Review and Move back', async () => {
+    const m = mountNotes({ noteProposals: [noteProposal({ id: 'np-later', status: 'later' })] });
+    expect(screen.getByTestId('needs-you').textContent).toContain(NEEDS_YOU_EMPTY);
+    fireEvent.click(screen.getByTestId('needs-you-later-toggle'));
+    const row = screen.getByTestId('needs-you-later-note-proposal');
+    expect(within(row).getByRole('button', { name: 'Review' })).toBeTruthy();
+    fireEvent.click(within(row).getByRole('button', { name: /^Move back: / }));
+    await waitFor(() => expect(m.reopen).toHaveBeenCalledWith({ id: 'np-later' }));
+  });
+
+  it('opens the Unreviewed Notes of that Agent, with Keep, Edit and Delete per Note', async () => {
+    const m = mountNotes({ unreviewed: [unreviewedNote(), unreviewedNote({ id: 'n2', field: 'total', text: 'Total in cents.' }), unreviewedNote({ id: 'other', authorTokenId: 't2', authorName: 'ci' })] });
+    expect(screen.getAllByTestId('needs-you-unreviewed')).toHaveLength(2);
+    await act(async () => {
+      await refreshUnreviewedNotes();
+    });
+    fireEvent.click(within(screen.getAllByTestId('needs-you-unreviewed')[0]!).getByRole('button', { name: /^Review: laptop-claude/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('laptop-claude saved 2 notes you have not reviewed');
+    const rows = within(dialog).getAllByTestId('unreviewed-note');
+    expect(rows).toHaveLength(2);
+    fireEvent.click(within(rows[0]!).getByRole('button', { name: 'Keep: shop.orders.status' }));
+    await waitFor(() => expect(m.keep).toHaveBeenCalledWith({ id: 'n1' }));
+    expect(within(rows[0]!).getByRole('button', { name: 'Edit: shop.orders.status' })).toBeTruthy();
+    expect(within(rows[0]!).getByRole('button', { name: 'Delete: shop.orders.status' })).toBeTruthy();
   });
 });

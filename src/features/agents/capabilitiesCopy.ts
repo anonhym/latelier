@@ -46,7 +46,7 @@ export const TOOL_GROUPS: ReadonlyArray<{ title: string; tools: ReadonlyArray<{ 
         names: ['submit_notes'],
         desc: 'Proposes Notes on a database, collection or field for you to review, or saves them marked Unreviewed if you allowed it. Nothing waiting is in effect until you accept it.',
       },
-      { names: ['get_proposal'], desc: 'Read the status of a Proposal it filed.' },
+      { names: ['get_proposal'], desc: 'Read the status of a Proposal or a Note Proposal it filed, and for Notes which lines were saved or declined.' },
       { names: ['list_proposals'], desc: 'List the Proposals it filed, with what you decided.' },
     ],
   },

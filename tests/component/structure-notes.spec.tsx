@@ -124,9 +124,17 @@ function makeBackend(opts: { family: boolean; rows?: Note[] }) {
     changed();
   });
 
+  const review = vi.fn(async ({ id }: { id: string }): Promise<Note> => {
+    const row = rows.find((n) => n.id === id)!;
+    row.reviewed = true;
+    changed();
+    return row;
+  });
+
   installAtelierMock({
     notes: {
       list: async () => effective(),
+      review,
       set,
       override: override as never,
       resetToShared,
@@ -141,7 +149,7 @@ function makeBackend(opts: { family: boolean; rows?: Note[] }) {
     families: { list: async () => (opts.family ? [FAMILY as never] : []) },
     meta: { sampleSchema: vi.fn(async () => ({ docs: [] })) as never },
   });
-  return { rows, set, override, resetToShared, del, opts };
+  return { rows, set, override, resetToShared, del, review, opts };
 }
 
 function Stateful({
@@ -384,6 +392,37 @@ describe('Structure — badges and the actions of each origin', () => {
     expect(within(id).getByText('Local')).toBeTruthy();
     expect(within(id).getByRole('button', { name: 'Edit: _id' })).toBeTruthy();
     expect(within(id).queryByRole('button', { name: /Change for the whole family/ })).toBeNull();
+  });
+
+  it('marks an Agent\'s Unreviewed Note with its author, and Keep clears the mark but not the Note', async () => {
+    const note = { ...fieldRow('amount', { familyId: FAMILY.id }, 'Saved by the Agent.'), reviewed: false, authorKind: 'agent' as const, authorTokenId: 't1', authorName: 'laptop-claude' };
+    const b = makeBackend({ family: true, rows: [note, fieldRow('_id', { connectionId: CONN }, 'Mine.')] });
+    render(<Stateful />);
+
+    const amount = row('amount');
+    expect((await within(amount).findByTestId('note-unreviewed')).textContent).toBe('Unreviewed · laptop-claude');
+    // Reviewed Notes carry no mark.
+    expect(within(row('_id')).queryByTestId('note-unreviewed')).toBeNull();
+    // A shared Note keeps its shared actions beside Keep, and Delete still asks for the whole family.
+    expect(within(amount).getByRole('button', { name: 'Change for the whole family: amount' })).toBeTruthy();
+
+    await userEvent.click(within(amount).getByRole('button', { name: 'Keep: amount' }));
+    await waitFor(() => expect(within(row('amount')).queryByTestId('note-unreviewed')).toBeNull());
+    expect(b.review).toHaveBeenCalledWith({ id: note.id });
+    expect(within(row('amount')).getByText('Saved by the Agent.')).toBeTruthy();
+    expect(within(row('amount')).queryByRole('button', { name: 'Keep: amount' })).toBeNull();
+  });
+
+  it('editing an Unreviewed Note saves it as the user\'s, through the same set as any edit', async () => {
+    const note = { ...fieldRow('amount', { familyId: FAMILY.id }, 'Agent text.'), reviewed: false, authorKind: 'agent' as const, authorTokenId: 't1', authorName: 'laptop-claude' };
+    const b = makeBackend({ family: true, rows: [note] });
+    render(<Stateful />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Change for the whole family: amount' }));
+    const area = screen.getByRole('textbox', { name: 'Note on amount' });
+    await userEvent.clear(area);
+    await userEvent.type(area, 'My text.');
+    await saveWithKeys();
+    await waitFor(() => expect(b.set).toHaveBeenCalledWith(expect.objectContaining({ owner: { familyId: FAMILY.id }, text: 'My text.' })));
   });
 
   it('changes a shared Note for the whole family', async () => {

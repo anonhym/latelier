@@ -196,9 +196,13 @@ describe('notes channels via router', () => {
     expect(kept).toMatchObject({ reviewed: true, authorTokenId: 'tok-1' });
     expect(await call<Note[]>(IPC_CHANNELS.notesListUnreviewed, { tokenId: 'tok-1' })).toHaveLength(1);
 
-    expect(await call(IPC_CHANNELS.notesDeleteUnreviewed, { tokenId: 'tok-1' })).toEqual({ deleted: 1 });
+    // The count is the number the user saw: a different one deletes nothing.
+    expect((await fail(IPC_CHANNELS.notesDeleteUnreviewed, { tokenId: 'tok-1', count: 2 })).code).toBe('CONFLICT');
+    expect(await call<Note[]>(IPC_CHANNELS.notesListUnreviewed, { tokenId: 'tok-1' })).toHaveLength(1);
+    expect(await call(IPC_CHANNELS.notesDeleteUnreviewed, { tokenId: 'tok-1', count: 1 })).toEqual({ deleted: 1 });
     expect((await call<Note[]>(IPC_CHANNELS.notesListUnreviewed, {})).map((n) => n.authorTokenId)).toEqual(['tok-2']);
     expect((await fail(IPC_CHANNELS.notesDeleteUnreviewed, {})).code).toBe('VALIDATION');
+    expect((await fail(IPC_CHANNELS.notesDeleteUnreviewed, { tokenId: 'tok-1' })).code).toBe('VALIDATION');
     expect((await fail(IPC_CHANNELS.notesReview, { id: 'nope' })).code).toBe('NOT_FOUND');
   });
 

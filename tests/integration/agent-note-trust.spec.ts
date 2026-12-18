@@ -294,7 +294,7 @@ describe('Save Notes without asking (X31 §6)', () => {
       expect(h.notesRepo.countUnreviewedByToken(tokenA)).toBe(2);
       h.svc.revokeToken(tokenA);
       expect(h.notesRepo.countUnreviewedByToken(tokenA)).toBe(2);
-      expect(await ok(IPC_CHANNELS.notesDeleteUnreviewed, { tokenId: tokenA })).toEqual({ deleted: 2 });
+      expect(await ok(IPC_CHANNELS.notesDeleteUnreviewed, { tokenId: tokenA, count: 2 })).toEqual({ deleted: 2 });
       expect(h.notes.effective(conn, 'shop', 'orders').map((n) => n.field)).toEqual(['u']);
     });
   });

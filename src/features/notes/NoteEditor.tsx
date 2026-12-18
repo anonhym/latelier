@@ -2,7 +2,7 @@ import React from 'react';
 import { Alert, Button, Group, Modal, Stack, Text, Textarea } from '@mantine/core';
 import { NOTE_MAX_CHARS } from '@shared/defaults';
 import type { EffectiveNote, NoteValueKind, SettingOwner } from '@shared/types';
-import { api, getErrorMessage, isIpcError } from '../../api/atelier';
+import { api, getErrorMessage } from '../../api/atelier';
 import { useDialogFocusReturn } from '../../hooks/useDialogFocusReturn';
 import { themeVars } from '../../theme/themeVars';
 import {
@@ -13,6 +13,7 @@ import {
   confirmDeleteSharedTitle,
   valueWarning,
 } from './noteCopy';
+import { detectedKinds } from './noteErrors';
 import { noteOriginBadge } from './noteLookup';
 import { refreshNotes } from './notesStore';
 
@@ -42,15 +43,6 @@ export interface NoteEditorProps {
 
 function codePoints(text: string): number {
   return Array.from(text.trim()).length;
-}
-
-/** The kinds a VALIDATION from the value scan names, or null for any other failure. */
-function detectedKinds(err: unknown): NoteValueKind[] | null {
-  if (!isIpcError(err) || err.code !== 'VALIDATION') return null;
-  const details = err.details;
-  if (typeof details !== 'object' || details === null || !('kinds' in details)) return null;
-  const kinds = (details as { kinds: unknown }).kinds;
-  return Array.isArray(kinds) && kinds.length > 0 ? (kinds as NoteValueKind[]) : null;
 }
 
 /**
@@ -202,6 +194,8 @@ export function NoteEditor({
       await api.notes.override({ connectionId, sharedNoteId: n.sharedNoteId, patch: { hidden: true } });
     }, 'The note could not be hidden');
 
+  // Keep: the Agent stays the author, the mark goes.
+  const keep = (n: EffectiveNote) => run(() => api.notes.review({ id: n.id }), 'The note could not be kept');
   const remove = (n: EffectiveNote) => run(() => api.notes.delete({ id: n.id }), 'The note could not be deleted');
   const reset = (n: EffectiveNote) =>
     run(() => api.notes.resetToShared({ id: n.id }), 'The note could not be reset');
@@ -367,6 +361,7 @@ export function NoteEditor({
   } else if (note.origin === 'shared') {
     actions = (
       <>
+        {!note.reviewed && button('Keep', () => void keep(note))}
         {button('Change for the whole family', () => startEdit('shared', note.text))}
         {button('Override on this connection', () => startEdit('newOverride', note.text))}
         {button('Delete', () => setConfirmDelete(true), 'red')}
@@ -383,6 +378,7 @@ export function NoteEditor({
   } else {
     actions = (
       <>
+        {!note.reviewed && button('Keep', () => void keep(note))}
         {button('Edit', () => startEdit('local', note.text))}
         {button('Delete', () => void remove(note), 'red')}
       </>
@@ -414,6 +410,11 @@ export function NoteEditor({
         )}
         <Group gap={T.gapXs} align="center">
           {badgeEl}
+          {!note.reviewed && !note.hidden && (
+            <span data-testid="note-unreviewed" style={{ fontSize: T.fsXs, color: T.warnText, border: `1px solid ${T.warnBorder}`, borderRadius: T.rs, padding: '0 6px', whiteSpace: 'nowrap' }}>
+              Unreviewed · {note.authorName ?? 'an Agent'}
+            </span>
+          )}
           {actions}
         </Group>
         {errorAlert}

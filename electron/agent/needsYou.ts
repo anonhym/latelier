@@ -1,16 +1,17 @@
 import { displayName } from './safeText.ts';
-import type { AgentConnectionRequest, AgentProposal, AgentProposalBacker } from '@shared/types';
+import type { AgentConnectionRequest, AgentNoteProposal, AgentProposal, AgentProposalBacker } from '@shared/types';
 
 /**
  * What needs the user while L'Atelier may be in the background (X30 §8): the
  * same items the Needs you list draws, as main sees them. A Connection with
  * requests is one entry however many sessions asked, and only a `pending`
- * Proposal counts; one set aside as `later` is listed apart and not counted.
+ * Proposal or Note Proposal counts; one set aside as `later` is listed apart
+ * and not counted, and neither is an Agent's Unreviewed Notes (already saved).
  */
 export interface NeedsYouEntry {
-  /** `connection:{id}` or `proposal:{id}`: the same entry stays the same entry across pushes. */
+  /** `connection:{id}`, `proposal:{id}` or `note-proposal:{id}`: the same entry stays the same entry across pushes. */
   key: string;
-  kind: 'connection' | 'proposal';
+  kind: 'connection' | 'proposal' | 'note-proposal';
   /** Who asked: the name the user gave the token, never empty. */
   agent: string;
   /** The Connection's name for a `connection` entry; empty for a Proposal. Untrusted text. */
@@ -20,10 +21,16 @@ export interface NeedsYouEntry {
 export type RequestFacts = Pick<AgentConnectionRequest, 'connectionId' | 'connectionName' | 'tokenName' | 'lastAt'>;
 export type ProposalFacts = Pick<AgentProposal, 'id' | 'status'> & { backers: ReadonlyArray<Pick<AgentProposalBacker, 'tokenName'>> };
 
+export type NoteProposalFacts = Pick<AgentNoteProposal, 'id' | 'status' | 'tokenName'>;
+
 const UNNAMED_AGENT = 'An Agent';
 
 /** Every open request and `pending` Proposal as the notifier counts them. Order is not significant. */
-export function needsYouEntries(requests: readonly RequestFacts[], proposals: readonly ProposalFacts[]): NeedsYouEntry[] {
+export function needsYouEntries(
+  requests: readonly RequestFacts[],
+  proposals: readonly ProposalFacts[],
+  noteProposals: readonly NoteProposalFacts[] = [],
+): NeedsYouEntry[] {
   // The newest request names its Connection's entry, as the list does.
   const newest = new Map<string, RequestFacts>();
   for (const r of requests) {
@@ -38,12 +45,20 @@ export function needsYouEntries(requests: readonly RequestFacts[], proposals: re
     if (p.status !== 'pending') continue;
     entries.push({ key: `proposal:${p.id}`, kind: 'proposal', agent: p.backers[0]?.tokenName || UNNAMED_AGENT, connectionName: '' });
   }
+  for (const p of noteProposals) {
+    if (p.status !== 'pending') continue;
+    entries.push({ key: `note-proposal:${p.id}`, kind: 'note-proposal', agent: p.tokenName || UNNAMED_AGENT, connectionName: '' });
+  }
   return entries;
 }
 
-/** The dock badge: one per Connection with requests, plus each `pending` Proposal. */
-export function needsYouCount(requests: readonly RequestFacts[], proposals: readonly ProposalFacts[]): number {
-  return needsYouEntries(requests, proposals).length;
+/** The dock badge: one per Connection with requests, plus each `pending` Proposal and Note Proposal. */
+export function needsYouCount(
+  requests: readonly RequestFacts[],
+  proposals: readonly ProposalFacts[],
+  noteProposals: readonly NoteProposalFacts[] = [],
+): number {
+  return needsYouEntries(requests, proposals, noteProposals).length;
 }
 
 export interface NeedsYouNotice {
@@ -73,6 +88,7 @@ export function notificationText(raw: string): string {
 function bodyFor(entry: NeedsYouEntry): string {
   const agent = notificationText(entry.agent) || UNNAMED_AGENT;
   if (entry.kind === 'connection') return `${agent} asks you to open ${notificationText(entry.connectionName) || 'a Connection'}`;
+  if (entry.kind === 'note-proposal') return `${agent} proposes Notes`;
   return `${agent} proposes a Reference Rule`;
 }
 

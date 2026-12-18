@@ -72,7 +72,13 @@ describe('agentNoteProposals:* channels', () => {
     const updatedAt = shown!.updatedAt;
     expect(await ok(IPC_CHANNELS.agentNoteProposalsDecide, { id, updatedAt, acceptFields: ['status'], savedFor: 'connection' })).toEqual({ accepted: 1, declined: 1 });
     expect(h.notes.effective(conn, 'shop', 'orders').map((n) => [n.field, n.text, n.reviewed])).toEqual([['status', 'About status.', true]]);
-    expect(await invoke(IPC_CHANNELS.agentNoteProposalsDecide, { id, updatedAt, acceptFields: [], savedFor: 'connection' })).toMatchObject({ ok: false, error: { code: 'CONFLICT' } });
+    // A decided Proposal says so, apart from one that changed under the reviewer.
+    expect(await invoke(IPC_CHANNELS.agentNoteProposalsDecide, { id, updatedAt, acceptFields: [], savedFor: 'connection' })).toMatchObject({ ok: false, error: { code: 'CONFLICT', details: { reason: 'decided' } } });
+  });
+
+  it('names a Proposal that changed since it was shown with its own reason', async () => {
+    const id = file();
+    expect(await invoke(IPC_CHANNELS.agentNoteProposalsDecide, { id, updatedAt: '2000-01-01T00:00:00.000Z', acceptFields: [], savedFor: 'connection' })).toMatchObject({ ok: false, error: { code: 'CONFLICT', details: { reason: 'changed' } } });
   });
 
   it('refuses a decide that carries text, an unknown owner, no id or no updatedAt, and names an unknown Proposal NOT_FOUND', async () => {
