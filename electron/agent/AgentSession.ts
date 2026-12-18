@@ -108,6 +108,9 @@ export class AgentSession {
   private clientInfo: ClientInfo = { clientName: null, clientVersion: null };
   private clientInfoStored = false;
   private reason: AgentSessionEndReason | null = null;
+  /** `tools/call` handlers that have not yet returned their answer to the SDK. */
+  private inFlight = 0;
+  private idleWaiters: Array<() => void> = [];
 
   constructor(deps: AgentSessionDeps) {
     this.deps = deps;
@@ -188,6 +191,35 @@ export class AgentSession {
     this.markClosed();
   }
 
+  /**
+   * Resolves once every running `tools/call` has handed its answer to the
+   * transport (and the transport has had a turn to write it), or after
+   * `budgetMs`, whichever is first. Closing after this ends the socket with
+   * the answers already queued ahead of the FIN.
+   */
+  async drain(budgetMs: number): Promise<void> {
+    if (this.inFlight > 0) {
+      let timer: NodeJS.Timeout | undefined;
+      const idle = new Promise<void>((resolve) => this.idleWaiters.push(resolve));
+      const expired = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, budgetMs);
+        timer.unref();
+      });
+      await Promise.race([idle, expired]);
+      clearTimeout(timer);
+    }
+    // The SDK writes a handler's answer a turn after the handler returns.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+
+  private callFinished(): void {
+    this.inFlight -= 1;
+    if (this.inFlight > 0) return;
+    const waiters = this.idleWaiters;
+    this.idleWaiters = [];
+    for (const wake of waiters) wake();
+  }
+
   /** Immediate: nothing more is sent. */
   destroy(reason: AgentSessionEndReason): void {
     this.reason ??= reason;
@@ -219,7 +251,13 @@ export class AgentSession {
       const ask: AgentAskState = modern
         ? { canAsk: acceptsFormElicitation(envelope), answer: openConnectionAnswer(inputResponses, droppedInputResponseKeys) }
         : { canAsk: false, answer: 'none' };
-      const reply = await this.deps.runner.call(identity, request.params.name, request.params.arguments, ctx.mcpReq.signal, ask);
+      this.inFlight += 1;
+      let reply: Awaited<ReturnType<AgentToolRunner['call']>>;
+      try {
+        reply = await this.deps.runner.call(identity, request.params.name, request.params.arguments, ctx.mcpReq.signal, ask);
+      } finally {
+        this.callFinished();
+      }
       if (reply.kind === 'ask') {
         return inputRequired({
           inputRequests: { [OPEN_CONNECTION_KEY]: inputRequired.elicit({ message: reply.message, requestedSchema: EMPTY_FORM }) },

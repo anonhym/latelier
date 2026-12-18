@@ -332,6 +332,8 @@ Each of these cancels every Agent operation in flight on the affected Connection
 
 The driver (7.7) accepts no abort signal on `listIndexes` or `estimatedDocumentCount`. Those two run to their end after a token revoke or an MCP cancel; revoking or closing the Connection, or turning Agent Access off, still stops them because the agent client is closed. Their result is discarded either way. An edit that changes which server or user a Connection points at (the fields the app already treats as identity) clears its Shared with Agents flag and cancels its in-flight work; the user shares it again through the dialog.
 
+Closing is orderly: the server stops listening, waits for each running `tools/call` to send its answer (up to 3 seconds, 0.5 at quit), then ends each socket with a graceful FIN. A call that Agent Access going off cut short therefore reaches the client as its `ACCESS_OFF` answer before the socket closes, not as a dropped connection.
+
 A request the bridge had relayed and the app had not answered when the socket closed (Agent Access turned off, token revoked, app quit) is answered by the bridge with `UNREACHABLE` (§17.15), so the Agent gets an answer where it used to get silence.
 
 After every `await` that returns data, the gates are checked again, **before** serialising. A result that arrives after revocation is discarded, and the call returns `CANCELLED`. No data leaves the app after the user said stop.

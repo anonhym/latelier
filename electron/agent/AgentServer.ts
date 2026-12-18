@@ -38,6 +38,11 @@ export interface AgentServerDeps {
   xdgRuntimeDir?: string | null;
 }
 
+/** How long a stop waits for running calls to send their answer before the sockets close. */
+export const ACCESS_OFF_DRAIN_MS = 3_000;
+/** The same at quit, where the app is waiting to exit. */
+export const APP_QUIT_DRAIN_MS = 500;
+
 /** A counted session opened, or a counted session closed (its `endReason` is set). */
 export interface AgentSessionEvent {
   kind: 'opened' | 'closed';
@@ -157,15 +162,25 @@ export class AgentServer {
     return true;
   }
 
-  /** Closes the listener and every session, recording why, and removes the socket and endpoint files. */
+  /**
+   * Stops listening, lets running calls send their answer (a call cut off by
+   * the stop is answered `ACCESS_OFF` or `CANCELLED`, and that answer must
+   * reach the client), then closes every session gracefully, recording why,
+   * and removes the socket and endpoint files.
+   */
   async stop(reason: AgentSessionEndReason): Promise<void> {
     const listener = this.listener;
     const endpoint = this.endpoint;
     this.listener = null;
     this.endpoint = null;
-    for (const session of [...this.sessions]) session.destroy(reason);
+    // `close` reports only once every connection is gone, so it is awaited last.
+    const listenerClosed = listener ? new Promise<void>((resolve) => listener.close(() => resolve())) : null;
     for (const socket of this.pending) socket.destroy();
-    if (listener) await new Promise<void>((resolve) => listener.close(() => resolve()));
+    const sessions = [...this.sessions];
+    const budget = reason === 'app-quit' ? APP_QUIT_DRAIN_MS : ACCESS_OFF_DRAIN_MS;
+    await Promise.all(sessions.map((session) => session.drain(budget)));
+    for (const session of sessions) session.close(reason);
+    if (listenerClosed) await listenerClosed;
     if (endpoint?.kind === 'unix') fs.rmSync(endpoint.path, { force: true });
     fs.rmSync(endpointFile(this.deps.userData), { force: true });
   }
