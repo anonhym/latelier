@@ -1,15 +1,17 @@
 // X30 §10.1: a toast per new Needs you item in Databases mode, updated in
 // place, folded from the fourth request or Proposal, none in Agents mode.
 import { describe, expect, it } from 'vitest';
-import type { AgentConnectionRequest } from '@shared/types';
+import type { AgentConnectionRequest, AgentQueryRequest } from '@shared/types';
 import {
   FOLD_AT,
   INITIAL_TOASTS,
   foldTitle,
   hideProposalToasts,
+  hideQueryToasts,
   hideRequestToasts,
   hideToast,
   proposalFoldTitle,
+  queryFoldTitle,
   stepToasts,
   toastCards,
   type ToastState,
@@ -37,8 +39,24 @@ const request = (sessionId: string, over: Partial<AgentConnectionRequest> = {}):
   ...over,
 });
 
-const items = (requests: AgentConnectionRequest[], proposals = [] as ReturnType<typeof proposal>[]): NeedsYouItem[] =>
-  needsYouItems({ connectionRequests: requests }, NOW, proposals, []);
+const queryRequest = (id: string, over: Partial<AgentQueryRequest> = {}): AgentQueryRequest => ({
+  id,
+  sessionId: 's1',
+  tokenName: 'laptop-claude',
+  clientName: 'claude-code',
+  folder: null,
+  connectionId: 'c-shop',
+  connectionName: 'Shop (prod)',
+  database: 'shop',
+  collection: 'orders',
+  kind: 'find',
+  reason: null,
+  createdAt: at(5),
+  ...over,
+});
+
+const items = (requests: AgentConnectionRequest[], proposals = [] as ReturnType<typeof proposal>[], queries: AgentQueryRequest[] = []): NeedsYouItem[] =>
+  needsYouItems({ connectionRequests: requests, queryRequests: queries }, NOW, proposals, []);
 
 const step = (prev: ToastState, list: NeedsYouItem[], over: { needsYouVisible?: boolean; proposalsLoaded?: boolean } = {}) =>
   stepToasts(prev, { items: list, needsYouVisible: over.needsYouVisible ?? false, proposalsLoaded: over.proposalsLoaded ?? true });
@@ -255,6 +273,51 @@ describe('toastCards', () => {
       expect(hidden.open).toEqual(['s1\u0000c-shop']);
       expect(hideProposalToasts(hidden, all)).toBe(hidden);
       expect(hideRequestToasts(state, all).open.every((k) => k.startsWith('proposal:'))).toBe(true);
+    });
+  });
+
+  describe('Query request toasts (X30 §20.3)', () => {
+    const queries = (n: number, agent: (i: number) => string = () => 'laptop-claude') =>
+      Array.from({ length: n }, (_, i) => queryRequest(`q${i}`, { createdAt: at(30 - i), tokenName: agent(i) }));
+    const opened = (list: AgentQueryRequest[], requests: AgentConnectionRequest[] = []) => {
+      const empty = step(INITIAL_TOASTS, [], { proposalsLoaded: true });
+      const all = items(requests, [], list);
+      return { state: step(empty, all), all };
+    };
+
+    it('toasts each one as a card of its own, drawn from its item', () => {
+      const { state, all } = opened(queries(1));
+      const [card] = toastCards(state, all, false);
+      expect(card).toMatchObject({ kind: 'query', key: 'query:q0' });
+      expect(card?.kind === 'query' && card.item.namespace).toBe('shop.orders');
+    });
+
+    it('folds from the fourth into one card, from one Agent or from several', () => {
+      const three = opened(queries(3));
+      expect(toastCards(three.state, three.all, false).map((c) => c.kind)).toEqual(['query', 'query', 'query']);
+      const four = opened(queries(4));
+      expect(toastCards(four.state, four.all, false)).toEqual([{ kind: 'query-fold', key: 'query-fold', count: 4, agent: 'laptop-claude' }]);
+      const mixed = opened(queries(4, (i) => (i === 0 ? 'ci-bot' : 'laptop-claude')));
+      expect(toastCards(mixed.state, mixed.all, false)).toEqual([{ kind: 'query-fold', key: 'query-fold', count: 4, agent: null }]);
+    });
+
+    it('titles the fold by Agent, or by count alone when mixed', () => {
+      expect(queryFoldTitle(4, 'laptop-claude')).toBe('4 queries from laptop-claude');
+      expect(queryFoldTitle(5, null)).toBe('5 Agent queries');
+    });
+
+    it('folds apart from requests: three requests and four queries fold only the queries', () => {
+      const { state, all } = opened(queries(4), ['s1', 's2', 's3'].map((id) => request(id)));
+      expect(toastCards(state, all, false).map((c) => c.kind).sort((a, b) => a.localeCompare(b))).toEqual(['query-fold', 'request', 'request', 'request']);
+    });
+
+    it('hides only the query toasts when the fold is opened or dismissed', () => {
+      const { state, all } = opened(queries(4), [request('s1')]);
+      const hidden = hideQueryToasts(state, all);
+      expect(hidden.open).toEqual(['s1\u0000c-shop']);
+      expect(hideQueryToasts(hidden, all)).toBe(hidden);
+      expect(hideRequestToasts(state, all).open.every((k) => k.startsWith('query:'))).toBe(true);
+      expect(hideProposalToasts(state, all)).toBe(state);
     });
   });
 

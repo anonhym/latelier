@@ -101,6 +101,7 @@ export function AgentsTab({
             onRetryActivity={onRetryActivity}
             onNavigate={onNavigate}
             openConnection={openConnection}
+            onOpenQuery={onOpenQuery}
             reviewProposalId={page.proposalId ?? null}
           />
         );

@@ -1,4 +1,4 @@
-import type { AgentAccessState, AgentConnectionRequest, AgentProposal, AgentSessionInfo } from '@shared/types';
+import type { AgentAccessState, AgentConnectionRequest, AgentProposal, AgentQueryRequest, AgentSessionInfo } from '@shared/types';
 import { shortId } from './activityRow';
 import { ago } from './agentsTime';
 import { proposalPairText, proposalWho, reviewSessionId } from './proposalView';
@@ -48,7 +48,25 @@ export interface ProposalItem {
   meta: string;
 }
 
-export type NeedsYouItem = ConnectionRequestItem | ProposalItem;
+/** A Query request (X30 §20): an Agent asks the user to look at a query in a pre-filled, unrun tab. */
+export interface QueryRequestItem {
+  kind: 'query-request';
+  /** `query:{id}`: never a request's key or a Proposal's. */
+  key: string;
+  request: AgentQueryRequest;
+  sessionId: string;
+  /** Who asked: the Agent's name, never empty. Text only. */
+  agent: string;
+  /** "a find" or "an aggregation". */
+  what: string;
+  /** `{db}.{collection}`. Text only. */
+  namespace: string;
+  at: string;
+  /** "claude-code · ~/Projects/shop-api · 2m ago". Text only. */
+  meta: string;
+}
+
+export type NeedsYouItem = ConnectionRequestItem | ProposalItem | QueryRequestItem;
 
 /**
  * Every open request for one Connection, as the list draws them (X30 §19.7):
@@ -69,15 +87,16 @@ export interface ConnectionRequestGroup {
 }
 
 /** What `NeedsYouList` draws: one entry per Connection with requests, and each open Proposal. */
-export type NeedsYouListItem = ConnectionRequestGroup | ProposalItem;
+export type NeedsYouListItem = ConnectionRequestGroup | ProposalItem | QueryRequestItem;
 
-type Requests = Pick<AgentAccessState, 'connectionRequests'> | null;
+/** `queryRequests` may be absent: a caller that has only Connection requests counts no Query request. */
+type Requests = (Pick<AgentAccessState, 'connectionRequests'> & Partial<Pick<AgentAccessState, 'queryRequests'>>) | null;
 type Sessions = ReadonlyArray<Pick<AgentSessionInfo, 'id' | 'folder'>>;
 
-/** The badge's count, as the list shows it: one per Connection with requests, plus each `pending` Proposal. */
+/** The badge's count, as the list shows it: one per Connection with requests, plus each `pending` Proposal and each Query request. */
 export function needsYouCount(state: Requests, proposals: readonly AgentProposal[]): number {
   const connections = new Set((state?.connectionRequests ?? []).map((r) => r.connectionId));
-  return connections.size + proposals.filter((p) => p.status === 'pending').length;
+  return connections.size + proposals.filter((p) => p.status === 'pending').length + (state?.queryRequests?.length ?? 0);
 }
 
 /** The badge's accessible text. */
@@ -111,6 +130,25 @@ function requestItems(state: Requests, now: number): ConnectionRequestItem[] {
     client: req.clientName,
     at: req.lastAt,
     meta: requestMeta(req, now),
+  }));
+}
+
+/** "a find" or "an aggregation", as the sentence reads it. */
+export function queryWhat(kind: AgentQueryRequest['kind']): string {
+  return kind === 'aggregate' ? 'an aggregation' : 'a find';
+}
+
+function queryItems(state: Requests, now: number): QueryRequestItem[] {
+  return (state?.queryRequests ?? []).map((req) => ({
+    kind: 'query-request' as const,
+    key: `query:${req.id}`,
+    request: req,
+    sessionId: req.sessionId,
+    agent: req.tokenName ?? 'An Agent',
+    what: queryWhat(req.kind),
+    namespace: `${req.database}.${req.collection}`,
+    at: req.createdAt,
+    meta: [req.clientName, req.folder, ago(req.createdAt, now)].filter((x): x is string => !!x).join(' · '),
   }));
 }
 
@@ -152,9 +190,9 @@ function newestFirst<T extends { at: string; key: string }>(items: T[]): T[] {
   return items.sort((a, b) => compareCodeUnits(b.at, a.at) || compareCodeUnits(a.key, b.key));
 }
 
-/** Every open request and `pending` Proposal, newest first. */
+/** Every open request, `pending` Proposal and Query request, newest first. */
 export function needsYouItems(state: Requests, now: number, proposals: readonly AgentProposal[], sessions: Sessions): NeedsYouItem[] {
-  return newestFirst<NeedsYouItem>([...requestItems(state, now), ...withStatus(proposals, 'pending', now, sessions)]);
+  return newestFirst<NeedsYouItem>([...requestItems(state, now), ...withStatus(proposals, 'pending', now, sessions), ...queryItems(state, now)]);
 }
 
 
@@ -168,7 +206,8 @@ export function groupNeedsYou(items: readonly NeedsYouItem[]): NeedsYouListItem[
   const groups = new Map<string, ConnectionRequestGroup>();
   const out: NeedsYouListItem[] = [];
   for (const item of newestFirst([...items])) {
-    if (item.kind === 'proposal') {
+    // Only Connection requests group; a Proposal and a Query request are items of their own.
+    if (item.kind !== 'connection-request') {
       out.push(item);
       continue;
     }
@@ -198,24 +237,26 @@ export function laterItems(proposals: readonly AgentProposal[], now: number, ses
   return newestFirst(withStatus(proposals, 'later', now, sessions));
 }
 
-/** The items of one session: its Connection requests, and the Proposals any of its backers filed in it. */
+/** The items of one session: its Connection requests and Query requests, and the Proposals any of its backers filed in it. */
 export function forSession<T extends NeedsYouItem>(items: readonly T[], sessionId: string): T[] {
   return items.filter((item) =>
-    item.kind === 'connection-request' ? item.sessionId === sessionId : item.proposal.backers.some((b) => b.sessionId === sessionId),
+    item.kind === 'proposal' ? item.proposal.backers.some((b) => b.sessionId === sessionId) : item.sessionId === sessionId,
   );
 }
 
 /**
  * What Needs you holds per session, for the sidebar's session badge: its open
- * requests and the `pending` Proposals it backs, as a session page lists them.
+ * requests, its Query requests and the `pending` Proposals it backs, as a
+ * session page lists them.
  */
 export function needsYouBySession(
-  state: Pick<AgentAccessState, 'connectionRequests'> | null,
+  state: Requests,
   proposals: readonly AgentProposal[],
 ): Map<string, number> {
   const out = new Map<string, number>();
   const add = (sessionId: string) => out.set(sessionId, (out.get(sessionId) ?? 0) + 1);
   for (const r of state?.connectionRequests ?? []) add(r.sessionId);
+  for (const q of state?.queryRequests ?? []) add(q.sessionId);
   for (const p of proposals) {
     if (p.status !== 'pending') continue;
     // Backers are one per Agent, so a session backs a Proposal once.

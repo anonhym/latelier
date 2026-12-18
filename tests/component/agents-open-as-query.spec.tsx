@@ -8,7 +8,8 @@ import { agentState, liveSession, mountAgentsWorkspace, token } from '../helpers
 import { callRow } from '../helpers/agentProposalFixture';
 import { requestAgentsPage } from '../../src/features/agents/agentsNav';
 import { resetProposalStore } from '../../src/features/agents/proposalStore';
-import type { AgentCallRow, CollectionTab, CollectionTabState, ConnectionRuntime } from '@shared/types';
+import { DEFAULT_AGGREGATION_TAB_STATE } from '@shared/defaults';
+import type { AgentCallRow, AgentQueryRequest, AggregationTabState, CollectionTab, CollectionTabState, ConnectionRuntime } from '@shared/types';
 
 afterEach(() => {
   uninstallAtelierMock();
@@ -214,5 +215,83 @@ describe('an Agent-seeded tab across a relaunch', () => {
     uninstallAtelierMock();
     server = launch(stored);
     await waitFor(() => expect(finds(server)).toHaveLength(1));
+  });
+});
+
+describe('Open on a Query request (X30 §20)', () => {
+  const queryRequest: AgentQueryRequest = {
+    id: 'q1',
+    sessionId: 's1',
+    tokenName: 'laptop-claude',
+    clientName: 'claude-code',
+    folder: null,
+    connectionId: 'c1',
+    connectionName: 'Shop',
+    database: 'shop',
+    collection: 'orders',
+    kind: 'find',
+    reason: null,
+    createdAt: new Date().toISOString(),
+  };
+
+  function mountWithRequest(seedRequest: string, kind: 'find' | 'aggregate' = 'find') {
+    const USERS = collectionTabFixture({ id: 't-users', dbName: 'shop', collection: 'users', position: 0, isActive: true });
+    const ORDERS = collectionTabFixture({ id: 't-orders', dbName: 'shop', collection: 'orders', position: 1 });
+    const open = async (): Promise<CollectionTab> => {
+      USERS.isActive = false;
+      ORDERS.isActive = true;
+      return ORDERS;
+    };
+    const openCollection = vi.fn(open);
+    // As main does: the tab opens on its Aggregation view, seeded with what the renderer sent.
+    const openAggregation = vi.fn(async (input: { initialState?: Partial<AggregationTabState> }): Promise<CollectionTab> => {
+      await open();
+      ORDERS.state = { ...ORDERS.state, activeView: 'aggregation', aggregation: { ...DEFAULT_AGGREGATION_TAB_STATE, ...input.initialState } };
+      return ORDERS;
+    });
+    const openQueryRequest = vi.fn(async () => ({ kind, connectionId: 'c1', database: 'shop', collection: 'orders', request: seedRequest }));
+    const ws = mountAgentsWorkspace({
+      tabs: [USERS, ORDERS],
+      state: agentState({
+        sessions: [liveSession({ id: 's1', tokenId: 't-a' })],
+        tokens: [token('t-a', 'laptop-claude')],
+        queryRequests: [{ ...queryRequest, kind }],
+      }),
+      overrides: {
+        tabs: { openCollection, openAggregation, setActive: async (id: string) => ({ id }) },
+        agentAccess: { openQueryRequest },
+      },
+    });
+    return { ws, openCollection, openAggregation, openQueryRequest };
+  }
+
+  it('from Needs you fills the tab with the Agent’s find, and runs nothing', async () => {
+    const m = mountWithRequest('{"filter":{"status":"open"},"limit":20}');
+    await screen.findByRole('tab', { name: /users/ });
+    act(() => requestAgentsPage({ kind: 'home' }));
+    const row = await screen.findByTestId('needs-you-query');
+    const server = watchServerCalls(m.ws.api);
+    fireEvent.click(within(row).getByRole('button', { name: /^Open: / }));
+    await waitFor(() => expect(m.openCollection).toHaveBeenCalled());
+    expect(m.openQueryRequest).toHaveBeenCalledWith({ id: 'q1' });
+    await waitFor(() => expect((document.getElementById('query-bar-filter') as HTMLTextAreaElement | null)?.value).toBe('{"status":"open"}'));
+    expect(within(screen.getByRole('tab', { name: /orders/ })).getByTestId('tab-agent-tag')).toBeTruthy();
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(server.calls.filter((c) => c.startsWith('query.') || c.startsWith('aggregate.'))).toEqual([]);
+  });
+
+  it('from its toast in Databases mode opens an aggregation on the Aggregation view, unrun', async () => {
+    const m = mountWithRequest('{"pipeline":[{"$match":{"status":"open"}}]}', 'aggregate');
+    await screen.findByRole('tab', { name: /users/ });
+    const card = await screen.findByTestId('agent-toast-query');
+    // The tab in front at launch runs its own default query; only what follows is the open's.
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    const server = watchServerCalls(m.ws.api);
+    fireEvent.click(within(card).getByRole('button', { name: 'Open' }));
+    await waitFor(() => expect(m.openAggregation).toHaveBeenCalledWith(expect.objectContaining({ dbName: 'shop', collection: 'orders' })));
+    expect(m.openCollection).not.toHaveBeenCalled();
+    await waitFor(() => expect(within(screen.getByRole('tab', { name: /orders/ })).getByTestId('tab-agent-tag')).toBeTruthy());
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(server.calls.filter((c) => c.startsWith('query.') || c.startsWith('aggregate.'))).toEqual([]);
   });
 });

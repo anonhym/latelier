@@ -1,11 +1,12 @@
 import React from 'react';
 import { Button, UnstyledButton } from '@mantine/core';
-import { IconChevronDown, IconChevronRight, IconLink, IconPlugConnectedX } from '@tabler/icons-react';
+import { IconChevronDown, IconChevronRight, IconCode, IconLink, IconPlugConnectedX } from '@tabler/icons-react';
 import { themeVars } from '../../theme/themeVars';
-import { DECLINE, MOVE_BACK, NOT_NOW } from './actionWords';
-import { shortId } from './activityRow';
+import { DECLINE, MOVE_BACK, NOT_NOW, OPEN } from './actionWords';
+import { shortId, type QuerySeed } from './activityRow';
 import { NeedsYouBadge } from './AgentsModeSwitch';
-import { groupNeedsYou, requestLabel, type ConnectionRequestGroup, type ConnectionRequestItem, type NeedsYouItem, type NeedsYouListItem, type ProposalItem } from './needsYou';
+import { groupNeedsYou, requestLabel, type ConnectionRequestGroup, type ConnectionRequestItem, type NeedsYouItem, type NeedsYouListItem, type ProposalItem, type QueryRequestItem } from './needsYou';
+import { declineQueryRequest, openQueryRequest } from './queryRequestActions';
 import { ProposalCard } from './ProposalCard';
 import { useProposalActions } from './useProposalActions';
 
@@ -23,6 +24,8 @@ export interface NeedsYouHandlers {
   onReview: (item: ProposalItem) => void;
   /** True when Review opens the Proposal under its row rather than on another page: only then is it a disclosure. */
   reviewsInPlace: (item: ProposalItem) => boolean;
+  /** Fills a tab with a Query request's query, never run (X30 §20): Open as query's own path. */
+  onOpenQuery: (seed: QuerySeed) => void;
 }
 
 /** The sentence of a Connection request (X30 §8). Every name in it came from elsewhere: text only. */
@@ -49,8 +52,44 @@ export function ProposalSentence({ item }: { item: ProposalItem }) {
   );
 }
 
+/** The sentence of a Query request (X30 §20.2). The names came from the Agent: text only. */
+export function QueryRequestSentence({ item }: { item: QueryRequestItem }) {
+  return (
+    <>
+      <b>{item.agent}</b> wants to show you {item.what} on{' '}
+      <code style={{ fontFamily: MONO, overflowWrap: 'anywhere' }}>{item.namespace}</code>
+    </>
+  );
+}
+
+/**
+ * The Agent's reason under a Query request, as a Proposal's is shown: plain
+ * text in a quoted style, its line breaks kept, never Markdown, HTML or a link.
+ */
+export function QueryRequestReason({ item }: { item: QueryRequestItem }) {
+  if (item.request.reason === null) return null;
+  return (
+    <figure
+      data-testid="query-request-reason"
+      style={{
+        margin: '6px 0 0',
+        fontSize: T.fsSm,
+        color: T.textMuted,
+        border: `1px dashed ${T.borderMed}`,
+        background: T.surface,
+        borderRadius: T.rs,
+        padding: '6px 8px',
+      }}
+    >
+      <figcaption style={{ fontSize: T.fsXs, color: T.textGhost, marginBottom: 2 }}>In {item.agent}&apos;s words</figcaption>
+      <blockquote style={{ margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontStyle: 'italic' }}>{item.request.reason}</blockquote>
+    </figure>
+  );
+}
+
 function IconTile({ kind }: { kind: NeedsYouItem['kind'] | NeedsYouListItem['kind'] }) {
-  const request = kind !== 'proposal';
+  // A Proposal and a Query request are suggestions, in the accent; a Connection request is a refusal, in the warning colour.
+  const request = kind === 'connection-request' || kind === 'connection-group';
   return (
     <span
       aria-hidden
@@ -65,7 +104,13 @@ function IconTile({ kind }: { kind: NeedsYouItem['kind'] | NeedsYouListItem['kin
         color: request ? T.warn : T.accentInk,
       }}
     >
-      {request ? <IconPlugConnectedX size={14} stroke={1.5} /> : <IconLink size={14} stroke={1.5} />}
+      {request ? (
+        <IconPlugConnectedX size={14} stroke={1.5} />
+      ) : kind === 'query-request' ? (
+        <IconCode size={14} stroke={1.5} />
+      ) : (
+        <IconLink size={14} stroke={1.5} />
+      )}
     </span>
   );
 }
@@ -259,7 +304,44 @@ function ProposalRow({
   );
 }
 
+/** A Query request (X30 §20.2): Open fills an unrun tab, Decline refuses it. No Not now: the request already waits here. */
+function QueryRow({ item, handlers, first }: { item: QueryRequestItem; handlers: NeedsYouHandlers; first: boolean }) {
+  // Each button waits for main's answer, so a second click cannot send it again.
+  const [busy, setBusy] = React.useState(false);
+  const act = (run: () => Promise<void>) => {
+    setBusy(true);
+    void run().finally(() => setBusy(false));
+  };
+  const label = `${item.agent} ${item.what} on ${item.namespace}`;
+  return (
+    <li data-testid="needs-you-query" data-request-id={item.request.id}>
+      <Row
+        kind={item.kind}
+        meta={item.meta}
+        first={first}
+        sentence={
+          <>
+            <QueryRequestSentence item={item} />
+            <QueryRequestReason item={item} />
+          </>
+        }
+        actions={
+          <>
+            <Button size="compact-sm" disabled={busy} aria-label={`${OPEN}: ${label}`} onClick={() => act(() => openQueryRequest(item, handlers.onOpenQuery))}>
+              {OPEN}
+            </Button>
+            <Button size="compact-sm" variant="subtle" color="gray" disabled={busy} aria-label={`${DECLINE}: ${label}`} onClick={() => act(() => declineQueryRequest(item))}>
+              {DECLINE}
+            </Button>
+          </>
+        }
+      />
+    </li>
+  );
+}
+
 function ItemRow({ item, handlers, first, reviewing }: { item: NeedsYouListItem; handlers: NeedsYouHandlers; first: boolean; reviewing: string | null }) {
+  if (item.kind === 'query-request') return <QueryRow item={item} handlers={handlers} first={first} />;
   if (item.kind === 'connection-group') {
     // One session asked: the row reads as a single request, as before grouping.
     const [only] = item.requests;

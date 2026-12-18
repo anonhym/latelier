@@ -166,6 +166,14 @@ describe('QueryRequests', () => {
     expect(requests.plan(OTHER, input()).add).toBeTypeOf('function');
   });
 
+  it('keeps every query a session declined, not only the last', () => {
+    const { requests } = setup();
+    requests.decline(file(requests, AUTHOR));
+    requests.decline(file(requests, AUTHOR, { parts: { limit: 1 } }));
+    expect(codeOf(() => requests.plan(AUTHOR, input()))).toBe('QUERY_DECLINED');
+    expect(codeOf(() => requests.plan(AUTHOR, input({ parts: { limit: 1 } })))).toBe('QUERY_DECLINED');
+  });
+
   it('declines nothing for an id that is not open', () => {
     const { requests } = setup();
     expect(requests.decline('missing')).toBe(false);

@@ -8,7 +8,7 @@ import { agentState } from '../helpers/agentsWorkspace';
 import { proposal } from '../helpers/agentProposalFixture';
 import { AgentToastStack, type AgentToastHandlers } from '../../src/features/agents/AgentToastStack';
 import { notify } from '../../src/theme/notifications';
-import type { AgentAccessState, AgentConnectionRequest, AgentProposal } from '@shared/types';
+import type { AgentAccessState, AgentConnectionRequest, AgentProposal, AgentQueryRequest } from '@shared/types';
 
 afterEach(() => {
   uninstallAtelierMock();
@@ -41,14 +41,15 @@ interface Props {
   needsYouVisible?: boolean;
 }
 
-function mount(initial: Props, opts: { later?: () => Promise<{ ok: true }> } = {}) {
+function mount(initial: Props, opts: { later?: () => Promise<{ ok: true }>; agentAccess?: NonNullable<Parameters<typeof installAtelierMock>[0]>['agentAccess'] } = {}) {
   const later = vi.fn(opts.later ?? (async () => ({ ok: true as const })));
-  installAtelierMock({ agentProposals: { later, list: async () => [] } });
+  installAtelierMock({ agentProposals: { later, list: async () => [] }, ...(opts.agentAccess ? { agentAccess: opts.agentAccess } : {}) });
   const handlers: AgentToastHandlers = {
     onOpenConnection: vi.fn(),
     onViewSession: vi.fn(),
     onReview: vi.fn(),
     onOpenAgents: vi.fn(),
+    onOpenQuery: vi.fn(),
   };
   const ui = (p: Props) => (
     <div>
@@ -214,5 +215,75 @@ describe('Agent toasts', () => {
     expect(m.later).toHaveBeenCalledWith({ id: 'p-new' });
     await act(async () => fail(new Error('the Proposal was decided elsewhere')));
     await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringContaining('decided elsewhere')));
+  });
+});
+
+describe('Agent toasts: Query requests (X30 §20.3)', () => {
+  const query = (id: string, over: Partial<AgentQueryRequest> = {}): AgentQueryRequest => ({
+    id,
+    sessionId: 's1',
+    tokenName: 'laptop-claude',
+    clientName: 'claude-code',
+    folder: null,
+    connectionId: 'c-shop',
+    connectionName: 'Shop (prod)',
+    database: 'shop',
+    collection: 'orders',
+    kind: 'find',
+    reason: 'Orders still open',
+    createdAt: minutesAgo(1),
+    ...over,
+  });
+  const queryCards = () => screen.queryAllByTestId('agent-toast-query');
+
+  function mountQueries(queries: AgentQueryRequest[]) {
+    const openQueryRequest = vi.fn(async () => ({ kind: 'find' as const, connectionId: 'c-shop', database: 'shop', collection: 'orders', request: '{"filter":{"a":1}}' }));
+    const declineQueryRequest = vi.fn(async () => ({ ok: true as const }));
+    const m = mount({ state: agentState() }, { agentAccess: { openQueryRequest, declineQueryRequest } });
+    m.update({ state: agentState({ queryRequests: queries }) });
+    return { ...m, openQueryRequest, declineQueryRequest };
+  }
+
+  it('toasts a Query request with its sentence and the reason, and Open fills a tab', async () => {
+    const m = mountQueries([query('q1')]);
+    const [card] = queryCards();
+    expect(card!.textContent).toContain('laptop-claude wants to show you a find on shop.orders');
+    expect(card!.textContent).toContain('Orders still open');
+    fireEvent.click(within(card!).getByRole('button', { name: 'Open' }));
+    expect(queryCards()).toHaveLength(0);
+    await waitFor(() => expect(m.handlers.onOpenQuery).toHaveBeenCalledWith(expect.objectContaining({ kind: 'find', queryRaw: '{"a":1}' })));
+    expect(m.openQueryRequest).toHaveBeenCalledWith({ id: 'q1' });
+  });
+
+  it('Not now hides the toast only: the request stays in main', () => {
+    const m = mountQueries([query('q1')]);
+    fireEvent.click(within(queryCards()[0]!).getByRole('button', { name: 'Not now' }));
+    expect(queryCards()).toHaveLength(0);
+    expect(m.declineQueryRequest).not.toHaveBeenCalled();
+    expect(m.openQueryRequest).not.toHaveBeenCalled();
+  });
+
+  it('Decline hides the toast and refuses the request', async () => {
+    const m = mountQueries([query('q1')]);
+    fireEvent.click(within(queryCards()[0]!).getByRole('button', { name: 'Decline' }));
+    expect(queryCards()).toHaveLength(0);
+    await waitFor(() => expect(m.declineQueryRequest).toHaveBeenCalledWith({ id: 'q1' }));
+  });
+
+  it('dismisses with a ✕ named for the Agent, which declines nothing', () => {
+    const m = mountQueries([query('q1')]);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss query from laptop-claude' }));
+    expect(queryCards()).toHaveLength(0);
+    expect(m.declineQueryRequest).not.toHaveBeenCalled();
+  });
+
+  it('folds four into one card that opens the Agents page', () => {
+    const m = mountQueries(['q1', 'q2', 'q3', 'q4'].map((id) => query(id)));
+    expect(queryCards()).toHaveLength(0);
+    const fold = screen.getByTestId('agent-toast-query-fold');
+    expect(fold.textContent).toContain('4 queries from laptop-claude');
+    fireEvent.click(within(fold).getByRole('button', { name: 'Open' }));
+    expect(m.handlers.onOpenAgents).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('agent-toast-query-fold')).toBeNull();
   });
 });

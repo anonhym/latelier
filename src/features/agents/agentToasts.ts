@@ -1,4 +1,4 @@
-import type { ConnectionRequestItem, NeedsYouItem, ProposalItem } from './needsYou';
+import type { ConnectionRequestItem, NeedsYouItem, ProposalItem, QueryRequestItem } from './needsYou';
 
 /**
  * Agent toasts (X30 §10.1), as a pure state step. Each new
@@ -95,14 +95,22 @@ export function hideProposalToasts(prev: ToastState, items: readonly NeedsYouIte
   return hideKind(prev, items, 'proposal');
 }
 
+/** Hides every Query request toast at once: what Open on the folded query toast acts on. */
+export function hideQueryToasts(prev: ToastState, items: readonly NeedsYouItem[]): ToastState {
+  return hideKind(prev, items, 'query-request');
+}
+
 export type ToastCard =
   | { kind: 'request'; key: string; item: ConnectionRequestItem }
   | { kind: 'proposal'; key: string; item: ProposalItem }
+  | { kind: 'query'; key: string; item: QueryRequestItem }
   | { kind: 'fold'; key: 'fold'; count: number }
   /** `agent` is the one Agent every folded Proposal came from, else null. */
-  | { kind: 'proposal-fold'; key: 'proposal-fold'; count: number; agent: string | null };
+  | { kind: 'proposal-fold'; key: 'proposal-fold'; count: number; agent: string | null }
+  /** `agent` is the one Agent every folded Query request came from, else null. */
+  | { kind: 'query-fold'; key: 'query-fold'; count: number; agent: string | null };
 
-type SingleCard = Extract<ToastCard, { kind: 'request' | 'proposal' }>;
+type SingleCard = Extract<ToastCard, { kind: 'request' | 'proposal' | 'query' }>;
 
 /**
  * Folds one kind of card into one from the fourth, where the newest of them
@@ -141,14 +149,29 @@ export function toastCards(state: ToastState, items: readonly NeedsYouItem[], ne
   for (const key of state.open) {
     const item = byKey.get(key);
     if (!item) continue;
-    cards.push(item.kind === 'proposal' ? { kind: 'proposal', key, item } : { kind: 'request', key, item });
+    cards.push(cardFor(key, item));
   }
   const requestsFolded = foldKind(cards, 'request', (singles) => ({ kind: 'fold', key: 'fold', count: singles.length }));
-  return foldKind(requestsFolded, 'proposal', (singles) => {
-    const agents = new Set(singles.map((c) => c.item.agent));
-    const [only] = [...agents];
-    return { kind: 'proposal-fold', key: 'proposal-fold', count: singles.length, agent: agents.size === 1 ? only : null };
-  });
+  const proposalsFolded = foldKind(requestsFolded, 'proposal', (singles) => ({
+    kind: 'proposal-fold',
+    key: 'proposal-fold',
+    count: singles.length,
+    agent: onlyAgent(singles),
+  }));
+  return foldKind(proposalsFolded, 'query', (singles) => ({ kind: 'query-fold', key: 'query-fold', count: singles.length, agent: onlyAgent(singles) }));
+}
+
+function cardFor(key: string, item: NeedsYouItem): SingleCard {
+  if (item.kind === 'proposal') return { kind: 'proposal', key, item };
+  if (item.kind === 'query-request') return { kind: 'query', key, item };
+  return { kind: 'request', key, item };
+}
+
+/** The one Agent every card came from, or null when they came from several. */
+function onlyAgent(singles: ReadonlyArray<{ item: { agent: string } }>): string | null {
+  const agents = new Set(singles.map((c) => c.item.agent));
+  const [only] = [...agents];
+  return agents.size === 1 && only !== undefined ? only : null;
 }
 
 /** The folded request card's title. */
@@ -159,4 +182,9 @@ export function foldTitle(count: number): string {
 /** The folded Proposal card's title: "{n} Proposals from {Agent}", or "{n} Agent Proposals" when they come from several. */
 export function proposalFoldTitle(count: number, agent: string | null): string {
   return agent === null ? `${count} Agent Proposals` : `${count} Proposals from ${agent}`;
+}
+
+/** The folded query card's title (X30 §20.3): "{n} queries from {Agent}", or "{n} Agent queries" when they come from several. */
+export function queryFoldTitle(count: number, agent: string | null): string {
+  return agent === null ? `${count} Agent queries` : `${count} queries from ${agent}`;
 }

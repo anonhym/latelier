@@ -299,6 +299,7 @@ export function SessionPage({ page, state, openConnection, onOpenQuery, onNaviga
             onNotNow: (items) => dismissRequests(items),
             onReview: review,
             reviewsInPlace: () => true,
+            onOpenQuery,
           }}
         />
         <section aria-labelledby="session-activity-heading" style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: T.r, minWidth: 0 }}>

@@ -3,6 +3,8 @@
 > **Status: Implemented.** The design was reviewed and approved in Claude Design on 2026-11-27 (canvas "Atelier — Agents, first class", page "Agents mode").
 >
 > **Amended 2026-12-10:** §19 is Implemented.
+>
+> **Amended 2026-12-18:** §20 (an Agent shows a query) is **Draft**: built to its text, designed without a Claude Design pass by the maintainer's waiver, and waiting for the maintainer to accept it.
 
 ## Purpose
 
@@ -45,7 +47,7 @@
 
 - **Agents mode**: the sidebar showing Agents instead of databases.
 - **Agents tab**: the one workspace tab that shows Agents pages.
-- **Needs you**: the list of open requests from Agents: Connection requests (X27 §16.6) and `pending` Proposals (X28). A `later` Proposal is listed apart, under Not now, and is not counted.
+- **Needs you**: the list of open requests from Agents: Connection requests (X27 §16.6), `pending` Proposals (X28) and Query requests (§20). A `later` Proposal is listed apart, under Not now, and is not counted.
 - **Session**: one Agent client connection (X27 §16.2), live or ended.
 
 X27 §1's terms are kept in every string. "MCP" appears only where the user must match a client's own wording ("Add L'Atelier to Claude Code (MCP)").
@@ -170,7 +172,7 @@ The gear in the Agents sidebar header opens it in the Agents tab:
 - **Notifications**: a switch under the Agent Access switch, "Notify me when an Agent needs me and L'Atelier is in the background", off by default (§8.1). Settings draws the same switch with the Agent Access one.
 - **Bridge**: installed or not, its path, and **Remove bridge** (refused while Agent Access is on, as today). When the copy is missing the line reads "The Agent Bridge is not installed: {reason}.", the reason being one short phrase from a fixed list in main ("this build of L'Atelier does not include it", "the disk is full", "the system refused to write it (permission denied)", "its folder is read-only", "the existing file is in use", "the copy failed"), never a path or the system's own message; before main has tried, the line has no reason. A **Retry** button next to it asks main to copy the bridge again and the state that comes back shows the new reason, or the bridge installed.
 - **Troubleshooting**, collapsed: the socket path and, on Windows, X27 §4.3's pipe caveat in plain words.
-- **What an Agent can do**: the tools in groups. Explore: list Connections, databases, collections and indexes, collection schema, collection stats, server info, and the three Catalog reads of X31 §5: describe a database, describe a collection, search the catalog. Read: find, count, distinct values, aggregate. Check: explain. Relations: list and suggest references. Propose: a Reference Rule, reading the status of a Proposal it filed, and listing the Proposals it filed with what you decided. Then the limits from X27 §6.4 and §9.2 as a short table; the size card reads "64 KiB per answer by default, up to 1 MiB on request, cut cleanly and labelled", and the queue card reads "2 + 16 running + waiting per Connection (15 s at most), then BUSY", the numbers of X27 §6.4.
+- **What an Agent can do**: the tools in groups. Explore: list Connections, databases, collections and indexes, collection schema, collection stats, server info, and the three Catalog reads of X31 §5: describe a database, describe a collection, search the catalog. Read: find, count, distinct values, aggregate. Check: explain. Relations: list and suggest references. Propose: a Reference Rule, reading the status of a Proposal it filed, and listing the Proposals it filed with what you decided. Show: a query for you to look at, in a tab it fills but never runs (§20). Then the limits from X27 §6.4 and §9.2 as a short table; the size card reads "64 KiB per answer by default, up to 1 MiB on request, cut cleanly and labelled", and the queue card reads "2 + 16 running + waiting per Connection (15 s at most), then BUSY", the numbers of X27 §6.4.
 - **What an Agent never does**: write to a database, see a host, URI or credential, open a Connection, run `$out` or `$merge`, read `admin`, `local`, `config` or `system.*`.
 - **Prompts that work**: three examples ("Which collections in Local dev reference customers?", "How many orders failed yesterday on Local dev?", "Propose Reference Rules for shop.orders").
 
@@ -184,6 +186,7 @@ One list model, used on Home, on a session page and by the toasts:
 | --- | --- | --- |
 | Connection request | "**{Agent}** asked for **{Connection}**. It is shared, but not open, so the call was refused", or "… so the call is waiting for you" when the client paused it ([X29 §4](./X29-agent-access-mcp-2026.md)); then accept in {client} to continue. Meta: client · folder · time · `{tool} on {db.collection}` | **Open {Connection}** (the user's ordinary connect action) · **Not now** (`agentAccess:dismiss-request`) |
 | Proposal (`pending`) | "**{Agent}** proposes a Reference Rule `{source} → {target}`" Meta: client · folder · time | **Review** (opens it in the session page, with X28 §5's reason and check) · **Decline** (X28's decline, after an app confirm) |
+| Query request (§20, Draft) | "**{Agent}** wants to show you a find on **{db}.{collection}**" ("an aggregation" for a pipeline), the Agent's reason under it as a quote. Meta: client · folder · time | **Open** (the pre-filled, unrun tab) · **Decline** |
 
 - Newest first. Proposals set aside sit under a collapsed **Not now ({n})**, each with **Review** and **Move back**.
 - **One word per action**, on the toasts, in Needs you and on the Proposal card and strip, kept in one module (`actionWords.ts`) that a new kind of item reuses:
@@ -196,7 +199,7 @@ One list model, used on Home, on a session page and by the toasts:
 | Open a Proposal for a decision | **Review** |
 
   "Later" and "Never for this pair" are retired words in Agents mode. X26's discovery strip is not an Agent surface and keeps its own wording.
-- The badge counts Connection requests and `pending` Proposals only.
+- The badge counts Connection requests, `pending` Proposals and Query requests (§20) only.
 - An empty list says "Nothing needs you. Agents never change your data; when one needs something, it shows here."
 
 ### 8.1 Outside the window
@@ -226,6 +229,7 @@ Agent calls on a collection appear in its Saved | History popover ([W10 §6](./W
 - Newest on top, bottom right, above the status bar. Each shows the sentence of §8 and two actions:
   - Connection request: **Open {Connection}**, **View session**;
   - Proposal: **Review** (switches to Agents mode on it), **Not now** (hides the toast and sets the Proposal aside; it waits under Not now in Needs you).
+  - Query request (§20, Draft): **Open**, **Not now** (hides the toast; the request stays in Needs you), **Decline**.
 - A request toast **stays until acted on or dismissed** (✕). Dismissing hides the toast only; the badge keeps the item.
 - From the fourth open request toast, they fold into one: "{n} Agent requests" with **Open Agents**.
 - Proposal toasts fold on their own count, from the fourth: "{n} Proposals from {Agent}" when they all come from one Agent, else "{n} Agent Proposals", with **Open**, which shows the Proposals in Needs you and hides the toasts. The fold stands where the newest of them stood. A new kind of Needs you item folds by the same rule.
@@ -267,6 +271,7 @@ On top of X27 §16.9 and X28 §8, through the 5-file contract:
 - `agentAccess:install-bridge` (no input) → `AgentAccessState`: copies the bundled bridge to the per-user path again (Setup's Retry) and answers with the new state. Allowed while Agent Access is on: the copy goes in through a rename.
 - `AgentAccessState.bridgeError`: `string | null`, why the bridge copy is missing (§7); null while it is installed.
 - `agentAccess:focus-needs-you-event` (push, no payload): the user clicked an OS notification (§8.1). The renderer subscribes with `window.atelier.agentAccess.onFocusNeedsYou`. Its name carries the `-event` suffix every push channel has.
+- §20 (Draft): `AgentAccessState.queryRequests`, `agentAccess:open-query-request` `{ id }` and `agentAccess:decline-query-request` `{ id }`.
 - `AgentCallSummary.appliedLimits` and `AgentCallRow.appliedLimits`: `Array<'limit' | 'bytes'> | null`, the limits that cut the result (§19.6; X27 §11.1).
 - [X31 §9](./X31-catalog.md)'s `agentNoteProposals:list`, `:decide`, `:later`, `:reopen` and `:changed-event`, and `agentAccess:set-note-trust`. `AgentTokenInfo` gains `saveNotesUnreviewed` and `unreviewedNoteCount`, and a call row gains `resultSummary`.
 
@@ -456,3 +461,61 @@ A real profile had 61 sessions, 59 of them with no call. The Agent page blanked 
 **E2E**
 
 - `x30-agents-mode.e2e.ts` (extend): forty sessions of one Agent, most empty; the Agent page hides the empties and counts them; a new session keeps the loaded rows; Clear ended sessions with a stubbed main dialog.
+
+## 20. Amendment — an Agent shows a query
+
+> **Status: Draft.** Added 2026-12-18 for the "show a query" ticket. Built to this text without a Claude Design pass, by the maintainer's waiver for that run: the sentence, the actions, the toast and the badge below are defaults open to review. The maintainer accepts the section; until then it stays Draft. The tool the Agent calls is [X28 §4.4](./X28-agent-proposals.md).
+
+### 20.1 Why
+
+An Agent that wants the user to look at a query could only paste it in its chat. The app can already open an Agent's call as a pre-filled, unrun tab (Open as query, §5.2). `show_query` lets the Agent ask for that directly: it files a **Query request**, and the user decides in the app whether to look.
+
+### 20.2 What the user sees
+
+- **Needs you** (§8) lists each open Query request: "**{Agent}** wants to show you a find on **{db}.{collection}**", or "… an aggregation on …" for a pipeline. The meta line is client · folder · time, as for a Proposal. When the Agent gave a reason, it shows under the sentence, labelled "In {Agent}'s words", as a quoted, italic block of plain text, as a Proposal's reason does (X28 §5): never Markdown or HTML, nothing in it a link. Every name in the item came from the Agent: text only.
+- Its icon is the code glyph on the accent tile, the Proposal's colours: like a Proposal, it is a suggestion, not a refusal.
+- **Open** opens the query in a tab filled as Open as query fills one (§5.2): a find in its collection's tab through the saved-query load, marked Agent-seeded, never run; a pipeline in a new Aggregation tab, which never runs by itself. The request leaves Needs you. A closed Connection is no obstacle to the request; the tab opens as Open as query opens one on it.
+- **Decline** removes the request at once, with no app confirm: it costs the Agent nothing but this query in this session. The same query from the same session is then refused `QUERY_DECLINED` until the session ends.
+- There is no Not now in the list: an open request already waits there. A session page lists its own session's Query requests (§5.2).
+- If the request has gone by the time the user clicks (its session ended, its Connection was unshared), the click says "This query is no longer waiting." in a notification and does nothing else.
+
+### 20.3 Toasts
+
+- One toast per new Query request, by §10.1's rules: newest on top, not while the Needs you list is on screen, stays until acted on or dismissed. Its sentence is §20.2's, with the reason quoted under it, and its actions are **Open**, **Not now** (hides the toast; the request stays in Needs you and in the badge) and **Decline**. The ✕ reads "Dismiss query from {Agent}".
+- From the fourth open Query request toast they fold, by the rule of §10.1, into "{n} queries from {Agent}" when one Agent sent them all, else "{n} Agent queries", with **Open**, which shows Needs you and hides those toasts. The ✕ reads "Dismiss {title}".
+
+### 20.4 The badge and outside the window
+
+- The switch's badge and the app icon's badge (§8.1) each count every open Query request, so the two numbers stay the same.
+- With §8.1's preference on and the window in the background, a new Query request notifies: "{Agent} wants to show you a query on {db}.{collection}", each name made safe as §8.1 says.
+
+### 20.5 Lifetime
+
+A Query request lives in main's memory only, per session: at most 5 open at once. It goes when the user opens or declines it, when its session ends, and when its Connection is unshared, edited to point elsewhere or deleted. A restart forgets it.
+
+### 20.6 IPC
+
+Through the 5-file contract, on the existing `registerAgentAccessChannels`:
+
+- `AgentAccessState.queryRequests`: `AgentQueryRequest[]`, oldest first, each `{ id, sessionId, tokenName, clientName, folder, connectionId, connectionName, database, collection, kind, reason, createdAt }`. The query itself is not in the state, which is pushed on every change.
+- `agentAccess:open-query-request` `{ id }` → `{ kind, connectionId, database, collection, request }`, `request` being the query parts as the Agent sent them, as JSON text. The request leaves the state. An id that is not open is `NOT_FOUND`.
+- `agentAccess:decline-query-request` `{ id }` → `{ ok: true }`, whether or not the request was still open.
+
+No channel takes a secret.
+
+### 20.7 Acceptance criteria
+
+- `show_query` reads no documents and runs nothing: it never takes a gate slot or opens a client, on an open or a closed Connection.
+- Each refusal of X28 §4.4 returns its code; a closed shared Connection is not refused and makes no Connection request.
+- The same query in one session returns the same request id; a sixth open request is refused `QUERY_LIMIT`; a declined query is refused `QUERY_DECLINED` in that session only.
+- The call writes one Agent Read Log row with `doc_count` 0, and the request appears in `AgentAccessState.queryRequests`.
+- Open fills the tab and does not run it; Decline removes the request; Not now on a toast hides only the toast.
+- The in-app badge and the app icon's badge count the same requests.
+
+### 20.8 Test cases
+
+- `agent-query-requests.spec.ts` (unit): the key, dedupe, the limit after the dedupe, decline blocking a refile in its session only, open not blocking one, session end and Connection end clearing.
+- `agent-show-query.spec.ts` (integration): no gate acquisition, the row, the state, decline then refile returning `QUERY_DECLINED`, the limit, each refusal, open and decline through the handlers.
+- `needs-you.spec.ts`, `agent-toasts.spec.ts` (unit, extend): the item, the count, the session filter, the toast and its fold.
+- `needs-you-list.spec.tsx`, `agent-toasts.spec.tsx`, `agents-open-as-query.spec.tsx` (component): the sentence and the quoted reason, Open filling an unrun tab, Decline, Not now hiding the toast only.
+

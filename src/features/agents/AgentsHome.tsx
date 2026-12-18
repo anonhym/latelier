@@ -10,6 +10,7 @@ import { shareWithAgents, stopSharingWithAgents } from '../agentAccess/useShareW
 import type { AgentsPage } from './agentsPage';
 import { connectionRows, homeStatusLine, privilegePill, setupSteps, showSetup, type ConnectionActivity, type ConnectionRow, type SetupStep, type StatusTone } from './homeModel';
 import { dismissRequests } from './dismissRequests';
+import type { QuerySeed } from './activityRow';
 import { laterItems, needsYouItems, type ProposalItem } from './needsYou';
 import { useOpenProposals } from './proposalStore';
 import { NeedsYouList } from './NeedsYouList';
@@ -233,6 +234,7 @@ export function AgentsHome({
   onRetryActivity,
   onNavigate,
   openConnection,
+  onOpenQuery,
   reviewProposalId = null,
 }: {
   state: AgentAccessState;
@@ -243,6 +245,8 @@ export function AgentsHome({
   onRetryActivity: (connectionId: string) => void;
   onNavigate: (page: AgentsPage) => void;
   openConnection: (id: string) => void;
+  /** Fills a tab with an Agent's query, never run: Open as query's path, which a Query request's Open takes (X30 §20). */
+  onOpenQuery: (seed: QuerySeed) => void;
   /** A Proposal to open for review on arrival. */
   reviewProposalId?: string | null;
 }) {
@@ -322,6 +326,7 @@ export function AgentsHome({
           onReview: review,
           // Review goes to the session page; only one whose session was not kept opens here.
           reviewsInPlace: (item) => item.sessionId === null,
+          onOpenQuery,
         }}
       />
 

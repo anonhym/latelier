@@ -17,6 +17,7 @@ import {
   outcomeTint,
   outcomeWords,
   querySeed,
+  queryRequestSeed,
   requestText,
   resultText,
   rowKind,
@@ -244,6 +245,38 @@ describe('requestText', () => {
   it('shows text that is not JSON as stored, and nothing when none was stored', () => {
     expect(requestText(callRow({ request: 'not json' }))).toBe('not json');
     expect(requestText(callRow({ request: null }))).toBeNull();
+  });
+});
+
+describe('queryRequestSeed (X30 §20)', () => {
+  const target = { connectionId: 'c-shop', database: 'shop', collection: 'orders' };
+
+  it('fills a find tab from what main held, as Open as query reads a call', () => {
+    expect(queryRequestSeed({ kind: 'find', ...target, request: '{"filter":{"status":"open"},"sort":{"at":-1},"projection":{"_id":0},"limit":20,"skip":40}' })).toEqual({
+      kind: 'find',
+      ...target,
+      queryRaw: '{"status":"open"}',
+      sort: '{"at":-1}',
+      projectionRaw: '{"_id":0}',
+      limit: '20',
+      skip: '40',
+    });
+  });
+
+  it('fills an empty filter for a find sent without one', () => {
+    expect(queryRequestSeed({ kind: 'find', ...target, request: '{}' })).toMatchObject({ kind: 'find', queryRaw: '{}', sort: '', projectionRaw: '', limit: '', skip: '' });
+  });
+
+  it('fills an aggregation tab with its stages', () => {
+    const seed = queryRequestSeed({ kind: 'aggregate', ...target, request: '{"pipeline":[{"$match":{"a":1}},{"$limit":5}]}' });
+    expect(seed?.kind).toBe('aggregate');
+    expect(seed?.kind === 'aggregate' && seed.stages.map((s) => s.op)).toEqual(['$match', '$limit']);
+  });
+
+  it('opens nothing it cannot read, or a stage that writes', () => {
+    expect(queryRequestSeed({ kind: 'find', ...target, request: 'not json' })).toBeNull();
+    expect(queryRequestSeed({ kind: 'find', ...target, request: '[]' })).toBeNull();
+    expect(queryRequestSeed({ kind: 'aggregate', ...target, request: '{"pipeline":[{"$out":"x"}]}' })).toBeNull();
   });
 });
 
