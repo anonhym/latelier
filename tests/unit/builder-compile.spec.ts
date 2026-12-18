@@ -1181,6 +1181,13 @@ describe('isUnfilteredFirstPage', () => {
     expect(isUnfilteredFirstPage(makeTabState({ queryRaw: '{"a":1}' }))).toBe(false);
   });
 
+  it('is false with an explicit Skip, which can pass every document of a non-empty collection', () => {
+    const base = makeTabState();
+    expect(isUnfilteredFirstPage({ ...base, builder: { ...base.builder, skip: '100' } })).toBe(false);
+    expect(isUnfilteredFirstPage({ ...base, builder: { ...base.builder, skip: '0' } })).toBe(true);
+    expect(isUnfilteredFirstPage({ ...base, builder: { ...base.builder, skip: '' } })).toBe(true);
+  });
+
   it('is false past the first page', () => {
     expect(isUnfilteredFirstPage(makeTabState({ page: 1 }))).toBe(false);
   });

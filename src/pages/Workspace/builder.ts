@@ -466,13 +466,15 @@ export function requireFilterJson(state: CollectionTabState): string {
 /**
  * True when an empty result is because the collection itself is empty
  * rather than because the committed filter matched nothing: no filter, on
- * the first page, and the run didn't error. `ResultViewer`'s `EmptyState`
+ * the first page with no explicit Skip, and the run didn't error. `ResultViewer`'s `EmptyState`
  * uses this to decide between "This collection is empty" (with an Import
  * CTA) and "No matching documents".
  */
 export function isUnfilteredFirstPage(state: CollectionTabState): boolean {
   const filter = state.queryRaw.trim();
-  return (filter === '' || filter === '{}') && state.page === 0 && !state.lastRun?.error;
+  // An explicit Skip can move past every document: that result is empty, the collection is not.
+  const skipped = (parseSkip(state.builder.skip) ?? 0) > 0;
+  return (filter === '' || filter === '{}') && state.page === 0 && !skipped && !state.lastRun?.error;
 }
 
 /**
