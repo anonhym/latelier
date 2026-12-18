@@ -83,6 +83,13 @@ describe('agentOptions', () => {
     ]);
   });
 
+  it('marks revoked from the facet itself: a listed Agent that is not revoked and not live reads plain', () => {
+    expect(agentOptions([{ id: 't5', name: 'fresh', revoked: false }, { id: '12345678-bbbb', name: null, revoked: false }], [], undefined)).toEqual([
+      { value: '12345678-bbbb', label: 'Agent 12345678' },
+      { value: 't5', label: 'fresh' },
+    ]);
+  });
+
   it('always offers the selected Agent', () => {
     expect(agentOptions([], [], 'abcdefgh-1')).toEqual([{ value: 'abcdefgh-1', label: 'Agent abcdefgh (revoked)' }]);
   });

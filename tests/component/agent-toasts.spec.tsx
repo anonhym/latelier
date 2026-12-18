@@ -152,11 +152,16 @@ describe('Agent toasts', () => {
     expect(cards[0]!.textContent).toContain('proposes');
   });
 
-  it('is one polite live region, so a new toast is announced, and no card nests a second one', () => {
-    mount({ state: agentState({ connectionRequests: [request()] }) });
+  it('is one polite live region that exists before any toast, so a new toast is announced', () => {
+    const m = mount({ state: agentState() });
     const region = screen.getByRole('region', { name: 'Agent requests' });
     expect(region.getAttribute('aria-live')).toBe('polite');
     expect(region.getAttribute('aria-relevant')).toBe('additions');
+    expect(region.children).toHaveLength(0);
+    m.update({ state: agentState({ connectionRequests: [request()] }) });
+    // The same node gained the toast, so it is the addition the region announces; no card nests a second region.
+    expect(screen.getByRole('region', { name: 'Agent requests' })).toBe(region);
+    expect(region.textContent).toContain('Shop (prod)');
     expect(region.querySelector('[role="status"], [aria-live]')).toBeNull();
   });
 

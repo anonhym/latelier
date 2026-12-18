@@ -350,7 +350,7 @@ describe('All activity: facets that move', () => {
     m.push(callRow({ id: 'n1', tokenId: 't-new', tokenName: 'fresh-agent' }));
     await advance(600);
     expect(m.listCallFacets).toHaveBeenCalledTimes(2);
-    await waitFor(() => expect([...(screen.getByLabelText('Agent') as HTMLSelectElement).options].map((o) => o.textContent)).toContain('fresh-agent (revoked)'));
+    await waitFor(() => expect([...(screen.getByLabelText('Agent') as HTMLSelectElement).options].map((o) => o.textContent)).toContain('fresh-agent'));
   });
 
   it('does not read again for a call that names a tool and a Connection it already lists, or no Connection', async () => {

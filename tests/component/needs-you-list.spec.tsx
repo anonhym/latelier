@@ -1,7 +1,7 @@
 // X30 §8 and X28 §6: Needs you lists Proposals next to Connection requests;
 // Set-aside ones wait under a collapsed Not now; Decline asks the app confirm first.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '../helpers/render';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '../helpers/render';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { backer, proposal } from '../helpers/agentProposalFixture';
 import { NEEDS_YOU_EMPTY, NeedsYouList, type NeedsYouHandlers } from '../../src/features/agents/NeedsYouList';
@@ -92,23 +92,31 @@ describe('Needs you', () => {
     expect(within(screen.getByTestId('needs-you-later-proposal')).getByTestId('proposal-card')).toBeTruthy();
   });
 
+  it('names its target on every repeated button, so a screen reader can tell the rows apart', () => {
+    mount([proposal({ id: 'p1' }), proposal({ id: 'p-later', status: 'later' })]);
+    fireEvent.click(screen.getByTestId('needs-you-later-toggle'));
+    const pair = 'orders.customerId → customers._id';
+    expect(within(screen.getByTestId('needs-you-proposal')).getByRole('button', { name: `Decline: laptop-claude ${pair}` })).toBeTruthy();
+    expect(within(screen.getByTestId('needs-you-later-proposal')).getByRole('button', { name: `Move back: laptop-claude ${pair}` })).toBeTruthy();
+  });
+
   it('Move back returns a set-aside Proposal to the list', async () => {
     const m = mount([proposal({ id: 'p-later', status: 'later' })]);
     fireEvent.click(screen.getByTestId('needs-you-later-toggle'));
-    fireEvent.click(within(screen.getByTestId('needs-you-later-proposal')).getByRole('button', { name: 'Move back' }));
+    fireEvent.click(within(screen.getByTestId('needs-you-later-proposal')).getByRole('button', { name: /^Move back: / }));
     await waitFor(() => expect(m.reopen).toHaveBeenCalledWith({ id: 'p-later' }));
   });
 
   it('Decline asks the app confirm first, and Cancel declines nothing', async () => {
     const m = mount([proposal()]);
-    fireEvent.click(within(screen.getByTestId('needs-you-proposal')).getByRole('button', { name: 'Decline' }));
+    fireEvent.click(within(screen.getByTestId('needs-you-proposal')).getByRole('button', { name: /^Decline: / }));
     const dialog = await screen.findByRole('dialog', { name: 'Decline this Proposal?' });
     expect(dialog.textContent).toContain('will not be suggested again, by reference discovery or by any Agent');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(m.decline).not.toHaveBeenCalled();
 
-    fireEvent.click(within(screen.getByTestId('needs-you-proposal')).getByRole('button', { name: 'Decline' }));
+    fireEvent.click(within(screen.getByTestId('needs-you-proposal')).getByRole('button', { name: /^Decline: / }));
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Decline this Proposal?' })).getByRole('button', { name: 'Decline' }));
     await waitFor(() => expect(m.decline).toHaveBeenCalledWith({ id: 'p1' }));
   });
@@ -173,9 +181,17 @@ describe('Needs you, grouped by Connection', () => {
     expect(h.onOpenConnection).toHaveBeenCalledWith('c-shop');
   });
 
+  it('names its target on a single request\'s Not now and on Not now for all', () => {
+    mountRequests([asked('s1')]);
+    expect(within(screen.getByTestId('needs-you-request')).getByRole('button', { name: 'Not now: agent-s1 · claude-code · ~/Projects/s1 · 2m ago · find on shop.orders · s1' })).toBeTruthy();
+    cleanup();
+    mountRequests(three);
+    expect(within(screen.getByTestId('needs-you-request-group')).getByRole('button', { name: 'Not now for all: Shop (prod)' })).toBeTruthy();
+  });
+
   it('Not now for all hands every request of the group over together, and no other Connection\'s', () => {
     const h = mountRequests([...three, asked('other', { connectionId: 'c-logs', connectionName: 'Logs' })]);
-    fireEvent.click(within(screen.getByTestId('needs-you-request-group')).getByRole('button', { name: 'Not now for all' }));
+    fireEvent.click(within(screen.getByTestId('needs-you-request-group')).getByRole('button', { name: /^Not now for all: / }));
     expect(h.onNotNow).toHaveBeenCalledTimes(1);
     const items = (h.onNotNow as ReturnType<typeof vi.fn>).mock.calls[0]![0] as Array<{ sessionId: string; connectionId: string }>;
     expect(items.map((r) => r.sessionId).sort((a, b) => (a < b ? -1 : 1))).toEqual(['s1', 's2', 's3']);
@@ -204,7 +220,7 @@ describe('Needs you, grouped by Connection', () => {
     const h = mountRequests(three);
     let settle: () => void = () => {};
     vi.mocked(h.onNotNow).mockImplementationOnce(() => new Promise<void>((resolve) => (settle = resolve)));
-    const all = screen.getByRole('button', { name: 'Not now for all' }) as HTMLButtonElement;
+    const all = screen.getByRole('button', { name: /^Not now for all: / }) as HTMLButtonElement;
     fireEvent.click(all);
     await waitFor(() => expect(all.disabled).toBe(true));
     expect((screen.getAllByRole('button', { name: /^Not now: / }) as HTMLButtonElement[]).every((b) => b.disabled)).toBe(true);
@@ -219,8 +235,8 @@ describe('Needs you, grouped by Connection', () => {
     const row = screen.getByTestId('needs-you-request');
     expect(row.textContent).toContain('agent-s1 asked for Shop (prod). It is shared, but not open, so the call was refused.');
     expect(screen.queryByTestId('needs-you-request-group')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Not now for all' })).toBeNull();
-    fireEvent.click(within(row).getByRole('button', { name: 'Not now' }));
+    expect(screen.queryByRole('button', { name: /^Not now for all: / })).toBeNull();
+    fireEvent.click(within(row).getByRole('button', { name: /^Not now: / }));
     expect(h.onNotNow).toHaveBeenCalledTimes(1);
     expect(h.onNotNow).toHaveBeenCalledWith([expect.objectContaining({ sessionId: 's1' })]);
   });
@@ -229,7 +245,7 @@ describe('Needs you, grouped by Connection', () => {
     const h = mountRequests([asked('s1')]);
     let settle: () => void = () => {};
     vi.mocked(h.onNotNow).mockImplementationOnce(() => new Promise<void>((resolve) => (settle = resolve)));
-    const notNow = within(screen.getByTestId('needs-you-request')).getByRole('button', { name: 'Not now' }) as HTMLButtonElement;
+    const notNow = within(screen.getByTestId('needs-you-request')).getByRole('button', { name: /^Not now: / }) as HTMLButtonElement;
     fireEvent.click(notNow);
     await waitFor(() => expect(notNow.disabled).toBe(true));
     fireEvent.click(notNow);

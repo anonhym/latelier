@@ -17,20 +17,22 @@ describe('the action words', () => {
   });
 });
 
-describe('the Agents screens', () => {
-  const files = readdirSync(DIR).filter((f) => f.endsWith('.tsx'));
+describe('the Agents sources', () => {
+  const files = readdirSync(DIR).filter((f) => /\.tsx?$/.test(f) && f !== 'actionWords.ts');
 
   it('reads some files, so the scan below is not vacuous', () => {
     expect(files.length).toBeGreaterThan(10);
   });
 
-  it.each(files)('%s shows no retired word as a button label, heading or dialog text', (file) => {
+  it.each(files)('%s shows no retired word as a label, heading, title or dialog text', (file) => {
     const source = readFileSync(join(DIR, file), 'utf8');
     // Comments may still name the old words as history; only what renders counts.
     const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '');
     for (const word of RETIRED) {
       // JSX text that starts with the word, on its own line or right after a tag.
-      expect(code).not.toMatch(new RegExp(`(^|>)\\s*${word}\\b`, 'm'));
+      expect(code).not.toMatch(new RegExp(`(^|[>}])\\s*${word}\\b(?!\\w)`, 'm'));
+      // Inside a longer label or sentence, as in `Move back or ${word}`.
+      expect(code).not.toMatch(new RegExp(`['"\`][^'"\`\\n]*\\b${word}\\b[^'"\`\\n]*['"\`]`));
       // A string literal used as a label or a title, with or without a question mark.
       expect(code).not.toMatch(new RegExp(`['"\`]${word}\\??['"\`]`));
     }

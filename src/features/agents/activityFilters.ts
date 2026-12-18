@@ -39,7 +39,7 @@ export function connectionOptions(
 
 /**
  * Every Agent that has a call or still exists, by name. One the log holds and
- * the app no longer does reads "(revoked)", so its calls can still be isolated.
+ * the app no longer does reads "(revoked)" when the log's facet says so, so its calls can still be isolated.
  * A live Agent reads by its current name. `selected` is always offered.
  */
 export function agentOptions(
@@ -52,7 +52,7 @@ export function agentOptions(
   const liveIds = new Set(live.map((t) => t.id));
   for (const f of facets) {
     if (liveIds.has(f.id)) continue;
-    options.set(f.id, `${f.name ?? deletedAgentText(f.id)}${f.name ? ' (revoked)' : ''}`);
+    options.set(f.id, `${f.name ?? `Agent ${f.id.slice(0, 8)}`}${f.revoked ? ' (revoked)' : ''}`);
   }
   if (selected !== undefined && !options.has(selected)) options.set(selected, deletedAgentText(selected));
   return [...options].map(([value, label]) => ({ value, label })).sort(byLabel);

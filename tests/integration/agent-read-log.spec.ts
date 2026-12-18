@@ -582,6 +582,27 @@ describe('AgentReadLogRepo.callFacets', () => {
     ]);
   });
 
+  it('reads the Agents through the token index, with no scan or temp sort for the grouping', () => {
+    const plan = (
+      tmp.db
+        .prepare(`EXPLAIN QUERY PLAN SELECT token_id, MAX(ts) FROM agent_read_log WHERE token_id IS NOT NULL GROUP BY token_id`)
+        .all() as Array<{ detail: string }>
+    )
+      .map((r) => r.detail)
+      .join('\n');
+    expect(plan).toContain('idx_agent_read_log_token');
+    expect(plan).not.toContain('TEMP B-TREE');
+    const nameLookup = (
+      tmp.db
+        .prepare(`EXPLAIN QUERY PLAN SELECT token_name FROM agent_read_log WHERE token_id = 't1' ORDER BY ts DESC, id DESC LIMIT 1`)
+        .all() as Array<{ detail: string }>
+    )
+      .map((r) => r.detail)
+      .join('\n');
+    expect(nameLookup).toContain('idx_agent_read_log_token');
+    expect(nameLookup).not.toContain('TEMP B-TREE');
+  });
+
   it('answers at most 500 Connections, the most recently active ones, and at most 64 tools', () => {
     const insert = tmp.db.prepare(
       "INSERT INTO agent_read_log (id, ts, tool, doc_count, bytes, duration_ms, outcome, truncated, connection_id, connection_name) VALUES (?, ?, ?, 0, 0, 1, 'ok', 0, ?, ?)",

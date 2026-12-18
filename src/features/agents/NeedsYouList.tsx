@@ -125,6 +125,7 @@ function RequestRow({ item, handlers, first }: { item: ConnectionRequestItem; ha
               variant="subtle"
               color="gray"
               disabled={dismissing}
+              aria-label={`${NOT_NOW}: ${requestLabel(item)}`}
               onClick={() => {
                 setDismissing(true);
                 void handlers.onNotNow([item]).finally(() => setDismissing(false));
@@ -172,6 +173,7 @@ function RequestGroupRow({ group, handlers, first }: { group: ConnectionRequestG
               variant="subtle"
               color="gray"
               disabled={dismissing}
+              aria-label={`${NOT_NOW} for all: ${group.connectionName}`}
               onClick={() => dismiss(group.requests)}
             >
               {NOT_NOW} for all
@@ -237,11 +239,11 @@ function ProposalRow({
               Review
             </Button>
             {item.status === 'later' ? (
-              <Button size="compact-sm" variant="subtle" color="gray" disabled={actions.busy} onClick={() => void actions.reopen()}>
+              <Button size="compact-sm" variant="subtle" color="gray" disabled={actions.busy} aria-label={`${MOVE_BACK}: ${item.agent} ${item.pair}`} onClick={() => void actions.reopen()}>
                 {MOVE_BACK}
               </Button>
             ) : (
-              <Button size="compact-sm" variant="subtle" color="gray" disabled={actions.busy} onClick={() => void actions.decline()}>
+              <Button size="compact-sm" variant="subtle" color="gray" disabled={actions.busy} aria-label={`${DECLINE}: ${item.agent} ${item.pair}`} onClick={() => void actions.decline()}>
                 {DECLINE}
               </Button>
             )}
