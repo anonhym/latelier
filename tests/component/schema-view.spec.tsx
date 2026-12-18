@@ -150,7 +150,8 @@ describe('SchemaView — table semantics', () => {
     render(<Stateful />);
 
     const headers = await screen.findAllByRole('columnheader');
-    expect(headers).toHaveLength(5);
+    // Field, Note, Types, Distinct, Range, Frequency.
+    expect(headers).toHaveLength(6);
     for (const th of headers) expect(th.getAttribute('scope')).toBe('col');
   });
 });

@@ -1054,6 +1054,7 @@ The table is unchanged. `+ New index` is a default (outline) button: this is a r
 - **Frequency** is an 80px bar with the percentage beside it. It was a bare `100%` text column.
 - Distinct and Range are unchanged.
 - A row has a menu: `Filter by this field` (adds it to the Documents filter, running nothing) and `Create index on this field` (opens the create drawer prefilled). Hidden on a view and on a Read-Only Connection, as the create drawer is.
+- The Schema section shows Notes ([X31](./X31-catalog.md) §7): the Collection's Note above the sample, a **Note** column in the table, and the field Notes the sample did not contain under "Not seen in this sample". A row's menu gains **Edit note** or **Add note**; a right-click opens that menu on every Connection, a view and a Read-Only Connection included, where it holds only that item. Saving a Note runs no sample.
 
 ### 16.7 Validation
 

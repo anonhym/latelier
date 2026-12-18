@@ -8,7 +8,7 @@ import { themeVars } from '../../theme/themeVars';
 import { I } from '../../icons';
 import { api, getErrorMessage } from '../../api/atelier';
 import { notifyConnectionsChanged } from '../../state/connections';
-import { notifyReferenceRulesChanged } from '../references/useReferenceRules';
+import { notifyReferenceRulesChanged } from './familyChanged';
 import { notifyRowSummaryChanged } from '../rowSummary/useRowSummary';
 import { notify } from '../../theme/notifications';
 import { tlsWarning } from '../../utils/hostLocality';
