@@ -71,6 +71,29 @@ describe('needsYouEntries and needsYouCount', () => {
   });
 });
 
+describe('Note Proposals', () => {
+  const note = (id: string, status: 'pending' | 'later', tokenName: string | null) => ({ id, status, tokenName });
+
+  it('adds one entry per pending Note Proposal and none for one set aside', () => {
+    const entries = needsYouEntries([], [], [note('n1', 'pending', 'laptop-claude'), note('n2', 'later', 'laptop-claude')]);
+    expect(entries).toEqual([{ key: 'note-proposal:n1', kind: 'note-proposal', agent: 'laptop-claude', connectionName: '' }]);
+  });
+
+  it('names an Agent with no name "An Agent"', () => {
+    expect(needsYouEntries([], [], [note('n1', 'pending', null)])[0]!.agent).toBe('An Agent');
+    expect(needsYouEntries([], [], [note('n1', 'pending', '')])[0]!.agent).toBe('An Agent');
+  });
+
+  it('counts them with the requests and Proposals', () => {
+    expect(needsYouCount([req('c1')], [proposal('p1', 'pending', 'a')], [note('n1', 'pending', 'a'), note('n2', 'later', 'a')])).toBe(3);
+  });
+
+  it('notifies a new one in its own words', () => {
+    const entry = needsYouEntries([], [], [note('n1', 'pending', 'laptop-claude')]);
+    expect(notificationsFor(new Set(), entry, false, true)).toEqual([{ key: 'note-proposal:n1', title: "L'Atelier", body: 'laptop-claude proposes Notes' }]);
+  });
+});
+
 describe('notificationsFor', () => {
   const connection: NeedsYouEntry = { key: 'connection:c1', kind: 'connection', agent: 'laptop-claude', connectionName: 'Shop (prod)' };
   const filed: NeedsYouEntry = { key: 'proposal:p1', kind: 'proposal', agent: 'laptop-claude', connectionName: '' };

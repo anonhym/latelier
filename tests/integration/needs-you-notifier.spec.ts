@@ -62,6 +62,7 @@ describe('NeedsYouNotifier', () => {
       notifyEnabled: () => h.appState.get<boolean>(NOTIFY_OUTSIDE_WINDOW_KEY) === true,
       requests: () => h.svc.openConnectionRequests(),
       proposals: () => h.proposals.list({ status: 'open', limit: 200 }),
+      noteProposals: () => h.noteProposals.list({ status: 'open' }),
       onClick: () => void (clicks += 1),
       log: { warn: (...args) => void warns.push(args) },
       platform,
@@ -79,6 +80,11 @@ describe('NeedsYouNotifier', () => {
         targetCollection: 'customers',
         reason: 'values match',
       },
+    });
+  const proposeNotes = (field: string) =>
+    open.client.callTool({
+      name: 'submit_notes',
+      arguments: { connectionId: conn, database: 'shop', collection: 'orders', notes: [{ field, text: 'Where the order is.' }] },
     });
   const askToOpen = () => closed.client.callTool({ name: 'find', arguments: { connectionId: closedConn, database: 'shop', collection: 'orders' } });
 
@@ -117,6 +123,28 @@ describe('NeedsYouNotifier', () => {
       expect(badges).toEqual([1, 0]);
       h.proposals.reopen(p!.id);
       n.refresh();
+      expect(badges).toEqual([1, 0, 1]);
+    });
+
+    it('counts a pending Note Proposal, not one set aside, and never an Unreviewed Note', async () => {
+      const n = notifier();
+      n.refresh();
+      await proposeNotes('status');
+      n.refresh();
+      const [p] = h.noteProposals.list({ status: 'open' });
+      h.noteProposals.later(p!.id);
+      n.refresh();
+      h.noteProposals.reopen(p!.id);
+      n.refresh();
+      expect(badges).toEqual([1, 0, 1]);
+
+      h.tokenRepo.setSaveNotesUnreviewed(h.svc.listTokens()[0]!.id, true);
+      await open.client.callTool({
+        name: 'submit_notes',
+        arguments: { connectionId: conn, database: 'shop', collection: 'customers', notes: [{ field: 'email', text: 'How to reach them.' }] },
+      });
+      n.refresh();
+      expect(h.notesRepo.listUnreviewed()).toHaveLength(1);
       expect(badges).toEqual([1, 0, 1]);
     });
 
@@ -161,6 +189,15 @@ describe('NeedsYouNotifier', () => {
         { title: "L'Atelier", body: 'laptop-claude proposes a Reference Rule' },
       ]);
       expect(clicks).toBe(2);
+    });
+
+    it('tells which Agent proposes Notes', async () => {
+      h.appState.set(NOTIFY_OUTSIDE_WINDOW_KEY, true);
+      const n = notifier();
+      n.refresh();
+      await proposeNotes('status');
+      n.refresh();
+      expect(notices).toEqual([{ title: "L'Atelier", body: 'laptop-claude proposes Notes' }]);
     });
 
     it('says nothing while the window has focus, and nothing later for what arrived then', async () => {
@@ -222,6 +259,7 @@ describe('NeedsYouNotifier', () => {
         notifyEnabled: () => true,
         requests: () => [],
         // Reading the Proposals expires one, which announces itself and asks for another look.
+        noteProposals: () => [],
         proposals: () => {
           const out = Array.from({ length: entries }, (_, i) => ({ id: `p${i}`, status: 'pending' as const, backers: [{ tokenName: 'a' }] }));
           if (entries === 2) {
@@ -261,6 +299,7 @@ describe('NeedsYouNotifier', () => {
         notifyEnabled: () => false,
         requests: () => h.svc.openConnectionRequests(),
         proposals: () => [],
+        noteProposals: () => [],
         onClick: () => undefined,
         log: { warn: () => undefined },
         platform: 'darwin',
@@ -291,6 +330,7 @@ describe('NeedsYouNotifier', () => {
         isFocused: () => false,
         notifyEnabled: () => false,
         requests: () => [],
+        noteProposals: () => [],
         proposals: () => {
           if (fail) throw new TypeError('secret detail');
           return [{ id: 'p', status: 'pending' as const, backers: [] }];

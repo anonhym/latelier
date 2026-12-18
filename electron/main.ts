@@ -918,6 +918,7 @@ app.whenReady().then(() => {
     // Read at call time: both services are built below, and nothing calls these before they are.
     requests: () => agentSvc?.openConnectionRequests() ?? [],
     proposals: () => agentProposalSvc.list({ status: 'open', limit: 200 }),
+    noteProposals: () => agentNoteProposalSvc.list({ status: 'open' }),
     onClick: () => needsYouFocus?.request(),
     log,
     platform: process.platform,
@@ -966,6 +967,7 @@ app.whenReady().then(() => {
     connections: connRepo,
     emit: (event) => {
       if (win && !win.isDestroyed()) win.webContents.send(IPC_CHANNELS.agentNoteProposalsChangedEvent, event);
+      needsYou.refresh();
     },
   });
   agentSvc = new AgentAccessService({
