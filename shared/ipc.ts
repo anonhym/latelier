@@ -1,6 +1,14 @@
 // IPC contract shared by main and renderer. Runtime-free.
 
 import type {
+  EffectiveNote,
+  Note,
+  NotesChangedEvent,
+  NotesCopyResult,
+  NotesCopyToCollectionInput,
+  NotesListInput,
+  NotesOverrideInput,
+  NotesSetInput,
   AgentProposal,
   AgentProposalCheck,
   AgentProposalEvent,
@@ -673,6 +681,31 @@ export interface IpcApi {
     resetToShared: (input: { id: string }) => Promise<void>;
   };
 
+  /**
+   * Notes (X31): short plain texts on a Database, a Collection or a field, owned
+   * by a Connection or its Family. Text is plain text everywhere and stored sealed.
+   */
+  notes: {
+    /** Effective Notes, text decrypted. Hidden Overrides are included with `hidden: true` so Structure can offer Reset; every other reader drops them. */
+    list: (input: NotesListInput) => Promise<EffectiveNote[]>;
+    /** Creates or replaces the owner's Note for that target. VALIDATION with `details: NoteValueDetails` when the value scan finds something and `allowDetected` is not set. */
+    set: (input: NotesSetInput) => Promise<Note>;
+    /** Replace a shared Note on one connection, or hide it there (`patch: { hidden: true }`). */
+    override: (input: NotesOverrideInput) => Promise<Note>;
+    /** Delete a connection's Override so the shared Note takes over again. */
+    resetToShared: (input: { id: string }) => Promise<void>;
+    delete: (input: { id: string }) => Promise<void>;
+    /** Keep: the Note stops being marked Unreviewed; the Agent stays its author. */
+    review: (input: { id: string }) => Promise<Note>;
+    /** Owner-level rows (not per connection), text decrypted; every Agent's when `tokenId` is omitted. */
+    listUnreviewed: (input: { tokenId?: string }) => Promise<Note[]>;
+    deleteUnreviewed: (input: { tokenId: string }) => Promise<{ deleted: number }>;
+    /** After a rename: copy the old collection's visible Notes to the new name, skipping a target that already has one. */
+    copyToCollection: (input: NotesCopyToCollectionInput) => Promise<NotesCopyResult>;
+    /** Main pushes a hint to list again after any Note changes; it never carries text. Returns the unsubscribe. */
+    onChanged: (cb: (event: NotesChangedEvent) => void) => () => void;
+  };
+
   /** Connection Families (X23): named sets of connections that share reference rules and row summaries. */
   families: {
     list: () => Promise<ConnectionFamily[]>;
@@ -943,6 +976,17 @@ export const IPC_CHANNELS = {
   refsAutodetect: 'refs:autodetect',
   refsOverride:      'refs:override',
   refsResetToShared: 'refs:resetToShared',
+
+  notesList:             'notes:list',
+  notesSet:              'notes:set',
+  notesOverride:         'notes:override',
+  notesResetToShared:    'notes:resetToShared',
+  notesDelete:           'notes:delete',
+  notesReview:           'notes:review',
+  notesListUnreviewed:   'notes:listUnreviewed',
+  notesDeleteUnreviewed: 'notes:deleteUnreviewed',
+  notesCopyToCollection: 'notes:copyToCollection',
+  notesChangedEvent:     'notes:changed-event',
 
   // Connection Families ---------------------------------------
   familiesList:          'families:list',

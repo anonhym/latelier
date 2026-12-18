@@ -178,6 +178,17 @@ const NON_MONGO_CHANNELS = new Set<string>([
   // Connection Families and Row Summaries live in SQLite only; no MongoDB call.
   IPC_CHANNELS.refsOverride,
   IPC_CHANNELS.refsResetToShared,
+  // Notes are app state in SQLite, and editable on a read-only connection (X31 §7).
+  IPC_CHANNELS.notesList,
+  IPC_CHANNELS.notesSet,
+  IPC_CHANNELS.notesOverride,
+  IPC_CHANNELS.notesResetToShared,
+  IPC_CHANNELS.notesDelete,
+  IPC_CHANNELS.notesReview,
+  IPC_CHANNELS.notesListUnreviewed,
+  IPC_CHANNELS.notesDeleteUnreviewed,
+  IPC_CHANNELS.notesCopyToCollection,
+  IPC_CHANNELS.notesChangedEvent,
   IPC_CHANNELS.familiesList,
   IPC_CHANNELS.familiesCreate,
   IPC_CHANNELS.familiesRename,

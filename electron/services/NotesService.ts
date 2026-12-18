@@ -1,0 +1,295 @@
+import { randomUUID } from 'node:crypto';
+import type {
+  EffectiveNote,
+  Note,
+  NoteValueDetails,
+  NoteValueKind,
+  NotesChangedEvent,
+  NotesCopyResult,
+  NotesCopyToCollectionInput,
+  NotesListInput,
+  NotesOverrideInput,
+  NotesSetInput,
+  SettingOwner,
+} from '@shared/types';
+import { NotFoundError, ValidationError } from '../errors.ts';
+import type { NoteAuthor, NotesRepo } from '../db/repositories/NotesRepo.ts';
+import { effectiveNotes, noteKey, visibleNotes } from './effectiveNotes.ts';
+import { noteTargetProblem, noteTextProblem, normalizeNoteText, scanNoteValues } from './noteText.ts';
+
+export interface NotesServiceDeps {
+  repo: NotesRepo;
+  /** Tells the renderer to list again; carries no text. */
+  emit: (event: NotesChangedEvent) => void;
+  now?: () => Date;
+}
+
+/** What a Note says to write: text, or nothing because the row hides a shared Note on one Connection. */
+export type NoteWriteContent = string | { hidden: true };
+
+export interface NoteTarget {
+  dbName: string;
+  collection: string;
+  field: string;
+}
+
+/** A Note written by the user in L'Atelier: seen by definition. */
+const USER: NoteAuthor = { kind: 'user', tokenId: null, name: null, reviewed: true };
+
+const KIND_PHRASE: Record<NoteValueKind, string> = {
+  email: 'an email address',
+  objectId: 'an ObjectId',
+  uuid: 'a UUID',
+  digits: 'a long number',
+};
+
+function valueMessage(kinds: NoteValueKind[]): string {
+  return `This looks like it contains ${kinds.map((k) => KIND_PHRASE[k]).join(' and ')}. Notes describe data and should not contain it.`;
+}
+
+function eventFor(owner: SettingOwner): NotesChangedEvent {
+  return 'connectionId' in owner ? { connectionId: owner.connectionId } : { familyId: owner.familyId };
+}
+
+function authorOf(note: Note): NoteAuthor {
+  return { kind: note.authorKind, tokenId: note.authorTokenId, name: note.authorName, reviewed: note.reviewed };
+}
+
+/**
+ * Notes (X31): short plain texts on a Database, a Collection or a field,
+ * owned by a Connection or its Family. Every surface reads through
+ * `effective()`; every row is written through `write()`.
+ */
+export class NotesService {
+  private repo: NotesRepo;
+  private emit: (event: NotesChangedEvent) => void;
+  private now: () => Date;
+
+  constructor(deps: NotesServiceDeps) {
+    this.repo = deps.repo;
+    this.emit = deps.emit;
+    this.now = deps.now ?? (() => new Date());
+  }
+
+  /**
+   * What a Connection reads: its own Notes, then its Family's it does not
+   * override, hidden Overrides included (Structure offers Reset on them).
+   * The only reader: a surface that shows Notes drops hidden ones with
+   * `visibleNotes`. With only `dbName`, the Database's Note and every Note
+   * under it; with a `collection` too, that Collection's Note and its fields'.
+   */
+  effective(connectionId: string, dbName?: string, collection?: string): EffectiveNote[] {
+    const familyId = this.repo.familyIdOfConnection(connectionId);
+    const filter = dbName === undefined ? {} : collection === undefined ? { dbName } : { dbName, collection };
+    return effectiveNotes(
+      this.repo.listByOwner({ connectionId }, filter),
+      familyId === null ? [] : this.repo.listByOwner({ familyId }, filter),
+    );
+  }
+
+  list(input: NotesListInput): EffectiveNote[] {
+    return this.effective(input.connectionId, input.dbName, input.collection);
+  }
+
+  /**
+   * The one writer of a `notes` row: creates the owner's Note for a target or
+   * replaces it, sealing the text under the row's own id. It checks the target
+   * and the text but runs no value scan: each caller decides what a hit means.
+   * It does not emit; the caller does, once its whole change is done.
+   */
+  write(owner: SettingOwner, target: NoteTarget, content: NoteWriteContent, author: NoteAuthor): Note {
+    const targetProblem = noteTargetProblem(target);
+    if (targetProblem !== null) throw new ValidationError(targetProblem, { field: 'target' });
+    this.assertOwnerExists(owner);
+    const stored = this.storedContent(owner, content);
+    const existing = this.repo.findByTarget(owner, target.dbName, target.collection, target.field);
+    const now = this.now().toISOString();
+    if (existing) return this.repo.rewrite(existing.id, { content: stored, author, updatedAt: now });
+    return this.repo.insert({
+      id: randomUUID(),
+      owner,
+      dbName: target.dbName,
+      collection: target.collection,
+      field: target.field,
+      content: stored,
+      author,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  /**
+   * The user's save: creates the owner's Note for the target or replaces it,
+   * and makes the user its author, reviewed. A value the scan finds is refused
+   * with the kinds, until the user chooses Save anyway.
+   */
+  set(input: NotesSetInput): Note {
+    const text = this.checkedText(input.text, input.allowDetected === true);
+    const note = this.write(
+      input.owner,
+      { dbName: input.dbName, collection: input.collection ?? '', field: input.field ?? '' },
+      text,
+      USER,
+    );
+    this.emit(eventFor(input.owner));
+    return note;
+  }
+
+  /**
+   * Replace a shared Note on one Connection, or hide it there. The Override is
+   * a Connection-owned row with the shared Note's target; asking again for the
+   * same target updates it.
+   */
+  override(input: NotesOverrideInput): Note {
+    const shared = this.repo.findByIdOrThrow(input.sharedNoteId);
+    if (!('familyId' in shared.owner)) {
+      throw new ValidationError(`note ${shared.id} is not a shared note`);
+    }
+    if (!this.repo.connectionExists(input.connectionId)) {
+      throw new NotFoundError(`connection ${input.connectionId} not found`);
+    }
+    if (this.repo.familyIdOfConnection(input.connectionId) !== shared.owner.familyId) {
+      throw new ValidationError(`note ${shared.id} is not shared with connection ${input.connectionId}`);
+    }
+    const content: NoteWriteContent =
+      'hidden' in input.patch
+        ? { hidden: true }
+        : this.checkedText(input.patch.text, input.patch.allowDetected === true);
+    const note = this.write(
+      { connectionId: input.connectionId },
+      { dbName: shared.dbName, collection: shared.collection, field: shared.field },
+      content,
+      USER,
+    );
+    this.emit({ connectionId: input.connectionId });
+    return note;
+  }
+
+  /** Delete a Connection's Override so the shared Note takes over again. */
+  resetToShared(id: string): void {
+    const note = this.repo.findByIdOrThrow(id);
+    if (!('connectionId' in note.owner)) {
+      throw new ValidationError(`note ${id} is not owned by a connection`);
+    }
+    const familyId = this.repo.familyIdOfConnection(note.owner.connectionId);
+    const shared =
+      familyId === null ? null : this.repo.findByTarget({ familyId }, note.dbName, note.collection, note.field);
+    if (!shared) throw new ValidationError(`note ${id} does not override a shared note`);
+    this.repo.deleteById(id);
+    this.emit(eventFor(note.owner));
+  }
+
+  delete(id: string): void {
+    const note = this.repo.findByIdOrThrow(id);
+    this.repo.deleteById(id);
+    this.emit(eventFor(note.owner));
+  }
+
+  /** The user keeps an Unreviewed Note: it stops being marked, and the Agent stays its author. */
+  review(id: string): Note {
+    const note = this.repo.markReviewed(id, this.now().toISOString());
+    this.emit(eventFor(note.owner));
+    return note;
+  }
+
+  /** Owner-level rows, text opened: every Agent's, or one Agent's. */
+  listUnreviewed(tokenId?: string): Note[] {
+    return this.repo.listUnreviewed(tokenId);
+  }
+
+  /** Deletes every Unreviewed Note one Agent saved. */
+  deleteUnreviewed(tokenId: string): { deleted: number } {
+    const deleted = this.repo.deleteUnreviewedByToken(tokenId);
+    // The rows can belong to many Connections and Families: an empty event says "list again".
+    if (deleted > 0) this.emit({});
+    return { deleted };
+  }
+
+  /**
+   * After a rename: give the new Collection the visible Notes of the old one,
+   * each to the owner that had it. A target the owner already has a Note on is
+   * skipped, never replaced. Nothing is moved or deleted.
+   */
+  copyToCollection(input: NotesCopyToCollectionInput): NotesCopyResult {
+    if (!this.repo.connectionExists(input.connectionId)) {
+      throw new NotFoundError(`connection ${input.connectionId} not found`);
+    }
+    if (input.from === input.to) throw new ValidationError('the new collection name is the old one');
+    const problem = noteTargetProblem({ dbName: input.dbName, collection: input.to });
+    if (problem !== null) throw new ValidationError(problem, { field: 'to' });
+
+    const touched = new Map<string, NotesChangedEvent>();
+    let copied = 0;
+    let skipped = 0;
+    this.repo.transaction(() => {
+      for (const note of visibleNotes(this.effective(input.connectionId, input.dbName, input.from))) {
+        const target = { dbName: input.dbName, collection: input.to, field: note.field };
+        if (this.repo.findByTarget(note.owner, target.dbName, target.collection, target.field) !== null) {
+          skipped += 1;
+          continue;
+        }
+        this.write(note.owner, target, note.text, authorOf(note));
+        copied += 1;
+        touched.set(JSON.stringify(note.owner), eventFor(note.owner));
+      }
+    });
+    for (const event of touched.values()) this.emit(event);
+    return { copied, skipped };
+  }
+
+  /**
+   * "Keep" on leaving or deleting a Family (X31 §4): give a Connection a local
+   * copy of every shared Note it has no row for. A row it already has, hidden
+   * ones included, is an Override and wins. The copy is sealed afresh and keeps
+   * `reviewed` and the author. The caller holds the transaction.
+   */
+  copyFamilyToConnection(familyId: string, connectionId: string): number {
+    const own = new Set(this.repo.listByOwner({ connectionId }).map(noteKey));
+    let copied = 0;
+    for (const shared of this.repo.listByOwner({ familyId })) {
+      if (own.has(noteKey(shared))) continue;
+      this.write(
+        { connectionId },
+        { dbName: shared.dbName, collection: shared.collection, field: shared.field },
+        shared.text,
+        authorOf(shared),
+      );
+      copied += 1;
+    }
+    if (copied > 0) this.emit({ connectionId });
+    return copied;
+  }
+
+  /** Trimmed text that passed the shared checks and, unless the user chose to go on, the value scan. */
+  private checkedText(raw: string, allowDetected: boolean): string {
+    const problem = noteTextProblem(raw);
+    if (problem !== null) throw new ValidationError(problem, { field: 'text' });
+    const text = normalizeNoteText(raw);
+    const kinds = allowDetected ? [] : scanNoteValues(text);
+    if (kinds.length > 0) {
+      const details: NoteValueDetails = { kinds };
+      throw new ValidationError(valueMessage(kinds), details);
+    }
+    return text;
+  }
+
+  private storedContent(owner: SettingOwner, content: NoteWriteContent): { text: string } | { hidden: true } {
+    if (typeof content !== 'string') {
+      if (!('connectionId' in owner)) throw new ValidationError('only a connection can hide a shared note');
+      return content;
+    }
+    const problem = noteTextProblem(content);
+    if (problem !== null) throw new ValidationError(problem, { field: 'text' });
+    return { text: normalizeNoteText(content) };
+  }
+
+  private assertOwnerExists(owner: SettingOwner): void {
+    if ('connectionId' in owner) {
+      if (!this.repo.connectionExists(owner.connectionId)) {
+        throw new NotFoundError(`connection ${owner.connectionId} not found`);
+      }
+    } else if (!this.repo.familyExists(owner.familyId)) {
+      throw new NotFoundError(`family ${owner.familyId} not found`);
+    }
+  }
+}

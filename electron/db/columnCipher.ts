@@ -40,6 +40,8 @@ const SEALED_ONLY_COLUMNS: ReadonlySet<string> = new Set([
   'agent_sessions.folder',
   // Born sealed by migration 022: an Agent's reason can quote document values.
   'agent_proposal_backers.reason',
+  // Born sealed by migration 025: a Note can quote a value copied from the data.
+  'notes.body',
 ]);
 
 /**

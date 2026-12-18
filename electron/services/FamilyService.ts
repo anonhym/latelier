@@ -17,6 +17,7 @@ import type {
 } from '../db/repositories/ReferenceRulesRepo.ts';
 import type { RowSummaryRepo } from '../db/repositories/RowSummaryRepo.ts';
 import { ruleKey } from './effectiveRules.ts';
+import type { NotesService } from './NotesService.ts';
 
 const MAX_FAMILY_NAME = 80;
 
@@ -55,11 +56,18 @@ export class FamilyService {
   private families: FamilyRepo;
   private rules: ReferenceRulesRepo;
   private summaries: RowSummaryRepo;
+  private notes: Pick<NotesService, 'copyFamilyToConnection'>;
 
-  constructor(families: FamilyRepo, rules: ReferenceRulesRepo, summaries: RowSummaryRepo) {
+  constructor(
+    families: FamilyRepo,
+    rules: ReferenceRulesRepo,
+    summaries: RowSummaryRepo,
+    notes: Pick<NotesService, 'copyFamilyToConnection'>,
+  ) {
     this.families = families;
     this.rules = rules;
     this.summaries = summaries;
+    this.notes = notes;
   }
 
   list(): ConnectionFamily[] {
@@ -156,8 +164,8 @@ export class FamilyService {
 
   /**
    * Give a Connection a local copy of every shared setting of a Family that it
-   * has no row for. A row it already has is an Override and wins, so no copy
-   * replaces it.
+   * has no row for, Notes included. A row it already has is an Override and
+   * wins, so no copy replaces it.
    */
   private copySharedToConnection(familyId: string, connectionId: string): void {
     const now = nowIso();
@@ -176,5 +184,6 @@ export class FamilyService {
         updatedAt: now,
       });
     }
+    this.notes.copyFamilyToConnection(familyId, connectionId);
   }
 }

@@ -10,6 +10,7 @@ import { ReferenceRulesService } from '../../electron/services/ReferenceRulesSer
 import { NotFoundError, ValidationError } from '../../electron/errors';
 import { createTempDb, type TempDb } from '../helpers/db';
 import { getSharedMongoUri, makeConnection, makeReader, uriToHostPort } from '../helpers/mongo';
+import { createNotes } from '../helpers/notes';
 
 const DB = 'refs_shared_db';
 
@@ -61,7 +62,7 @@ describe('Reference Rules shared through a Family', () => {
     const rulesRepo = new ReferenceRulesRepo(tmp.db);
     const familyRepo = new FamilyRepo(tmp.db);
     svc = new ReferenceRulesService(rulesRepo, pool);
-    families = new FamilyService(familyRepo, rulesRepo, new RowSummaryRepo(tmp.db));
+    families = new FamilyService(familyRepo, rulesRepo, new RowSummaryRepo(tmp.db), createNotes(tmp.db).svc);
     familyId = families.create({ name: 'Fam', memberIds: [MEMBER_A, MEMBER_B] }).id;
   });
 

@@ -143,6 +143,10 @@ Editing a shared rule from a member's editor asks **Change for the whole family*
 
 From the Family view, type-to-confirm with the Family name (ADR 0013). The dialog lists the members and offers **Keep the shared settings on every member as local settings**, ticked by default. When kept, the same copying as Leaving runs for each member before the Family's rows cascade away. Members are left with no Family.
 
+### Notes
+
+Notes ([X31](./X31-catalog.md)) follow the same rule as Reference Rules: joining turns a local Note that has a shared counterpart into an Override, and leaving or deleting with the keep choice copies every shared Note the Connection has no row for, as a local Note that keeps its reviewed mark and author.
+
 ### Row Summary
 
 Chosen from the Tree view: a **Row summary…** item in the view's menu opens a picker of the Collection's field paths (from the same field suggestions the Filter Bar uses), with at most 4 fields and a reorder control. Clearing it falls back to today's behaviour. It is independent of the Fields list: it hides no column and changes no projection, and a Fields list change never edits it.

@@ -307,6 +307,23 @@ const api: IpcApi = {
     resetToShared: (input) => call(IPC_CHANNELS.refsResetToShared, input),
   },
 
+  notes: {
+    list: (input) => call(IPC_CHANNELS.notesList, input),
+    set: (input) => call(IPC_CHANNELS.notesSet, input),
+    override: (input) => call(IPC_CHANNELS.notesOverride, input),
+    resetToShared: (input) => call(IPC_CHANNELS.notesResetToShared, input),
+    delete: (input) => call(IPC_CHANNELS.notesDelete, input),
+    review: (input) => call(IPC_CHANNELS.notesReview, input),
+    listUnreviewed: (input) => call(IPC_CHANNELS.notesListUnreviewed, input),
+    deleteUnreviewed: (input) => call(IPC_CHANNELS.notesDeleteUnreviewed, input),
+    copyToCollection: (input) => call(IPC_CHANNELS.notesCopyToCollection, input),
+    onChanged: (cb) => {
+      const listener = (_evt: unknown, event: unknown) => cb(event as Parameters<typeof cb>[0]);
+      ipcRenderer.on(IPC_CHANNELS.notesChangedEvent, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.notesChangedEvent, listener);
+    },
+  },
+
   families: {
     list: () => call(IPC_CHANNELS.familiesList, {}),
     create: (input) => call(IPC_CHANNELS.familiesCreate, input),

@@ -26,6 +26,7 @@ import { createTempDb, insertConnectionRow, type TempDb } from '../helpers/db';
 import { createIpcShim } from '../helpers/ipcShim';
 import { testSenderCheck } from '../helpers/ipcSender';
 import { getSharedMongoUri, makeConnection, makeReader, uriToHostPort } from '../helpers/mongo';
+import { createNotes } from '../helpers/notes';
 
 /**
  * Drives `families:*`, `rowSummary:*` and the Family-aware `refs:*` channels
@@ -76,7 +77,7 @@ describe('families / rowSummary / refs channels via router', () => {
     const familyRepo = new FamilyRepo(tmp.db);
     const summaryRepo = new RowSummaryRepo(tmp.db);
     registerRefsChannels(router, new ReferenceRulesService(rulesRepo, pool));
-    registerFamiliesChannels(router, new FamilyService(familyRepo, rulesRepo, summaryRepo));
+    registerFamiliesChannels(router, new FamilyService(familyRepo, rulesRepo, summaryRepo, createNotes(tmp.db).svc));
     registerRowSummaryChannels(router, new RowSummaryService(summaryRepo, familyRepo));
   });
 
