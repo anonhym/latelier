@@ -8,6 +8,7 @@ import type {
   AgentCallSummary,
   AgentCallsQuery,
   AgentClearSessionsInput,
+  AgentConnectionRequest,
   AgentClearSessionsResult,
   AgentSessionDetail,
   AgentSessionEndReason,
@@ -532,10 +533,18 @@ export class AgentAccessService {
     }
   }
 
+  /** The Connection requests open now, for the badge and the notice outside the window. */
+  openConnectionRequests(): AgentConnectionRequest[] {
+    // A request that went here leaves the badge and the toasts stale until someone pushes: schedule that push.
+    if (this.requests.expire()) this.scheduleEmit();
+    return this.requests.list();
+  }
+
   /** What the renderer is shown. No token, no hash: only names, times and counts. */
   getState(): AgentAccessState {
     // The sweep runs once a minute; a state read between two sweeps is never stale either.
-    this.requests.expire();
+    // A request that went here leaves the badge and the toasts stale until someone pushes: schedule that push.
+    if (this.requests.expire()) this.scheduleEmit();
     const sessions = this.liveSessions();
     const shared = new Set(this.deps.connRepo.listShared().map((c) => c.id));
     const agentSetups: AgentAccessState['agentSetups'] = {};
@@ -544,6 +553,7 @@ export class AgentAccessService {
     }
     // An Agent not yet created takes latelier while it is free; otherwise its name comes from the name typed, which main does not know yet.
     const newServerName = [...this.serverNames().values()].includes(MCP_SERVER_NAME) ? `${MCP_SERVER_NAME}-${NEW_AGENT_SLUG}` : MCP_SERVER_NAME;
+    const bridgeInstalled = this.deps.bridge.isInstalled();
     const privilege: Record<string, PrivilegeResult> = {};
     for (const [id, result] of this.privilegeByConnection) {
       if (shared.has(id)) privilege[id] = result;
@@ -556,7 +566,8 @@ export class AgentAccessService {
       sessionCount: sessions.length,
       sessions,
       tokens: this.listTokens(),
-      bridgeInstalled: this.deps.bridge.isInstalled(),
+      bridgeInstalled,
+      bridgeError: bridgeInstalled ? null : this.deps.bridge.failureReason(),
       bridgePath: this.deps.bridge.installedPath,
       claudeCodeCommand: claudeCodeCommandTemplate(this.deps.bridge.installedPath, this.deps.platform),
       snippetTemplates: snippetTemplates(this.deps.bridge.installedPath, this.deps.platform),
@@ -813,6 +824,14 @@ export class AgentAccessService {
     const removed = this.deps.bridge.remove();
     this.emitState();
     return { removed };
+  }
+
+  /** Copies the bundled bridge again, as Setup's Retry asks, and answers with the state so the page shows the new reason or none. Allowed while Agent Access is on: the copy goes in through a rename. */
+  installBridgeNow(): AgentAccessState {
+    this.installBridge();
+    const state = this.getState();
+    if (!this.stopped) this.deps.emit(state);
+    return state;
   }
 
   /** A new copy replaces the one pending: only the latest text main wrote is ever cleared. */

@@ -1,11 +1,13 @@
 import React from 'react';
 import { Button, Code, Collapse, Switch, UnstyledButton } from '@mantine/core';
+import { BRIDGE_NOT_BUNDLED_REASON } from '@shared/ipc';
 import { api, getErrorMessage } from '../../api/atelier';
 import { notify } from '../../theme/notifications';
 import { themeVars } from '../../theme/themeVars';
 import type { AgentAccessState } from '@shared/types';
-import { AGENT_ACCESS_COPY, listenFailedText } from '../agentAccess/agentAccessCopy';
+import { AGENT_ACCESS_COPY, bridgeNotInstalledText, listenFailedText } from '../agentAccess/agentAccessCopy';
 import { homeStatusLine } from './homeModel';
+import { NotifyOutsideSwitch } from './NotifyOutsideSwitch';
 import { LIMITS, NEVER, PROMPTS, TOOL_GROUPS } from './capabilitiesCopy';
 
 const T = themeVars;
@@ -71,6 +73,7 @@ export function AgentAccessSwitch({ state }: { state: AgentAccessState }) {
           {listenFailedText(state.listenError)}
         </div>
       )}
+      <NotifyOutsideSwitch />
     </div>
   );
 }
@@ -79,6 +82,7 @@ export function AgentAccessSwitch({ state }: { state: AgentAccessState }) {
 export function SetupCapabilities({ state }: { state: AgentAccessState }) {
   const [troubleOpen, setTroubleOpen] = React.useState(false);
   const [removing, setRemoving] = React.useState(false);
+  const [retrying, setRetrying] = React.useState(false);
 
   const removeBridge = async () => {
     setRemoving(true);
@@ -88,6 +92,18 @@ export function SetupCapabilities({ state }: { state: AgentAccessState }) {
       notify.error(getErrorMessage(err, 'Could not remove the bridge.'));
     } finally {
       setRemoving(false);
+    }
+  };
+
+  // The pushed state shows the outcome, a new reason included; the answer carries nothing the page needs.
+  const retryBridge = async () => {
+    setRetrying(true);
+    try {
+      await api.agentAccess.installBridge();
+    } catch (err) {
+      notify.error(getErrorMessage(err, 'Could not install the bridge.'));
+    } finally {
+      setRetrying(false);
     }
   };
 
@@ -108,14 +124,18 @@ export function SetupCapabilities({ state }: { state: AgentAccessState }) {
       <Card label="Bridge">
         <div style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapMd }}>
           <div style={{ flex: 1, minWidth: 0, fontSize: T.fsSm }}>
-            <div data-testid="agents-bridge-state">{state.bridgeInstalled ? 'Installed' : 'Not installed'}</div>
+            <div data-testid="agents-bridge-state">{state.bridgeInstalled ? 'Installed' : bridgeNotInstalledText(state.bridgeError)}</div>
             {state.bridgePath && (
               <Code style={{ userSelect: 'text', wordBreak: 'break-all', display: 'inline-block', marginTop: 4 }}>{state.bridgePath}</Code>
             )}
           </div>
-          {state.bridgeInstalled && (
+          {state.bridgeInstalled ? (
             <Button size="xs" variant="default" loading={removing} onClick={() => void removeBridge()}>
               {AGENT_ACCESS_COPY.removeBridge}
+            </Button>
+          ) : state.bridgeError === BRIDGE_NOT_BUNDLED_REASON ? null : (
+            <Button size="xs" variant="default" loading={retrying} onClick={() => void retryBridge()}>
+              {AGENT_ACCESS_COPY.retryBridge}
             </Button>
           )}
         </div>

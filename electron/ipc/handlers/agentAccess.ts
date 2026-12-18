@@ -105,6 +105,7 @@ export function registerAgentAccessChannels(router: Router, svc: AgentAccessServ
   );
   router.register(IPC_CHANNELS.agentAccessRevokeToken, zodValidator(TokenIdInput), ({ id }) => svc.revokeTokenAndNotify(id));
   router.register(IPC_CHANNELS.agentAccessRemoveBridge, zodValidator(NoInput), () => svc.removeBridge());
+  router.register(IPC_CHANNELS.agentAccessInstallBridge, zodValidator(NoInput), () => svc.installBridgeNow());
   // Reading the log (X27 §16.5): the renderer never reads SQLite or decrypts anything itself.
   router.register(IPC_CHANNELS.agentAccessListCalls, zodValidator(ListCallsInput), (query) => svc.listCalls(query));
   router.register(IPC_CHANNELS.agentAccessListCallFacets, zodValidator(NoInput), () => svc.listCallFacets());

@@ -59,6 +59,35 @@ describe('Setup & capabilities', () => {
     expect(await screen.findByText(/Turn off Agent Access before removing the bridge/)).toBeTruthy();
   });
 
+  it('says why the bridge is not installed, and Retry asks main to copy it again', async () => {
+    const installBridge = vi.fn(async () => agentState({ bridgeInstalled: true }));
+    mount(agentState({ bridgeInstalled: false, bridgeError: 'the disk is full' }), { installBridge });
+    expect(screen.getByTestId('agents-bridge-state').textContent).toBe('The Agent Bridge is not installed: the disk is full.');
+    expect(screen.queryByRole('button', { name: 'Remove bridge' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(installBridge).toHaveBeenCalledTimes(1));
+  });
+
+  it("offers no Retry when the build does not include the bridge, since a copy cannot help", () => {
+    mount(agentState({ bridgeInstalled: false, bridgeError: "this build of L'Atelier does not include it" }));
+    expect(screen.getByTestId('agents-bridge-state').textContent).toBe("The Agent Bridge is not installed: this build of L'Atelier does not include it.");
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('shows no Retry once the bridge is installed', () => {
+    mount(agentState());
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('says so when Retry itself cannot reach main', async () => {
+    const installBridge = vi.fn(async () => {
+      throw new Error('boom');
+    });
+    mount(agentState({ bridgeInstalled: false, bridgeError: null }), { installBridge });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText(/boom/)).toBeTruthy();
+  });
+
   it('keeps troubleshooting collapsed, with the socket and the Windows pipe caveat', async () => {
     mount(agentState({ platformCaveat: 'windows-pipe' }));
     const toggle = screen.getByRole('button', { name: /Troubleshooting/ });
@@ -71,7 +100,7 @@ describe('Setup & capabilities', () => {
 
   it("lists X30's tool groups, the limits, what an Agent never does and prompts that work", () => {
     mount(agentState({ bridgeInstalled: false }));
-    expect(screen.getByTestId('agents-bridge-state').textContent).toBe('Not installed');
+    expect(screen.getByTestId('agents-bridge-state').textContent).toBe('The Agent Bridge is not installed.');
     expect(screen.queryByRole('button', { name: 'Remove bridge' })).toBeNull();
     for (const group of ['Explore', 'Read', 'Check', 'Relations', 'Propose']) {
       expect(screen.getByRole('heading', { level: 3, name: group })).toBeTruthy();

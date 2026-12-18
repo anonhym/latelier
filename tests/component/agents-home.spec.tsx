@@ -67,6 +67,7 @@ const call = (over: Partial<AgentCallSummary>): AgentCallSummary => ({
   serverCode: null,
   codeName: null,
   truncated: false,
+  appliedLimits: null,
   ...over,
 });
 

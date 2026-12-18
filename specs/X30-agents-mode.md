@@ -6,7 +6,7 @@
 
 ## Purpose
 
-[X27](./X27-agent-access.md) let Agents read shared Connections, but in the app they were scattered over seven places: a Settings section, a status-bar control, four Share menus and a token window. None of them answered what a user asks: which Connections can an Agent reach, which Agent is this, what did it do, and does it want something from me. X30 gives Agents one place. The sidebar switches between **Databases**, today's navigator, and **Agents**, which lists only Agents and their sessions. Each item opens in one Agents tab: Home, an Agent, a session. Requests that need the user arrive as toasts wherever the Needs you list is not on screen, and a badge on the switch keeps the count.
+[X27](./X27-agent-access.md) let Agents read shared Connections, but in the app they were scattered over seven places: a Settings section, a status-bar control, four Share menus and a token window. None of them answered what a user asks: which Connections can an Agent reach, which Agent is this, what did it do, and does it want something from me. X30 gives Agents one place. The sidebar switches between **Databases**, today's navigator, and **Agents**, which lists only Agents and their sessions. Each item opens in one Agents tab: Home, an Agent, a session. Requests that need the user arrive as toasts wherever the Needs you list is not on screen, and a badge on the switch keeps the count. With the window in the background, a badge on the app icon keeps the same count, and an OS notification, if the user turned it on, announces each new item (§8.1).
 
 ## Scope
 
@@ -19,6 +19,7 @@
 - **Connect an Agent**: the guided copy-paste-connect panel on X27 §16.8.
 - **Setup & capabilities**: the Agent Access switch, the bridge, troubleshooting, and what Agents can and cannot do.
 - Toasts and the badge outside the Needs you list (§10.1).
+- The app icon's badge, and an OS notification behind a preference, for requests while the window is in the background (§8.1).
 - Agent calls in a collection's History popover.
 - Settings → Agent Access reduced to a pointer.
 - The command palette entries and the `agents.share` hint.
@@ -26,7 +27,7 @@
 ### Out
 
 - **An Agent asking the user to run a script or an update.** It is drawn on the canvas as future work. It needs its own spec and threat model, because what it asks for writes to a database: an Agent steered by text in the data could ask for something harmful. When it comes, it reuses Needs you and the toasts below.
-- OS notifications outside the app window.
+- Anything outside the app window other than §8.1's icon badge and its opt-in OS notification: no sound, no email, no other channel. (Until 2026-12-17 OS notifications were out of scope altogether; §8.1 reopens that, with the notification off by default.)
 - Sharing below the Connection (X27 §1).
 - Anything that lets an Agent act without a click: X27's and X28's rules are unchanged.
 
@@ -128,7 +129,7 @@ From top to bottom:
 - Pills for the call count and the refusal count.
 - **End this session** (`agentAccess:end-session`) closes that one session; the client may reconnect. **Revoke {Agent}…** asks in an app dialog and calls `agentAccess:revoke-token`, which ends every session of that token. Both are absent on an ended session.
 - **Needs you** for this session.
-- **Activity**: `agentAccess:list-calls` for the session, newest first, appended live from `agentAccess:call-event`. Columns: time, tool, target, result (`50 docs · 38 ms`, `refused · not open`, `truncated · bytes`, and `asked you to open {Connection}` for an `INPUT_REQUIRED` asking round, [X29 §5](./X29-agent-access-mcp-2026.md)). A refused row has the warning tint. **Refused only** filters; paging loads older rows on scroll. A row opens a detail panel:
+- **Activity**: `agentAccess:list-calls` for the session, newest first, appended live from `agentAccess:call-event`. Columns: time, tool, target, result (`50 documents · 38 ms`, `refused · not open`, `50 documents · cut at the limit (50)`, and `asked you to open {Connection}` for an `INPUT_REQUIRED` asking round, [X29 §5](./X29-agent-access-mcp-2026.md)). A refused row has the warning tint. **Refused only** filters; paging loads older rows on scroll. A row opens a detail panel:
   - the request as sent, as JSON text, with the limits applied and the outcome;
   - **Open as query** on an `ok` row of `find`, `count` or `aggregate` whose request was not cut at 16 KiB. It opens a collection tab with the filter, sort, projection, limit and skip (a count's filter only), or the pipeline, in place. The skip fills the tab's Skip field (W15 §4.4), 1 to the 10,000 X27 allows; an Agent that sent none, or 0, leaves it blank. It **does not run it**: it would run with the user's permissions, so the user reads it and presses Run. A find or count marks the tab Agent-seeded in its stored state (`agentSeeded`), and an Agent-seeded query never runs automatically: not on landing, not when its Connection connects later, and not after a relaunch as the tab restored in front (W01 §14.10). The user's first Run in that tab clears the mark, and the tab restores as any other from then on. A pipeline opens on the Aggregation view, which never runs by itself;
   - **Open collection** on every row that names a database and a collection, whatever its tool or outcome. It opens that collection's tab, or brings its tab forward, without running anything. While the Connection is not open it stays in place (reachable by keyboard) with the title "Open the Connection first" and does nothing;
@@ -166,7 +167,8 @@ Losing the clipboard means **Copy setup again**: the token is never on screen an
 The gear in the Agents sidebar header opens it in the Agents tab:
 
 - **Agent Access**: the switch (X27 §3.1's main dialog to turn on; off is immediate) and one status line. While the switch is on but the server could not start listening (X27 §4.4), one more line in the red inline-error style (`role="alert"`) says "Agent Access is on, but L'Atelier could not start listening: {reason}." The same line shows in Settings (§11), which draws the same switch.
-- **Bridge**: installed or not, its path, and **Remove bridge** (refused while Agent Access is on, as today).
+- **Notifications**: a switch under the Agent Access switch, "Notify me when an Agent needs me and L'Atelier is in the background", off by default (§8.1). Settings draws the same switch with the Agent Access one.
+- **Bridge**: installed or not, its path, and **Remove bridge** (refused while Agent Access is on, as today). When the copy is missing the line reads "The Agent Bridge is not installed: {reason}.", the reason being one short phrase from a fixed list in main ("this build of L'Atelier does not include it", "the disk is full", "the system refused to write it (permission denied)", "its folder is read-only", "the existing file is in use", "the copy failed"), never a path or the system's own message; before main has tried, the line has no reason. A **Retry** button next to it asks main to copy the bridge again and the state that comes back shows the new reason, or the bridge installed.
 - **Troubleshooting**, collapsed: the socket path and, on Windows, X27 §4.3's pipe caveat in plain words.
 - **What an Agent can do**: the tools in groups. Explore: list Connections, databases, collections and indexes, collection schema, collection stats, server info, and the three Catalog reads of X31 §5: describe a database, describe a collection, search the catalog. Read: find, count, distinct values, aggregate. Check: explain. Relations: list and suggest references. Propose: a Reference Rule, and reading the status of a Proposal it filed. Then the limits from X27 §6.4 and §9.2 as a short table; the size card reads "64 KiB per answer by default, up to 1 MiB on request, cut cleanly and labelled", and the queue card reads "2 + 16 running + waiting per Connection (15 s at most), then BUSY", the numbers of X27 §6.4.
 - **What an Agent never does**: write to a database, see a host, URI or credential, open a Connection, run `$out` or `$merge`, read `admin`, `local`, `config` or `system.*`.
@@ -197,6 +199,15 @@ One list model, used on Home, on a session page and by the toasts:
 - The badge counts Connection requests and `pending` Proposals only.
 - An empty list says "Nothing needs you. Agents never change your data; when one needs something, it shows here."
 
+### 8.1 Outside the window
+
+*(Added 2026-12-17; reopens the scope-out of OS notifications. Built without a Claude Design pass, by the maintainer's waiver for that run; the defaults below are open to review.)*
+
+- **App icon badge.** Main sets `app.setBadgeCount(n)`, where `n` is the number the in-app badge shows (one per Connection with requests, plus each `pending` Proposal). It moves whenever the state or a Proposal changes, so it is right with the window closed to the Dock, and it is 0 (cleared) when nothing needs the user. The number is on macOS and on Linux desktops that support it; Windows has no such badge, and main does not set one there.
+- **OS notification**, **off by default**, behind the preference `agents.notifyOutsideWindow` (a boolean in `app_state`, read and written through `prefs`; an absent value reads as off). Its switch is "Notify me when an Agent needs me and L'Atelier is in the background", in Setup & capabilities (§7) and Settings (§11). While it is on and the window is **not focused**, each **new** Needs you item shows one notification titled "L'Atelier": "{Agent} asks you to open {Connection}" for a Connection that had no open request, or "{Agent} proposes a Reference Rule" for a new `pending` Proposal. A later refusal on a Connection that already has a request is not new. The Agent's and the Connection's names are untrusted text: main replaces each run of control, format (zero-width, bidi override) and separator characters with a space, cuts each name at 60 code points without splitting a surrogate pair, and escapes `&`, `<` and `>` before it is shown.
+- **Never for what was open at launch**, nor for what arrived while the preference was off or the window had focus: the notifier remembers every item it has seen, whether or not it showed one. An item that goes away (opened, set aside) and comes back is new again.
+- **Click.** Clicking a notification restores and focuses the window and pushes `agentAccess:focus-needs-you-event`; the renderer shows Agents Home, where Needs you is listed, from whatever screen it is on.
+- A Proposal set aside as `later` is not counted and does not notify, as in the in-app badge.
 ## 9. In a collection's History
 
 Agent calls on a collection appear in its Saved | History popover ([W10 §6](./W10-recent-preview.md)), beside the user's own runs:
@@ -237,7 +248,7 @@ Agent calls on a collection appear in its Saved | History popover ([W10 §6](./W
 
 ## 11. Settings → Agent Access
 
-Reduced to the switch, one status line and **Open Agents**, which switches to Agents mode on Setup & capabilities. The token table, setup steps, shared list and can/cannot copy move to §5–§7.
+Reduced to the switch, one status line, the notification switch of §8.1 and **Open Agents**, which switches to Agents mode on Setup & capabilities. The token table, setup steps, shared list and can/cannot copy move to §5–§7.
 
 ## 12. Palette and hint
 
@@ -252,7 +263,11 @@ On top of X27 §16.9 and X28 §8, through the 5-file contract:
 - `agentAccess:rename-token` `{ id, name }`.
 - `AgentAccessState.snippetTemplates`: `Record<SnippetClient, string>`, each built by main with `YOUR_TOKEN`. Never a token.
 - `AgentAccessState.agentSetups`: per Agent id, its MCP `serverName` and the same four setups built under it. Never a token.
-- The `sidebar.mode` preference on the existing `prefs` channels.
+- The `sidebar.mode` and `agents.notifyOutsideWindow` preferences on the existing `prefs` channels.
+- `agentAccess:install-bridge` (no input) → `AgentAccessState`: copies the bundled bridge to the per-user path again (Setup's Retry) and answers with the new state. Allowed while Agent Access is on: the copy goes in through a rename.
+- `AgentAccessState.bridgeError`: `string | null`, why the bridge copy is missing (§7); null while it is installed.
+- `agentAccess:focus-needs-you-event` (push, no payload): the user clicked an OS notification (§8.1). The renderer subscribes with `window.atelier.agentAccess.onFocusNeedsYou`. Its name carries the `-event` suffix every push channel has.
+- `AgentCallSummary.appliedLimits` and `AgentCallRow.appliedLimits`: `Array<'limit' | 'bytes'> | null`, the limits that cut the result (§19.6; X27 §11.1).
 - [X31 §9](./X31-catalog.md)'s `agentNoteProposals:list`, `:decide`, `:later`, `:reopen` and `:changed-event`, and `agentAccess:set-note-trust`. `AgentTokenInfo` gains `saveNotesUnreviewed` and `unreviewedNoteCount`, and a call row gains `resultSummary`.
 
 No channel carries a secret, and the `SECRET_INPUT` allowlist is unchanged.
@@ -283,6 +298,7 @@ Settled for §19 on 2026-12-10, inside the approved layout, with no new canvas r
 - **Clearing sessions is confirmed by main**, not by an app dialog: it deletes Agent Read Log rows, which are the user's record of what Agents read.
 - **A session is named by its start time** in its tab label, not by its id: two sessions in one folder differ by when they started.
 
+Settled on 2026-12-17: for requests outside the window, **the icon badge comes first and the OS notification is a preference, off by default**. This reverses §Scope's earlier "Out" line. The remaining choices of the first build (the wording of the two notifications, the switch's place under the Agent Access switch, one notification per new item with no folding, a click that opens Home) were made without a canvas review and are open to the user's.
 ## 16. Acceptance criteria
 
 - The switch shows Databases and Agents with the Needs you count, survives relaunch, and ⌘⇧A toggles it except under a dialog.
@@ -376,6 +392,7 @@ A real profile had 61 sessions, 59 of them with no call. The Agent page blanked 
 - **Columns**: Time, **Agent** (the Agent's name and the client, opening the session; only on tables that span sessions), Tool, **Target** (the Connection, then `db.collection`; the Connection is always shown), Result.
 - **Filters**: Agent, Connection, Tool, Outcome (All · OK · Refused · Failed), **Time** (Any time, Last hour, Last 24 hours, Last 7 days, Last 30 days), and a **Session** chip when the page was opened for one session, removable like the namespace chip. The Connection and Tool options come from `agentAccess:list-call-facets`, so a Connection deleted since still filters by its last name. The Agent options come from the same read (every Agent with a call in the log, merged with the Agents that exist now); one whose token was revoked reads "{name} (revoked)", so its calls can still be isolated.
 - The detail panel gains **View session** when the row has one.
+- **Result** says what came back in the tool's own unit and, for a cut result, why: `50 documents · 38 ms`, `1 count · 38 ms`, `50 documents · cut at the limit (50)`, `12 documents · cut at the size limit`, `200 documents · cut at the limit (200) and the size limit` when both hit, and just `7 documents · cut` for a row written before the reason was stored (X27 §11.1). The unit by tool: `find` and `aggregate` documents, `distinct` values, `collection_schema`, `describe_collection` and `suggest_references` "documents sampled" (the count is what was read to build the answer, not what the answer holds), a `count` always "1 count" (the number it holds is the answer, not rows read), `list_connections` Connections, `list_databases` databases, `list_collections` and `describe_database` collections, `search_catalog` matches, `list_indexes` indexes, `list_references` rules, `propose_reference_rule` Proposals, and "items" for any tool not named. A limit cut quotes its number only where the count is the row cap; for a sampling tool and for `list_connections` it reads just "cut at the limit". A size cut never quotes a number, since the stored size includes the wrapper and the cap can be raised by `maxKiB`, which a row does not store.
 - The table fills the page and is virtualized with `react-window`. It is a `role="grid"` with a header row screen readers read and `aria-rowcount`. Arrow keys move between rows, Enter or Space opens a row's detail, and older rows load as the end comes into view. When an older read fails, the rows already shown stay, and "Could not load older calls." appears beside a **Retry** button that reads the same page again; a failure is never taken for the end of the log.
 - The time cell's tooltip is the local date and time, never the stored UTC text.
 
@@ -401,6 +418,9 @@ A real profile had 61 sessions, 59 of them with no call. The Agent page blanked 
 - The session page loads with one `get-session` and one `session-reached` call, labels itself with its start time, steps to the previous and next session, and its Reached pills open filtered activity.
 - All activity names the Agent and Connection of every row, filters by tool, session and time, offers deleted Connections from the log, opens a row's session, stays smooth over thousands of rows, and is a keyboard-usable grid.
 - Needs you shows one item per Connection with Not now for all.
+- The app icon's badge carries the in-app count and clears at zero; with the preference on and the window not focused, each new item shows one notification and none for what was open at launch; the preference is off until the user turns it on.
+- Setup says why the bridge is not installed, from a fixed list, and Retry copies it again.
+- A result says its tool's unit and, when cut, which limit cut it; a legacy cut row says only "cut".
 - Crumbs and the Last Agent call cell navigate; no time is shown or tooltipped in UTC.
 
 ### 19.10 Test cases
@@ -411,6 +431,9 @@ A real profile had 61 sessions, 59 of them with no call. The Agent page blanked 
 - `agents-sidebar-model.spec.ts` (extend): live and ended lines with call counts, markers, hidden empties, the Show all count.
 - `agents-page.spec.ts` (extend): the session label with its start time; crumbs carrying their pages.
 - `needs-you.spec.ts` (extend): grouping by Connection, the badge counting groups.
+- `needs-you-notices.spec.ts` (new): the count and entries main notifies by, and `notificationsFor`: only new, only unfocused, only with the preference on, names cut at 60 code points with bidi and zero-width characters dropped, an emoji never split, markup escaped.
+- `needs-you-focus.spec.ts` (new): a click with no window opens one and focuses it once its page has loaded; a click while loading is held.
+- `agent-bridge-reason.spec.ts` (new): each reason of the fixed list.
 - `agents-home-model.spec.ts` (extend): Last Agent call with refused and failed.
 - An `agentsTime` test: past five weeks, the local date.
 
@@ -421,6 +444,14 @@ A real profile had 61 sessions, 59 of them with no call. The Agent page blanked 
 - `agents-session-page.spec.tsx` (extend): one `getSession` and one `sessionReached` call, previous and next, Reached pills navigating, the outcome filter, the failed state.
 - `agents-all-activity.spec.tsx` (new): columns, every filter, facet options including a deleted Connection, View session, grid roles and keyboard, 2,000 rows rendering only a window of them.
 - `needs-you-list.spec.tsx` (extend): a group of three, Open once, Not now for all dismissing three pairs.
+- `agents-notify-outside.spec.tsx` (new): the preference's switch (off by default, saved both ways, put back on a refusal) and the click that brings Home forward.
+- `agents-setup-capabilities.spec.tsx` (extend): the bridge line with its reason and Retry.
+
+**Integration**
+
+- `needs-you-notifier.spec.ts` (new): the badge count over real requests and Proposals, the notification's rules, a look that triggers another.
+- `migration-027-agent-read-log-cut-reason.spec.ts` (new): over a populated database, the column and its CHECK, legacy rows reading as cut with no reason.
+- `agent-read-log.spec.ts`, `agent-access-handlers.spec.ts` (extend): the reason stored and read back; `bridgeError` and `install-bridge`.
 
 **E2E**
 

@@ -185,6 +185,12 @@ const api: IpcApi = {
     setShared: (input) => call(IPC_CHANNELS.agentAccessSetShared, input),
     revokeToken: (input) => call(IPC_CHANNELS.agentAccessRevokeToken, input),
     removeBridge: () => call(IPC_CHANNELS.agentAccessRemoveBridge, {}),
+    installBridge: () => call(IPC_CHANNELS.agentAccessInstallBridge, {}),
+    onFocusNeedsYou: (cb) => {
+      const listener = () => cb();
+      ipcRenderer.on(IPC_CHANNELS.agentAccessFocusNeedsYouEvent, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.agentAccessFocusNeedsYouEvent, listener);
+    },
     onState: (cb) => {
       const listener = (_evt: unknown, state: unknown) => cb(state as Parameters<typeof cb>[0]);
       ipcRenderer.on(IPC_CHANNELS.agentAccessStateEvent, listener);

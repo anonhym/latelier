@@ -334,6 +334,7 @@ describe('AgentReadLogRepo.listCalls', () => {
         serverCode: null,
         codeName: null,
         truncated: true,
+        appliedLimits: null,
         errorMessage: null,
         request: '{"filter":{"ssn":"123-45-6789"}}',
         requestTruncated: false,
@@ -342,6 +343,36 @@ describe('AgentReadLogRepo.listCalls', () => {
     ]);
     // Still sealed at rest: only the answer holds the text.
     expect(cellType(tmp.db, 'agent_read_log', 'request_json', id)).toBe('blob');
+  });
+
+  it.each([
+    [['limit'], 'limit'],
+    [['bytes'], 'bytes'],
+    [['limit', 'bytes'], 'limit,bytes'],
+    [['bytes', 'limit'], 'limit,bytes'],
+  ] as const)('stores the limits %j that cut a result as %s and reads them back in the list', (limits, stored) => {
+    const id = repo.insert(entry({ truncated: true, appliedLimits: [...limits] }));
+    const row = tmp.db.prepare('SELECT applied_limits FROM agent_read_log WHERE id = ?').get(id) as { applied_limits: string };
+    expect(row.applied_limits).toBe(stored);
+    expect(all()[0]!.appliedLimits).toEqual(stored.split(','));
+  });
+
+  it('stores null, and reads null, for a result that was not cut or whose reason is not known', () => {
+    repo.insert(entry({ truncated: false, appliedLimits: [] }));
+    repo.insert(entry({ truncated: true }));
+    repo.insert(entry({ truncated: true, appliedLimits: null }));
+    expect(tmp.db.prepare('SELECT applied_limits FROM agent_read_log').all()).toEqual([
+      { applied_limits: null },
+      { applied_limits: null },
+      { applied_limits: null },
+    ]);
+    expect(all().map((r) => r.appliedLimits)).toEqual([null, null, null]);
+  });
+
+  it('reads the reason on a summary read too, which leaves out the sealed cells', () => {
+    repo.insert(entry({ truncated: true, appliedLimits: ['bytes'] }));
+    const [row] = repo.listCalls({ outcome: 'all', fields: 'summary', limit: 10 });
+    expect(row).toMatchObject({ appliedLimits: ['bytes'], request: null, errorMessage: null });
   });
 
   it('gives a row written outside a session a null session, and a null request as null', () => {

@@ -390,6 +390,10 @@ export interface IpcApi {
     revokeToken: (input: { id: string }) => Promise<{ ok: true }>;
     /** Deletes the per-user copy of the Agent Bridge. Refused while Agent Access is on. */
     removeBridge: () => Promise<{ removed: boolean }>;
+    /** Copies the bundled bridge to the per-user path again (Setup's Retry) and answers with the state, which says why if it could not. */
+    installBridge: () => Promise<AgentAccessState>;
+    /** Main pushes this when the user clicked an OS notification: show Agents Home. Returns the unsubscribe. */
+    onFocusNeedsYou: (cb: () => void) => () => void;
     /** Main pushes the state on every change; returns the unsubscribe. */
     onState: (cb: (state: AgentAccessState) => void) => () => void;
     /**
@@ -823,6 +827,18 @@ export interface IpcApi {
 }
 
 // Channel name registry.
+/**
+ * The preference behind the OS notification for a request while the window is in the background (X30 §8.1).
+ * One definition for main, which reads it, and the renderer, which writes it.
+ */
+export const NOTIFY_OUTSIDE_WINDOW_KEY = 'agents.notifyOutsideWindow';
+
+/**
+ * The `bridgeError` of a build that does not ship the Agent Bridge. Retrying copies nothing new, so Setup does
+ * not offer it; main writes this exact text and the renderer compares against it.
+ */
+export const BRIDGE_NOT_BUNDLED_REASON = "this build of L'Atelier does not include it";
+
 export const IPC_CHANNELS = {
   // Connection CRUD -----------------------------------------
   connList:      'conn:list',
@@ -865,8 +881,10 @@ export const IPC_CHANNELS = {
   agentAccessSetShared:       'agentAccess:set-shared',
   agentAccessRevokeToken:     'agentAccess:revoke-token',
   agentAccessRemoveBridge:    'agentAccess:remove-bridge',
+  agentAccessInstallBridge:   'agentAccess:install-bridge',
   agentAccessStateEvent:      'agentAccess:state-event',
   agentAccessCallEvent:       'agentAccess:call-event',
+  agentAccessFocusNeedsYouEvent: 'agentAccess:focus-needs-you-event',
   agentAccessListCalls:       'agentAccess:list-calls',
   agentAccessListCallFacets:  'agentAccess:list-call-facets',
   agentAccessListSessions:    'agentAccess:list-sessions',
@@ -1144,6 +1162,7 @@ interface AdaptedSig {
   'agentAccess:set-shared':       { in: ApiArg<'agentAccess', 'setShared'>; out: ApiOut<'agentAccess', 'setShared'> };
   'agentAccess:revoke-token':     { in: ApiArg<'agentAccess', 'revokeToken'>; out: ApiOut<'agentAccess', 'revokeToken'> };
   'agentAccess:remove-bridge':    { in: EmptyObject; out: ApiOut<'agentAccess', 'removeBridge'> };
+  'agentAccess:install-bridge':   { in: EmptyObject; out: ApiOut<'agentAccess', 'installBridge'> };
   'agentAccess:list-calls':       { in: ApiArg<'agentAccess', 'listCalls'>; out: ApiOut<'agentAccess', 'listCalls'> };
   'agentAccess:list-call-facets': { in: EmptyObject; out: ApiOut<'agentAccess', 'listCallFacets'> };
   'agentAccess:list-sessions':    { in: ApiArg<'agentAccess', 'listSessions'>; out: ApiOut<'agentAccess', 'listSessions'> };

@@ -58,6 +58,7 @@ export function callRow(over: Partial<AgentCallRow> = {}): AgentCallRow {
     serverCode: null,
     codeName: null,
     truncated: false,
+    appliedLimits: null,
     errorMessage: null,
     request: JSON.stringify({ connectionId: 'c-shop', database: 'shop', collection: 'orders', filter: { status: 'shipped' } }),
     requestTruncated: false,

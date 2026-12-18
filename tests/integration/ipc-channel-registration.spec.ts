@@ -111,6 +111,7 @@ const PUSH_EVENT_CHANNELS = new Set<string>([
   IPC_CHANNELS.updatesStateEvent,
   IPC_CHANNELS.agentAccessStateEvent,
   IPC_CHANNELS.agentAccessCallEvent,
+  IPC_CHANNELS.agentAccessFocusNeedsYouEvent,
   IPC_CHANNELS.agentProposalsChangedEvent,
   IPC_CHANNELS.notesChangedEvent,
 ]);
