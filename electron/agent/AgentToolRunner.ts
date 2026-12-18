@@ -21,6 +21,7 @@ import {
 } from './errorMap.ts';
 import { layoutResult, metaLine } from './envelope.ts';
 import { openConnectionMessage, type OpenConnectionAnswer } from './openConnectionPause.ts';
+import { buildAppLink } from '../links/appLink.ts';
 import type { ZodDescribeContext } from './zodDescribe.ts';
 import type { AgentNoteProposals, AgentNotes, AgentProposals, AgentQueryRequests, AgentReferenceRules, AgentTool, ToolOutcome } from './tools.ts';
 
@@ -68,15 +69,21 @@ export interface AgentToolRunnerDeps {
 export interface AgentAskState {
   /** A 2026-07-28 request from a client that declares form elicitation. */
   canAsk: boolean;
+  /** A 2026-07-28 request from a client that declares URL-mode elicitation; absent means it does not. */
+  canAskUrl?: boolean;
   answer: OpenConnectionAnswer;
 }
 
 const NEVER_ASK: AgentAskState = { canAsk: false, answer: 'none' };
 
-/** A call either ends with a result or pauses with the one question X29 asks. */
+/**
+ * A call either ends with a result or pauses with the one question X29 asks:
+ * as a URL-mode elicitation when `url` is set (the Connection's app link,
+ * X32 §8), otherwise as a form.
+ */
 export type AgentCallReply =
   | { kind: 'result'; result: AgentCallResult; closeSession: boolean }
-  | { kind: 'ask'; message: string };
+  | { kind: 'ask'; message: string; url: string | null };
 
 /** A cut for any string lifted from the Agent's arguments into a log column. */
 const MAX_LOGGED_NAME = 256;
@@ -200,7 +207,7 @@ export class AgentToolRunner {
     const target = this.target(rawArgs);
     const declined =
       failure?.code === 'NOT_OPEN' && target.connectionId !== null && this.deps.openDeclined?.(session.sessionId, target.connectionId) === true;
-    const question = failure?.code === 'NOT_OPEN' ? this.question(ask, target.connectionName, declined) : null;
+    const question = failure?.code === 'NOT_OPEN' ? this.question(ask, target.connectionId, target.connectionName, declined) : null;
     if (failure?.code === 'NOT_OPEN' && question === null) {
       if (ask.answer === 'accept' && target.connectionId !== null && this.deps.gate.isOpening(target.connectionId)) {
         // The user did open it: the pool has not finished, so "asked the user" would be wrong.
@@ -271,7 +278,7 @@ export class AgentToolRunner {
     this.deps.onRowWritten?.({ id: rowId, ...summary }, { answered: ask.answer !== 'none' });
     if (!failure) this.announce(outcome!);
 
-    if (question !== null) return { kind: 'ask', message: question };
+    if (question !== null) return { kind: 'ask', ...question };
     if (failure) {
       return { kind: 'result', result: { isError: true, content: [{ type: 'text', text }] }, closeSession };
     }
@@ -324,14 +331,23 @@ export class AgentToolRunner {
 
   /**
    * The question for a call the gate refused with NOT_OPEN, or null when this
-   * call may not ask: the client cannot show a form, or it already answered.
+   * call may not ask: the client can show neither a form nor the Connection's
+   * link, or it already answered. A client that takes a URL gets the link,
+   * which the user follows to see the Connection (X32 §8).
    * A Connection whose name cannot be read is not asked about: the gate passed
    * it as shared, so a missing row means it went away in between. One the user
    * dismissed is not asked about either: they already said no.
    */
-  private question(ask: AgentAskState, connectionName: string | null, declined: boolean): string | null {
-    if (!ask.canAsk || ask.answer !== 'none' || connectionName === null || declined) return null;
-    return openConnectionMessage(connectionName);
+  private question(
+    ask: AgentAskState,
+    connectionId: string | null,
+    connectionName: string | null,
+    declined: boolean,
+  ): { message: string; url: string | null } | null {
+    if (ask.answer !== 'none' || connectionId === null || connectionName === null || declined) return null;
+    const url = ask.canAskUrl === true ? buildAppLink({ kind: 'connection', connectionId }) : null;
+    if (url === null && !ask.canAsk) return null;
+    return { message: openConnectionMessage(connectionName), url };
   }
 
   /** The Connection, database and collection an Agent named, whether or not the call was allowed. */

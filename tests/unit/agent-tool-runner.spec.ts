@@ -172,9 +172,30 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
   it('asks when it may, writing an INPUT_REQUIRED row with no data first', async () => {
     const { r, rows, written } = pausing();
     const reply = await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'none' });
-    expect(reply).toEqual({ kind: 'ask', message: `The Connection "prod" is closed. Open it in L'Atelier, then accept to continue.` });
+    expect(reply).toEqual({ kind: 'ask', message: `The Connection "prod" is closed. Open it in L'Atelier, then accept to continue.`, url: null });
     expect(rows).toEqual([expect.objectContaining({ outcome: 'INPUT_REQUIRED', docCount: 0, bytes: 0, truncated: false, connectionName: 'prod' })]);
     expect(written).toEqual(['INPUT_REQUIRED']);
+  });
+
+  it("asks a client that takes a URL with the Connection's link, with or without form (X32 §8)", async () => {
+    for (const canAsk of [false, true]) {
+      const { r, written } = pausing();
+      const reply = await r.call(session, 'find', findArgs, signal, { canAsk, canAskUrl: true, answer: 'none' });
+      expect(reply).toEqual({
+        kind: 'ask',
+        message: `The Connection "prod" is closed. Open it in L'Atelier, then accept to continue.`,
+        url: `latelier://connection/${CONNECTION}`,
+      });
+      expect(written).toEqual(['INPUT_REQUIRED']);
+    }
+  });
+
+  it('never asks a URL-only client about a Connection id that makes no link', async () => {
+    // The tool input takes an uppercase UUID; an app link holds only the app's own lowercase ids.
+    const { r, rows } = pausing();
+    const reply = await r.call(session, 'find', { ...findArgs, connectionId: CONNECTION.toUpperCase() }, signal, { canAsk: false, canAskUrl: true, answer: 'none' });
+    expect(reply.kind).toBe('result');
+    expect(rows.map((row) => row.outcome)).toEqual(['NOT_OPEN']);
   });
 
   it('writes the session on every row, and hands the stored row, id included and request left out, to onRowWritten', async () => {

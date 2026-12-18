@@ -434,7 +434,6 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
 
     it.each<[string, ConnectAgentOptions]>([
       ['a modern client without elicitation', { modern: true }],
-      ['a modern client with URL elicitation only', { modern: true, capabilities: { elicitation: { url: {} } } }],
       ['a legacy client, even one that declares form elicitation', { capabilities: FORM }],
     ])('never asks %s', async (_label, options) => {
       const { socketPath, token } = await start();
@@ -445,6 +444,31 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       expect(textOf(result)).toMatch(/^NOT_OPEN: /);
       expect(asked).toHaveLength(0);
       expect(rows().map((r) => r.outcome)).toEqual(['NOT_OPEN']);
+    });
+
+    it.each<[string, Record<string, unknown>, 'url' | 'form']>([
+      ['URL elicitation only', { url: {} }, 'url'],
+      ['both modes', { form: {}, url: {} }, 'url'],
+      ['form only', { form: {} }, 'form'],
+    ])("asks a modern client with %s, by the Connection's link when it takes a URL (X32 §8)", async (_label, elicitation, mode) => {
+      const { socketPath, token } = await start();
+      h.addConnection(CLOSED_ID, 'prod', { shared: true });
+      const seen: unknown[] = [];
+      const onElicit: ElicitAnswer = async (params) => {
+        seen.push(params);
+        return { action: 'accept' };
+      };
+      const modern = await agentFor(socketPath, token, { modern: true, capabilities: { elicitation }, onElicit });
+      // Accepting a link only means the user followed it: the retry reads the Connection's real state.
+      expect(textOf(await modern.client.callTool(findOn(CLOSED_ID)))).toBe(`NOT_OPEN: ${notOpenAskedMessage(CLOSED_ID)}`);
+      const message = `The Connection "prod" is closed. Open it in L'Atelier, then accept to continue.`;
+      expect(seen).toEqual([
+        mode === 'url'
+          ? expect.objectContaining({ mode: 'url', message, url: `latelier://connection/${CLOSED_ID}` })
+          : expect.objectContaining({ message, requestedSchema: expect.anything() }),
+      ]);
+      if (mode === 'form') expect(seen[0]).not.toHaveProperty('url');
+      expect(rows().map((r) => r.outcome)).toEqual(['INPUT_REQUIRED', 'NOT_OPEN']);
     });
 
     it('never asks about a Connection that is not shared', async () => {

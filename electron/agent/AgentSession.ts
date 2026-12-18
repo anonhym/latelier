@@ -18,6 +18,7 @@ import { sessionRecordFailedLine } from './handshake.ts';
 import {
   OPEN_CONNECTION_KEY,
   acceptsFormElicitation,
+  acceptsUrlElicitation,
   clientInfoOf,
   envelopeClientInfo,
   openConnectionAnswer,
@@ -256,7 +257,11 @@ export class AgentSession {
         ...(modern ? envelopeClientInfo(envelope) : clientInfoOf(server.getClientVersion())),
       };
       const ask: AgentAskState = modern
-        ? { canAsk: acceptsFormElicitation(envelope), answer: openConnectionAnswer(inputResponses, droppedInputResponseKeys) }
+        ? {
+            canAsk: acceptsFormElicitation(envelope),
+            canAskUrl: acceptsUrlElicitation(envelope),
+            answer: openConnectionAnswer(inputResponses, droppedInputResponseKeys),
+          }
         : { canAsk: false, answer: 'none' };
       this.inFlight += 1;
       let reply: Awaited<ReturnType<AgentToolRunner['call']>>;
@@ -266,9 +271,11 @@ export class AgentSession {
         this.callFinished();
       }
       if (reply.kind === 'ask') {
-        return inputRequired({
-          inputRequests: { [OPEN_CONNECTION_KEY]: inputRequired.elicit({ message: reply.message, requestedSchema: EMPTY_FORM }) },
-        });
+        const request =
+          reply.url === null
+            ? inputRequired.elicit({ message: reply.message, requestedSchema: EMPTY_FORM })
+            : inputRequired.elicitUrl({ message: reply.message, url: reply.url });
+        return inputRequired({ inputRequests: { [OPEN_CONNECTION_KEY]: request } });
       }
       // After the response is queued: closing now would drop it.
       if (reply.closeSession) setImmediate(() => this.close(this.deps.refusedReason()));

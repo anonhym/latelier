@@ -59,6 +59,18 @@ export function acceptsFormElicitation(envelope: unknown): boolean {
 }
 
 /**
+ * Whether the request's declared capabilities cover a URL-mode elicitation:
+ * `elicitation.url` and nothing less, as the SDK's outbound check requires.
+ */
+export function acceptsUrlElicitation(envelope: unknown): boolean {
+  if (!isRecord(envelope)) return false;
+  const capabilities = envelope[CLIENT_CAPABILITIES_META_KEY];
+  if (!isRecord(capabilities)) return false;
+  const elicitation = capabilities.elicitation;
+  return isRecord(elicitation) && elicitation.url !== undefined;
+}
+
+/**
  * Where a call stands on the question: not asked yet, accepted, or answered
  * any other way. A malformed answer, or one the SDK dropped as malformed,
  * counts as answered: one call never asks twice.
