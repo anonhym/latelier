@@ -55,6 +55,12 @@ describe('Settings: Agent Access', () => {
     expect((sw as HTMLInputElement).checked).toBe(false);
   });
 
+  it('offers the notification preference beside the switch, off by default', async () => {
+    mount(ON);
+    const sw = await screen.findByRole('switch', { name: "Notify me when an Agent needs me and L'Atelier is in the background" });
+    expect((sw as HTMLInputElement).checked).toBe(false);
+  });
+
   it('on but not listening: the same one-line reason shows beside the switch', async () => {
     mount({ ...ON, listenError: 'permission was denied on the socket folder' });
     expect((await screen.findByRole('alert')).textContent).toBe(

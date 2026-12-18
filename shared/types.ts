@@ -1976,6 +1976,11 @@ export interface AgentCallSummary {
   /** The server's validated code name on a `DB_ERROR` row, else null. Untrusted text. */
   codeName: string | null;
   truncated: boolean;
+  /**
+   * Which limits cut the answer: `limit` (the row cap), `bytes` (the size cap) or both. Null when it was not cut,
+   * and on a row written before the reason was stored, where `truncated` alone says it was cut (X27 §11.1).
+   */
+  appliedLimits: Array<'limit' | 'bytes'> | null;
 }
 
 /** A row from `agentAccess:list-calls`: the summary plus the request, decrypted in main for that call only. */
@@ -2157,6 +2162,11 @@ export interface AgentAccessState {
   sessions: AgentSessionInfo[];
   tokens: AgentTokenInfo[];
   bridgeInstalled: boolean;
+  /**
+   * Why the bridge copy is missing, as a short phrase from main's fixed list (X30 §7); null when it is installed,
+   * and before main has tried. Never a path or an OS message.
+   */
+  bridgeError: string | null;
   bridgePath: string;
   /** The `claude mcp add` command for this bridge, with a placeholder where the token goes. Never holds a token. */
   claudeCodeCommand: string;

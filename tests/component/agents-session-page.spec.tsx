@@ -400,7 +400,7 @@ describe('the session page', () => {
     });
     await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(4));
     const results = screen.getAllByTestId('activity-result').map((r) => r.textContent);
-    expect(results).toEqual(['asked you to open Shop (prod)', 'failed · timed out', 'refused · not open', '50 docs · 38 ms']);
+    expect(results).toEqual(['asked you to open Shop (prod)', 'failed · timed out', 'refused · not open', '50 documents · 38 ms']);
     const rows = screen.getAllByTestId('activity-row');
     expect(rows.map((r) => r.dataset.refused ?? null)).toEqual([null, null, 'true', null]);
     expect(rows.map((r) => r.dataset.failed ?? null)).toEqual([null, 'true', null, null]);

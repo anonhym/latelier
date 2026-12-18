@@ -27,6 +27,7 @@ const VALID: Record<string, unknown> = {
   'update.toastShownFor': '0.20.0',
   'refs.discovery.never': ['conn|["shop","orders","customerId","shop","customers","_id"]'],
   'sidebar.mode': 'agents',
+  'agents.notifyOutsideWindow': true,
   [CONN_KEY]: true,
 };
 
@@ -102,6 +103,8 @@ describe('prefKeys', () => {
     ['ui.connections.pinned', [1]],
     ['ui.connections.pinned', [UUID.slice(1)]],
     ['ui.connections.pinned', Array.from({ length: 501 }, () => UUID)],
+    ['agents.notifyOutsideWindow', 'true'],
+    ['agents.notifyOutsideWindow', 1],
     ['refs.discovery.never', 'a'],
     ['refs.discovery.never', [1]],
     ['refs.discovery.never', ['x'.repeat(1025)]],

@@ -110,7 +110,7 @@ describe('All activity: the table', () => {
     const grid = screen.getByRole('grid');
     expect(within(grid).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Time', 'Agent', 'Tool', 'Target', 'Result']);
     const cells = within(rowOf('a')).getAllByRole('gridcell').map((c) => c.textContent);
-    expect(cells.slice(1)).toEqual(['laptop-claude · claude-code', 'find', 'Shop (prod) › shop.orders', '50 docs · 38 ms']);
+    expect(cells.slice(1)).toEqual(['laptop-claude · claude-code', 'find', 'Shop (prod) › shop.orders', '50 documents · 38 ms']);
   });
 
   it('reads a row whose Connection is gone as "(deleted Connection <short id>)", and one with no token as an unknown Agent', async () => {

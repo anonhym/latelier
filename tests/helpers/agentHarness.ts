@@ -76,11 +76,19 @@ export class FakeBridge implements BridgeHandle {
   installed = false;
   /** How many times the service asked for a copy. */
   copies = 0;
+  /** What the next copy does: set it to fail the next ensureCopy with this reason, as the real installer would. */
+  failWith: string | null = null;
+  private failure: string | null = null;
+  failureReason(): string | null {
+    return this.failure;
+  }
   isInstalled(): boolean {
     return this.installed;
   }
-  ensureCopy(): 'copied' {
+  ensureCopy(): 'copied' | 'failed' {
     this.copies += 1;
+    this.failure = this.failWith;
+    if (this.failWith !== null) return 'failed';
     this.installed = true;
     return 'copied';
   }

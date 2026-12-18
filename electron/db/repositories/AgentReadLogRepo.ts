@@ -47,6 +47,22 @@ export function capErrorMessage(text: string): string {
   return bytes.subarray(0, end).toString('utf8');
 }
 
+type AppliedLimits = AgentCallRow['appliedLimits'];
+
+/** The column's text for the limits a call hit: `limit` first when both, and null for a call that was not cut. */
+export function encodeAppliedLimits(limits: AppliedLimits | undefined): string | null {
+  if (!limits || limits.length === 0) return null;
+  const hitLimit = limits.includes('limit');
+  const hitBytes = limits.includes('bytes');
+  if (hitLimit && hitBytes) return 'limit,bytes';
+  return hitLimit ? 'limit' : 'bytes';
+}
+
+function decodeAppliedLimits(cell: string | null): AppliedLimits {
+  if (cell === null) return null;
+  return cell === 'limit,bytes' ? ['limit', 'bytes'] : [cell as 'limit' | 'bytes'];
+}
+
 /** One session's counters moving by one call. */
 interface SessionBump {
   sessionId: string;
@@ -75,6 +91,8 @@ export interface AgentReadLogEntry {
   durationMs: number;
   outcome: AgentOutcome;
   truncated: boolean;
+  /** The limits that cut the answer, when it was cut; absent or null otherwise. */
+  appliedLimits?: AppliedLimits;
   /** The server's numeric code of a `DB_ERROR`; absent or null on every other row. */
   serverCode?: number | null;
   /** The validated code name that came with `serverCode`; absent or null otherwise. */
@@ -87,7 +105,7 @@ const OUTCOMES: ReadonlySet<string> = new Set<string>(['ok', 'INPUT_REQUIRED', .
 
 /** Every column but the two sealed ones: what a `summary` read selects, so it never even loads them. */
 const SUMMARY_COLUMNS =
-  'id, session_id, ts, token_id, token_name, client_name, client_version, connection_id, connection_name, database, collection, tool, doc_count, bytes, duration_ms, outcome, truncated, server_code, code_name';
+  'id, session_id, ts, token_id, token_name, client_name, client_version, connection_id, connection_name, database, collection, tool, doc_count, bytes, duration_ms, outcome, truncated, applied_limits, server_code, code_name';
 
 interface LogDbRow {
   id: string;
@@ -109,6 +127,7 @@ interface LogDbRow {
   duration_ms: number;
   outcome: string;
   truncated: number;
+  applied_limits: string | null;
   server_code: number | null;
   code_name: string | null;
   /** Absent from a `summary` read. */
@@ -144,11 +163,11 @@ export class AgentReadLogRepo {
       INSERT INTO agent_read_log
         (id, session_id, ts, token_id, token_name, client_name, client_version, connection_id, connection_name,
          database, collection, tool, request_json, doc_count, bytes, duration_ms, outcome, truncated,
-         server_code, code_name, error_message)
+         applied_limits, server_code, code_name, error_message)
       VALUES
         (@id, @session_id, @ts, @token_id, @token_name, @client_name, @client_version, @connection_id, @connection_name,
          @database, @collection, @tool, @request_json, @doc_count, @bytes, @duration_ms, @outcome, @truncated,
-         @server_code, @code_name, @error_message)
+         @applied_limits, @server_code, @code_name, @error_message)
     `);
     // The session's lifetime counters move with the row (X27 §17.6). `last_call_at` only moves forward,
     // so it stays the newest `ts` whatever order rows arrive in, as the backfill's MAX(ts) is. A session
@@ -267,6 +286,7 @@ export class AgentReadLogRepo {
       duration_ms: entry.durationMs,
       outcome: entry.outcome,
       truncated: entry.truncated ? 1 : 0,
+      applied_limits: encodeAppliedLimits(entry.appliedLimits),
       server_code: entry.serverCode ?? null,
       code_name: entry.codeName ?? null,
       error_message: errorMessage,
@@ -323,6 +343,7 @@ export class AgentReadLogRepo {
         serverCode: row.server_code,
         codeName: row.code_name,
         truncated: row.truncated === 1,
+        appliedLimits: decodeAppliedLimits(row.applied_limits),
         errorMessage,
         request,
         requestTruncated: request !== null && isTruncatedMarker(request, REQUEST_JSON_MAX_BYTES),

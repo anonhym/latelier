@@ -218,6 +218,8 @@ export class AgentToolRunner {
       serverCode: detail?.code === 'DB_ERROR' ? (detail.serverCode ?? null) : null,
       codeName: detail?.code === 'DB_ERROR' ? (detail.codeName ?? null) : null,
       truncated: failure ? false : outcome!.truncated === true,
+      // A tool that did not say which limit it hit leaves the reason unknown, which reads as none.
+      appliedLimits: failure || !outcome!.appliedLimits?.length ? null : outcome!.appliedLimits,
     };
     let rowId: string;
     const commit = failure ? undefined : outcome!.commit;
