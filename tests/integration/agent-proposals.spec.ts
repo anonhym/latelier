@@ -506,7 +506,7 @@ describe('Agent Proposals (X28)', () => {
       ]);
     });
 
-    it('Never for this pair declines it, adds X26’s key to the Never list, and the pair is refused from then on', async () => {
+    it('Decline declines it, adds X26’s key to the Never list, and the pair is refused from then on', async () => {
       h.appState.set(NEVER_PAIRS_KEY, ['older']);
       const id = idOf(await propose(a));
       h.proposals.later(id);
@@ -519,7 +519,7 @@ describe('Agent Proposals (X28)', () => {
       expect(() => h.proposals.decline(id)).toThrow(expect.objectContaining({ code: 'CONFLICT' }));
     });
 
-    it('Never for this pair stays undone when the Never list cannot be written: the Proposal is still open and nothing is announced', async () => {
+    it('Decline stays undone when the Never list cannot be written: the Proposal is still open and nothing is announced', async () => {
       const id = idOf(await propose(a));
       const set = vi.spyOn(h.appState, 'setDeferred').mockImplementation(() => {
         throw new Error('disk I/O error');
@@ -533,7 +533,7 @@ describe('Agent Proposals (X28)', () => {
       expect(h.proposalRepo.findById(id)!.status).toBe('declined');
     });
 
-    it('Never for this pair leaves no cached Never entry when its transaction fails to commit, so the pair can still be proposed', async () => {
+    it('Decline leaves no cached Never entry when its transaction fails to commit, so the pair can still be proposed', async () => {
       const id = idOf(await propose(a));
       expect(h.appState.get(NEVER_PAIRS_KEY)).toBeNull();
       // Runs the whole decision, then fails where COMMIT would: SQLite rolls every write of it back.
@@ -553,7 +553,7 @@ describe('Agent Proposals (X28)', () => {
       expect(idOf(await propose(b))).toBe(id);
     });
 
-    it('Never for this pair stays decided when a Never-list listener throws: the cache and the database agree', async () => {
+    it('Decline stays decided when a Never-list listener throws: the cache and the database agree', async () => {
       const id = idOf(await propose(a));
       h.appState.subscribe(NEVER_PAIRS_KEY, () => {
         throw new Error('listener failed');

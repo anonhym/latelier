@@ -21,6 +21,11 @@ export type AgentsPage =
       since?: SinceWindow;
       /** A call to open, from a `latelier://call/` link (X32 §6). Not a filter: it names one row. */
       callId?: string;
+      /**
+       * Stamped by the tab on each landing of a call link, so a second link to the same
+       * call is a new ask: the table opens it again after the user closed it or scrolled away.
+       */
+      seekNonce?: number;
     }
   | { kind: 'agent'; tokenId: string }
   | {
@@ -45,7 +50,7 @@ export const HOME_PAGE: AgentsPage = { kind: 'home' };
 
 export type ActivityPage = Extract<AgentsPage, { kind: 'activity' }>;
 /** What All activity's filters hold: every field of its page but the kind and the call it was opened on. */
-export type ActivityFilters = Omit<ActivityPage, 'kind' | 'callId'>;
+export type ActivityFilters = Omit<ActivityPage, 'kind' | 'callId' | 'seekNonce'>;
 
 /**
  * What a page remembers of how it was left, for the life of the Agents tab

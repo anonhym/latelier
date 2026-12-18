@@ -237,6 +237,17 @@ describe('a latelier:// link on the Workspace', () => {
       expect(m.error).not.toHaveBeenCalled();
     });
 
+    it('opens the same call again when its link lands a second time after the user closed it', async () => {
+      const m = mountOnActivity(CALL_ID);
+      await screen.findAllByTestId('activity-row');
+      await waitFor(() => expect(expanded(CALL_ID)).toBe('true'));
+      fireEvent.click(rowOf(CALL_ID));
+      await waitFor(() => expect(expanded(CALL_ID)).toBe('false'));
+      await m.send({ kind: 'call', callId: CALL_ID });
+      await waitFor(() => expect(expanded(CALL_ID)).toBe('true'));
+      expect(m.error).not.toHaveBeenCalled();
+    });
+
     it('opens the call of a second link after the user filtered the list', async () => {
       const m = mountOnActivity(CALL_ID);
       await screen.findAllByTestId('activity-row');

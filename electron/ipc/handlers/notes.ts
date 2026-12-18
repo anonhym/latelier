@@ -11,8 +11,11 @@ const Name = z.string().min(1).max(255);
 const FieldPath = z.string().max(4096);
 const Text = z.string().max(4096);
 
+// Every input is strict: an unknown key is a VALIDATION error, so a stray field
+// (above all on the destructive deleteUnreviewed, whose payload is the user's
+// confirmation) is refused rather than silently dropped.
 // A namespace needs its Database: `collection` alone would answer a question nobody asked.
-const ListInputSchema = z.object({
+const ListInputSchema = z.strictObject({
   connectionId: NonEmpty,
   dbName: Name.optional(),
   collection: Name.optional(),
@@ -20,7 +23,7 @@ const ListInputSchema = z.object({
   message: 'dbName is required with collection',
 });
 
-const SetInputSchema = z.object({
+const SetInputSchema = z.strictObject({
   owner: SettingOwnerSchema,
   dbName: Name,
   collection: Name.optional(),
@@ -29,7 +32,7 @@ const SetInputSchema = z.object({
   allowDetected: z.boolean().optional(),
 });
 
-const OverrideInputSchema = z.object({
+const OverrideInputSchema = z.strictObject({
   connectionId: NonEmpty,
   sharedNoteId: NonEmpty,
   patch: z.union([
@@ -38,11 +41,11 @@ const OverrideInputSchema = z.object({
   ]),
 });
 
-const IdInputSchema = z.object({ id: NonEmpty });
-const ListUnreviewedInputSchema = z.object({ tokenId: NonEmpty.optional() });
+const IdInputSchema = z.strictObject({ id: NonEmpty });
+const ListUnreviewedInputSchema = z.strictObject({ tokenId: NonEmpty.optional() });
 // `count` is the number the user confirmed: main deletes only when the Agent still has exactly that many.
-const DeleteUnreviewedInputSchema = z.object({ tokenId: NonEmpty, count: z.number().int().min(0) });
-const CopyInputSchema = z.object({
+const DeleteUnreviewedInputSchema = z.strictObject({ tokenId: NonEmpty, count: z.number().int().min(0) });
+const CopyInputSchema = z.strictObject({
   connectionId: NonEmpty,
   dbName: Name,
   from: Name,

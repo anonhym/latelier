@@ -160,9 +160,8 @@ describe('Save Notes without asking (X31 §6)', () => {
       expect(await invoke(IPC_CHANNELS.agentAccessRenameToken, { id: tokenA, name: 'renamed', ...smuggled })).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
       expect(await invoke(IPC_CHANNELS.agentAccessConnectClient, { name: 'New', client: 'cursor', ...smuggled })).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
       expect(await invoke(IPC_CHANNELS.agentAccessCopySetup, { id: tokenA, client: 'cursor', ...smuggled })).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
-      // The notes:* schemas are not strict: zod strips an unknown key instead of refusing it, so notes:set
-      // saves the user's Note and nothing more, and the column stays as it was.
-      await ok(IPC_CHANNELS.notesSet, { owner: { connectionId: conn }, dbName: 'shop', collection: 'orders', text: 'Orders.', tokenId: tokenA, ...smuggled });
+      // The notes:* schemas are strict too: notes:set refuses the key and saves nothing.
+      expect(await invoke(IPC_CHANNELS.notesSet, { owner: { connectionId: conn }, dbName: 'shop', collection: 'orders', text: 'Orders.', ...smuggled })).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
       expect(h.tmp.db.prepare('SELECT save_notes_unreviewed AS v FROM agent_tokens ORDER BY id').all()).toEqual([{ v: 0 }, { v: 0 }]);
       expect(h.boxes).toEqual([]);
     });

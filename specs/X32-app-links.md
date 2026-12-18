@@ -105,7 +105,7 @@ The renderer's `AppLinkRoute` (mounted in `RootLayout`) brings the Workspace to 
   - On a Connection that is not open: the Connection revealed, as for a Connection link, and the notice "Open the Connection to see {database}.{collection}." Nothing connects.
 - **Proposal:** Agents mode, Home, with the Proposal open for review in Needs you (X30 §8). A Proposal that is not open, because it was decided or never existed, gets the bad-link notification.
 - **Session:** Agents mode and the session's page. A session the Agent Read Log does not have gets the bad-link notification.
-- **Call:** Agents mode and All activity with no filters, so no saved filter can hide the call, with that call's detail open and its row highlighted. A second link, or a different one, that arrives while All activity is already showing does the same again: the table drops the call it had open and opens the new one. The filters the user had are not forgotten by this: a later bare visit to All activity brings them back. A call that is not among the rows loaded so far shows an inline note under the table, above its Load older: "This call is not in the loaded rows.", or "This call is not in the Agent Read Log." once every older row has loaded.
+- **Call:** Agents mode and All activity with no filters, so no saved filter can hide the call, with that call's detail open and its row highlighted. A second link, or a different one, that arrives while All activity is already showing does the same again: the table drops the call it had open and opens the new one. The same call linked twice counts as two links: after the user closed its detail or scrolled away, the second link opens it and brings it into view again (each landing is stamped with a fresh number the table reacts to). The filters the user had are not forgotten by this: a later bare visit to All activity brings them back. A call that is not among the rows loaded so far shows an inline note under the table, above its Load older: "This call is not in the loaded rows.", or "This call is not in the Agent Read Log." once every older row has loaded.
 - **A Connection id that matches no saved Connection, an invalid link, or any other miss:** the error notification "This L'Atelier link does not point to anything here." Nothing else changes.
 
 Each check reads only app state: the Connection list, the open Proposals, the stored sessions. None reaches a database.
@@ -132,7 +132,7 @@ When a modern-era request declares `elicitation.url`, the open-Connection questi
 
 - Each of the five targets lands where §6 says, from a running app and from a cold start.
 - A collection link opens its tab without running a query, and a link to an `admin`, `local` or `config` database or a `system.*` collection shows the bad-link notification.
-- A call link that lands while All activity is showing opens that call, even after an earlier call link or a filter change.
+- A call link that lands while All activity is showing opens that call, even after an earlier call link, a filter change, or the user closing that call's detail.
 - A link to a closed Connection reveals it without connecting it. A collection link on a closed Connection reveals the Connection, shows the notice and does not connect.
 - An invalid link, an unknown target and an unknown id each show "This L'Atelier link does not point to anything here." and change nothing else.
 - No link connects a Connection, runs an Agent's query, or changes a setting.
