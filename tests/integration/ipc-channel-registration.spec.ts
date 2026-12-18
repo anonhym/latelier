@@ -50,6 +50,7 @@ const { registerRowSummaryChannels } = await import('../../electron/ipc/handlers
 const { registerUpdatesChannels } = await import('../../electron/ipc/handlers/updates');
 const { registerAgentAccessChannels } = await import('../../electron/ipc/handlers/agentAccess');
 const { registerAgentProposalsChannels } = await import('../../electron/ipc/handlers/agentProposals');
+const { registerAgentNoteProposalsChannels } = await import('../../electron/ipc/handlers/agentNoteProposals');
 import { invokeEvent, testSenderCheck } from '../helpers/ipcSender';
 import { createPickedCredentialPaths } from '../../electron/security/credentialPaths';
 
@@ -113,6 +114,7 @@ const PUSH_EVENT_CHANNELS = new Set<string>([
   IPC_CHANNELS.agentAccessCallEvent,
   IPC_CHANNELS.agentAccessFocusNeedsYouEvent,
   IPC_CHANNELS.agentProposalsChangedEvent,
+  IPC_CHANNELS.agentNoteProposalsChangedEvent,
   IPC_CHANNELS.notesChangedEvent,
 ]);
 
@@ -182,6 +184,7 @@ describe('IPC channel registration — full router coverage', () => {
     registerUpdatesChannels(router, stubSvc<Parameters<typeof registerUpdatesChannels>[1]>());
     registerAgentAccessChannels(router, stubSvc<Parameters<typeof registerAgentAccessChannels>[1]>());
     registerAgentProposalsChannels(router, stubSvc<Parameters<typeof registerAgentProposalsChannels>[1]>());
+    registerAgentNoteProposalsChannels(router, stubSvc<Parameters<typeof registerAgentNoteProposalsChannels>[1]>());
   });
 
   it('registers every non-event IPC_CHANNELS value on the router', () => {
