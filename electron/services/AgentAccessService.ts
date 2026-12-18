@@ -8,6 +8,7 @@ import type {
   AgentCallSummary,
   AgentCallsQuery,
   AgentClearSessionsInput,
+  AgentConnectionRequest,
   AgentClearSessionsResult,
   AgentSessionDetail,
   AgentSessionEndReason,
@@ -518,6 +519,12 @@ export class AgentAccessService {
       this.gate.revokeConnection(connectionId);
       this.requests.endConnection(connectionId);
     }
+  }
+
+  /** The Connection requests open now, for the badge and the notice outside the window. */
+  openConnectionRequests(): AgentConnectionRequest[] {
+    this.requests.expire();
+    return this.requests.list();
   }
 
   /** What the renderer is shown. No token, no hash: only names, times and counts. */

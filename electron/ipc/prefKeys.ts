@@ -27,6 +27,12 @@ export const AGENT_ACCESS_KEY = 'agentAccess.enabled';
  */
 export const AGENT_SERVER_NAMES_KEY = 'agentAccess.serverNames';
 
+/**
+ * Notify me with an OS notification when an Agent needs me and the window is in
+ * the background (X30 §8). Off by default; main reads it when a new item arrives.
+ */
+export const NOTIFY_OUTSIDE_WINDOW_KEY = 'agents.notifyOutsideWindow';
+
 const finite = z.number().finite();
 
 const SET_SCHEMAS = new Map<string, z.ZodType>([
@@ -64,6 +70,8 @@ const SET_SCHEMAS = new Map<string, z.ZodType>([
   ['refs.discovery.never', z.array(z.string().max(1024)).max(500)],
   // What the sidebar shows (X30 §2): the navigator, or Agents and their sessions. X30 names the key, so it has no `ui.` prefix.
   ['sidebar.mode', z.enum(['databases', 'agents'])],
+  // Off by default (X30 §8): an absent key reads as off.
+  [NOTIFY_OUTSIDE_WINDOW_KEY, z.boolean()],
 ]);
 
 // Connection ids are `crypto.randomUUID()`. One bounded character class and an

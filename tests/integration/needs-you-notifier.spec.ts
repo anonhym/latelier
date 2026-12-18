@@ -1,0 +1,235 @@
+// The dock badge and the OS notification for what Needs you (X30 §8), over the
+// real Agent Access service and Proposals. The Electron calls are injected.
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { createAgentHarness, type AgentHarness } from '../helpers/agentHarness';
+import { connectAgent, type AgentConnection } from '../helpers/agentSocket';
+import { NeedsYouNotifier } from '../../electron/services/NeedsYouNotifier';
+import { NOTIFY_OUTSIDE_WINDOW_KEY } from '../../electron/ipc/prefKeys';
+
+describe('NeedsYouNotifier', () => {
+  let h: AgentHarness;
+  let open: AgentConnection;
+  let closed: AgentConnection;
+  let conn: string;
+  let closedConn: string;
+  let badges: number[];
+  let notices: Array<{ title: string; body: string }>;
+  let clicks: number;
+  let focused: boolean;
+  let platform: NodeJS.Platform;
+  let socketPath: string;
+  const agents: AgentConnection[] = [];
+
+  beforeEach(async () => {
+    h = createAgentHarness();
+    conn = randomUUID();
+    closedConn = randomUUID();
+    h.addConnection(conn, 'prod', { shared: true, status: 'connected' });
+    h.addConnection(closedConn, 'staging', { shared: true });
+    const token = h.svc.addToken('laptop-claude');
+    socketPath = await h.enable();
+    open = await connectAgent(socketPath, token.token, { name: 'claude-code', version: '1.0' });
+    closed = await connectAgent(socketPath, token.token, { name: 'cursor', version: '2.0' });
+    agents.push(open, closed);
+    badges = [];
+    notices = [];
+    clicks = 0;
+    focused = false;
+    platform = 'darwin';
+  });
+
+  afterEach(async () => {
+    for (const a of agents.splice(0)) await a.close().catch(() => undefined);
+    await h.cleanup();
+  });
+
+  const notifier = () =>
+    new NeedsYouNotifier({
+      setBadgeCount: (n) => void badges.push(n),
+      notify: (notice, onClick) => {
+        notices.push(notice);
+        onClick();
+      },
+      isFocused: () => focused,
+      notifyEnabled: () => h.appState.get<boolean>(NOTIFY_OUTSIDE_WINDOW_KEY) === true,
+      requests: () => h.svc.openConnectionRequests(),
+      proposals: () => h.proposals.list({ status: 'open', limit: 200 }),
+      onClick: () => void (clicks += 1),
+      platform,
+    });
+
+  const propose = (field: string) =>
+    open.client.callTool({
+      name: 'propose_reference_rule',
+      arguments: {
+        connectionId: conn,
+        sourceDb: 'shop',
+        sourceCollection: 'orders',
+        sourceField: field,
+        targetDb: 'shop',
+        targetCollection: 'customers',
+        reason: 'values match',
+      },
+    });
+  const askToOpen = () => closed.client.callTool({ name: 'find', arguments: { connectionId: closedConn, database: 'shop', collection: 'orders' } });
+
+  describe('the badge', () => {
+    it('stays unset while nothing needs the user, and follows the count as items come and go', async () => {
+      const n = notifier();
+      n.refresh();
+      expect(badges).toEqual([]);
+
+      await propose('customerId');
+      n.refresh();
+      await propose('buyerId');
+      n.refresh();
+      await askToOpen();
+      n.refresh();
+      expect(badges).toEqual([1, 2, 3]);
+
+      // Another call on the same Connection is still one entry.
+      await askToOpen();
+      n.refresh();
+      expect(badges).toEqual([1, 2, 3]);
+
+      h.svc.setShared(closedConn, false);
+      n.refresh();
+      expect(badges.at(-1)).toBe(2);
+    });
+
+    it('does not count a Proposal that was set aside, and counts it again when reopened', async () => {
+      const n = notifier();
+      n.refresh();
+      await propose('customerId');
+      n.refresh();
+      const [p] = h.proposals.list({ status: 'open', limit: 10 });
+      h.proposals.later(p!.id);
+      n.refresh();
+      expect(badges).toEqual([1, 0]);
+      h.proposals.reopen(p!.id);
+      n.refresh();
+      expect(badges).toEqual([1, 0, 1]);
+    });
+
+    it('sets the count at launch from what is already there', async () => {
+      await propose('customerId');
+      notifier().refresh();
+      expect(badges).toEqual([1]);
+      expect(notices).toEqual([]);
+    });
+
+    it('never sets a badge on Windows, where there is none', async () => {
+      platform = 'win32';
+      const n = notifier();
+      n.refresh();
+      await propose('customerId');
+      n.refresh();
+      expect(badges).toEqual([]);
+    });
+  });
+
+  describe('the notification', () => {
+    it('is off until the user turns it on', async () => {
+      const n = notifier();
+      n.refresh();
+      await propose('customerId');
+      n.refresh();
+      expect(notices).toEqual([]);
+    });
+
+    it('tells which Agent asks to open which Connection, and which proposes a rule, once each, and runs the click handler', async () => {
+      h.appState.set(NOTIFY_OUTSIDE_WINDOW_KEY, true);
+      const n = notifier();
+      n.refresh();
+      await askToOpen();
+      n.refresh();
+      await propose('customerId');
+      n.refresh();
+      // A second look at the same items is not news.
+      n.refresh();
+      expect(notices).toEqual([
+        { title: "L'Atelier", body: 'laptop-claude asks you to open staging' },
+        { title: "L'Atelier", body: 'laptop-claude proposes a Reference Rule' },
+      ]);
+      expect(clicks).toBe(2);
+    });
+
+    it('says nothing while the window has focus, and nothing later for what arrived then', async () => {
+      h.appState.set(NOTIFY_OUTSIDE_WINDOW_KEY, true);
+      const n = notifier();
+      n.refresh();
+      focused = true;
+      await propose('customerId');
+      n.refresh();
+      focused = false;
+      n.refresh();
+      expect(notices).toEqual([]);
+    });
+
+    it('says nothing for what arrived while the preference was off, even after it is turned on', async () => {
+      const n = notifier();
+      n.refresh();
+      await propose('customerId');
+      n.refresh();
+      h.appState.set(NOTIFY_OUTSIDE_WINDOW_KEY, true);
+      n.refresh();
+      expect(notices).toEqual([]);
+    });
+
+    it('says nothing for items that were open at launch, even with the preference on and the window in the background', async () => {
+      h.appState.set(NOTIFY_OUTSIDE_WINDOW_KEY, true);
+      await propose('customerId');
+      await askToOpen();
+      const n = notifier();
+      n.refresh();
+      n.refresh();
+      expect(notices).toEqual([]);
+    });
+
+    it('notifies again for an item that went away and came back', async () => {
+      h.appState.set(NOTIFY_OUTSIDE_WINDOW_KEY, true);
+      const n = notifier();
+      n.refresh();
+      await propose('customerId');
+      n.refresh();
+      const [p] = h.proposals.list({ status: 'open', limit: 10 });
+      h.proposals.later(p!.id);
+      n.refresh();
+      h.proposals.reopen(p!.id);
+      n.refresh();
+      expect(notices).toHaveLength(2);
+    });
+  });
+
+  describe('a look that triggers another look', () => {
+    it('runs the second after the first, so the badge is set once per change and nothing is told twice', () => {
+      const calls: number[] = [];
+      let entries = 1;
+      const tellings: string[] = [];
+      const n: NeedsYouNotifier = new NeedsYouNotifier({
+        setBadgeCount: (c) => void calls.push(c),
+        notify: (notice) => void tellings.push(notice.body),
+        isFocused: () => false,
+        notifyEnabled: () => true,
+        requests: () => [],
+        // Reading the Proposals expires one, which announces itself and asks for another look.
+        proposals: () => {
+          const out = Array.from({ length: entries }, (_, i) => ({ id: `p${i}`, status: 'pending' as const, backers: [{ tokenName: 'a' }] })) as never;
+          if (entries === 2) {
+            entries = 1;
+            n.refresh();
+          }
+          return out;
+        },
+        onClick: () => undefined,
+        platform: 'darwin',
+      });
+      n.refresh();
+      entries = 2;
+      n.refresh();
+      expect(calls).toEqual([1, 2, 1]);
+      expect(tellings).toEqual(['a proposes a Reference Rule']);
+    });
+  });
+});

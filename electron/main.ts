@@ -7,6 +7,7 @@ import {
   ipcMain,
   Menu,
   nativeTheme,
+  Notification,
   powerMonitor,
   safeStorage,
   screen,
@@ -55,7 +56,7 @@ import { registerUpdatesChannels } from './ipc/handlers/updates.ts';
 import { UpdateService, shouldCheckForUpdates } from './services/UpdateService.ts';
 import { loadUpdater } from './updater/loadUpdater.ts';
 import { registerSecretsChannels } from './ipc/handlers/secrets.ts';
-import { PLAINTEXT_FALLBACK_KEY } from './ipc/prefKeys.ts';
+import { NOTIFY_OUTSIDE_WINDOW_KEY, PLAINTEXT_FALLBACK_KEY } from './ipc/prefKeys.ts';
 import { registerTabsChannels } from './ipc/handlers/tabs.ts';
 import { registerQueryChannels } from './ipc/handlers/query.ts';
 import { registerDocChannels } from './ipc/handlers/doc.ts';
@@ -105,6 +106,7 @@ import { bundledBridgePath, installedBridgePath } from './agent/bridgePaths.ts';
 import { registerAgentAccessChannels } from './ipc/handlers/agentAccess.ts';
 import { registerAgentProposalsChannels } from './ipc/handlers/agentProposals.ts';
 import { AgentProposalService } from './services/AgentProposalService.ts';
+import { NeedsYouNotifier } from './services/NeedsYouNotifier.ts';
 import { AgentProposalRepo } from './db/repositories/AgentProposalRepo.ts';
 import { AgentReadLogRepo } from './db/repositories/AgentReadLogRepo.ts';
 import { AgentSessionRepo } from './db/repositories/AgentSessionRepo.ts';
@@ -884,6 +886,29 @@ app.whenReady().then(() => {
       if (win && !win.isDestroyed()) win.webContents.send(IPC_CHANNELS.notesChangedEvent, event);
     },
   });
+  // The dock badge and the OS notification for what Needs you (X30 §8): fed by the two emitters below.
+  const needsYou = new NeedsYouNotifier({
+    setBadgeCount: (count) => app.setBadgeCount(count),
+    notify: ({ title, body }, onClick) => {
+      if (!Notification.isSupported()) return;
+      const notification = new Notification({ title, body });
+      notification.on('click', onClick);
+      notification.show();
+    },
+    isFocused: () => win !== null && !win.isDestroyed() && win.isFocused(),
+    notifyEnabled: () => appState?.get<boolean>(NOTIFY_OUTSIDE_WINDOW_KEY) === true,
+    // Read at call time: both services are built below, and nothing calls these before they are.
+    requests: () => agentSvc?.openConnectionRequests() ?? [],
+    proposals: () => agentProposalSvc.list({ status: 'open', limit: 200 }),
+    onClick: () => {
+      if (!win || win.isDestroyed()) return;
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+      win.webContents.send(IPC_CHANNELS.agentAccessFocusNeedsYouEvent);
+    },
+    platform: process.platform,
+  });
   // Agent Proposals (X28): the tools file them, the user's click accepts one through `refsSvc`.
   const agentProposalRepo = new AgentProposalRepo(db, cipher, log);
   const agentProposalSvc = new AgentProposalService({
@@ -896,6 +921,7 @@ app.whenReady().then(() => {
     log,
     emit: (event) => {
       if (win && !win.isDestroyed()) win.webContents.send(IPC_CHANNELS.agentProposalsChangedEvent, event);
+      needsYou.refresh();
     },
   });
   agentSvc = new AgentAccessService({
@@ -925,6 +951,7 @@ app.whenReady().then(() => {
     // The state holds no token; the renderer learns of every change from here.
     emit: (state) => {
       if (win && !win.isDestroyed()) win.webContents.send(IPC_CHANNELS.agentAccessStateEvent, state);
+      needsYou.refresh();
     },
     // One summary per new Agent Read Log row; never the request.
     emitCall: (row) => {
@@ -932,6 +959,8 @@ app.whenReady().then(() => {
     },
   });
   agentSvc.init();
+  // Learns what is already open, so nothing present at launch notifies, and sets the badge.
+  needsYou.refresh();
   const router = createRouter(
     ipcMain,
     senderCheck(() => win?.webContents.mainFrame ?? null, isAppLocation),
