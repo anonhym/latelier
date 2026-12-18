@@ -95,6 +95,7 @@ describe('Agent server', () => {
           clearClipboard: () => undefined,
         },
         refs: h.refs,
+        notes: h.notes,
         proposals: h.proposals,
         emit: () => undefined,
         emitCall: () => undefined,
@@ -534,6 +535,9 @@ describe('Agent server', () => {
       const { tools } = await a.client.listTools();
       expect(tools.map((t) => t.name)).toEqual([
         'list_connections',
+        'describe_database',
+        'describe_collection',
+        'search_catalog',
         'list_databases',
         'list_collections',
         'list_indexes',

@@ -17,6 +17,8 @@
     "src/features/agents/agentsPage.ts",
     "src/features/agents/scrollRestore.ts",
     "src/features/notes/noteLookup.ts",
+    "src/utils/notePath.ts",
+    "electron/agent/catalogView.ts",
     "src/features/notes/noteCopy.ts",
     "src/features/agents/agentsTime.ts",
     "src/features/agents/connectPanel.ts",

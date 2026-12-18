@@ -54,7 +54,7 @@ function context(options: FakeOptions): ToolContext {
       };
     },
   };
-  return { gate: gate as unknown as AgentGate, session, signal: new AbortController().signal, log: { warn: (...args: unknown[]) => options.warned?.push(args) }, refs: { effective: () => [] }, proposals: NO_PROPOSALS };
+  return { gate: gate as unknown as AgentGate, session, signal: new AbortController().signal, log: { warn: (...args: unknown[]) => options.warned?.push(args) }, refs: { effective: () => [] }, notes: { effective: () => [] }, proposals: NO_PROPOSALS };
 }
 
 const names = (count: number, prefix = 'db'): string[] => Array.from({ length: count }, (_, i) => `${prefix}${String(i).padStart(6, '0')}`);

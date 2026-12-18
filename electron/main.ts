@@ -920,6 +920,7 @@ app.whenReady().then(() => {
       clearClipboard: () => clipboard.clear(),
     },
     refs: refsSvc,
+    notes: notesSvc,
     proposals: agentProposalSvc,
     // The state holds no token; the renderer learns of every change from here.
     emit: (state) => {

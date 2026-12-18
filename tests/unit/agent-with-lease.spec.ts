@@ -30,7 +30,7 @@ function context(state: { revoked: boolean; released: number }, controller = new
       },
     }),
   };
-  return { gate: gate as unknown as AgentGate, session, signal: new AbortController().signal, log: { warn: () => undefined }, refs: { effective: () => [] }, proposals: NO_PROPOSALS };
+  return { gate: gate as unknown as AgentGate, session, signal: new AbortController().signal, log: { warn: () => undefined }, refs: { effective: () => [] }, notes: { effective: () => [] }, proposals: NO_PROPOSALS };
 }
 
 describe('withLease', () => {

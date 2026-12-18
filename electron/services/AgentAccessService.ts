@@ -46,7 +46,7 @@ import { displayFolder } from '../agent/folderDisplay.ts';
 import { outcomeKind } from '../agent/outcomeClass.ts';
 import { sessionKeyFitsSort, sessionSortKey } from '../agent/callQuery.ts';
 import { AgentToolRunner } from '../agent/AgentToolRunner.ts';
-import { AGENT_TOOLS, type AgentProposals, type AgentReferenceRules } from '../agent/tools.ts';
+import { AGENT_TOOLS, type AgentNotes, type AgentProposals, type AgentReferenceRules } from '../agent/tools.ts';
 import { generateToken, hashToken } from '../agent/token.ts';
 import type { AgentTokenRepo, AgentTokenRow } from '../db/repositories/AgentTokenRepo.ts';
 import type { AgentReadLogRepo } from '../db/repositories/AgentReadLogRepo.ts';
@@ -99,6 +99,8 @@ export interface AgentAccessDeps {
   emitCall: (row: AgentCallSummary) => void;
   /** The Reference Rules the relation tools read. */
   refs: AgentReferenceRules;
+  /** The Notes the Catalog tools read. */
+  notes: AgentNotes;
   /** The Proposals the X28 tools file and read. */
   proposals: AgentProposals;
   /** The clock Connection requests and copies are timed by. */
@@ -203,6 +205,7 @@ export class AgentAccessService {
       connections: deps.connRepo,
       log: deps.log,
       refs: deps.refs,
+      notes: deps.notes,
       proposals: deps.proposals,
       onRowWritten: (row, call) => this.onRowWritten(row, call.answered),
       openDeclined: (sessionId, connectionId) => this.requests.isOpenDeclined(sessionId, connectionId),
