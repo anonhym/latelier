@@ -34,10 +34,10 @@ export type NoteContent = { text: string } | { hidden: true };
  * Unreviewed Note is always an Agent's), so every write takes them as one.
  */
 export interface NoteAuthor {
-  kind: NoteAuthorKind;
-  tokenId: string | null;
-  name: string | null;
   reviewed: boolean;
+  authorKind: NoteAuthorKind;
+  authorTokenId: string | null;
+  authorName: string | null;
 }
 
 export interface NoteInsert {
@@ -116,9 +116,9 @@ export class NotesRepo {
           field_path: row.field,
           ...contentColumns(this.cipher, row.id, content),
           reviewed: author.reviewed ? 1 : 0,
-          author_kind: author.kind,
-          author_token_id: author.tokenId,
-          author_name: author.name,
+          author_kind: author.authorKind,
+          author_token_id: author.authorTokenId,
+          author_name: author.authorName,
           created_at: row.createdAt,
           updated_at: row.updatedAt,
         });
@@ -155,9 +155,9 @@ export class NotesRepo {
         id,
         ...contentColumns(this.cipher, id, content),
         reviewed: author.reviewed ? 1 : 0,
-        author_kind: author.kind,
-        author_token_id: author.tokenId,
-        author_name: author.name,
+        author_kind: author.authorKind,
+        author_token_id: author.authorTokenId,
+        author_name: author.authorName,
         updated_at: patch.updatedAt,
       });
     if (info.changes === 0) throw new NotFoundError(`note ${id} not found`);

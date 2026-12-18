@@ -95,10 +95,7 @@ describe('NotesService over real SQLite', () => {
 
     it('gives a user over an Agent row the user as author and reviewed, with no token left', () => {
       const first = svc.write(conn(A), { dbName: 'shop', collection: 'orders', field: '' }, 'Agent wrote this.', {
-        kind: 'agent',
-        tokenId: 'tok-1',
-        name: 'Claude',
-        reviewed: false,
+        reviewed: false, authorKind: 'agent', authorTokenId: 'tok-1', authorName: 'Claude',
       });
       expect(first).toMatchObject({ reviewed: false, authorKind: 'agent', authorTokenId: 'tok-1', authorName: 'Claude' });
       const edited = set(conn(A), 'The user edited it.');
@@ -181,7 +178,7 @@ describe('NotesService over real SQLite', () => {
           collection: note.collection,
           field: note.field,
           content: { text: 'Second.' },
-          author: { kind: 'user', tokenId: null, name: null, reviewed: true },
+          author: { reviewed: true, authorKind: 'user', authorTokenId: null, authorName: null },
           createdAt: 'x',
           updatedAt: 'x',
         }),
@@ -272,10 +269,7 @@ describe('NotesService over real SQLite', () => {
     it('cannot write a hidden row for a Family', () => {
       expect(() =>
         svc.write(fam(familyId), { dbName: 'shop', collection: 'orders', field: '' }, { hidden: true }, {
-          kind: 'user',
-          tokenId: null,
-          name: null,
-          reviewed: true,
+          reviewed: true, authorKind: 'user', authorTokenId: null, authorName: null,
         }),
       ).toThrow(ValidationError);
     });
@@ -345,10 +339,7 @@ describe('NotesService over real SQLite', () => {
     it('re-seals each copy under its own id and keeps the reviewed mark and the Agent as author', () => {
       const familyId = families.create({ name: 'Shop', memberIds: [A] }).id;
       const agent = svc.write(fam(familyId), { dbName: 'shop', collection: 'orders', field: '' }, 'Unreviewed shared.', {
-        kind: 'agent',
-        tokenId: 'tok-1',
-        name: 'Claude',
-        reviewed: false,
+        reviewed: false, authorKind: 'agent', authorTokenId: 'tok-1', authorName: 'Claude',
       });
       events.length = 0;
       families.setMembership({ connectionIds: [A], familyId: null, keepAsLocal: true });
@@ -389,10 +380,7 @@ describe('NotesService over real SQLite', () => {
 
     it('marks an Unreviewed Note reviewed and keeps the Agent as its author', () => {
       const note = svc.write(conn(A), { dbName: 'shop', collection: 'orders', field: '' }, 'Agent text.', {
-        kind: 'agent',
-        tokenId: 'tok-1',
-        name: 'Claude',
-        reviewed: false,
+        reviewed: false, authorKind: 'agent', authorTokenId: 'tok-1', authorName: 'Claude',
       });
       const kept = svc.review(note.id);
       expect(kept).toMatchObject({ reviewed: true, authorKind: 'agent', authorTokenId: 'tok-1', authorName: 'Claude', text: 'Agent text.' });
@@ -404,10 +392,10 @@ describe('NotesService over real SQLite', () => {
   describe('Unreviewed Notes', () => {
     const agentWrite = (owner: SettingOwner, tokenId: string, collection: string) =>
       svc.write(owner, { dbName: 'shop', collection, field: '' }, `Text for ${collection}.`, {
-        kind: 'agent',
-        tokenId,
-        name: `Agent ${tokenId}`,
         reviewed: false,
+        authorKind: 'agent',
+        authorTokenId: tokenId,
+        authorName: `Agent ${tokenId}`,
       });
 
     it('lists, counts and deletes one Agent\'s Unreviewed Notes across owners, leaving everything else', () => {
@@ -487,7 +475,7 @@ describe('NotesService over real SQLite', () => {
     });
 
     it('keeps the reviewed mark and the Agent as author on the copy', () => {
-      svc.write(conn(A), { dbName: 'shop', collection: 'orders', field: '' }, 'Agent text.', { kind: 'agent', tokenId: 'tok-1', name: 'Claude', reviewed: false });
+      svc.write(conn(A), { dbName: 'shop', collection: 'orders', field: '' }, 'Agent text.', { reviewed: false, authorKind: 'agent', authorTokenId: 'tok-1', authorName: 'Claude' });
       svc.copyToCollection({ connectionId: A, dbName: 'shop', from: 'orders', to: 'orders_v2' });
       expect(svc.effective(A, 'shop', 'orders_v2')[0]).toMatchObject({ reviewed: false, authorKind: 'agent', authorTokenId: 'tok-1', authorName: 'Claude' });
     });

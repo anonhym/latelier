@@ -106,13 +106,29 @@ describe('notes channels via router', () => {
     expect((await fail(IPC_CHANNELS.notesSet, { owner: { connectionId: A }, dbName: 'sh\u0000op', text: 'x' })).code).toBe('VALIDATION');
   });
 
-  it('refuses a payload with two owners, no owner or an unknown key, before the service runs', async () => {
+  it('refuses a payload with two owners, no owner or an empty database name, before the service runs', async () => {
     const both = await fail(IPC_CHANNELS.notesSet, { owner: { connectionId: A, familyId }, dbName: 'shop', text: 'x' });
     expect(both.code).toBe('VALIDATION');
     expect((await fail(IPC_CHANNELS.notesSet, { owner: {}, dbName: 'shop', text: 'x' })).code).toBe('VALIDATION');
     expect((await fail(IPC_CHANNELS.notesSet, { dbName: 'shop', text: 'x' })).code).toBe('VALIDATION');
     expect((await fail(IPC_CHANNELS.notesSet, { owner: { connectionId: A }, dbName: '', text: 'x' })).code).toBe('VALIDATION');
     expect(events).toEqual([]);
+  });
+
+  it('drops authorship keys on notes:set: the saved Note is the user\'s and reviewed', async () => {
+    const note = await call<Note>(IPC_CHANNELS.notesSet, {
+      owner: { connectionId: A },
+      dbName: 'shop',
+      collection: 'orders',
+      text: 'Sent with extra keys.',
+      reviewed: false,
+      authorKind: 'agent',
+      authorTokenId: 'tok-1',
+      authorName: 'Claude',
+      saveNotesUnreviewed: true,
+    });
+    expect(note).toMatchObject({ reviewed: true, authorKind: 'user', authorTokenId: null, authorName: null });
+    expect(await call<Note[]>(IPC_CHANNELS.notesListUnreviewed, {})).toEqual([]);
   });
 
   it('answers NOT_FOUND for an owner that does not exist', async () => {
@@ -161,10 +177,7 @@ describe('notes channels via router', () => {
     const { svc } = createNotes(tmp.db);
     const write = (connectionId: string, token: string, collection: string) =>
       svc.write({ connectionId }, { dbName: 'shop', collection, field: '' }, `Text ${collection}.`, {
-        kind: 'agent',
-        tokenId: token,
-        name: 'Claude',
-        reviewed: false,
+        reviewed: false, authorKind: 'agent', authorTokenId: token, authorName: 'Claude',
       });
     const first = write(A, 'tok-1', 'orders');
     write(B, 'tok-1', 'users');

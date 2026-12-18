@@ -66,7 +66,7 @@ A new append-only migration (the next free number) adds three tables and one col
 | `connection_id`, `family_id` | the owner; `CHECK ((connection_id IS NULL) <> (family_id IS NULL))`, both `ON DELETE CASCADE` |
 | `db_name` | |
 | `collection`, `field_path` | `TEXT NOT NULL DEFAULT ''`; empty means "not this level". `CHECK (field_path = '' OR collection <> '')` |
-| `body` | `BLOB`, the text sealed by `ColumnCipher` against the row's id; empty when `hidden` |
+| `body` | `BLOB`, the text sealed by `ColumnCipher` against the row's id; `NULL` when `hidden`, and only then (`CHECK ((hidden = 1) = (body IS NULL))`) |
 | `hidden` | `INTEGER`, 1 only on a Connection-owned row that hides a shared Note (§4) |
 | `reviewed` | `INTEGER`; 0 marks an Unreviewed Note |
 | `author_kind` | `TEXT CHECK (author_kind IN ('user','agent'))` |
@@ -261,7 +261,7 @@ Through the 5-file contract, with a `registerNotesChannels` call in `electron/ma
 - `agentAccess:set-note-trust` `{ tokenId, allow }` (main dialog when `allow` is true)
 - `families:overrides` also returns Notes.
 
-No channel takes a secret, so `scripts/ipc-secret-allowlist.txt` is unchanged. Errors: `VALIDATION` (§3, with the kinds the scan found), `CONFLICT` (a second Note for the same owner and target), `NOT_FOUND`.
+No channel takes a secret, so `scripts/ipc-secret-allowlist.txt` is unchanged. `notes:set` is an upsert: it creates the owner's Note for a target or replaces it, and an edit goes through it too. Errors: `VALIDATION` (§3, with the kinds the scan found), `CONFLICT` (a second row for the same owner and target reaching the repository, which the service's upsert never does), `NOT_FOUND`.
 
 ## 10. Build order
 

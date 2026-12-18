@@ -34,7 +34,7 @@ export interface NoteTarget {
 }
 
 /** A Note written by the user in L'Atelier: seen by definition. */
-const USER: NoteAuthor = { kind: 'user', tokenId: null, name: null, reviewed: true };
+const USER: NoteAuthor = { reviewed: true, authorKind: 'user', authorTokenId: null, authorName: null };
 
 const KIND_PHRASE: Record<NoteValueKind, string> = {
   email: 'an email address',
@@ -52,7 +52,8 @@ function eventFor(owner: SettingOwner): NotesChangedEvent {
 }
 
 function authorOf(note: Note): NoteAuthor {
-  return { kind: note.authorKind, tokenId: note.authorTokenId, name: note.authorName, reviewed: note.reviewed };
+  const { reviewed, authorKind, authorTokenId, authorName } = note;
+  return { reviewed, authorKind, authorTokenId, authorName };
 }
 
 /**
