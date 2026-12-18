@@ -1,8 +1,9 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, waitFor } from '../helpers/render';
+import { render, screen, waitFor, cleanup } from '../helpers/render';
 import userEvent from '@testing-library/user-event';
 import { RenameCollectionModal } from '../../src/pages/Workspace/RenameCollectionModal';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
+import { resetNotesStore } from '../../src/features/notes/notesStore';
 import { invalidateSchemaEnumCache } from '../../src/features/fieldSuggestions/sources/schemaEnumSource';
 
 // Spied so the write can be checked for dropping the cached enum suggestions.
@@ -116,5 +117,88 @@ describe('RenameCollectionModal', () => {
     await waitFor(() =>
       expect(screen.getByRole('alert').textContent).toMatch(/already exists/),
     );
+  });
+});
+
+describe('RenameCollectionModal — copying notes', () => {
+  const aNote = {
+    id: 'n1',
+    owner: { connectionId: 'c1' },
+    dbName: 'shop',
+    collection: 'orders',
+    field: '',
+    text: 'One row per order.',
+    hidden: false,
+    reviewed: true,
+    authorKind: 'user' as const,
+    authorTokenId: null,
+    authorName: null,
+    createdAt: '2026-12-17T00:00:00.000Z',
+    updatedAt: '2026-12-17T00:00:00.000Z',
+    origin: 'local' as const,
+  };
+
+  async function renameWith(opts: { notes: unknown[]; copy?: () => Promise<unknown> }) {
+    resetNotesStore();
+    const copy = vi.fn(opts.copy ?? (async () => ({ copied: 1, skipped: 0 })));
+    installAtelierMock({
+      collection: { rename: async (i) => ({ name: (i as { newName: string }).newName }) },
+      notes: { list: async () => opts.notes, copyToCollection: copy } as never,
+    });
+    const onRenamed = vi.fn();
+    render(
+      <RenameCollectionModal connectionId="c1" dbName="shop" collection="orders" onCancel={() => {}} onRenamed={onRenamed} />,
+    );
+    return { copy, onRenamed };
+  }
+
+  const label = "Copy this collection's notes to the new name";
+
+  it('offers the copy, ticked, only when the collection has a visible note', async () => {
+    await renameWith({ notes: [] });
+    expect(screen.queryByLabelText(label)).toBeNull();
+    cleanup();
+
+    await renameWith({ notes: [{ ...aNote, hidden: true }] });
+    expect(screen.queryByLabelText(label)).toBeNull();
+    cleanup();
+
+    await renameWith({ notes: [aNote] });
+    expect(((await screen.findByLabelText(label)) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('copies the notes to the new name after the rename', async () => {
+    const { copy, onRenamed } = await renameWith({ notes: [aNote] });
+    await screen.findByLabelText(label);
+    await userEvent.type(screen.getByLabelText('New name'), 'purchases');
+    await userEvent.click(screen.getByText('Rename').closest('button')!);
+
+    await waitFor(() => expect(copy).toHaveBeenCalledWith({ connectionId: 'c1', dbName: 'shop', from: 'orders', to: 'purchases' }));
+    await waitFor(() => expect(onRenamed).toHaveBeenCalledWith('purchases'));
+  });
+
+  it('skips the copy when unticked', async () => {
+    const { copy, onRenamed } = await renameWith({ notes: [aNote] });
+    await userEvent.click(await screen.findByLabelText(label));
+    await userEvent.type(screen.getByLabelText('New name'), 'purchases');
+    await userEvent.click(screen.getByText('Rename').closest('button')!);
+
+    await waitFor(() => expect(onRenamed).toHaveBeenCalledWith('purchases'));
+    expect(copy).not.toHaveBeenCalled();
+  });
+
+  it('still finishes the rename when the copy fails', async () => {
+    const { copy, onRenamed } = await renameWith({
+      notes: [aNote],
+      copy: async () => {
+        throw new Error('disk full');
+      },
+    });
+    await screen.findByLabelText(label);
+    await userEvent.type(screen.getByLabelText('New name'), 'purchases');
+    await userEvent.click(screen.getByText('Rename').closest('button')!);
+
+    await waitFor(() => expect(onRenamed).toHaveBeenCalledWith('purchases'));
+    expect(copy).toHaveBeenCalledTimes(1);
   });
 });

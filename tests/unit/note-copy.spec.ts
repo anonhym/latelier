@@ -8,6 +8,7 @@ import {
   NOTE_ORIGIN_HINT,
   NOT_SEEN_HEADING,
   THIS_CONNECTION_ONLY,
+  COPY_NOTES_LABEL,
   confirmDeleteSharedTitle,
   kindPhrase,
   valueWarning,
@@ -43,6 +44,7 @@ describe('note copy', () => {
     expect(NOT_SEEN_HEADING).toBe('Not seen in this sample');
     expect(NOTES_HEADING).toBe('Notes');
     expect(THIS_CONNECTION_ONLY).toBe('This connection only');
+    expect(COPY_NOTES_LABEL).toBe("Copy this collection's notes to the new name");
   });
 
   it('gives each origin a hint that speaks of a note', () => {

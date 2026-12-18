@@ -585,6 +585,23 @@ describe('Structure — the row menu', () => {
   });
 });
 
+describe('Structure — a right-click inside a Note', () => {
+  it('leaves the native text menu alone and opens no row menu', async () => {
+    const local = stored({ owner: { connectionId: CONN }, field: '_id', text: 'Primary key.' });
+    makeBackend({ family: false, rows: [local] });
+    render(<Stateful />);
+    await screen.findByText('Primary key.');
+    fireEvent.contextMenu(row('_id'));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit note' }));
+    const area = await screen.findByRole('textbox', { name: 'Note on _id' });
+
+    const notPrevented = fireEvent.contextMenu(area);
+
+    expect(notPrevented).toBe(true);
+    expect(screen.queryByRole('menuitem', { name: 'Add note' })).toBeNull();
+  });
+});
+
 describe('Structure — the row menu from the keyboard route', () => {
   it('opens the menu from the Actions button on a Connection with no index items to offer', async () => {
     makeBackend({ family: false });
