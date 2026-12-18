@@ -107,10 +107,10 @@ From top to bottom:
 - **Connections Agents can reach**: every saved Connection, shared ones first, then by name with `localeCompare`. Columns:
   - the Connection, with its status dot and the last privilege result as a pill: read-only, can write or cannot verify (X27 §3.3);
   - **Shared**, a switch. Turning it on calls `agentAccess:set-shared`, so main's dialog and privilege check run as today. Turning it off is immediate;
-  - **Status**: "Open · reachable", "Not open", "Open · not shared" or "Closed · not shared";
+  - **Status**: "Connecting…" while a connect is in flight and "Error" after a failed one, whatever the sharing; otherwise "Open · reachable", "Not open", "Open · not shared" or "Closed · not shared";
   - **Used now by**: the live sessions that called it in the last five minutes;
   - **Last Agent call**: a relative time, "refused · {relative}", or "never". When that Connection's Read Log could not be read it says "could not read" instead of "never", is no link, and carries **Retry**, which reads that Connection again. A call that arrives live replaces the failed read with itself;
-  - an action: **Open** on a shared Connection that is not open.
+  - an action: **Open** on any Connection that is not open and not connecting, shared or not. On an errored one it connects again. Opening an unshared Connection does not share it.
 
   A row with an open Connection request is tinted with the warning colour and names the Agent that asked. Under the table: "An Agent sees a Connection only while it is shared and open."
 - **All activity**: the whole Agent Read Log in this tab, as the session page's Activity (§5.2) with filters for Agent (revoked ones included, §19.6), Connection and outcome.

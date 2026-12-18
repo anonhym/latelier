@@ -264,6 +264,9 @@ describe('connectionRows', () => {
     { id: 'c-ana', name: 'analytics', status: 'connecting' as const },
   ];
 
+  const rowsOf = (list: typeof connections) =>
+    connectionRows({ connections: list, state: { privilege: {}, sessions: [], connectionRequests: [] }, activity: new Map(), now: NOW });
+
   it('lists shared first, then by name, with each status', () => {
     const rows = connectionRows({
       connections,
@@ -274,11 +277,44 @@ describe('connectionRows', () => {
     expect(rows.map((r) => [r.name, r.shared, r.open, r.status, r.tone, r.showOpen])).toEqual([
       ['Local dev', true, true, 'Open · reachable', 'ok', false],
       ['Shop (prod)', true, false, 'Not open', 'warn', true],
-      ['analytics', false, false, 'Closed · not shared', 'neutral', false],
-      ['Archive 2023', false, false, 'Closed · not shared', 'neutral', false],
+      ['analytics', false, false, 'Connecting…', 'neutral', false],
+      ['Archive 2023', false, false, 'Closed · not shared', 'neutral', true],
       ['Reports replica', false, true, 'Open · not shared', 'neutral', false],
     ]);
     expect(rows.every((r) => r.askedBy.length === 0 && r.usedNowBy === '—' && r.lastCall === 'never' && !r.hasCall)).toBe(true);
+  });
+
+  it('says a failed connect is an Error, shared or not, and offers Open again on it', () => {
+    const rows = rowsOf([
+      { id: 'e1', name: 'Broken shared', status: 'error', shareWithAgents: true },
+      { id: 'e2', name: 'Broken private', status: 'error', shareWithAgents: false },
+    ]);
+    expect(rows.map((r) => [r.name, r.open, r.status, r.tone, r.showOpen])).toEqual([
+      ['Broken shared', false, 'Error', 'warn', true],
+      ['Broken private', false, 'Error', 'warn', true],
+    ]);
+  });
+
+  it('says a connect in flight is Connecting…, shared or not, and offers no Open while it runs', () => {
+    const rows = rowsOf([
+      { id: 'k1', name: 'Slow shared', status: 'connecting', shareWithAgents: true },
+      { id: 'k2', name: 'Slow private', status: 'connecting', shareWithAgents: false },
+    ]);
+    expect(rows.map((r) => [r.status, r.tone, r.showOpen])).toEqual([
+      ['Connecting…', 'neutral', false],
+      ['Connecting…', 'neutral', false],
+    ]);
+  });
+
+  it('offers Open on a closed Connection whether or not it is shared, and on an unknown one', () => {
+    const rows = rowsOf([
+      { id: 'u1', name: 'Never connected', status: 'unknown', shareWithAgents: false },
+      { id: 'u2', name: 'Shared closed', status: 'disconnected', shareWithAgents: true },
+    ]);
+    expect(rows.map((r) => [r.name, r.status, r.showOpen])).toEqual([
+      ['Shared closed', 'Not open', true],
+      ['Never connected', 'Closed · not shared', true],
+    ]);
   });
 
   it('names the Agents that asked for a Connection, and carries privilege and activity', () => {

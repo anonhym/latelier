@@ -119,11 +119,20 @@ export interface ConnectionRow {
   lastCallFailed: boolean;
   /** An Agent has called this Connection: the Last Agent call cell opens its activity. */
   hasCall: boolean;
-  /** Open, on a shared Connection that is not open. */
+  /**
+   * Open, on a Connection that is not open and not being opened, shared or not.
+   * An errored one offers it too: pressing it connects again. Opening never shares.
+   */
   showOpen: boolean;
 }
 
-function statusOf(shared: boolean, open: boolean): { status: string; tone: StatusTone } {
+/**
+ * The Status cell: a connect in flight and a failed one say so whether or not
+ * the Connection is shared; otherwise it is open or not, and shared or not.
+ */
+function statusOf(shared: boolean, open: boolean, runtime: ConnectionSummary['status']): { status: string; tone: StatusTone } {
+  if (runtime === 'connecting') return { status: 'Connecting…', tone: 'neutral' };
+  if (runtime === 'error') return { status: 'Error', tone: 'warn' };
   if (shared) return open ? { status: 'Open · reachable', tone: 'ok' } : { status: 'Not open', tone: 'warn' };
   return { status: open ? 'Open · not shared' : 'Closed · not shared', tone: 'neutral' };
 }
@@ -181,14 +190,14 @@ export function connectionRows(input: {
         name: c.name,
         shared,
         open,
-        ...statusOf(shared, open),
+        ...statusOf(shared, open, c.status),
         privilege: state.privilege[c.id],
         askedBy,
         usedNowBy: usedNowText(a, state.sessions, now),
         lastCall: lastCallText(a, now),
         lastCallFailed: a?.failed === true,
         hasCall: a !== undefined && !a.failed,
-        showOpen: shared && !open,
+        showOpen: !open && c.status !== 'connecting',
       };
     });
 }

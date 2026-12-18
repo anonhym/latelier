@@ -207,7 +207,31 @@ describe('Agents Home', () => {
       expect(row('Local dev').dataset.requested).toBeUndefined();
       fireEvent.click(within(shop).getByRole('button', { name: 'Open Shop (prod)' }));
       expect(openConnection).toHaveBeenCalledWith('c-shop');
-      expect(within(row('Archive 2023')).queryByRole('button', { name: /^Open/ })).toBeNull();
+      // Open is on every closed Connection, not an open one.
+      expect(within(row('Archive 2023')).getByRole('button', { name: 'Open Archive 2023' })).toBeTruthy();
+      expect(within(row('Local dev')).queryByRole('button', { name: /^Open/ })).toBeNull();
+    });
+
+    it('opens a closed, unshared Connection from its row without sharing it', async () => {
+      const setShared = vi.fn(async ({ shared }: { shared: boolean }) => ({ shared }));
+      const { openConnection } = mount({ agentAccess: { setShared } });
+      fireEvent.click(within(row('Archive 2023')).getByRole('button', { name: 'Open Archive 2023' }));
+      expect(openConnection).toHaveBeenCalledWith('c-arch');
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      expect(setShared).not.toHaveBeenCalled();
+    });
+
+    it('says Connecting… and Error from the Connection status, with Open again only on the failed one', () => {
+      mount({
+        connections: [
+          connectionFixture({ id: 'c-slow', name: 'Slow one', status: 'connecting', shareWithAgents: true }),
+          connectionFixture({ id: 'c-bad', name: 'Broken one', status: 'error', shareWithAgents: false }),
+        ],
+      });
+      expect(within(row('Slow one')).getByText('Connecting…')).toBeTruthy();
+      expect(within(row('Slow one')).queryByRole('button', { name: /^Open/ })).toBeNull();
+      expect(within(row('Broken one')).getByText('Error')).toBeTruthy();
+      expect(within(row('Broken one')).getByRole('button', { name: 'Open Broken one' })).toBeTruthy();
     });
 
     it('derives Used now by and Last Agent call from the log, and follows new calls', async () => {
