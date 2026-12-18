@@ -117,10 +117,18 @@ describe('optionPills', () => {
     expect(pill('limit', { limit: ' ' }).status).toBe('unset');
   });
 
-  it('skip is the page offset, unset on the first page', () => {
+  it('skip is where the page starts: the Skip option plus the page offset, unset at 0', () => {
     expect(pill('skip', {}, 0).status).toBe('unset');
     expect(pill('skip', {}, 1)).toMatchObject({ label: 'Skip: 50', status: 'set' });
     expect(pills({}, 3, 20).find((p) => p.key === 'skip')?.label).toBe('Skip: 60');
+    expect(pill('skip', { skip: '30' }, 0)).toMatchObject({ label: 'Skip: 30', status: 'set' });
+    expect(pill('skip', { skip: '30' }, 2)).toMatchObject({ label: 'Skip: 130', status: 'set' });
+    expect(pill('skip', { skip: '0' }, 0).status).toBe('unset');
+  });
+
+  it('a skip that cannot run reads as invalid', () => {
+    expect(pill('skip', { skip: 'abc' }, 2)).toMatchObject({ label: 'Skip: invalid', status: 'invalid' });
+    expect(pill('skip', { skip: '-4' }, 0).status).toBe('invalid');
   });
 
   it('a collation shows its locale, or "set" without one', () => {
@@ -262,6 +270,7 @@ describe('runProblem', () => {
       'Can\'t parse this hint. Expected an index name like _id_ or a key pattern like { "a": 1 }.',
     ],
     [{ maxTimeMS: 'abc' }, 'maxTimeMS', 'maxTimeMS must be a whole number of milliseconds, at least 1.'],
+    [{ skip: '-1' }, 'skip', 'Skip must be a whole number, 0 or more.'],
   ] as const)('refuses %o on the %s clause', (overrides, clause, message) => {
     expect(runProblem(query(overrides))).toEqual({ clause, message });
   });
@@ -280,6 +289,8 @@ describe('runProblem', () => {
       readPreference: 'nope',
     };
     expect(runProblem(query(all, '[1]'))?.clause).toBe('filter');
+    expect(runProblem(query({ ...all, skip: '1.5' }))?.clause).toBe('sort');
+    expect(runProblem(query({ ...all, sort: '', projectionRaw: '', skip: '1.5' }))?.clause).toBe('skip');
     expect(runProblem(query(all))?.clause).toBe('sort');
     expect(runProblem(query({ ...all, sort: '' }))?.clause).toBe('project');
     expect(runProblem(query({ ...all, sort: '', projectionRaw: '' }))?.clause).toBe('collation');
@@ -324,6 +335,7 @@ describe('runProblemKey', () => {
     ['the drawn projection', query({ sort: '{"a":1}', projection: ['a'] }, '{"a":1}')],
     ['the raw projection', query({ sort: '{"a":1}', projectionRaw: '{"a":1}' }, '{"a":1}')],
     ['the limit', query({ sort: '{"a":1}', limit: '5' }, '{"a":1}')],
+    ['the skip', query({ sort: '{"a":1}', skip: '5' }, '{"a":1}')],
     ['the collation', query({ sort: '{"a":1}', collation: '{"locale":"en"}' }, '{"a":1}')],
     ['the hint', query({ sort: '{"a":1}', hint: '_id_' }, '{"a":1}')],
     ['the max time', query({ sort: '{"a":1}', maxTimeMS: '5' }, '{"a":1}')],

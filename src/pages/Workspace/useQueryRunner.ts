@@ -13,6 +13,7 @@ import {
   compileFindOptions,
   currentFilterJson,
   effectivePageLimit,
+  reachableCount,
   filterProblem,
   optionsProblem,
   projectionProblem,
@@ -279,12 +280,12 @@ export function useQueryRunner({
         // reach (deleted documents, a chosen page past the end) shows empty until
         // this moves it to the last page that has any.
         const clampPage = (total: number) => {
-          const lastPage = Math.max(0, Math.ceil(total / state.pageSize) - 1);
+          const lastPage = Math.max(0, Math.ceil(reachableCount(total, compiled.skip) / state.pageSize) - 1);
           if (page <= lastPage) return;
           patchState(target.id, { page: lastPage });
           void runRef.current!({ ...override, ...patch, page: lastPage }, target);
         };
-        const { skip, limit } = effectivePageLimit(userLimit, page, state.pageSize);
+        const { skip, limit } = effectivePageLimit(userLimit, page, state.pageSize, compiled.skip);
 
         // Sending limit=0 to Mongo means "no limit" — short-circuit past the user's cap.
         if (limit === 0) {
@@ -295,9 +296,10 @@ export function useQueryRunner({
               ranAt: new Date().toISOString(),
             },
             lastRunHasMore: false,
-            totalCount: userLimit ?? 0,
+            // The total counts from the start of the results, so the Skip option is in it.
+            totalCount: compiled.skip + (userLimit ?? 0),
           });
-          clampPage(userLimit ?? 0);
+          clampPage(compiled.skip + (userLimit ?? 0));
           return;
         }
 
@@ -319,7 +321,7 @@ export function useQueryRunner({
         if (runToken !== runTokenRef.current.get(target.id)) return;
         const effectiveHasMore =
           findResult.hasMore &&
-          (userLimit === null || skip + limit < userLimit);
+          (userLimit === null || page * state.pageSize + limit < userLimit);
         // The explain sees none of skip, limit-per-page or page size, so a run
         // that only moved the page asks the same question as the last one. Any
         // other run, an explicit Run included, asks again: an index built since
@@ -428,8 +430,9 @@ export function useQueryRunner({
           })
           .then(({ count }) => {
             if (runToken !== runTokenRef.current.get(target.id)) return;
+            // The pager's total ends where the limit does, counted from where the Skip option starts.
             const displayCount =
-              userLimit !== null ? Math.min(count, userLimit) : count;
+              userLimit !== null ? Math.min(count, compiled.skip + userLimit) : count;
             patchState(target.id, { totalCount: displayCount });
             clampPage(displayCount);
           })

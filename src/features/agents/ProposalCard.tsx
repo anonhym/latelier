@@ -5,6 +5,7 @@ import type { AgentProposal, AgentProposalCheck } from '@shared/types';
 import { DECLINE, MOVE_BACK, NOT_NOW } from './actionWords';
 import { ago } from './agentsTime';
 import { addLabel, backerLine, checkSegments, checkTone, proposalPairText, proposalWho, reasonLabel } from './proposalView';
+import { OpenCollectionLink } from './OpenCollectionLink';
 import { useFamilyOf, useProposalCheck, type ProposalActions } from './useProposalActions';
 import { useNow } from './useNow';
 
@@ -173,6 +174,20 @@ export function ProposalCard({ proposal, actions }: { proposal: AgentProposal; a
       </div>
       <div style={{ fontSize: T.fsSm, color: T.textGhost }}>On {proposal.connectionName}</div>
       <ProposalReasons proposal={proposal} withBackers />
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: themeVars.gapMd, fontSize: T.fsSm }}>
+        <OpenCollectionLink
+          look="link"
+          label="Open source collection"
+          title={`Open ${proposal.sourceDb}.${proposal.sourceCollection}`}
+          target={{ connectionId: proposal.connectionId, database: proposal.sourceDb, collection: proposal.sourceCollection }}
+        />
+        <OpenCollectionLink
+          look="link"
+          label="Open target collection"
+          title={`Open ${proposal.targetDb}.${proposal.targetCollection}`}
+          target={{ connectionId: proposal.connectionId, database: proposal.targetDb, collection: proposal.targetCollection }}
+        />
+      </div>
       <div>
         <CheckPill check={check} failed={failed} />
       </div>

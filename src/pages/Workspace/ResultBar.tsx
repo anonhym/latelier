@@ -11,6 +11,7 @@ import { DEFAULT_VIEW_PREF_KEY } from '../../state/workspaceTabs';
 import { ExportDialog } from './ExportDialog';
 import { consumeTabRequest, tabRequested, subscribeTabRequests } from './tabRequest';
 import { ImportDialog } from './ImportDialog';
+import { compileFindOptions } from './builder';
 import { canvasHeaderLayout, totalLabelText } from './toolbarLayout';
 import { ResultStatus } from './ResultStatus';
 import { runUndo, useLatestUndo } from './undoStore';
@@ -67,7 +68,7 @@ export function ResultBar({ references }: ResultBarProps = {}) {
   const undo = useLatestUndo(meta);
   const [barRef, barWidth] = useElementWidth<HTMLDivElement>();
   // The pager label's width follows the total's length; nothing else of the run reaches the layout.
-  const rangeEnd = state.page * state.pageSize + (docCount ?? 0);
+  const rangeEnd = compileFindOptions(state.builder).skip + state.page * state.pageSize + (docCount ?? 0);
   const layout = canvasHeaderLayout(
     barWidth,
     references !== undefined,

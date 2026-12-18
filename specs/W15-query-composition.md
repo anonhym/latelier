@@ -68,7 +68,7 @@ rather than wrong. §8 states the direction; §9–§12 are the contract.
 | projection | one text input | bar, collapsed | none | inline (W14 §3) | **named but absent** |
 | sort | one text input | bar, collapsed | none | **none — server round trip** | none |
 | limit | one number input | bar, collapsed | n/a | **none — silent coercion** | none |
-| skip | read-only text | bar, collapsed | n/a | n/a | none |
+| skip | one number input (X30 §5.2) | bar, collapsed | n/a | inline, digits only | none |
 
 Three of the five are behind a disclosure control labelled `query`
 (`QueryBar.tsx:388`) — a noun that describes the *filter* row it sits on, not
@@ -345,6 +345,8 @@ number in a grid cell labelled `skip` that does not respond to typing, with no
 stated reason.
 
 There is also no way to set an ad-hoc skip without paging to it.
+
+> **Amended by X30 §5.2 (an Agent's `skip` opens in a tab).** Skip is now a number field. What it holds is where the first page starts, a whole number of 0 or more (`builder.skip`, blank = 0, stored with the tab and saved with a query); the page selector below the results adds its pages to it, so the find's skip is the Skip field plus the page times the page size. Typing in it returns the pager to its first page. The field shows where the page on screen starts, so it reads the same as the Skip pill. A value that is not a whole number refuses Run with the Skip pill invalid and the reason in the field's notice. The limit counts from the Skip field, and the pager's total ends where the limit does. Export all matching starts at the Skip too, and a limit counts from it, so the file begins where the table does; a History row records the effective start (the Skip plus the pages stepped past) so a rerun shows the same documents. Explain and the live match count do not use it: they describe the whole query, not a page.
 
 ---
 

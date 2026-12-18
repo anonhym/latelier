@@ -136,9 +136,8 @@ export interface QueryTarget {
 }
 
 /**
- * What a find or count opens as: the filter, sort, projection and limit as the
- * Filter Bar holds them. The Agent's `skip` has no field of its own in a tab,
- * where it is the page times the page size, so it is not carried.
+ * What a find or count opens as: the filter, sort, projection, limit and skip
+ * as the Filter Bar holds them.
  */
 export interface FindSeed extends QueryTarget {
   kind: 'find';
@@ -149,6 +148,8 @@ export interface FindSeed extends QueryTarget {
   projectionRaw: string;
   /** The Agent's `limit` as the Limit field holds it; blank when it sent none, and always for a count. */
   limit: string;
+  /** The Agent's `skip` as the Skip field holds it (X27 allows 0 to 10,000); blank when it sent none or 0, and always for a count. */
+  skip: string;
 }
 
 /** What an aggregate opens as: its stages. */
@@ -195,9 +196,23 @@ const BSON_NUMBERS: ReadonlySet<string> = new Set(['Int32', 'Long', 'Double']);
  * canonical `$numberInt`, which parses to a BSON number object.
  */
 function limitText(value: unknown): string {
-  const bsonNumber = typeof value === 'object' && value !== null && BSON_NUMBERS.has((value as { _bsontype: string })._bsontype);
-  const n = typeof value === 'number' ? value : bsonNumber ? Number(String(value)) : Number.NaN;
+  const n = bsonInteger(value);
   return Number.isInteger(n) && n >= 1 ? String(n) : '';
+}
+
+/** A request's number as a JS number: a plain one, or a canonical BSON one; NaN for anything else. */
+function bsonInteger(value: unknown): number {
+  const bsonNumber = typeof value === 'object' && value !== null && BSON_NUMBERS.has((value as { _bsontype: string })._bsontype);
+  return typeof value === 'number' ? value : bsonNumber ? Number(String(value)) : Number.NaN;
+}
+
+/** The most skip X27 lets an Agent send. */
+const AGENT_SKIP_MAX = 10_000;
+
+/** An Agent's `skip` (a whole number, 0 to 10,000) as text for the Skip field; blank for 0 and for anything else. */
+function skipText(value: unknown): string {
+  const n = bsonInteger(value);
+  return Number.isInteger(n) && n >= 1 && n <= AGENT_SKIP_MAX ? String(n) : '';
 }
 
 /**
@@ -230,7 +245,8 @@ export function querySeed(row: AgentCallRow): QuerySeed | null {
   const projectionRaw = row.tool === 'find' ? documentText(own('projection'), '') : '';
   if (queryRaw === null || sort === null || projectionRaw === null) return null;
   const limit = row.tool === 'find' ? limitText(own('limit')) : '';
-  return { kind: 'find', ...target, queryRaw, sort, projectionRaw, limit };
+  const skip = row.tool === 'find' ? skipText(own('skip')) : '';
+  return { kind: 'find', ...target, queryRaw, sort, projectionRaw, limit, skip };
 }
 
 /** Open as query is offered only where `querySeed` has something to open. */
@@ -240,7 +256,7 @@ export function canOpenAsQuery(row: AgentCallRow): boolean {
 
 /**
  * A find seed as a saved find, so it loads through the one path a saved
- * query takes (`hydrateFindPayload`): the filter, sort, projection and limit
+ * query takes (`hydrateFindPayload`): the filter, sort, projection, limit and skip
  * the Agent sent. The rest of the tab's builder is cleared: the Agent has no
  * collation, hint or read preference to carry.
  */
@@ -255,6 +271,7 @@ export function findSeedPayload(seed: FindSeed): LegacySavedFindPayload {
       limit: seed.limit,
       projection: [],
       projectionRaw: seed.projectionRaw,
+      skip: seed.skip,
     } as LegacySavedFindPayload['builder'],
   };
 }

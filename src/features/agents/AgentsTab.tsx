@@ -10,6 +10,7 @@ import { AgentsHome } from './AgentsHome';
 import { AllActivityPage } from './AllActivityPage';
 import { ConnectAgentPanel } from './ConnectAgentPanel';
 import type { ConnectDrafts, ConnectPanelAction } from './connectPanel';
+import { CollectionLinksContext, type CollectionLinks, type CollectionTarget } from './collectionLinks';
 import type { ConnectionActivity } from './homeModel';
 import { SessionPage } from './SessionPage';
 import { SetupCapabilities } from './SetupCapabilities';
@@ -38,6 +39,7 @@ export function AgentsTab({
   activity,
   onRetryActivity,
   onOpenQuery,
+  onOpenCollection,
 }: {
   page: AgentsPage;
   /** Null until the first read of Agent Access lands. */
@@ -61,7 +63,16 @@ export function AgentsTab({
   onRetryActivity: (connectionId: string) => void;
   /** Open as query: fills a tab with an Agent's query and never runs it. */
   onOpenQuery: (seed: QuerySeed) => void;
+  /** Opens a collection's tab from a call or a Proposal; offered only on a Connection that is open. */
+  onOpenCollection: (target: CollectionTarget) => void;
 }) {
+  const links = React.useMemo<CollectionLinks>(
+    () => ({
+      open: onOpenCollection,
+      isConnectionOpen: (id) => connections.some((c) => c.id === id && c.status === 'connected'),
+    }),
+    [onOpenCollection, connections],
+  );
   let body: ReactNode;
   const key = viewKey(page);
   const view = views.get(key);
@@ -182,7 +193,7 @@ export function AgentsTab({
       style={{ flex: 1, minHeight: 0, overflow: fills ? 'hidden' : 'auto', background: T.bg, ...(fills ? { display: 'flex', flexDirection: 'column' } : {}) }}
     >
       <div style={{ padding: '22px 28px', boxSizing: 'border-box', ...(fills ? { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } : {}) }}>
-        {body}
+        <CollectionLinksContext.Provider value={links}>{body}</CollectionLinksContext.Provider>
       </div>
     </div>
   );

@@ -13,6 +13,7 @@ import { dismissRequests } from './dismissRequests';
 import { laterItems, needsYouItems, type ProposalItem } from './needsYou';
 import { useOpenProposals } from './proposalStore';
 import { NeedsYouList } from './NeedsYouList';
+import { AgentAccessToggle } from './SetupCapabilities';
 import { useAnySessionEver } from './useAnySessionEver';
 import { useNow } from './useNow';
 
@@ -246,6 +247,7 @@ export function AgentsHome({
   reviewProposalId?: string | null;
 }) {
   const now = useNow();
+  const accessId = React.useId();
   const tableRef = React.useRef<HTMLElement>(null);
   const anySessionEver = useAnySessionEver(state.sessions.length);
 
@@ -281,7 +283,14 @@ export function AgentsHome({
             {homeStatusLine(state)}
           </div>
         </div>
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: themeVars.gapXs }}>
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: themeVars.gapXs, alignItems: 'center' }}>
+          {/* The stop-all switch, where the user already is: off needs no confirmation. */}
+          <span data-testid="agents-home-access" style={{ display: 'inline-flex', alignItems: 'center', gap: themeVars.gapSm, marginRight: themeVars.gapSm }}>
+            <label htmlFor={accessId} style={{ fontSize: T.fsMd, cursor: 'pointer' }}>
+              {AGENT_ACCESS_COPY.switchLabel}
+            </label>
+            <AgentAccessToggle state={state} id={accessId} />
+          </span>
           <Button size="xs" variant="default" onClick={() => onNavigate({ kind: 'activity' })}>
             All activity
           </Button>

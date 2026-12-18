@@ -304,7 +304,7 @@ Keeps the tablist semantics of §7's "Collection view strip" (`aria-label="Colle
 
 ### 14.6 Status bar
 
-A 24px band along the bottom of the window (`aria-label="Status bar"`), hidden on the welcome canvas. It holds the Focused Tab's Connection and nothing else: `● {connection} · {host} · v{version}`, with a `Read-only` badge when set. The version shows only while connected.
+A 24px band along the bottom of the window (`aria-label="Status bar"`), hidden on the welcome canvas. It holds the Focused Tab's Connection: `● {connection} · {host} · v{version}`, with a `Read-only` badge when set. The version shows only while connected. Beside it, while an Agent is connected, one button: "{n} Agent(s) connected", with " · reading" for 5 seconds after a call ([X30 §10.3](./X30-agents-mode.md)).
 
 The last run's count, the plan badge and the pager are not here. They sit on the result bar (§14.5, [W06 §8.1](./W06-result-views.md)), the 28px row right above the rows they describe, between the view switch and the right-hand controls:
 
@@ -403,5 +403,5 @@ A fourth tab kind, `server`, hosts a Connection's Overview, Monitor, Collections
 - **Sidebar.** A two-segment switch, Databases | Agents, sits at the top of the sidebar above the navigator's filter ([X30 §2](./X30-agents-mode.md)). Databases is the navigator of [W02](./W02-db-collection-navigator.md).
 - **Tab strip.** A new tab kind, the **Agents tab**: at most one, renderer-only, never stored in `workspace_tabs` ([X30 §4](./X30-agents-mode.md)). Its breadcrumb reads `Agents › {page}`.
 - **Keyboard.** `⌘⇧A` toggles the Agents sidebar and is added to §14.11's table.
-- **Status bar.** §14.6 stands: it holds the Connection only. The X27 status-bar Agents control is removed ([X30 §10.2](./X30-agents-mode.md)).
+- **Status bar.** §14.6 stands, with one addition: a button saying how many Agents are connected, and whether one is reading ([X30 §10.3](./X30-agents-mode.md)). The X27 status-bar Agents control is removed ([X30 §10.2](./X30-agents-mode.md)).
 

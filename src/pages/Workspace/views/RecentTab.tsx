@@ -44,6 +44,8 @@ interface RecentTabProps {
   onLoad: (payload: LegacySavedFindPayload) => void;
   /** Opens All activity filtered to this collection. */
   onAgentActivity: () => void;
+  /** Opens the session an Agent row's call belongs to in the Agents tab. */
+  onAgentSession: (call: AgentCallRow) => void;
 }
 
 /**
@@ -60,7 +62,7 @@ function previewOf(item: RecentQuery): string | null {
     : null;
 }
 
-export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad, onAgentActivity }: RecentTabProps) {
+export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad, onAgentActivity, onAgentSession }: RecentTabProps) {
   const T = themeVars;
   const [items, setItems] = React.useState<RecentQuery[]>([]);
   const [calls, setCalls] = React.useState<AgentCallRow[]>([]);
@@ -312,6 +314,7 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
               highlighted={highlighted}
               onHover={() => list.highlight(index)}
               onLoad={onLoad}
+              onSession={onAgentSession}
             />
           );
         }
@@ -466,11 +469,13 @@ function AgentRow({
   highlighted,
   onHover,
   onLoad,
+  onSession,
 }: {
   row: AgentHistoryRow;
   highlighted: boolean;
   onHover: () => void;
   onLoad: (payload: LegacySavedFindPayload) => void;
+  onSession: (call: AgentCallRow) => void;
 }) {
   const T = themeVars;
   const { call, seed, preview } = row;
@@ -513,6 +518,17 @@ function AgentRow({
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {ago(call.ts, now, call.ts)} — {call.tool} · {resultText(call)}
           </span>
+          {/* A call with no session (one written before sessions were kept) has nowhere to go. */}
+          {call.sessionId && (
+            <UnstyledButton
+              data-testid="recent-agent-session"
+              aria-label={`Open the session of this ${call.tool} call`}
+              onClick={() => onSession(call)}
+              style={{ fontSize: T.fsXs, color: T.accentInk, textDecoration: 'underline', textUnderlineOffset: 2, whiteSpace: 'nowrap' }}
+            >
+              Session
+            </UnstyledButton>
+          )}
         </Text>
       </Box>
       {seed && (

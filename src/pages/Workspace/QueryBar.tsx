@@ -4,7 +4,9 @@ import { themeVars } from '../../theme/themeVars';
 import { I } from '../../icons';
 import { useShellSyntaxField } from './useShellSyntaxField';
 import {
+  compileFindOptions,
   DRAGGED_FIELD_MIME,
+  findOptionProblems,
   findProblem,
   limitWarning,
   MAX_TIME_MS_CAP,
@@ -93,7 +95,7 @@ interface QueryBarProps {
 // W15 §4.4 — one copy, shown beside the read-only input and read to a
 // screen reader. Two copies of a sentence like this drift the first time
 // someone edits one.
-const SKIP_EXPLANATION = 'Skip is driven by the page selector below the results';
+const SKIP_EXPLANATION = 'Where the results start. The page selector below the results moves on from it';
 
 // W07 §3's rule, said beside Run before it applies.
 const PAGE_RESET_HINT = 'Will jump to page 1 on run';
@@ -430,6 +432,10 @@ function QueryBarInner({
   const handleLimitChange = (v: string) => {
     onPatch({ builder: { ...builder, limit: v } });
   };
+  // A new skip starts the results over: the pager goes back to its first page, as any edit of the query does (W07 §3).
+  const handleSkipChange = (v: string) => {
+    onPatch({ builder: { ...builder, skip: v }, page: 0 });
+  };
   const handleOptionChange = (key: FindOptionKey, v: string) => {
     onPatch({ builder: { ...builder, [key]: v } as BuilderState });
   };
@@ -555,7 +561,11 @@ function QueryBarInner({
 
   const findOptionsHint = useFeatureHint('find.options', !!builder.collation?.trim() || !!builder.hint?.trim());
 
-  const skipValue = state.page * state.pageSize;
+  // Where the page on screen starts: the Skip option, then the pager's pages. A skip the text
+  // cannot be read as stays as typed, so the notice names what the field holds.
+  const compiledSkip = compileFindOptions(builder).skip;
+  const skipStart = compiledSkip + state.page * state.pageSize;
+  const skipText = findOptionProblems(builder).skip ? (builder.skip ?? '') : skipStart > 0 ? String(skipStart) : '';
 
   // Shared cell styles for the grid under the row ("Keep options expanded").
   // The label cells are a slightly raised background to read as row headers.
@@ -634,18 +644,21 @@ function QueryBarInner({
     />
   );
   const skipEditor = (inPill: boolean) => {
-    // W15 §4.4 — a read-only `<input>`, not a `<span>`: native, focusable
-    // and nameable, so the one sentence explaining why this ignores typing
-    // reaches a keyboard and a screen reader too.
+    const invalid = pillOf('skip').status === 'invalid';
     const input = (
       <input
-        type="text"
-        readOnly
-        value={skipValue}
-        aria-labelledby="query-bar-skip-label"
-        aria-describedby="query-bar-skip-help"
+        type="number"
+        min={0}
+        step={1}
+        value={skipText}
+        onChange={(e) => handleSkipChange(e.target.value)}
+        onBlur={handleOptionBlur}
+        placeholder="0"
         data-testid="query-bar-skip"
-        style={{ ...inputStyle(inPill, false), color: T.textMuted, cursor: 'default' }}
+        aria-labelledby="query-bar-skip-label"
+        aria-invalid={invalid}
+        aria-describedby={[noticeId('skip'), 'query-bar-skip-help'].filter(Boolean).join(' ')}
+        style={inputStyle(inPill, invalid)}
       />
     );
     return inPill ? (
@@ -1308,6 +1321,11 @@ function QueryBarInner({
                     onAgentActivity={() => {
                       closeQueries();
                       requestAgentsPage({ kind: 'activity', connectionId: meta.connectionId, database: meta.dbName, collection: meta.collection });
+                    }}
+                    onAgentSession={(call) => {
+                      closeQueries();
+                      // Only a call with a session shows the link, so this is never null.
+                      requestAgentsPage({ kind: 'session', sessionId: call.sessionId!, agentName: call.tokenName, tokenId: call.tokenId });
                     }}
                   />
                 </Tabs.Panel>

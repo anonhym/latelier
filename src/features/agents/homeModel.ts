@@ -1,9 +1,23 @@
-import type { AgentAccessState, AgentCallSummary, ConnectionSummary, PrivilegeResult } from '@shared/types';
+import type { AgentAccessState, AgentCallSummary, AgentSessionInfo, ConnectionSummary, PrivilegeResult } from '@shared/types';
 import { ago } from './agentsTime';
 import { outcomeKind } from './outcomeClass';
 
 /** "Used now by" counts the live sessions that called a Connection within this window (X30 §5.1). */
 export const USED_NOW_WINDOW_MS = 5 * 60_000;
+
+/** "Reading" in the status bar lasts this long after the last Agent call (X30 §10.3). */
+export const READING_WINDOW_MS = 5_000;
+
+/**
+ * The status bar's Agent item (X30 §10.3): how many Agents have a live session,
+ * and " · reading" while a call landed within `READING_WINDOW_MS`. Null when no
+ * Agent is connected, whether Agent Access is on or off: there is nothing to say.
+ */
+export function agentsStatusText(sessions: ReadonlyArray<Pick<AgentSessionInfo, 'tokenId'>>, reading: boolean): string | null {
+  const agents = new Set(sessions.map((s) => s.tokenId)).size;
+  if (agents === 0) return null;
+  return `${agents} ${agents === 1 ? 'Agent' : 'Agents'} connected${reading ? ' · reading' : ''}`;
+}
 
 /** Home's one status line (X30 §5.1). */
 export function homeStatusLine(state: Pick<AgentAccessState, 'enabled' | 'bridgeInstalled' | 'sessions'>): string {
@@ -119,11 +133,20 @@ export interface ConnectionRow {
   lastCallFailed: boolean;
   /** An Agent has called this Connection: the Last Agent call cell opens its activity. */
   hasCall: boolean;
-  /** Open, on a shared Connection that is not open. */
+  /**
+   * Open, on a Connection that is not open and not being opened, shared or not.
+   * An errored one offers it too: pressing it connects again. Opening never shares.
+   */
   showOpen: boolean;
 }
 
-function statusOf(shared: boolean, open: boolean): { status: string; tone: StatusTone } {
+/**
+ * The Status cell: a connect in flight and a failed one say so whether or not
+ * the Connection is shared; otherwise it is open or not, and shared or not.
+ */
+function statusOf(shared: boolean, open: boolean, runtime: ConnectionSummary['status']): { status: string; tone: StatusTone } {
+  if (runtime === 'connecting') return { status: 'Connecting…', tone: 'neutral' };
+  if (runtime === 'error') return { status: 'Error', tone: 'warn' };
   if (shared) return open ? { status: 'Open · reachable', tone: 'ok' } : { status: 'Not open', tone: 'warn' };
   return { status: open ? 'Open · not shared' : 'Closed · not shared', tone: 'neutral' };
 }
@@ -181,14 +204,14 @@ export function connectionRows(input: {
         name: c.name,
         shared,
         open,
-        ...statusOf(shared, open),
+        ...statusOf(shared, open, c.status),
         privilege: state.privilege[c.id],
         askedBy,
         usedNowBy: usedNowText(a, state.sessions, now),
         lastCall: lastCallText(a, now),
         lastCallFailed: a?.failed === true,
         hasCall: a !== undefined && !a.failed,
-        showOpen: shared && !open,
+        showOpen: !open && c.status !== 'connecting',
       };
     });
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent } from '../helpers/render';
+import { render, screen, fireEvent, waitFor } from '../helpers/render';
 import { MemoryRouter } from 'react-router-dom';
 import Workspace from '../../src/pages/Workspace';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
@@ -62,7 +62,10 @@ const CONNECTION = {
   status: 'connected' as const,
 };
 
+const find = vi.fn(async () => ({ documents: [], durationMs: 3, hasMore: false }));
+
 function mount(limit?: string, optionsExpanded?: boolean) {
+  find.mockClear();
   const state = makeState(limit, optionsExpanded);
   installAtelierMock({
     tabs: {
@@ -76,7 +79,7 @@ function mount(limit?: string, optionsExpanded?: boolean) {
       set: async (_key: string, value: unknown) => value,
     } as unknown as IpcApi['prefs'],
     query: {
-      find: vi.fn(async () => ({ documents: [], durationMs: 3, hasMore: false })),
+      find,
       count: async () => ({ count: 0 }),
     },
   });
@@ -128,14 +131,14 @@ describe('W15 §5 — the options grid announces which field you are on', () => 
 });
 
 describe('W15 §4.4 — skip explains itself without a mouse', () => {
-  it('is focusable and describes why it cannot be typed into', async () => {
+  it('is focusable, can be typed into, and describes what it does', async () => {
     mount();
     const skip = await screen.findByTestId('query-bar-skip');
 
     // A `<span>` — what this was — takes neither focus nor an accessible
     // name, so the explanation reached hover and nothing else.
     expect(skip.tagName).toBe('INPUT');
-    expect((skip as HTMLInputElement).readOnly).toBe(true);
+    expect((skip as HTMLInputElement).readOnly).toBe(false);
     skip.focus();
     expect(document.activeElement).toBe(skip);
 
@@ -145,10 +148,28 @@ describe('W15 §4.4 — skip explains itself without a mouse', () => {
     expect(help?.textContent).toMatch(/page selector below the results/);
   });
 
-  it('shows the page-derived skip value', async () => {
+  it('shows where the page on screen starts', async () => {
     mount();
     // page 2 × pageSize 50.
     expect(await screen.findByDisplayValue('100')).toBeTruthy();
+  });
+
+  it('adds a typed skip to the pages and starts the pager over at its first page', async () => {
+    mount();
+    const skip = (await screen.findByTestId('query-bar-skip')) as HTMLInputElement;
+    fireEvent.change(skip, { target: { value: '30' } });
+    // The first page starts at the typed skip: no page offset is left in it.
+    await waitFor(() => expect(skip.value).toBe('30'));
+    // Editing starts nothing: Run does.
+    expect(find).not.toHaveBeenCalled();
+  });
+
+  it('says why a skip that cannot run is refused, and keeps what was typed', async () => {
+    mount();
+    const skip = (await screen.findByTestId('query-bar-skip')) as HTMLInputElement;
+    fireEvent.change(skip, { target: { value: '-3' } });
+    await waitFor(() => expect(skip.getAttribute('aria-invalid')).toBe('true'));
+    expect(skip.value).toBe('-3');
   });
 });
 
@@ -201,8 +222,24 @@ describe('W05 §9.2 — the same fields in a pill\'s popover', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Skip: 100' }));
     const skip = await screen.findByTestId('query-bar-skip');
-    expect(screen.getByRole('textbox', { name: 'Skip' })).toBe(skip);
-    expect((skip as HTMLInputElement).readOnly).toBe(true);
+    expect(screen.getByRole('spinbutton', { name: 'Skip' })).toBe(skip);
+    expect((skip as HTMLInputElement).readOnly).toBe(false);
     expect(describedText(skip)).toMatch(/page selector below the results/);
+  });
+});
+
+describe('W15 §4.4 — typing a Skip starts the results there', () => {
+  // The tab opens on page 2 (a 100-document offset). Typing 40 must send the
+  // user back to page 0: if the page survived, the next find would start at
+  // 140, not 40.
+  it('resets the page to 0 and runs the next find from the typed skip', async () => {
+    mount('', true);
+    const skip = await screen.findByTestId('query-bar-skip');
+    fireEvent.change(skip, { target: { value: '40' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+
+    await waitFor(() => expect(find).toHaveBeenCalled());
+    const input = (find.mock.calls as unknown as Array<[{ skip: number }]>)[0]![0];
+    expect(input.skip).toBe(40);
   });
 });

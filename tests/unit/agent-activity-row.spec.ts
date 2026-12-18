@@ -186,7 +186,30 @@ describe('querySeed', () => {
       sort: '{"at":-1}',
       projectionRaw: '{"_id":0}',
       limit: '5',
+      skip: '',
     });
+  });
+
+  it('carries the skip the Agent sent, from 1 to the 10,000 X27 allows, and none otherwise', () => {
+    const skipOf = (skip: unknown) => (querySeed(callRow({ request: req(skip === undefined ? {} : { skip }) })) as { skip: string }).skip;
+    expect(skipOf(1)).toBe('1');
+    expect(skipOf(10_000)).toBe('10000');
+    expect(skipOf(10_001)).toBe('');
+    expect(skipOf(0)).toBe('');
+    expect(skipOf(-5)).toBe('');
+    expect(skipOf(2.5)).toBe('');
+    expect(skipOf('30')).toBe('');
+    expect(skipOf(undefined)).toBe('');
+  });
+
+  it('reads a skip however the request wrote the number', () => {
+    const skipOf = (token: string) =>
+      (querySeed(callRow({ request: `{"connectionId":"c-shop","database":"shop","collection":"orders","skip":${token}}` })) as { skip: string }).skip;
+    expect(skipOf('50')).toBe('50');
+    expect(skipOf('{"$numberInt":"50"}')).toBe('50');
+    expect(skipOf('{"$numberLong":"7"}')).toBe('7');
+    expect(skipOf('{"$numberDouble":"7.0"}')).toBe('7');
+    expect(skipOf('{"$numberDouble":"2.5"}')).toBe('');
   });
 
   it('carries the limit the Agent sent, and none when it sent none or something that is not a positive integer', () => {
@@ -219,10 +242,9 @@ describe('querySeed', () => {
     expect(querySeed(callRow({ request: plain }))).toMatchObject({ limit: '9' });
   });
 
-  it('gives a count no limit, and drops a skip the tab has no field for', () => {
+  it('gives a count no limit and no skip: it takes a filter only', () => {
     const seed = querySeed(callRow({ tool: 'count', request: req({ filter: { a: 1 }, limit: 9, skip: 30 }) }));
-    expect(seed).toMatchObject({ kind: 'find', limit: '' });
-    expect(seed).not.toHaveProperty('skip');
+    expect(seed).toMatchObject({ kind: 'find', limit: '', skip: '' });
   });
 
   it('seeds an empty filter and blank sort and projection when the Agent sent none', () => {
@@ -325,6 +347,17 @@ describe('the seed loads into the tab the runner then sends unchanged', () => {
     expect(compiled.collation).toBeUndefined();
   });
 
+  it('runs a find from the skip the Agent sent, and from none otherwise', () => {
+    const skipOf = (request: Record<string, unknown>, current = '') => {
+      const seed = querySeed(callRow({ request: req(request) }));
+      if (seed?.kind !== 'find') throw new Error('expected a find seed');
+      return compileFindOptions(hydrateFindPayload(findSeedPayload(seed), { ...emptyBuilder(), skip: current }).builder).skip;
+    };
+    expect(skipOf({ filter: { a: 1 }, skip: 50 })).toBe(50);
+    // The tab's own skip is not the Agent's.
+    expect(skipOf({ filter: { a: 1 } }, '200')).toBe(0);
+  });
+
   it('runs a find with the limit the Agent sent', () => {
     const seed = querySeed(callRow({ request: req({ filter: { a: 1 }, limit: 5 }) }));
     if (seed?.kind !== 'find') throw new Error('expected a find seed');
@@ -344,11 +377,11 @@ describe('the seed loads into the tab the runner then sends unchanged', () => {
 
   it('writes the payload as a saved find with a blank builder around the seed', () => {
     expect(
-      findSeedPayload({ kind: 'find', connectionId: 'c', database: 'd', collection: 'e', queryRaw: '{"a":1}', sort: '{"b":1}', projectionRaw: '{"c":1}', limit: '7' }),
+      findSeedPayload({ kind: 'find', connectionId: 'c', database: 'd', collection: 'e', queryRaw: '{"a":1}', sort: '{"b":1}', projectionRaw: '{"c":1}', limit: '7', skip: '40' }),
     ).toEqual({
       kind: 'find',
       queryRaw: '{"a":1}',
-      builder: { conditions: [], logic: 'AND', sort: '{"b":1}', limit: '7', projection: [], projectionRaw: '{"c":1}' },
+      builder: { conditions: [], logic: 'AND', sort: '{"b":1}', limit: '7', projection: [], projectionRaw: '{"c":1}', skip: '40' },
     });
   });
 });
