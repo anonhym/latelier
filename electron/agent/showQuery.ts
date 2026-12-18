@@ -4,6 +4,7 @@ import { wrap } from './envelope.ts';
 import { AgentToolError, invalidInput } from './errorMap.ts';
 import { guardFilterShape, guardPipeline, jsonObject, LIMITS, targetShape } from './findOptions.ts';
 import { cutName } from './namespaceGuard.ts';
+import { revive } from './readOps.ts';
 import { MAX_REASON } from './proposalInput.ts';
 import { hasUnsafeChars } from './safeText.ts';
 import type { ToolContext, ToolOutcome } from './tools.ts';
@@ -108,8 +109,16 @@ export function runShowQuery(input: ShowQueryInput, ctx: ToolContext): ToolOutco
   const verdict = ctx.gate.checkConnection(input.connectionId);
   if (verdict === 'ACCESS_OFF' || verdict === 'NOT_SHARED') throw new AgentToolError(verdict);
   const parts = queryParts(input);
-  if (input.kind === 'find') guardFilterShape(input);
-  else guardPipeline({ database: input.database, collection: input.collection, pipeline: parts.pipeline });
+  if (input.kind === 'find') {
+    guardFilterShape(input);
+    // The conversion Open as query does later, done now: a filter that cannot be revived would file a request nobody can open.
+    for (const field of ['filter', 'projection', 'sort'] as const) {
+      if (input[field] !== undefined) revive(input[field], field);
+    }
+  } else {
+    guardPipeline({ database: input.database, collection: input.collection, pipeline: parts.pipeline });
+    input.pipeline!.forEach((stage, index) => revive(stage, `pipeline[${index}]`));
+  }
   assertShowable(input);
   const plan = ctx.queryRequests.plan(ctx.session, {
     connectionId: input.connectionId,

@@ -558,12 +558,14 @@ export class AgentAccessService {
   /**
    * The user opened a Query request (X30 §20): it goes, and the renderer gets
    * the query to fill the tab with. Throws NotFoundError for one that is no
-   * longer waiting: its session ended or its Connection was unshared.
+   * longer waiting: its session ended or its Connection was unshared. With
+   * `keep` it only reads: the renderer takes the request once the tab is filled.
    */
-  openQueryRequest(id: string): AgentQueryRequestSeed {
-    const seed = this.queryRequests.open(id);
+  openQueryRequest(id: string, keep = false): AgentQueryRequestSeed {
+    const seed = this.queryRequests.open(id, keep);
     if (!seed) throw new NotFoundError('This query is no longer waiting.');
-    this.emitState();
+    // A kept request is still in the state every surface shows.
+    if (!keep) this.emitState();
     return seed;
   }
 

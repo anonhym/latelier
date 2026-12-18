@@ -123,6 +123,17 @@ describe('show_query (X28 §4.4, X30 §20)', () => {
     expect(h.svc.openQueryRequests()).toEqual([]);
   });
 
+  it('refuses Extended JSON that Open as query could not read, before filing anything', async () => {
+    expect(codeOf(await find(a, { filter: { _id: { $oid: 'zz' } } }))).toBe('INVALID_INPUT');
+    expect(codeOf(await find(a, { filter: { $oid: '507f1f77bcf86cd799439011' } }))).toBe('INVALID_INPUT');
+    expect(codeOf(await find(a, { filter: {}, projection: { n: { $numberLong: 'abc' } } }))).toBe('INVALID_INPUT');
+    expect(codeOf(await find(a, { filter: {}, sort: { $date: '2024-01-02T00:00:00Z' } }))).toBe('INVALID_INPUT');
+    expect(codeOf(await show(a, { kind: 'aggregate', pipeline: [{ $match: { _id: { $oid: 'zz' } } }] }))).toBe('INVALID_INPUT');
+    expect(h.svc.openQueryRequests()).toEqual([]);
+    // A well-formed sentinel inside a field still files.
+    expect((await find(a, { filter: { _id: { $oid: '507f1f77bcf86cd799439011' } } })).isError).toBeFalsy();
+  });
+
   it('refuses control characters in names and the reason, but keeps a reason’s line breaks and tabs', async () => {
     expect(codeOf(await find(a, { collection: 'ord\u202Eers' }))).toBe('INVALID_INPUT');
     expect(codeOf(await find(a, { reason: 'look\u0007' }))).toBe('INVALID_INPUT');
@@ -174,6 +185,16 @@ describe('show_query (X28 §4.4, X30 §20)', () => {
     expect((await find(a, { sort: { at: -1 }, limit: 20 })).isError).toBeFalsy();
   });
 
+  it('reads the query without taking the request when asked to keep it', async () => {
+    const id = bodyOf(await find(a)).requestId;
+    const pushes = h.states.length;
+    expect(h.svc.openQueryRequest(id, true)).toMatchObject({ kind: 'find', collection: 'orders' });
+    expect(h.svc.openQueryRequests().map((q) => q.id)).toEqual([id]);
+    expect(h.states.length).toBe(pushes);
+    expect(h.svc.openQueryRequest(id)).toMatchObject({ kind: 'find' });
+    expect(h.svc.openQueryRequests()).toEqual([]);
+  });
+
   it('drops a session’s requests when the session ends', async () => {
     await find(a);
     await find(b);
@@ -193,6 +214,23 @@ describe('show_query (X28 §4.4, X30 §20)', () => {
     expect(h.svc.openQueryRequests()).toEqual([]);
   });
 
+  it('clears a token’s open requests when it is revoked or regenerated, and every one when Access goes off', async () => {
+    const tokenOf = (name: string) => h.svc.listTokens().find((t) => t.name === name)!.id;
+    await find(a);
+    await find(b);
+    h.svc.regenerateToken(tokenOf('laptop-claude'));
+    await vi.waitFor(() => expect(h.svc.openQueryRequests().map((q) => q.tokenName)).toEqual(['ci-agent']));
+    h.svc.revokeToken(tokenOf('ci-agent'));
+    await vi.waitFor(() => expect(h.svc.openQueryRequests()).toEqual([]));
+  });
+
+  it('clears every open request when Agent Access goes off', async () => {
+    await find(a);
+    await find(b);
+    await h.disable();
+    expect(h.svc.openQueryRequests()).toEqual([]);
+  });
+
   it('shows a renamed Agent’s new name on its requests', async () => {
     await find(a);
     const tokenId = h.svc.listTokens().find((t) => t.name === 'laptop-claude')!.id;
@@ -206,6 +244,9 @@ describe('show_query (X28 §4.4, X30 §20)', () => {
     const id = bodyOf(await find(a)).requestId;
     const invoke = (channel: string, input: unknown) => shim.invoke(channel, input);
     expect(await invoke(IPC_CHANNELS.agentAccessOpenQueryRequest, { id: 'not-a-uuid' })).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
+    expect(await invoke(IPC_CHANNELS.agentAccessOpenQueryRequest, { id, keep: 'yes' })).toMatchObject({ ok: false, error: { code: 'VALIDATION' } });
+    expect(await invoke(IPC_CHANNELS.agentAccessOpenQueryRequest, { id, keep: true })).toMatchObject({ ok: true, data: { kind: 'find' } });
+    expect(h.svc.openQueryRequests().map((q) => q.id)).toContain(id);
     expect(await invoke(IPC_CHANNELS.agentAccessOpenQueryRequest, { id })).toMatchObject({ ok: true, data: { kind: 'find', connectionId: conn } });
     expect(await invoke(IPC_CHANNELS.agentAccessOpenQueryRequest, { id })).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
     const second = bodyOf(await find(a, { limit: 5 })).requestId;

@@ -2,6 +2,7 @@
 // and never runs it, even when the query is the tab's own default `{}`, which
 // a fresh tab would otherwise run on landing.
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { notify } from '../../src/theme/notifications';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '../helpers/render';
 import { collectionTabFixture, connectionFixture, uninstallAtelierMock, watchServerCalls } from '../helpers/atelierMock';
 import { agentState, liveSession, mountAgentsWorkspace, token } from '../helpers/agentsWorkspace';
@@ -273,7 +274,9 @@ describe('Open on a Query request (X30 §20)', () => {
     const server = watchServerCalls(m.ws.api);
     fireEvent.click(within(row).getByRole('button', { name: /^Open: / }));
     await waitFor(() => expect(m.openCollection).toHaveBeenCalled());
-    expect(m.openQueryRequest).toHaveBeenCalledWith({ id: 'q1' });
+    // Kept while the tab fills, then taken.
+    expect(m.openQueryRequest).toHaveBeenNthCalledWith(1, { id: 'q1', keep: true });
+    await waitFor(() => expect(m.openQueryRequest).toHaveBeenNthCalledWith(2, { id: 'q1' }));
     await waitFor(() => expect((document.getElementById('query-bar-filter') as HTMLTextAreaElement | null)?.value).toBe('{"status":"open"}'));
     expect(within(screen.getByRole('tab', { name: /orders/ })).getByTestId('tab-agent-tag')).toBeTruthy();
     await act(async () => new Promise((r) => setTimeout(r, 50)));
@@ -287,11 +290,25 @@ describe('Open on a Query request (X30 §20)', () => {
     // The tab in front at launch runs its own default query; only what follows is the open's.
     await act(async () => new Promise((r) => setTimeout(r, 50)));
     const server = watchServerCalls(m.ws.api);
-    fireEvent.click(within(card).getByRole('button', { name: 'Open' }));
+    fireEvent.click(within(card).getByRole('button', { name: /^Open: / }));
     await waitFor(() => expect(m.openAggregation).toHaveBeenCalledWith(expect.objectContaining({ dbName: 'shop', collection: 'orders' })));
     expect(m.openCollection).not.toHaveBeenCalled();
     await waitFor(() => expect(within(screen.getByRole('tab', { name: /orders/ })).getByTestId('tab-agent-tag')).toBeTruthy());
     await act(async () => new Promise((r) => setTimeout(r, 50)));
     expect(server.calls.filter((c) => c.startsWith('query.') || c.startsWith('aggregate.'))).toEqual([]);
+  });
+
+  it('keeps the request when the tab cannot be opened, so the user can try again', async () => {
+    const error = vi.spyOn(notify, 'error').mockImplementation(() => undefined as never);
+    const m = mountWithRequest('{"filter":{"status":"open"}}');
+    m.openCollection.mockRejectedValueOnce(new Error('tab limit reached'));
+    await screen.findByRole('tab', { name: /users/ });
+    act(() => requestAgentsPage({ kind: 'home' }));
+    const row = await screen.findByTestId('needs-you-query');
+    fireEvent.click(within(row).getByRole('button', { name: /^Open: / }));
+    await waitFor(() => expect(error).toHaveBeenCalledWith('tab limit reached', expect.objectContaining({ title: 'Could not open the query' })));
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    // Only the keeping read ran: nothing took the request out of main.
+    expect(m.openQueryRequest.mock.calls).toEqual([[{ id: 'q1', keep: true }]]);
   });
 });

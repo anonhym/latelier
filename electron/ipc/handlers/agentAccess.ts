@@ -22,6 +22,7 @@ const CopySetupInput = z.strictObject({ id: z.string().uuid(), client: Client })
 const RenameTokenInput = z.strictObject({ id: z.string().uuid(), name: AgentName });
 const DismissRequestInput = z.strictObject({ sessionId: z.string().uuid(), connectionId: z.string().uuid() });
 const QueryRequestInput = z.strictObject({ id: z.string().uuid() });
+const OpenQueryRequestInput = z.strictObject({ id: z.string().uuid(), keep: z.boolean().optional() });
 const SetNoteTrustInput = z.strictObject({ tokenId: z.string().uuid(), allow: z.boolean() });
 
 const PAGE_LIMIT = z.number().int().min(1).max(200);
@@ -120,6 +121,6 @@ export function registerAgentAccessChannels(router: Router, svc: AgentAccessServ
     svc.dismissRequest(sessionId, connectionId),
   );
   // X30 §20: the user's answer to an Agent's Query request. Open hands back only what main holds for that id.
-  router.register(IPC_CHANNELS.agentAccessOpenQueryRequest, zodValidator(QueryRequestInput), ({ id }) => svc.openQueryRequest(id));
+  router.register(IPC_CHANNELS.agentAccessOpenQueryRequest, zodValidator(OpenQueryRequestInput), ({ id, keep }) => svc.openQueryRequest(id, keep === true));
   router.register(IPC_CHANNELS.agentAccessDeclineQueryRequest, zodValidator(QueryRequestInput), ({ id }) => svc.declineQueryRequest(id));
 }

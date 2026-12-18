@@ -97,11 +97,11 @@ export class QueryRequests {
     return { id, add: () => void this.entries.set(id, { request, key, partsJson: JSON.stringify(input.parts) }) };
   }
 
-  /** The user opened it: it goes, and what the tab is filled with comes back. Null when it is not open. */
-  open(id: string): AgentQueryRequestSeed | null {
+  /** The user opened it: it goes, and what the tab is filled with comes back. Null when it is not open. With `keep` it stays. */
+  open(id: string, keep = false): AgentQueryRequestSeed | null {
     const entry = this.entries.get(id);
     if (!entry) return null;
-    this.entries.delete(id);
+    if (!keep) this.entries.delete(id);
     const { kind, connectionId, database, collection } = entry.request;
     return { kind, connectionId, database, collection, request: entry.partsJson };
   }

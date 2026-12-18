@@ -41,7 +41,7 @@ export interface NeedsYouHandlers {
   /** True when Review opens the Proposal under its row rather than on another page: only then is it a disclosure. */
   reviewsInPlace: (item: ProposalItem) => boolean;
   /** Fills a tab with a Query request's query, never run (X30 §20): Open as query's own path. */
-  onOpenQuery: (seed: QuerySeed) => void;
+  onOpenQuery: (seed: QuerySeed) => void | Promise<boolean | void>;
 }
 
 /** The sentence of a Connection request (X30 §8). Every name in it came from elsewhere: text only. */
@@ -99,8 +99,9 @@ export function UnreviewedSentence({ item }: { item: UnreviewedNotesItem }) {
 /**
  * The Agent's reason under a Query request, as a Proposal's is shown: plain
  * text in a quoted style, its line breaks kept, never Markdown, HTML or a link.
+ * `clampLines` cuts it to that many lines with an ellipsis, for a toast.
  */
-export function QueryRequestReason({ item }: { item: QueryRequestItem }) {
+export function QueryRequestReason({ item, clampLines }: { item: QueryRequestItem; clampLines?: number }) {
   if (item.request.reason === null) return null;
   return (
     <figure
@@ -116,7 +117,18 @@ export function QueryRequestReason({ item }: { item: QueryRequestItem }) {
       }}
     >
       <figcaption style={{ fontSize: T.fsXs, color: T.textGhost, marginBottom: 2 }}>In {item.agent}&apos;s words</figcaption>
-      <blockquote style={{ margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontStyle: 'italic' }}>{item.request.reason}</blockquote>
+      <blockquote
+        style={{
+          margin: 0,
+          whiteSpace: 'pre-wrap',
+          overflowWrap: 'anywhere',
+          fontStyle: 'italic',
+          // A toast shows a few lines with an ellipsis; the whole text stays in Needs you.
+          ...(clampLines === undefined ? {} : { display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: clampLines, overflow: 'hidden' }),
+        }}
+      >
+        {item.request.reason}
+      </blockquote>
     </figure>
   );
 }

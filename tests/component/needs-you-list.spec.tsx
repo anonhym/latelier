@@ -423,7 +423,8 @@ describe('Needs you: a Query request (X30 §20.2)', () => {
     const m = mountQuery(query());
     fireEvent.click(screen.getByRole('button', { name: 'Open: laptop-claude a find on shop.orders' }));
     await waitFor(() => expect(m.handlers.onOpenQuery).toHaveBeenCalledTimes(1));
-    expect(m.openQueryRequest).toHaveBeenCalledWith({ id: 'q1' });
+    expect(m.openQueryRequest).toHaveBeenNthCalledWith(1, { id: 'q1', keep: true });
+    await waitFor(() => expect(m.openQueryRequest).toHaveBeenNthCalledWith(2, { id: 'q1' }));
     expect(m.handlers.onOpenQuery).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'find', connectionId: 'c-shop', database: 'shop', collection: 'orders', queryRaw: '{"status":"open"}', limit: '20' }),
     );

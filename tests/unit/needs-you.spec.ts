@@ -233,6 +233,11 @@ describe('Query requests (X30 §20)', () => {
     expect(queryWhat('find')).toBe('a find');
   });
 
+  it('names an Agent whose name is empty "An Agent" too', () => {
+    const [item] = needsYouItems({ connectionRequests: [], queryRequests: [queryRequest({ tokenName: '' })] }, NOW, [], []);
+    expect(item).toMatchObject({ agent: 'An Agent' });
+  });
+
   it('names an Agent with no name "An Agent", and leaves unknown parts out of the meta', () => {
     const [item] = needsYouItems({ connectionRequests: [], queryRequests: [queryRequest({ tokenName: null, clientName: null, folder: null })] }, NOW, [], []);
     expect(item).toMatchObject({ agent: 'An Agent', meta: '1m ago' });

@@ -426,8 +426,11 @@ export interface IpcApi {
     onCall: (cb: (row: AgentCallSummary) => void) => () => void;
     /** Ends a Connection request; that session makes no new one for that Connection (X27 §16.6). */
     dismissRequest: (input: { sessionId: string; connectionId: string }) => Promise<{ ok: true }>;
-    /** Opens a Query request (X30 §20): it leaves Needs you, and the query comes back to fill an unrun tab. NOT_FOUND once it is no longer waiting. */
-    openQueryRequest: (input: { id: string }) => Promise<AgentQueryRequestSeed>;
+    /**
+     * Opens a Query request (X30 §20): it leaves Needs you, and the query comes back to fill an unrun tab. NOT_FOUND once it is no longer waiting.
+     * With `keep` the query comes back and the request stays, so the renderer can fill the tab first and take the request only once that worked.
+     */
+    openQueryRequest: (input: { id: string; keep?: boolean }) => Promise<AgentQueryRequestSeed>;
     /** Declines a Query request: it goes, and its session cannot show the same query again. */
     declineQueryRequest: (input: { id: string }) => Promise<{ ok: true }>;
     /**
