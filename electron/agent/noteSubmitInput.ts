@@ -67,10 +67,9 @@ export function checkNotes(input: SubmitNotesInput): CheckedNote[] {
   const collection = input.collection ?? '';
   const dbProblem = noteTargetProblem({ dbName: input.database });
   if (dbProblem !== null) throw invalidInput('database', dbProblem, NAME_ACCEPTED);
-  if (collection !== '') {
-    const collectionProblem = noteTargetProblem({ dbName: input.database, collection });
-    if (collectionProblem !== null) throw invalidInput('collection', collectionProblem, NAME_ACCEPTED);
-  }
+  // With no collection this reads as the database again, which just passed.
+  const collectionProblem = noteTargetProblem({ dbName: input.database, collection });
+  if (collectionProblem !== null) throw invalidInput('collection', collectionProblem, NAME_ACCEPTED);
   const seen = new Set<string>();
   return input.notes.map((item, index) => {
     const key = `notes[${index}]`;
@@ -94,28 +93,29 @@ const KIND_PHRASE: Record<NoteValueKind, string> = {
   digits: 'a long number',
 };
 
-/** Where a Note sits, in words. The field path is the Agent's own input, so it may be named back to it. */
-function targetLabel(field: string, collection: string): string {
-  if (field !== '') return `field ${JSON.stringify(field)}`;
-  return collection === '' ? 'the database' : 'the collection';
-}
-
 /**
- * Check 4, the value scan: refused with NOTE_HAS_VALUE naming every item that
- * holds a value and the kinds found, never the value itself. Nothing is
+ * Check 4, the value scan, over every piece of text the Agent submitted: the
+ * database and collection names, each field path and each Note. A name or a
+ * path is stored and shown like the Note itself, and other Agents read it
+ * back, so a value hidden there is refused like one in the text. Refused with
+ * NOTE_HAS_VALUE naming each argument that holds a value and the kinds found;
+ * no submitted text is quoted, since any of it may be the value. Nothing is
  * written when any item is refused.
  */
-export function assertNoValues(notes: readonly CheckedNote[], collection: string): void {
-  const hits: string[] = [];
+export function assertNoValues(target: { database: string; collection: string }, notes: readonly CheckedNote[]): void {
+  // An absent collection or field is '', in which the scan finds nothing.
+  const pieces: Array<[string, string]> = [['database', target.database], ['collection', target.collection]];
   for (const note of notes) {
-    const kinds = scanNoteValues(note.text);
-    if (kinds.length > 0) {
-      hits.push(`notes[${note.index}] (${targetLabel(note.field, collection)}): ${kinds.map((k) => KIND_PHRASE[k]).join(' and ')}`);
-    }
+    pieces.push([`notes[${note.index}].field`, note.field], [`notes[${note.index}].text`, note.text]);
+  }
+  const hits: string[] = [];
+  for (const [argument, text] of pieces) {
+    const kinds = scanNoteValues(text);
+    if (kinds.length > 0) hits.push(`${argument}: ${kinds.map((k) => KIND_PHRASE[k]).join(' and ')}`);
   }
   if (hits.length === 0) return;
   throw new AgentToolError(
     'NOTE_HAS_VALUE',
-    `These Notes hold what looks like a value copied from the data: ${hits.join('; ')}. Notes describe data and must not contain it. Nothing was saved or proposed.`,
+    `These Notes hold what looks like a value copied from the data: ${hits.join('; ')}. Notes, and the names and field paths they sit on, describe data and must not contain it. Nothing was saved or proposed.`,
   );
 }

@@ -10,7 +10,8 @@ export const NOTHING_WAITING_TEXT = 'Nothing waiting is in effect until the user
 /**
  * `submit_notes` (X31 §5.4), checks in order: the gates (a closed shared
  * Connection is refused NOT_OPEN, which the runner may turn into X29's
- * question), the namespace, each item against X31 §3, the value scan, then
+ * question), the namespace, each item against X31 §3, the value scan over every
+ * submitted name, path and text, then
  * the service's cap and effect. Synchronous on purpose: the runner writes the
  * Notes or the Proposal with the call's Read Log row in the same tick the
  * checks ran, so no other call can slip between. It reads no documents and
@@ -21,7 +22,7 @@ export function runSubmitNotes(input: SubmitNotesInput, ctx: ToolContext): ToolO
   assertTargetAllowed(input.database, input.collection);
   const notes = checkNotes(input);
   const collection = input.collection ?? '';
-  assertNoValues(notes, collection);
+  assertNoValues({ database: input.database, collection }, notes);
   const plan = ctx.noteProposals.submit(ctx.session, {
     connectionId: input.connectionId,
     database: input.database,
