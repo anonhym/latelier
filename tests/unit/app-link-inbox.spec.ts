@@ -36,6 +36,14 @@ describe('AppLinkInbox', () => {
     expect(box.take()).toBeNull();
   });
 
+  it('delivers a link with no one listening for what arrived', () => {
+    const w = fakeWindow();
+    const box = new AppLinkInbox({ window: () => w, createWindow: vi.fn(), ready: () => true });
+    box.receive(`latelier://session/${ID}`);
+    expect(w.sendLinkPing).toHaveBeenCalledTimes(1);
+    expect(box.take()).toEqual({ kind: 'session', sessionId: ID });
+  });
+
   it('restores a minimised window', () => {
     const { box, w } = inbox({ window: fakeWindow({ isMinimized: () => true }) });
     box.receive(`latelier://call/${ID}`);

@@ -18,6 +18,7 @@ const NOWHERE = "This L'Atelier link does not point to anything here.";
 interface BridgeApi {
   conn: { create: (i: unknown) => Promise<{ id: string; name: string }> };
   mongo: { status: (id: string) => Promise<{ status: string }> };
+  tabs: { list: () => Promise<Array<{ kind: string; connectionId: string; isActive: boolean }>> };
 }
 
 async function createConnection(win: Page, host: string, port: number, name: string): Promise<string> {
@@ -46,6 +47,14 @@ async function createConnection(win: Page, host: string, port: number, name: str
     { host, port, name },
   );
 }
+
+/** The active tab, as main stores it. */
+const activeTab = (win: Page) =>
+  win.evaluate(async () => {
+    const tabs = await (window as unknown as { atelier: BridgeApi }).atelier.tabs.list();
+    const active = tabs.find((t) => t.isActive);
+    return active ? { kind: active.kind, connectionId: active.connectionId } : null;
+  });
 
 const statusOf = (win: Page, id: string) =>
   win.evaluate(async (id) => (await (window as unknown as { atelier: BridgeApi }).atelier.mongo.status(id)).status, id);
@@ -82,7 +91,10 @@ test('a link reveals a closed Connection without connecting it, from a cold star
         const ws = new WorkspacePage(win);
         // Cold start: the link on the launch command line.
         await expect(ws.navigatorConnection(ids.first)).toHaveAttribute('aria-expanded', 'true', { timeout: 15_000 });
-        expect(await statusOf(win, ids.first)).not.toBe('connected');
+        // A Saved Connection is given its server overview tab to have a root: checked once that tab is on screen, where a lazy connect would start.
+        await expect.poll(() => activeTab(win)).toEqual({ kind: 'server', connectionId: ids.first });
+        await expect(win.getByRole('tablist', { name: 'Open tabs' }).getByRole('tab', { selected: true })).toBeVisible();
+        expect(await statusOf(win, ids.first)).toBe('disconnected');
 
         // The running app, as Windows and Linux hand it over.
         await sendBySecondInstance(app, 'latelier://connection/not-an-id');
@@ -91,8 +103,10 @@ test('a link reveals a closed Connection without connecting it, from a cold star
         // The running app, as macOS hands it over.
         await sendByOpenUrl(app, `latelier://connection/${ids.second}`);
         await expect(ws.navigatorConnection(ids.second)).toHaveAttribute('aria-expanded', 'true');
-        expect(await statusOf(win, ids.second)).not.toBe('connected');
-        expect(await statusOf(win, ids.first)).not.toBe('connected');
+        await expect.poll(() => activeTab(win)).toEqual({ kind: 'server', connectionId: ids.second });
+        await expect(win.getByRole('tablist', { name: 'Open tabs' }).getByRole('tab', { selected: true })).toBeVisible();
+        expect(await statusOf(win, ids.second)).toBe('disconnected');
+        expect(await statusOf(win, ids.first)).toBe('disconnected');
       },
       { extraArgs: [`latelier://connection/${ids.first}`] },
     );

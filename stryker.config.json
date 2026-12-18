@@ -234,6 +234,7 @@
     "electron/agent/collectionStats.ts",
     "electron/agent/misspeltOperator.ts",
     "electron/links/appLink.ts",
+    "electron/links/appLinkInbox.ts",
     "src/features/appLinks/landAppLink.ts"
   ]
 }
