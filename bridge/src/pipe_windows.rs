@@ -257,7 +257,8 @@ fn check_peer(pipe: &File) -> PeerCheck {
     peer::both(by_process, check_pipe_owner(pipe, &own_user))
 }
 
-fn open(name: &str) -> io::Result<File> {
+/// Opens the named pipe, retrying while every instance is busy.
+fn open_pipe_file(name: &str) -> io::Result<File> {
     let mut attempt = 0;
     loop {
         match OpenOptions::new().read(true).write(true).security_qos_flags(SQOS_IDENTIFICATION).open(name) {
@@ -275,7 +276,7 @@ pub type Stream = Pipe;
 /// Opens the pipe and checks who serves it, writing nothing, so `--doctor` can use it without the
 /// token leaving the process. The check comes before the first byte: the handshake line is the token.
 pub fn connect(endpoint: &str) -> Result<Stream, RunError> {
-    let pipe = Pipe(open(endpoint).map_err(|_| RunError::Unreachable)?);
+    let pipe = Pipe(open_pipe_file(endpoint).map_err(|_| RunError::Unreachable)?);
     peer::enforce(check_peer(&pipe.0)).map_err(RunError::PeerRejected)?;
     Ok(pipe)
 }
