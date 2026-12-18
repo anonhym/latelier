@@ -58,7 +58,6 @@ export function SchemaView({
     if (onCreateIndex && path !== '_id') items.push({ kind: 'item', label: 'Create index on this field', onClick: () => onCreateIndex(path) });
     setMenu({ x, y, items, returnFocusTo });
   };
-  const hasMenu = !!(onFilterField || onCreateIndex);
   const [sampling, setSampling] = React.useState(false);
   // A tab persisted before the bound came down can carry 250/500/1000.
   const sampleSize = Math.min(state.sampleSize, SCHEMA_SAMPLE_MAX);
@@ -272,7 +271,8 @@ export function SchemaView({
                 <th scope="col" style={{ ...cellHead(T), width: 90, textAlign: 'right' }}>Distinct</th>
                 <th scope="col" style={cellHead(T)}>Range</th>
                 <th scope="col" style={{ ...cellHead(T), width: 150 }}>Frequency</th>
-                {hasMenu && <th scope="col" aria-label="Actions" style={{ ...cellHead(T), width: 32 }} />}
+                {/* The row menu always holds Add or Edit note, so its keyboard trigger is always there. */}
+                <th scope="col" aria-label="Actions" style={{ ...cellHead(T), width: 32 }} />
               </tr>
             </thead>
             <tbody>
@@ -280,7 +280,6 @@ export function SchemaView({
                 <SchemaRow
                   key={e.path}
                   entry={e}
-                  withMenu={hasMenu}
                   onMenu={openMenu}
                   note={
                     <NoteEditor
@@ -333,14 +332,12 @@ export function SchemaView({
 
 function SchemaRow({
   entry,
-  withMenu,
   onMenu,
   note,
 }: {
   entry: SchemaSampleEntry;
   /** The row's Note editor. */
   note: React.ReactNode;
-  withMenu: boolean;
   onMenu: (path: string, x: number, y: number, returnFocusTo: HTMLElement | null) => void;
 }) {
   const T = themeVars;
@@ -407,23 +404,21 @@ function SchemaRow({
           <span style={{ color: T.textMuted, fontVariantNumeric: 'tabular-nums' }}>{percent}%</span>
         </div>
       </td>
-      {withMenu && (
-        <td style={cellBody(T)}>
-          <Tooltip label="Field actions">
-            <ActionIcon
-              variant="subtle"
-              size="xs"
-              aria-label={`Actions for ${entry.path}`}
-              onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                onMenu(entry.path, r.left, r.bottom, e.currentTarget);
-              }}
-            >
-              {I.more}
-            </ActionIcon>
-          </Tooltip>
-        </td>
-      )}
+      <td style={cellBody(T)}>
+        <Tooltip label="Field actions">
+          <ActionIcon
+            variant="subtle"
+            size="xs"
+            aria-label={`Actions for ${entry.path}`}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              onMenu(entry.path, r.left, r.bottom, e.currentTarget);
+            }}
+          >
+            {I.more}
+          </ActionIcon>
+        </Tooltip>
+      </td>
     </tr>
   );
 }

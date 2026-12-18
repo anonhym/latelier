@@ -76,6 +76,8 @@ export function NoteEditor({
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
+  // An action that swaps this editor's buttons (Delete, Reset to shared, Hide here) unmounts the one that was focused; focus moves to the first control left, never to the page.
+  const [refocus, setRefocus] = React.useState(false);
   // An Escape, a Cancel or a save already decided this edit; the blur that follows the textarea going away must not save it again.
   const settled = React.useRef(false);
   const root = React.useRef<HTMLDivElement>(null);
@@ -85,6 +87,12 @@ export function NoteEditor({
   React.useEffect(() => {
     if (edit !== null) settled.current = false;
   }, [edit]);
+
+  React.useEffect(() => {
+    if (!refocus) return;
+    root.current?.querySelector<HTMLElement>('button')?.focus();
+    queueMicrotask(() => setRefocus(false));
+  }, [refocus]);
 
   const startEdit = React.useCallback((kind: EditKind, seed: string) => {
     setDraft(seed);
@@ -140,10 +148,11 @@ export function NoteEditor({
     await api.notes.set({ owner, ...targetFields, text, ...flag });
   };
 
-  const save = async (allowDetected: boolean): Promise<void> => {
+  const save = async (allowDetected: boolean, onBlur = false): Promise<void> => {
     if (edit === null || busy) return;
     const length = codePoints(draft);
-    if (length === 0 && edit === 'new') {
+    // Leaving the field with nothing in it gives the old text back; only an explicit Save says why it cannot be saved.
+    if (length === 0 && (edit === 'new' || onBlur)) {
       stopEdit();
       return;
     }
@@ -179,6 +188,7 @@ export function NoteEditor({
     try {
       await action();
       await refreshNotes(connectionId);
+      setRefocus(true);
     } catch (err) {
       setError(getErrorMessage(err, failure));
     } finally {
@@ -246,7 +256,7 @@ export function NoteEditor({
               if (settled.current || busy || warning) return;
               // Focus moving to this editor's own Save, Cancel or checkbox is not leaving it.
               if (e.relatedTarget instanceof Node && root.current?.contains(e.relatedTarget)) return;
-              void save(false);
+              void save(false, true);
             }}
           />
           <Group gap="xs" justify="space-between" wrap="nowrap">

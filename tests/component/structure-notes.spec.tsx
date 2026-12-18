@@ -6,6 +6,7 @@ import { SchemaView } from '../../src/pages/Workspace/SchemaView';
 import { StructureView } from '../../src/pages/Workspace/StructureView';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { resetNotesStore } from '../../src/features/notes/notesStore';
+import { notifyReferenceRulesChanged } from '../../src/features/connections/familyChanged';
 import { DEFAULT_SCHEMA_TAB_STATE } from '@shared/defaults';
 import type {
   EffectiveNote,
@@ -60,9 +61,12 @@ const ownedBy = (n: Note, owner: SettingOwner) =>
  * once it round-trips through the store.
  */
 function makeBackend(opts: { family: boolean; rows?: Note[] }) {
+  // `opts.family` is read on every call, so a test can join the Family while a surface is mounted.
   const rows: Note[] = [...(opts.rows ?? [])];
   let push: ((e: NotesChangedEvent) => void) | null = null;
-  const changed = () => act(() => push?.({ connectionId: CONN }));
+  const changed = (): void => {
+    act(() => push?.({ connectionId: CONN }));
+  };
 
   const effective = (): EffectiveNote[] => {
     const out: EffectiveNote[] = [];
@@ -90,7 +94,7 @@ function makeBackend(opts: { family: boolean; rows?: Note[] }) {
       row = stored({ ...target, owner: input.owner, text: input.text.trim() });
       rows.push(row);
     }
-    await changed();
+    changed();
     return row;
   });
   const override = vi.fn(async (input: { connectionId: string; sharedNoteId: string; patch: { text?: string; hidden?: true } }) => {
@@ -108,16 +112,16 @@ function makeBackend(opts: { family: boolean; rows?: Note[] }) {
       row.hidden = false;
       row.text = input.patch.text ?? '';
     }
-    await changed();
+    changed();
     return row;
   });
   const resetToShared = vi.fn(async ({ id }: { id: string }) => {
     rows.splice(rows.findIndex((n) => n.id === id), 1);
-    await changed();
+    changed();
   });
   const del = vi.fn(async ({ id }: { id: string }) => {
     rows.splice(rows.findIndex((n) => n.id === id), 1);
-    await changed();
+    changed();
   });
 
   installAtelierMock({
@@ -137,7 +141,7 @@ function makeBackend(opts: { family: boolean; rows?: Note[] }) {
     families: { list: async () => (opts.family ? [FAMILY as never] : []) },
     meta: { sampleSchema: vi.fn(async () => ({ docs: [] })) as never },
   });
-  return { rows, set, override, resetToShared, del };
+  return { rows, set, override, resetToShared, del, opts };
 }
 
 function Stateful({
@@ -211,7 +215,37 @@ describe('Structure — adding, editing and deleting a Note', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Delete: shop.orders' }));
     await waitFor(() => expect(screen.queryByText('Orders, newest first.')).toBeNull());
     expect(b.del).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: 'Add a note: shop.orders' })).toBeTruthy();
+    const add = screen.getByRole('button', { name: 'Add a note: shop.orders' });
+    expect(add).toBeTruthy();
+    // The Delete button that had focus is gone; focus is not left on the page.
+    await waitFor(() => expect(document.activeElement).toBe(add));
+  });
+
+  it('moves focus to the row\'s Add note after deleting a field Note, and after a shared Note\'s confirmed delete', async () => {
+    const local = stored({ owner: { connectionId: CONN }, field: 'amount', text: 'Local one.' });
+    makeBackend({ family: false, rows: [local] });
+    render(<Stateful />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete: amount' }));
+    const add = await within(row('amount')).findByRole('button', { name: 'Add note: amount' });
+    await waitFor(() => expect(document.activeElement).toBe(add));
+  });
+
+  it('keeps focus in the editor after Reset to shared and after a confirmed shared delete', async () => {
+    const shared = stored({ owner: { familyId: FAMILY.id }, field: 'amount', text: 'Shared.' });
+    const over = stored({ owner: { connectionId: CONN }, field: 'amount', text: 'Mine.' });
+    makeBackend({ family: true, rows: [shared, over] });
+    render(<Stateful />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Reset to shared: amount' }));
+    await within(row('amount')).findByText('Shared.');
+    await waitFor(() =>
+      expect(within(row('amount')).getByRole('button', { name: 'Change for the whole family: amount' })).toBe(document.activeElement),
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete: amount' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    const add = await within(row('amount')).findByRole('button', { name: 'Add note: amount' });
+    await waitFor(() => expect(document.activeElement).toBe(add));
   });
 
   it('adds a field Note in the row, in a Note column, with no sample and no tab patch', async () => {
@@ -295,6 +329,24 @@ describe('Structure — the Family default', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await within(row('amount')).findByText('Only here.')).toBeTruthy();
     expect(b.set).toHaveBeenLastCalledWith(expect.objectContaining({ owner: { connectionId: CONN }, field: 'amount' }));
+  });
+
+  it('saves for the Family once the Connection joins one while Structure stays open', async () => {
+    const b = makeBackend({ family: false });
+    render(<Stateful />);
+    await screen.findByRole('button', { name: 'Add a note: shop.orders' });
+
+    // The join happens in a dialog elsewhere and announces itself.
+    b.opts.family = true;
+    act(() => notifyReferenceRulesChanged());
+
+    await userEvent.click(screen.getByRole('button', { name: 'Add a note: shop.orders' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Note on shop.orders' }), 'After the join.');
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'This connection only' })).toBeTruthy());
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('After the join.')).toBeTruthy();
+    expect(b.set).toHaveBeenCalledWith(expect.objectContaining({ owner: { familyId: FAMILY.id } }));
   });
 
   it('offers no "This connection only" choice on a Connection with no Family', async () => {
@@ -534,6 +586,17 @@ describe('Structure — the row menu', () => {
 });
 
 describe('Structure — the row menu from the keyboard route', () => {
+  it('opens the menu from the Actions button on a Connection with no index items to offer', async () => {
+    makeBackend({ family: false });
+    render(<Stateful />);
+
+    const actions = await screen.findByRole('button', { name: 'Actions for amount' });
+    actions.focus();
+    await userEvent.keyboard('{Enter}');
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Add note' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Note on amount' })));
+  });
+
   it('lands the caret in the editor even though the menu hands focus back to its Actions button', async () => {
     makeBackend({ family: false });
     render(<Stateful onFilterField={vi.fn()} />);
@@ -618,6 +681,26 @@ describe('Note editor — keys and focus', () => {
 
     await screen.findByText('once');
     expect(b.set).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the old text back when an existing Note is cleared and the field is left, and keeps the error for an explicit Save', async () => {
+    const local = stored({ owner: { connectionId: CONN }, field: '', text: 'Keep me.' });
+    const b = makeBackend({ family: false, rows: [local] });
+    render(<Stateful />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit: shop.orders' }));
+    await userEvent.clear(screen.getByRole('textbox', { name: 'Note on shop.orders' }));
+    await userEvent.click(document.body);
+    expect(await screen.findByText('Keep me.')).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'Note on shop.orders' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Edit: shop.orders' }));
+    await userEvent.clear(screen.getByRole('textbox', { name: 'Note on shop.orders' }));
+    await saveWithKeys();
+    expect(screen.getByRole('alert').textContent).toContain('1 to 500');
+    expect(screen.getByRole('textbox', { name: 'Note on shop.orders' })).toBeTruthy();
+    expect(b.set).not.toHaveBeenCalled();
   });
 
   it('closes an unchanged edit on blur without writing, and an empty new Note leaves nothing', async () => {
