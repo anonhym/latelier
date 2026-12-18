@@ -69,13 +69,14 @@ describe('reviewRows', () => {
     ]);
   });
 
-  it('shows the Family Note whenever the line carries one', () => {
+  it('shows the Family Note only when it differs from the Note now', () => {
     const lines = [
       noteLine({ field: 'a', current: { text: 'Mine.', origin: 'override', reviewed: true }, familyCurrent: { text: "Family's.", reviewed: true } }),
+      noteLine({ field: 'b', current: { text: 'Same.', origin: 'shared', reviewed: true }, familyCurrent: { text: 'Same.', reviewed: true } }),
       noteLine({ field: 'c', familyCurrent: null }),
       noteLine({ field: 'd', familyCurrent: { text: 'Only the family has one.', reviewed: false } }),
     ];
-    expect(reviewRows(noteProposal({ lines })).map((r) => r.familyNow)).toEqual(["Family's.", null, 'Only the family has one.']);
+    expect(reviewRows(noteProposal({ lines })).map((r) => r.familyNow)).toEqual(["Family's.", null, null, 'Only the family has one.']);
   });
 
   it('ticks every line that can be saved, and names an empty field as the collection', () => {
@@ -100,6 +101,9 @@ describe('submit_notes summary', () => {
   it('names the collection for an empty field', () => {
     expect(submitFieldText('')).toBe('the collection');
     expect(submitFieldText('a.b')).toBe('a.b');
+    // A submission that named no collection is about the database.
+    expect(submitFieldText('', '')).toBe('the database');
+    expect(submitSummaryText({ items: [{ field: '', status: 'saved' }], proposalId: null }, '')).toBe('Saved: the database');
   });
   it('lists each group with its fields and leaves out an empty group', () => {
     expect(
@@ -121,7 +125,7 @@ describe('submit_notes summary', () => {
     expect(words('pending')).toBe('status: waiting for you');
     expect(words('accepted')).toBe('status: saved');
     expect(words('declined')).toBe('status: declined');
-    expect(words('obsolete')).toBe('status: already the current note');
+    expect(words('obsolete')).toBe('status: no longer needed');
     expect(lineStatusText({ field: '', status: 'pending' }, '')).toBe('Database: waiting for you');
   });
 });

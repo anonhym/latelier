@@ -156,8 +156,20 @@ describe('NoteProposalReviewDialog', () => {
     const m = mount(noteProposal(), { decide: conflict });
     fireEvent.click(screen.getByRole('button', { name: 'Save ticked' }));
     await waitFor(() => expect(conflict).toHaveBeenCalled());
-    expect(await screen.findByText('This Proposal changed while you were reviewing it. Review it again.')).toBeTruthy();
+    // The notice is in the dialog itself, with its way forward.
+    expect((await screen.findByTestId('note-proposal-changed')).textContent).toContain('This Proposal changed while you were reviewing it');
+    expect(screen.getByRole('button', { name: 'Review again' })).toBeTruthy();
     expect(m.onClose).not.toHaveBeenCalled();
+  });
+
+  it('says the Proposal was already decided, apart from the changed notice, when main says so', async () => {
+    const decided = vi.fn<Decide>(async () => {
+      throw { code: 'CONFLICT', message: 'x', details: { reason: 'decided' } };
+    });
+    mount(noteProposal(), { decide: decided });
+    fireEvent.click(screen.getByRole('button', { name: 'Save ticked' }));
+    expect(await screen.findByText('This Proposal was already decided.')).toBeTruthy();
+    expect(screen.queryByTestId('note-proposal-changed')).toBeNull();
   });
 
   it('stops clicks and Escape, so a surface under the dialog does not react to them', async () => {
@@ -180,15 +192,56 @@ describe('NoteProposalReviewDialog', () => {
 });
 
 describe('a Proposal that changed under the dialog', () => {
-  it('shows the new text and ticks again when the list brings a newer updatedAt', () => {
-    installAtelierMock({ agentNoteProposals: { list: async () => [], decide: async () => ({ accepted: 0, declined: 0 }) } });
+  const MOVED = '2026-11-27T10:05:00.000Z';
+  function mountLive() {
+    const decide = vi.fn<Decide>(async () => ({ accepted: 1, declined: 0 }));
+    installAtelierMock({ agentNoteProposals: { list: async () => [], decide } });
     const first = noteProposal({ lines: [noteLine({ field: 'status', text: 'Old words.' })] });
+    const next = noteProposal({ updatedAt: MOVED, lines: [noteLine({ field: 'status', text: 'New words.' })] });
     const view = render(<NoteProposalReviewDialog proposal={first} onClose={vi.fn()} />);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'status' }));
-    expect((screen.getByRole('checkbox', { name: 'status' }) as HTMLInputElement).checked).toBe(false);
-    const next = noteProposal({ updatedAt: '2026-11-27T10:05:00.000Z', lines: [noteLine({ field: 'status', text: 'New words.' })] });
-    view.rerender(<NoteProposalReviewDialog proposal={next} onClose={vi.fn()} />);
+    return { decide, first, next, move: () => view.rerender(<NoteProposalReviewDialog proposal={next} onClose={vi.fn()} />) };
+  }
+
+  it('keeps the text the user was shown, with a notice, and saves with the updatedAt it showed', async () => {
+    const m = mountLive();
+    fireEvent.click(box('status'));
+    m.move();
+    expect(screen.getByTestId('note-proposal-changed').textContent).toContain('This Proposal changed while you were reviewing it');
+    // Nothing the user ticked or read was replaced.
+    expect(screen.getByTestId('note-proposal-line').textContent).toContain('Old words.');
+    expect(screen.getByTestId('note-proposal-line').textContent).not.toContain('New words.');
+    expect(box('status').checked).toBe(false);
+    fireEvent.click(box('status'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save ticked' }));
+    await waitFor(() => expect(m.decide).toHaveBeenCalledWith(expect.objectContaining({ updatedAt: m.first.updatedAt })));
+  });
+
+  it('Review again shows the new text, ticks again and sends the new updatedAt', async () => {
+    const m = mountLive();
+    fireEvent.click(box('status'));
+    m.move();
+    fireEvent.click(screen.getByRole('button', { name: 'Review again' }));
+    expect(screen.queryByTestId('note-proposal-changed')).toBeNull();
     expect(screen.getByTestId('note-proposal-line').textContent).toContain('New words.');
-    expect((screen.getByRole('checkbox', { name: 'status' }) as HTMLInputElement).checked).toBe(true);
+    expect(box('status').checked).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Save ticked' }));
+    await waitFor(() => expect(m.decide).toHaveBeenCalledWith(expect.objectContaining({ updatedAt: MOVED })));
+  });
+
+  it('shows no notice while the Proposal is as it was', () => {
+    mountLive();
+    expect(screen.queryByTestId('note-proposal-changed')).toBeNull();
+  });
+});
+
+describe('the panes', () => {
+  it('draws three columns when the Family\'s own Note differs, and two otherwise', () => {
+    mount(noteProposal({ lines: [noteLine({ field: 'status', current: { text: 'Mine.', origin: 'override', reviewed: true }, familyCurrent: { text: 'Theirs.', reviewed: true } }), noteLine({ field: 'total' })] }));
+    // The grid has a column for every pane it draws, so the Proposed text never wraps under the others.
+    const grid = (field: string) => document.querySelector(`[data-field="${field}"] [style*="grid"]`) as HTMLElement;
+    expect(grid('status').children).toHaveLength(3);
+    expect(grid('status').getAttribute('style')).toContain('repeat(3');
+    expect(grid('total').children).toHaveLength(2);
+    expect(grid('total').getAttribute('style')).toContain('repeat(2');
   });
 });

@@ -45,7 +45,6 @@ export interface ReviewRow {
   disabled: boolean;
 }
 
-
 /** Where the radio starts: the proposal's suggestion, else the Family. */
 export function suggestedSavedFor(p: Pick<AgentNoteProposal, 'suggestedSavedFor'>): AgentProposalSavedFor {
   return p.suggestedSavedFor;
@@ -61,7 +60,7 @@ export function reviewRows(p: Pick<AgentNoteProposal, 'lines' | 'collection'>): 
         field: l.field,
         label: lineLabel(l.field, p.collection),
         now: l.current?.text ?? null,
-        familyNow: l.familyCurrent?.text ?? null,
+        familyNow: l.familyCurrent !== null && l.familyCurrent.text !== (l.current?.text ?? null) ? l.familyCurrent.text : null,
         proposed: l.text,
         obsolete,
         disabled: obsolete || l.text === null,
@@ -84,9 +83,10 @@ export function declineAllTitle(count: number): string {
   return `Decline all ${count} proposed ${count === 1 ? 'note' : 'notes'}?`;
 }
 
-/** A field path as the session page names it: '' is the Collection's own Note. */
-export function submitFieldText(field: string): string {
-  return field === '' ? 'the collection' : field;
+/** A field path as the session page names it: '' is the Collection's own Note, or the Database's when the submission named no collection. */
+export function submitFieldText(field: string, collection?: string): string {
+  if (field !== '') return field;
+  return collection === '' ? 'the database' : 'the collection';
 }
 
 const SUBMIT_GROUPS: ReadonlyArray<{ status: AgentNoteSubmitSummary['items'][number]['status']; label: string }> = [
@@ -96,8 +96,8 @@ const SUBMIT_GROUPS: ReadonlyArray<{ status: AgentNoteSubmitSummary['items'][num
 ];
 
 /** "Saved: a, b · Waiting for you: c · Unchanged: d"; a group with no field is left out. */
-export function submitSummaryText(summary: AgentNoteSubmitSummary): string {
-  return SUBMIT_GROUPS.map((g) => ({ g, fields: summary.items.filter((i) => i.status === g.status).map((i) => submitFieldText(i.field)) }))
+export function submitSummaryText(summary: AgentNoteSubmitSummary, collection?: string): string {
+  return SUBMIT_GROUPS.map((g) => ({ g, fields: summary.items.filter((i) => i.status === g.status).map((i) => submitFieldText(i.field, collection)) }))
     .filter((x) => x.fields.length > 0)
     .map((x) => `${x.g.label}: ${x.fields.join(', ')}`)
     .join(' · ');
@@ -107,7 +107,7 @@ const LINE_STATUS_WORDS: Record<AgentNoteLineStatus, string> = {
   pending: 'waiting for you',
   accepted: 'saved',
   declined: 'declined',
-  obsolete: 'already the current note',
+  obsolete: 'no longer needed',
 };
 
 /** One line of the session page's Notes block: "orders.status: waiting for you". */

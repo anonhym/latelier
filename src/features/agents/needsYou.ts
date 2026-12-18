@@ -81,6 +81,8 @@ export interface UnreviewedNotesItem {
   count: number;
   /** The newest of its Notes' times, for ordering. */
   at: string;
+  /** "2m ago": when the newest of its Notes was saved. */
+  meta: string;
 }
 
 export type NeedsYouItem = ConnectionRequestItem | ProposalItem | NoteProposalItem | UnreviewedNotesItem;
@@ -218,8 +220,8 @@ function noteItems(proposals: readonly AgentNoteProposal[], status: OpenNoteProp
   return proposals.filter((p): p is OpenNoteProposal => p.status === status).map((p) => toNoteItem(p, now, sessions));
 }
 
-function unreviewedItems(notes: readonly Note[]): UnreviewedNotesItem[] {
-  return unreviewedGroups(notes).map((g) => ({ kind: 'unreviewed-notes' as const, key: `unreviewed:${g.tokenId}`, ...g }));
+function unreviewedItems(notes: readonly Note[], now: number): UnreviewedNotesItem[] {
+  return unreviewedGroups(notes).map((g) => ({ kind: 'unreviewed-notes' as const, key: `unreviewed:${g.tokenId}`, ...g, meta: ago(g.at, now) }));
 }
 
 function newestFirst<T extends { at: string; key: string }>(items: T[]): T[] {
@@ -238,7 +240,7 @@ export function needsYouItems(
     ...requestItems(state, now),
     ...withStatus(proposals, 'pending', now, sessions),
     ...noteItems(more.noteProposals ?? [], 'pending', now, sessions),
-    ...unreviewedItems(more.unreviewedNotes ?? []),
+    ...unreviewedItems(more.unreviewedNotes ?? [], now),
   ]);
 }
 

@@ -12,13 +12,13 @@ import { REVIEW } from './actionWords';
  * Waiting for you: c · Unchanged: d". Review opens the Proposal while it is
  * still open. The field paths are the Agent's: drawn as text only.
  */
-export function NoteSubmitSummary({ summary }: { summary: AgentNoteSubmitSummary }) {
+export function NoteSubmitSummary({ summary, collection }: { summary: AgentNoteSubmitSummary; collection: string }) {
   const open = useOpenNoteProposals().list;
   const [reviewing, setReviewing] = React.useState(false);
   const proposal = summary.proposalId === null ? undefined : open.find((p) => p.id === summary.proposalId);
   return (
     <div data-testid="note-submit-summary" style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapSm, flexWrap: 'wrap', fontSize: themeVars.fsSm }}>
-      <span style={{ overflowWrap: 'anywhere' }}>{submitSummaryText(summary)}</span>
+      <span style={{ overflowWrap: 'anywhere' }}>{submitSummaryText(summary, collection)}</span>
       {proposal && (
         <Button size="compact-xs" onClick={() => setReviewing(true)}>
           {REVIEW}

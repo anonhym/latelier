@@ -67,7 +67,7 @@ export function ActivityDetail({
         <dt style={{ color: T.textGhost }}>Limits</dt>
         <dd style={{ margin: 0 }}>{limits.join(' · ')}</dd>
       </dl>
-      {row.tool === 'submit_notes' && row.resultSummary && <NoteSubmitSummary summary={row.resultSummary} />}
+      {row.tool === 'submit_notes' && row.resultSummary && <NoteSubmitSummary summary={row.resultSummary} collection={row.collection ?? ''} />}
       {told && (
         <>
           <div style={{ fontSize: T.fsXs, color: T.textGhost }}>What the Agent was told</div>

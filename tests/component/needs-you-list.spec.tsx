@@ -309,6 +309,8 @@ describe('Needs you, Notes', () => {
   it('shows only the Unreviewed group, with no badge, when nothing waits for a decision', () => {
     mountNotes({ unreviewed: [unreviewedNote(), unreviewedNote({ id: 'n2', field: 'total' })] });
     expect(screen.getByTestId('needs-you-unreviewed').textContent).toContain('laptop-claude saved 2 notes you have not reviewed');
+    // The row says when the newest of the Notes was saved, as every other row does.
+    expect(screen.getByTestId('needs-you-unreviewed').textContent).toMatch(/ago|just now|\d{4}/);
     expect(screen.getByRole('heading', { name: /Needs you/ }).textContent?.trim()).toBe('Needs you');
     expect(screen.queryByText(NEEDS_YOU_EMPTY)).toBeNull();
   });

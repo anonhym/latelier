@@ -125,7 +125,7 @@ export function AgentPage({
         </div>
       </div>
 
- <section aria-labelledby="agent-notes-heading" data-testid="agent-notes" style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: T.r, padding: '12px 16px' }}>
+      <section aria-labelledby="agent-notes-heading" data-testid="agent-notes" style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: T.r, padding: '12px 16px' }}>
         <h2 id="agent-notes-heading" style={{ margin: 0, fontSize: T.fsMd, fontWeight: 600 }}>
           Notes
         </h2>

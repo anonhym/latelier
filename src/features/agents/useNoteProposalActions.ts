@@ -7,9 +7,13 @@ import { notesCount, noteProposalCount, noteProposalTarget, savedForChoice, decl
 import { refreshNoteProposals } from './noteProposalStore';
 
 const CHANGED = 'This Proposal changed while you were reviewing it. Review it again.';
+const DECIDED = 'This Proposal was already decided.';
 
 export interface NoteProposalActions {
   busy: boolean;
+  /** A decision was refused because the Proposal changed after it was shown (only when `inlineChanged` keeps the notice for the caller). */
+  changed: boolean;
+  clearChanged: () => void;
   /** Save ticked: the ticked fields become Notes for `savedFor`, every other pending line is declined. Resolves true when it was decided. */
   decide: (acceptFields: string[], savedFor: AgentProposalSavedFor) => Promise<boolean>;
   /** Not now: pending becomes later. */
@@ -25,8 +29,10 @@ export interface NoteProposalActions {
  * again, so every surface follows; a refusal (one decided elsewhere) says why
  * and lists again too.
  */
-export function useNoteProposalActions(proposal: AgentNoteProposal): NoteProposalActions {
+export function useNoteProposalActions(proposal: AgentNoteProposal, options: { inlineChanged?: boolean } = {}): NoteProposalActions {
   const [busy, setBusy] = React.useState(false);
+  const [changed, setChanged] = React.useState(false);
+  const inlineChanged = options.inlineChanged === true;
   // One decision at a time: a second one asked before the first settles is dropped.
   const inFlight = React.useRef(false);
   const id = proposal.id;
@@ -43,15 +49,22 @@ export function useNoteProposalActions(proposal: AgentNoteProposal): NoteProposa
       await work();
       return true;
     } catch (err) {
-      // A Proposal that changed after the user looked is refused: they decide on what they see.
-      notify.error(isIpcError(err) && err.code === 'CONFLICT' ? CHANGED : getErrorMessage(err, failure));
+      if (isIpcError(err) && err.code === 'CONFLICT') {
+        const decided = (err.details as { reason?: string } | undefined)?.reason === 'decided';
+        if (decided) notify.error(DECIDED);
+        else {
+          // A Proposal that changed after the user looked is refused: they decide on what they see.
+          setChanged(true);
+          if (!inlineChanged) notify.error(CHANGED);
+        }
+      } else notify.error(getErrorMessage(err, failure));
       return false;
     } finally {
       inFlight.current = false;
       setBusy(false);
       void refreshNoteProposals();
     }
-  }, []);
+  }, [inlineChanged]);
 
   const decide = React.useCallback(
     (acceptFields: string[], savedFor: AgentProposalSavedFor) =>
@@ -81,5 +94,6 @@ export function useNoteProposalActions(proposal: AgentNoteProposal): NoteProposa
     return run(() => api.agentNoteProposals.decide({ id, updatedAt, acceptFields: [], savedFor: 'connection' }).then(() => undefined), 'Could not decline the notes.');
   }, [run, id, pending, target, updatedAt]);
 
-  return { busy, decide, later, reopen, declineAll };
+  const clearChanged = React.useCallback(() => setChanged(false), []);
+  return { busy, changed, clearChanged, decide, later, reopen, declineAll };
 }

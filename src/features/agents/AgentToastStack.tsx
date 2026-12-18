@@ -199,6 +199,8 @@ export function AgentToastStack({
   const items = needsYouItems(state, now, proposals, state?.sessions ?? [], { noteProposals });
   const [toasts, setToasts] = React.useState<ToastState>(INITIAL_TOASTS);
   const [reviewingNote, setReviewingNote] = React.useState<string | null>(null);
+  // The toast that opened a review is gone once it opens: focus goes back to the region it stood in.
+  const [region, setRegion] = React.useState<HTMLDivElement | null>(null);
   const reviewedNote = items.find((i): i is NoteProposalItem => i.kind === 'note-proposal' && i.proposal.id === reviewingNote);
   // Stepped while rendering: the step returns the same state when nothing changed, so this settles.
   const next = stepToasts(toasts, { items, needsYouVisible, proposalsLoaded, noteProposalsLoaded });
@@ -208,6 +210,8 @@ export function AgentToastStack({
 
   return (
     <div
+      ref={setRegion}
+      tabIndex={-1}
       role="region"
       aria-label="Agent requests"
       aria-live="polite"
@@ -285,14 +289,14 @@ export function AgentToastStack({
               icon={<IconNotes size={13} />}
               title={<b>{title}</b>}
               sub="Notes waiting for your decision."
-              onDismiss={() => setToasts((s) => hideNoteProposalToasts(s, items))}
+              onDismiss={() => setToasts((s) => hideNoteProposalToasts(s, items, card.tokenId))}
               dismissLabel={`Dismiss ${title}`}
               testId="agent-toast-note-proposal-fold"
             >
               <Button
                 size="compact-sm"
                 onClick={() => {
-                  setToasts((s) => hideNoteProposalToasts(s, items));
+                  setToasts((s) => hideNoteProposalToasts(s, items, card.tokenId));
                   handlers.onOpenAgents();
                 }}
               >
@@ -342,7 +346,7 @@ export function AgentToastStack({
           </Card>
         );
       })}
-      {reviewedNote && <NoteProposalReviewDialog proposal={reviewedNote.proposal} onClose={() => setReviewingNote(null)} />}
+      {reviewedNote && <NoteProposalReviewDialog proposal={reviewedNote.proposal} onClose={() => setReviewingNote(null)} returnFocusTo={region} />}
     </div>
   );
 }

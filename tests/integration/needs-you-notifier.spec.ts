@@ -148,6 +148,17 @@ describe('NeedsYouNotifier', () => {
       expect(badges).toEqual([1, 0, 1]);
     });
 
+    it('drops a Note Proposal from the count once a Note makes every line obsolete', async () => {
+      const n = notifier();
+      n.refresh();
+      await proposeNotes('status');
+      n.refresh();
+      expect(badges).toEqual([1]);
+      h.notes.write({ connectionId: conn }, { dbName: 'shop', collection: 'orders', field: 'status' }, 'Where the order is.', { reviewed: true, authorKind: 'user', authorTokenId: null, authorName: null });
+      n.refresh();
+      expect(badges).toEqual([1, 0]);
+    });
+
     it('sets the count at launch from what is already there', async () => {
       await propose('customerId');
       notifier().refresh();

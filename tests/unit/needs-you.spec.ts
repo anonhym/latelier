@@ -285,8 +285,8 @@ describe('Note Proposals and Unreviewed Notes in Needs you', () => {
     ];
     const items = needsYouItems(null, NOW, [], [], { unreviewedNotes: notes });
     expect(items).toEqual([
-      { kind: 'unreviewed-notes', key: 'unreviewed:t1', tokenId: 't1', agent: 'laptop-claude', count: 2, at: minutesAgo(10) },
-      { kind: 'unreviewed-notes', key: 'unreviewed:t2', tokenId: 't2', agent: 'An Agent', count: 1, at: minutesAgo(15) },
+      { kind: 'unreviewed-notes', key: 'unreviewed:t1', tokenId: 't1', agent: 'laptop-claude', count: 2, at: minutesAgo(10), meta: '10m ago' },
+      { kind: 'unreviewed-notes', key: 'unreviewed:t2', tokenId: 't2', agent: 'An Agent', count: 1, at: minutesAgo(15), meta: '15m ago' },
     ]);
   });
 

@@ -317,7 +317,7 @@ function UnreviewedRow({ item, first, onReview }: { item: UnreviewedNotesItem; f
     <li data-testid="needs-you-unreviewed" data-token-id={item.tokenId}>
       <Row
         kind={item.kind}
-        meta={null}
+        meta={item.meta}
         first={first}
         sentence={<UnreviewedSentence item={item} />}
         actions={

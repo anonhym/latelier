@@ -21,22 +21,41 @@ function Pane({ label, text, empty }: { label: string; text: string | null; empt
 
 /**
  * Reviews a Note Proposal (X31 §5.5): every line ticked at first, the Note now
- * beside the Note proposed, and where the ticked ones are saved (the Family by
- * default). Only Save ticked writes a Note. The Agent's name, the names and the
- * texts are untrusted: drawn as text only. Clicks and Escape stop here, so a
- * surface under the dialog (an opened activity row) does not also react.
+ * beside the Note proposed, and where the ticked ones are saved (it starts on
+ * the Proposal's own suggestion). Only Save ticked writes a Note. The Agent's
+ * name, the names and the texts are untrusted: drawn as text only. Clicks and
+ * Escape stop here, so a surface under the dialog (an opened activity row)
+ * does not also react.
+ *
+ * The dialog pins the Proposal it first showed, with its `updatedAt`. When the
+ * live Proposal moves (the Agent replaced a line), the pinned lines stay on
+ * screen under a notice, Save still sends the pinned `updatedAt`, so main
+ * refuses it, and **Review again** pins the new one. The text a user saves is
+ * always text they saw. `returnFocusTo` is where focus goes on close when the
+ * opener (a toast) is gone by then.
  */
-export function NoteProposalReviewDialog(props: { proposal: AgentNoteProposal; onClose: () => void }) {
-  // A Proposal that changed under the dialog starts over: ticks and the save target follow the new lines, so a decision is never made on a stale view.
-  return <ReviewBody key={props.proposal.updatedAt} {...props} />;
-}
-
-function ReviewBody({ proposal, onClose }: { proposal: AgentNoteProposal; onClose: () => void }) {
-  const actions = useNoteProposalActions(proposal);
+export function NoteProposalReviewDialog({
+  proposal: live,
+  onClose,
+  returnFocusTo,
+}: {
+  proposal: AgentNoteProposal;
+  onClose: () => void;
+  returnFocusTo?: HTMLElement | null;
+}) {
+  const [proposal, setProposal] = React.useState(live);
+  const actions = useNoteProposalActions(proposal, { inlineChanged: true });
   const rows = reviewRows(proposal);
   const [ticked, setTicked] = React.useState<ReadonlySet<string>>(() => new Set(initialTicked(rows)));
   const [savedFor, setSavedFor] = React.useState<AgentProposalSavedFor>(() => suggestedSavedFor(proposal));
-  const close = useDialogFocusReturn(onClose);
+  const close = useDialogFocusReturn(onClose, returnFocusTo);
+  const moved = live.updatedAt !== proposal.updatedAt || actions.changed;
+  const reviewAgain = () => {
+    setProposal(live);
+    setTicked(new Set(initialTicked(reviewRows(live))));
+    setSavedFor(suggestedSavedFor(live));
+    actions.clearChanged();
+  };
   const tickedFields = rows.filter((r) => !r.disabled && ticked.has(r.field)).map((r) => r.field);
   const agent = proposal.tokenName || 'An Agent';
   const target = noteProposalTarget(proposal.dbName, proposal.collection);
@@ -63,6 +82,18 @@ function ReviewBody({ proposal, onClose }: { proposal: AgentNoteProposal; onClos
         <div style={{ fontSize: T.fsSm, color: T.textMuted }}>
           On {proposal.connectionName}. Nothing is saved until you press Save ticked.
         </div>
+        {moved && (
+          <div
+            role="status"
+            data-testid="note-proposal-changed"
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: themeVars.gapMd, fontSize: T.fsSm, color: T.warnText }}
+          >
+            <span>This Proposal changed while you were reviewing it</span>
+            <Button size="compact-xs" variant="default" onClick={reviewAgain}>
+              Review again
+            </Button>
+          </div>
+        )}
         <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: themeVars.gapMd }}>
           {rows.map((row) => (
             <li
@@ -85,7 +116,7 @@ function ReviewBody({ proposal, onClose }: { proposal: AgentNoteProposal; onClos
                   });
                 }}
               />
-              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', gap: themeVars.gapMd, marginTop: themeVars.gapXs }}>
+              <div style={{ display: 'grid', gridTemplateColumns: `repeat(${row.familyNow === null ? 2 : 3}, minmax(0,1fr))`, gap: themeVars.gapMd, marginTop: themeVars.gapXs }}>
                 <Pane label="Now" text={row.now} empty="No note yet" />
                 {row.familyNow !== null && <Pane label="Family Note now" text={row.familyNow} empty="" />}
                 <Pane label="Proposed" text={row.proposed} empty="The text could not be read" />

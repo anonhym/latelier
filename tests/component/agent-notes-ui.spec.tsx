@@ -41,7 +41,7 @@ async function load(notes: Note[]) {
 describe('the Agent page, Notes', () => {
   function mountAgent(t = TOKEN, notes: Note[] = []) {
     const setNoteTrust = vi.fn(async ({ allow }: { allow: boolean }) => ({ saveNotesUnreviewed: allow }));
-    const deleteUnreviewed = vi.fn(async () => ({ deleted: notes.length }));
+    const deleteUnreviewed = vi.fn<(input: { tokenId: string; count: number }) => Promise<{ deleted: number }>>(async () => ({ deleted: notes.length }));
     installAtelierMock({
       agentAccess: { setNoteTrust, listSessions: async () => [] },
       notes: { listUnreviewed: async () => notes, deleteUnreviewed },
@@ -108,7 +108,18 @@ describe('the Agent page, Notes', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete unreviewed Notes (2)…' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(m.deleteUnreviewed).toHaveBeenCalledWith({ tokenId: 't1' }));
+    // The count on the button is the count main checks against.
+    await waitFor(() => expect(m.deleteUnreviewed).toHaveBeenCalledWith({ tokenId: 't1', count: 2 }));
+  });
+
+  it('says nothing was deleted when main finds the Agent\'s notes changed since they were shown', async () => {
+    const notes = [unreviewedNote()];
+    const m = mountAgent(TOKEN, notes);
+    m.deleteUnreviewed.mockRejectedValueOnce({ code: 'CONFLICT', message: 'changed' });
+    await load(notes);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete unreviewed Notes (1)…' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText(/These notes changed while you were deciding/)).toBeTruthy();
   });
 
   it('Review opens the Agent\'s Unreviewed Notes', async () => {
@@ -192,7 +203,7 @@ describe('the Unreviewed Notes dialog', () => {
     const m = await mountDialog([unreviewedNote()]);
     fireEvent.click(await screen.findByRole('button', { name: 'Delete unreviewed Notes (1)…' }));
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Delete 1 note laptop-claude saved without review?' })).getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(m.deleteUnreviewed).toHaveBeenCalledWith({ tokenId: 't1' }));
+    await waitFor(() => expect(m.deleteUnreviewed).toHaveBeenCalledWith({ tokenId: 't1', count: 1 }));
   });
 });
 
@@ -309,5 +320,32 @@ describe('the toast for a Note Proposal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss Note Proposal from laptop-claude' }));
     expect(screen.queryByTestId('agent-toast-note-proposal')).toBeNull();
     expect(m.later).not.toHaveBeenCalled();
+  });
+
+  it('returns focus to the toast region when the review closes, since the toast is gone by then', async () => {
+    const m = mount([]);
+    m.update([noteProposal({ createdAt: new Date().toISOString() })]);
+    fireEvent.click(within(screen.getByTestId('agent-toast-note-proposal')).getByRole('button', { name: 'Review' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Agent requests' }));
+  });
+
+  it('folds two or more from one Agent into one toast, whose Open goes to Agents and hides only that Agent\'s', () => {
+    const m = mount([]);
+    const now = new Date().toISOString();
+    m.update([
+      noteProposal({ id: 'a1', tokenId: 'tA', tokenName: 'alpha', createdAt: now }),
+      noteProposal({ id: 'a2', tokenId: 'tA', tokenName: 'alpha', createdAt: now }),
+      noteProposal({ id: 'b1', tokenId: 'tB', tokenName: 'beta', createdAt: now }),
+    ]);
+    const fold = screen.getByTestId('agent-toast-note-proposal-fold');
+    expect(fold.textContent).toContain('2 Note Proposals from alpha');
+    expect(screen.getAllByTestId('agent-toast-note-proposal')).toHaveLength(1);
+    fireEvent.click(within(fold).getByRole('button', { name: 'Open' }));
+    expect(handlers.onOpenAgents).toHaveBeenCalled();
+    expect(screen.queryByTestId('agent-toast-note-proposal-fold')).toBeNull();
+    expect(screen.getAllByTestId('agent-toast-note-proposal')).toHaveLength(1);
   });
 });

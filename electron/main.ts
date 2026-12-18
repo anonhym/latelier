@@ -895,6 +895,8 @@ app.whenReady().then(() => {
     repo: notesRepo,
     emit: (event) => {
       if (win && !win.isDestroyed()) win.webContents.send(IPC_CHANNELS.notesChangedEvent, event);
+      // A Note changing can make a Note Proposal's line obsolete, which leaves the badge.
+      needsYou.refresh();
     },
   });
   // The dock badge and the OS notification for what Needs you (X30 §8): fed by the two emitters below.

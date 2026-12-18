@@ -13,7 +13,7 @@ import type {
   NotesSetInput,
   SettingOwner,
 } from '@shared/types';
-import { AppError, NotFoundError, ValidationError } from '../errors.ts';
+import { AppError, ConflictError, NotFoundError, ValidationError } from '../errors.ts';
 import type { NoteAuthor, NoteLocation, NotesRepo } from '../db/repositories/NotesRepo.ts';
 import { effectiveNotes, noteKey, visibleNotes } from './effectiveNotes.ts';
 import { noteTargetProblem, noteTextProblem, normalizeNoteText, scanNoteValues } from './noteText.ts';
@@ -279,9 +279,18 @@ export class NotesService {
     return this.repo.listUnreviewed(tokenId);
   }
 
-  /** Deletes every Unreviewed Note one Agent saved, and the hidden Overrides of any shared one among them. */
-  deleteUnreviewed(tokenId: string): { deleted: number } {
+  /**
+   * Deletes every Unreviewed Note one Agent saved, and the hidden Overrides of
+   * any shared one among them. The user confirmed a count: when the Agent has a
+   * different number now (it saved more, or one was kept), nothing is deleted
+   * and the answer is CONFLICT, so the user never deletes notes they did not see.
+   */
+  deleteUnreviewed(tokenId: string, expected: number): { deleted: number } {
     const deleted = this.repo.transaction(() => {
+      const now = this.repo.countUnreviewedByToken(tokenId);
+      if (now !== expected) {
+        throw new ConflictError(`The unreviewed notes changed since they were shown: ${expected} then, ${now} now`, { reason: 'changed' });
+      }
       for (const note of this.repo.locateUnreviewedByToken(tokenId)) this.dropHiddenOverridesUnder(note);
       return this.repo.deleteUnreviewedByToken(tokenId);
     });

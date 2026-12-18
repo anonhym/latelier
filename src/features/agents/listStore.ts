@@ -21,7 +21,8 @@ export interface ListStore<T> {
 /**
  * One shared list for the Agents surfaces (the Note Proposals, the Unreviewed
  * Notes): read in main, listed again on each change event the main process
- * pushes. A failed read is logged and keeps the last good list.
+ * pushes. A failed read is logged and keeps the last good list; a change
+ * that arrived during it is still read.
  */
 export function createListStore<T>(options: {
   label: string;
@@ -52,11 +53,14 @@ export function createListStore<T>(options: {
       try {
         do {
           again = false;
-          snapshot = { list: await options.read(), loaded: true };
-          emit();
+          try {
+            snapshot = { list: await options.read(), loaded: true };
+            emit();
+          } catch (err) {
+            // The last good list stays; a change that came in while this read ran still gets its own read.
+            logFailure(`listing ${options.label}`, err);
+          }
         } while (again);
-      } catch (err) {
-        logFailure(`listing ${options.label}`, err);
       } finally {
         reading = null;
       }

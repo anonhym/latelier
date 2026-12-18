@@ -294,18 +294,18 @@ export function SessionPage({ page, state, openConnection, onOpenQuery, onNaviga
 
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1.15fr)', gap: themeVars.gapLg, alignItems: 'start' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: themeVars.gapLg, minWidth: 0 }}>
-        <NeedsYouList
-          items={items}
-          later={later}
-          reviewing={reviewing}
-          handlers={{
-            onOpenConnection: openConnection,
-            onNotNow: (items) => dismissRequests(items),
-            onReview: review,
-            reviewsInPlace: () => true,
-          }}
-        />
-        <SessionNotes sessionId={page.sessionId} />
+          <NeedsYouList
+            items={items}
+            later={later}
+            reviewing={reviewing}
+            handlers={{
+              onOpenConnection: openConnection,
+              onNotNow: (items) => dismissRequests(items),
+              onReview: review,
+              reviewsInPlace: () => true,
+            }}
+          />
+          <SessionNotes sessionId={page.sessionId} />
         </div>
         <section aria-labelledby="session-activity-heading" style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: T.r, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapSm, padding: '10px 14px' }}>

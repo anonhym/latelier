@@ -425,7 +425,7 @@ describe('NotesService over real SQLite', () => {
       });
       svc.override({ connectionId: B, sharedNoteId: agentShared.id, patch: { hidden: true } });
       expect(hiddenCount(B)).toBe(1);
-      svc.deleteUnreviewed('tok-1');
+      svc.deleteUnreviewed('tok-1', 1);
       expect(hiddenCount(B)).toBe(0);
       // The first hidden Override sits under a Note nobody deleted.
       expect(hiddenCount(A)).toBe(1);
@@ -565,7 +565,7 @@ describe('NotesService over real SQLite', () => {
       svc.override({ connectionId: A, sharedNoteId: agent.id, patch: { hidden: true } });
       const donor = set(conn(B), 'Donor.');
       corrupt(agent.id, donor.id);
-      expect(svc.deleteUnreviewed('tok-9')).toEqual({ deleted: 1 });
+      expect(svc.deleteUnreviewed('tok-9', 1)).toEqual({ deleted: 1 });
       expect(hiddenCount(A)).toBe(0);
     });
   });
@@ -737,7 +737,7 @@ describe('NotesService over real SQLite', () => {
       expect(repo.countUnreviewedByToken('nobody')).toBe(0);
 
       events.length = 0;
-      expect(svc.deleteUnreviewed('tok-1')).toEqual({ deleted: 2 });
+      expect(svc.deleteUnreviewed('tok-1', 2)).toEqual({ deleted: 2 });
       expect(events).toEqual([{}]);
       expect(svc.listUnreviewed().map((n) => n.authorTokenId)).toEqual(['tok-2']);
       // The reviewed Note the same Agent wrote, and the user's own, stay.
@@ -745,7 +745,17 @@ describe('NotesService over real SQLite', () => {
       expect(svc.effective(A).map((n) => n.text)).toEqual(['The user\'s own.']);
 
       events.length = 0;
-      expect(svc.deleteUnreviewed('tok-1')).toEqual({ deleted: 0 });
+      expect(svc.deleteUnreviewed('tok-1', 0)).toEqual({ deleted: 0 });
+      expect(events).toEqual([]);
+    });
+
+    it('deletes nothing and answers CONFLICT when the Agent has a different number of Unreviewed Notes than the user confirmed', () => {
+      agentWrite(conn(A), 'tok-1', 'orders');
+      agentWrite(conn(A), 'tok-1', 'users');
+      events.length = 0;
+      expect(() => svc.deleteUnreviewed('tok-1', 1)).toThrow(expect.objectContaining({ code: 'CONFLICT' }));
+      expect(() => svc.deleteUnreviewed('tok-1', 3)).toThrow(expect.objectContaining({ code: 'CONFLICT' }));
+      expect(svc.listUnreviewed('tok-1')).toHaveLength(2);
       expect(events).toEqual([]);
     });
 

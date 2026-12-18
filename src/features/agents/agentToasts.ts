@@ -107,9 +107,11 @@ export function hideProposalToasts(prev: ToastState, items: readonly NeedsYouIte
   return hideKind(prev, items, 'proposal');
 }
 
-/** Hides every Note Proposal toast at once: what Open on the folded Note Proposal toast acts on. */
-export function hideNoteProposalToasts(prev: ToastState, items: readonly NeedsYouItem[]): ToastState {
-  return hideKind(prev, items, 'note-proposal');
+/** Hides every Note Proposal toast of one Agent at once: what Open on that Agent's folded Note Proposal toast acts on. */
+export function hideNoteProposalToasts(prev: ToastState, items: readonly NeedsYouItem[], tokenId: string): ToastState {
+  const keys = new Set(items.filter((i) => i.kind === 'note-proposal' && i.proposal.tokenId === tokenId).map((i) => i.key));
+  const open = prev.open.filter((k) => !keys.has(k));
+  return open.length === prev.open.length ? prev : { ...prev, open };
 }
 
 export type ToastCard =
@@ -119,7 +121,8 @@ export type ToastCard =
   | { kind: 'fold'; key: 'fold'; count: number }
   /** `agent` is the one Agent every folded Proposal came from, else null. */
   | { kind: 'proposal-fold'; key: 'proposal-fold'; count: number; agent: string | null }
-  | { kind: 'note-proposal-fold'; key: 'note-proposal-fold'; count: number; agent: string | null };
+  /** One Agent's Note Proposals; `tokenId` names the Agent, `key` carries it so two Agents' folds never collide. */
+  | { kind: 'note-proposal-fold'; key: string; count: number; agent: string; tokenId: string };
 
 type SingleCard = Extract<ToastCard, { kind: 'request' | 'proposal' | 'note-proposal' }>;
 
@@ -151,7 +154,8 @@ function foldKind<K extends SingleCard['kind']>(
  * The cards to draw, newest on top, each from the item as it is now. None while
  * the Needs you list is on screen. From the fourth request toast the request toasts are one
  * "{n} Agent requests" card; from the fourth Proposal toast the Proposal toasts are one
- * "{n} Proposals from {Agent}" card, each where the newest of them stood.
+ * "{n} Proposals from {Agent}" card, each where the newest of them stood. Two or more Note
+ * Proposal toasts from one Agent are one card of their own.
  */
 export function toastCards(state: ToastState, items: readonly NeedsYouItem[], needsYouVisible: boolean): ToastCard[] {
   if (needsYouVisible) return [];
@@ -171,12 +175,38 @@ export function toastCards(state: ToastState, items: readonly NeedsYouItem[], ne
     count: singles.length,
     agent: soleAgent(singles),
   }));
-  return foldKind(proposalsFolded, 'note-proposal', (singles) => ({
-    kind: 'note-proposal-fold',
-    key: 'note-proposal-fold',
-    count: singles.length,
-    agent: soleAgent(singles),
-  }));
+  return foldNoteProposals(proposalsFolded);
+}
+
+/**
+ * Two or more Note Proposal toasts from one Agent are one card, where the
+ * newest of them stood: an Agent that files several in a row is one ask. Other
+ * Agents' toasts stay as they are, and an Agent's fold never hides another's.
+ */
+function foldNoteProposals(cards: ToastCard[]): ToastCard[] {
+  const byAgent = new Map<string, Array<Extract<ToastCard, { kind: 'note-proposal' }>>>();
+  for (const card of cards) {
+    if (card.kind !== 'note-proposal') continue;
+    const mine = byAgent.get(card.item.proposal.tokenId) ?? [];
+    mine.push(card);
+    byAgent.set(card.item.proposal.tokenId, mine);
+  }
+  const placed = new Set<string>();
+  const folded: ToastCard[] = [];
+  for (const card of cards) {
+    if (card.kind !== 'note-proposal') {
+      folded.push(card);
+      continue;
+    }
+    const tokenId = card.item.proposal.tokenId;
+    const mine = byAgent.get(tokenId)!;
+    if (mine.length < 2) folded.push(card);
+    else if (!placed.has(tokenId)) {
+      placed.add(tokenId);
+      folded.push({ kind: 'note-proposal-fold', key: `note-proposal-fold:${tokenId}`, count: mine.length, agent: card.item.agent, tokenId });
+    }
+  }
+  return folded;
 }
 
 /** The one Agent every folded card came from, else null. */
@@ -196,7 +226,7 @@ export function proposalFoldTitle(count: number, agent: string | null): string {
   return agent === null ? `${count} Agent Proposals` : `${count} Proposals from ${agent}`;
 }
 
-/** The folded Note Proposal card's title: "{n} Note Proposals from {Agent}", or "{n} Agent Note Proposals" when they come from several. */
-export function noteProposalFoldTitle(count: number, agent: string | null): string {
-  return agent === null ? `${count} Agent Note Proposals` : `${count} Note Proposals from ${agent}`;
+/** The folded Note Proposal card's title: "{n} Note Proposals from {Agent}". */
+export function noteProposalFoldTitle(count: number, agent: string): string {
+  return `${count} Note Proposals from ${agent}`;
 }
