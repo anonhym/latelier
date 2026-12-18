@@ -7,7 +7,7 @@ import type { AgentGate, AgentSessionIdentity } from '../../electron/agent/Agent
 import type { AgentReadLogEntry } from '../../electron/db/repositories/AgentReadLogRepo';
 import { AGENT_TOOLS, type ToolOutcome } from '../../electron/agent/tools';
 import { wrap } from '../../electron/agent/envelope';
-import { AgentToolError, defaultAgentMessage, NOT_OPEN_DECLINED_MESSAGE, stackFrames } from '../../electron/agent/errorMap';
+import { AgentToolError, defaultAgentMessage, NOT_OPEN_DECLINED_MESSAGE, notOpenAskedMessage, stackFrames } from '../../electron/agent/errorMap';
 
 /** No test here files or reads a Proposal: a call that reaches one is a bug in the test. */
 const NO_PROPOSALS = {
@@ -172,9 +172,30 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
   it('asks when it may, writing an INPUT_REQUIRED row with no data first', async () => {
     const { r, rows, written } = pausing();
     const reply = await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'none' });
-    expect(reply).toEqual({ kind: 'ask', message: `The Connection "prod" is closed. Open it in L'Atelier, then accept to continue.` });
+    expect(reply).toEqual({ kind: 'ask', message: `The Connection "prod" is closed. Open it in L'Atelier, then accept to continue.`, url: null });
     expect(rows).toEqual([expect.objectContaining({ outcome: 'INPUT_REQUIRED', docCount: 0, bytes: 0, truncated: false, connectionName: 'prod' })]);
     expect(written).toEqual(['INPUT_REQUIRED']);
+  });
+
+  it("asks a client that takes a URL with the Connection's link, with or without form (X32 §8)", async () => {
+    for (const canAsk of [false, true]) {
+      const { r, written } = pausing();
+      const reply = await r.call(session, 'find', findArgs, signal, { canAsk, canAskUrl: true, answer: 'none' });
+      expect(reply).toEqual({
+        kind: 'ask',
+        message: `The Connection "prod" is closed. Open it in L'Atelier, then accept to continue.`,
+        url: `latelier://connection/${CONNECTION}`,
+      });
+      expect(written).toEqual(['INPUT_REQUIRED']);
+    }
+  });
+
+  it('never asks a URL-only client about a Connection id that makes no link', async () => {
+    // The tool input takes an uppercase UUID; an app link holds only the app's own lowercase ids.
+    const { r, rows } = pausing();
+    const reply = await r.call(session, 'find', { ...findArgs, connectionId: CONNECTION.toUpperCase() }, signal, { canAsk: false, canAskUrl: true, answer: 'none' });
+    expect(reply.kind).toBe('result');
+    expect(rows.map((row) => row.outcome)).toEqual(['NOT_OPEN']);
   });
 
   it('writes the session on every row, and hands the stored row, id included and request left out, to onRowWritten', async () => {
@@ -217,7 +238,7 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
       const reply = await r.call(session, 'find', findArgs, signal, ask);
       expect(reply.kind).toBe('result');
       // Nothing declined: the Agent is told the user has been asked (X27 §16.6).
-      if (reply.kind === 'result') expect(reply.result.content[0]!.text).toBe(`NOT_OPEN: ${defaultAgentMessage('NOT_OPEN')}`);
+      if (reply.kind === 'result') expect(reply.result.content[0]!.text).toBe(`NOT_OPEN: ${notOpenAskedMessage(CONNECTION)}`);
       expect(rows.map((row) => row.outcome)).toEqual(['NOT_OPEN']);
       expect(rows[0]!.bytes).toBeGreaterThan(0);
       expect(written).toEqual(['NOT_OPEN']);
@@ -276,14 +297,14 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
     expect(rows.map((row) => row.outcome)).toEqual(['NOT_OPEN']);
     // Only an accepted retry gets this text: a plain refusal while it connects still says the user was asked.
     const plain = await r.call(session, 'find', findArgs, signal);
-    if (plain.kind === 'result') expect(plain.result.content[0]!.text).toBe(`NOT_OPEN: ${defaultAgentMessage('NOT_OPEN')}`);
+    if (plain.kind === 'result') expect(plain.result.content[0]!.text).toBe(`NOT_OPEN: ${notOpenAskedMessage(CONNECTION)}`);
   });
 
   it('keeps the asked text when the pair was not dismissed, and never consults dismissal for another refusal', async () => {
     const seen: string[] = [];
     const { r } = pausing({ declined: (_s, c) => (seen.push(c), false) });
     const reply = await r.call(session, 'find', findArgs, signal);
-    if (reply.kind === 'result') expect(reply.result.content[0]!.text).toBe(`NOT_OPEN: ${defaultAgentMessage('NOT_OPEN')}`);
+    if (reply.kind === 'result') expect(reply.result.content[0]!.text).toBe(`NOT_OPEN: ${notOpenAskedMessage(CONNECTION)}`);
     expect(seen).toEqual([CONNECTION]);
     const other = await r.call(session, 'find', { ...findArgs, database: 'admin' }, signal);
     if (other.kind === 'result') expect(other.result.content[0]!.text).toMatch(/^NAMESPACE_DENIED: /);

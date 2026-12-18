@@ -21,6 +21,7 @@ const { registerConnChannels } = await import('../../electron/ipc/handlers/conn'
 const { registerConnExportChannels } = await import('../../electron/ipc/handlers/connExport');
 const { registerConnImportChannels } = await import('../../electron/ipc/handlers/connImport');
 const { registerAppChannels } = await import('../../electron/ipc/handlers/app');
+const { registerAppLinkChannels } = await import('../../electron/ipc/handlers/appLinks');
 const { registerMongoChannels } = await import('../../electron/ipc/handlers/mongo');
 const { registerMetaChannels } = await import('../../electron/ipc/handlers/meta');
 const { registerIndexChannels } = await import('../../electron/ipc/handlers/indexes');
@@ -109,6 +110,7 @@ const PUSH_EVENT_CHANNELS = new Set<string>([
   IPC_CHANNELS.dataImportProgressEvent,
   IPC_CHANNELS.appMenuCommandEvent,
   IPC_CHANNELS.appFlushRequestEvent,
+  IPC_CHANNELS.appOpenLinkEvent,
   IPC_CHANNELS.updatesStateEvent,
   IPC_CHANNELS.agentAccessStateEvent,
   IPC_CHANNELS.agentAccessCallEvent,
@@ -133,6 +135,7 @@ describe('IPC channel registration — full router coverage', () => {
     // as a controlled INTERNAL error — that still exercises registration +
     // the envelope path without needing a stub.
     registerAppChannels(router, () => null, new Set(), createPickedCredentialPaths());
+    registerAppLinkChannels(router, { take: () => null });
     registerMongoChannels(
       router,
       stubSvc<Parameters<typeof registerMongoChannels>[1]>(),

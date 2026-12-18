@@ -232,6 +232,9 @@
     "electron/agent/proposalLifecycle.ts",
     "electron/agent/serverInfo.ts",
     "electron/agent/collectionStats.ts",
-    "electron/agent/misspeltOperator.ts"
+    "electron/agent/misspeltOperator.ts",
+    "electron/links/appLink.ts",
+    "electron/links/appLinkInbox.ts",
+    "src/features/appLinks/landAppLink.ts"
   ]
 }

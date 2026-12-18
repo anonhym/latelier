@@ -20,6 +20,10 @@ export class WorkspacePage {
   // Tree navigator
   get navigator() { return this.win.locator('[aria-label="Database navigator"]'); }
   get navigatorTree() { return this.win.locator('[role="tree"][aria-label="Databases and collections"]'); }
+  /** A Connection's root row in the navigator, by its id. */
+  navigatorConnection(connectionId: string) {
+    return this.win.locator(`[data-testid="nav-connection"][data-connection-id="${connectionId}"]`);
+  }
   get navigatorFilter() { return this.win.locator('[aria-label="Database navigator"] input[aria-label="Filter collections"]'); }
 
   // Tab strip (uses role="tab" + aria-selected)

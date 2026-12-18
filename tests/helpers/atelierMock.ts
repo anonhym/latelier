@@ -72,6 +72,8 @@ export function installAtelierMock(overrides: Deep<IpcApi> = {}): IpcApi {
       onMenuCommand: () => () => {},
       onFlushRequest: () => () => {},
       flushDone: async () => {},
+      onOpenLink: () => () => {},
+      takePendingLink: async () => null,
       log: async () => {},
     },
     updates: {
@@ -527,6 +529,8 @@ function makePermissiveStub(): IpcApi {
       onMenuCommand: () => () => {},
       onFlushRequest: () => () => {},
       flushDone: async () => {},
+      onOpenLink: () => () => {},
+      takePendingLink: async () => null,
       log: async () => {},
     },
     updates: {

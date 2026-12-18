@@ -38,6 +38,7 @@ import type {
   AggExplainInput,
   AggInput,
   AggResult,
+  ReceivedAppLink,
   AggRunAndSaveInput,
   AggResultWire,
   AggSaveCounts,
@@ -345,6 +346,16 @@ export interface IpcApi {
     onFlushRequest: (cb: () => void) => () => void;
     /** The answer to a flush request: the pending tab edits have been sent. */
     flushDone: () => Promise<void>;
+    /**
+     * A `latelier://` link reached main (X32 §4); returns the unsubscribe. A
+     * ping only: the link itself is taken with `takePendingLink`.
+     */
+    onOpenLink: (cb: () => void) => () => void;
+    /**
+     * The link main holds, parsed, or `null`; taking it clears it, so each
+     * link lands once. The Workspace asks when it mounts and on each ping.
+     */
+    takePendingLink: () => Promise<ReceivedAppLink | null>;
     /**
      * Writes a renderer error to main's log file under the `renderer` tag
      * (F06 §8). Main caps how many lines it takes per minute and drops the
@@ -875,6 +886,8 @@ export const IPC_CHANNELS = {
   appFlushRequestEvent: 'app:flush-request-event',
   appFlushDone: 'app:flushDone',
   appLog: 'app:log',
+  appOpenLinkEvent: 'app:open-link-event',
+  appTakePendingLink: 'app:takePendingLink',
 
   // Auto-update -----------------------------------------
   updatesGetState:   'updates:getState',
@@ -1142,6 +1155,7 @@ interface AdaptedSig {
   'app:diagnosticBundle':    { in: EmptyObject; out: ApiOut<'app', 'diagnosticBundle'> };
   'app:getInfo':             { in: EmptyObject; out: ApiOut<'app', 'getInfo'> };
   'app:flushDone':           { in: EmptyObject; out: ApiOut<'app', 'flushDone'> };
+  'app:takePendingLink':     { in: EmptyObject; out: ApiOut<'app', 'takePendingLink'> };
   'updates:getState':        { in: EmptyObject; out: ApiOut<'updates', 'getState'> };
   'updates:check':           { in: EmptyObject; out: ApiOut<'updates', 'check'> };
   'updates:restart':         { in: EmptyObject; out: ApiOut<'updates', 'restart'> };

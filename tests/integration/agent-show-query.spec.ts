@@ -64,6 +64,9 @@ describe('show_query (X28 §4.4, X30 §20)', () => {
     expect(r.isError).toBeFalsy();
     const text = textOf(r);
     expect(text.split('\n')[1]).toBe('Filed: the user sees a request to look at this find on the collection below in L\'Atelier. Nothing ran.');
+    // The session page lists the request; the link sits outside the envelope and holds the app's own id only (X32 §7).
+    expect(text.split('\n')[2]).toBe(`Open the session in L'Atelier: latelier://session/${h.svc.liveSessions()[0]!.id}`);
+    expect(text.indexOf('latelier://')).toBeLessThan(text.indexOf('<untrusted-data-'));
     const body = bodyOf(r);
     expect(body).toEqual({ requestId: expect.any(String), kind: 'find', database: 'shop', collection: 'orders' });
     expect(opens).not.toHaveBeenCalled();

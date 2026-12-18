@@ -2422,3 +2422,22 @@ export interface AgentNoteProposalEvent {
   id: string;
   status: AgentNoteProposalStatus;
 }
+
+/**
+ * A place a `latelier://` link points at (X32 §2). Ids are the app's own
+ * UUIDs; a collection is named by its database and collection names.
+ */
+export type AppLink =
+  | { kind: 'connection'; connectionId: string }
+  | { kind: 'collection'; connectionId: string; database: string; collection: string }
+  | { kind: 'proposal'; proposalId: string }
+  | { kind: 'session'; sessionId: string }
+  | { kind: 'call'; callId: string };
+
+/** A link that names no target this app has, or that broke a parsing rule (X32 §3). */
+export interface InvalidAppLink {
+  kind: 'invalid';
+}
+
+/** What main hands the renderer for one link it received. */
+export type ReceivedAppLink = AppLink | InvalidAppLink;

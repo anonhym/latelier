@@ -121,6 +121,8 @@ const NON_MONGO_CHANNELS = new Set<string>([
   IPC_CHANNELS.prefsThemeEvent,
   IPC_CHANNELS.appMenuCommandEvent,
   IPC_CHANNELS.appFlushRequestEvent,
+  IPC_CHANNELS.appOpenLinkEvent,
+  IPC_CHANNELS.appTakePendingLink,
   IPC_CHANNELS.updatesGetState,
   IPC_CHANNELS.updatesRestart,
   IPC_CHANNELS.updatesCheck,

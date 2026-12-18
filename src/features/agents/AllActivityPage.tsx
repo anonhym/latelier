@@ -45,8 +45,8 @@ export function AllActivityPage({
   onViewChange?: (patch: Partial<AgentsPageView>) => void;
 }) {
   const outcome = page.outcome ?? 'all';
-  // The filters live in the page, so the tab keeps them for the run.
-  const set = (patch: Partial<ActivityPage>) => (onRefine ?? onNavigate)({ ...page, ...patch });
+  // The filters live in the page, so the tab keeps them for the run. A filter changed is a new list: the linked call is let go.
+  const set = (patch: Partial<ActivityPage>) => (onRefine ?? onNavigate)({ ...page, ...patch, callId: undefined });
   const facets = useCallFacets();
   const agentChoices = agentOptions(facets.agents, state.tokens, page.tokenId);
   const connectionChoices = connectionOptions(facets.connections, connections, page.connectionId);
@@ -131,6 +131,7 @@ export function AllActivityPage({
             ...(page.since ? { within: page.since } : {}),
           }}
           initialOpenRowId={view?.openRowId}
+          seekCallId={page.callId}
           initialScrollTop={view?.tableScrollTop}
           onViewChange={onViewChange}
           onOpenQuery={onOpenQuery}

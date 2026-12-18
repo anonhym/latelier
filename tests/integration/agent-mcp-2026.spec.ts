@@ -17,7 +17,7 @@ import {
 } from '../helpers/agentSocket';
 import { MAX_MESSAGE_BYTES } from '../../electron/agent/AgentSession';
 import { AGENT_TOOLS, SERVER_INSTRUCTIONS } from '../../electron/agent/tools';
-import { defaultAgentMessage, NOT_OPEN_DECLINED_MESSAGE } from '../../electron/agent/errorMap';
+import { NOT_OPEN_DECLINED_MESSAGE, notOpenAskedMessage } from '../../electron/agent/errorMap';
 
 const MODERN = '2026-07-28';
 const FORM = { elicitation: { form: {} } };
@@ -326,7 +326,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       h.addConnection(CLOSED_ID, 'prod', { shared: true });
       const { asked, onElicit } = answering('accept');
       const modern = await agentFor(socketPath, token, { modern: true, capabilities: FORM, onElicit });
-      expect(textOf(await modern.client.callTool(findOn(CLOSED_ID)))).toBe(`NOT_OPEN: ${defaultAgentMessage('NOT_OPEN')}`);
+      expect(textOf(await modern.client.callTool(findOn(CLOSED_ID)))).toBe(`NOT_OPEN: ${notOpenAskedMessage(CLOSED_ID)}`);
       expect(asked).toHaveLength(1);
       expect(rows().map((r) => r.outcome)).toEqual(['INPUT_REQUIRED', 'NOT_OPEN']);
     });
@@ -434,7 +434,6 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
 
     it.each<[string, ConnectAgentOptions]>([
       ['a modern client without elicitation', { modern: true }],
-      ['a modern client with URL elicitation only', { modern: true, capabilities: { elicitation: { url: {} } } }],
       ['a legacy client, even one that declares form elicitation', { capabilities: FORM }],
     ])('never asks %s', async (_label, options) => {
       const { socketPath, token } = await start();
@@ -445,6 +444,31 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       expect(textOf(result)).toMatch(/^NOT_OPEN: /);
       expect(asked).toHaveLength(0);
       expect(rows().map((r) => r.outcome)).toEqual(['NOT_OPEN']);
+    });
+
+    it.each<[string, Record<string, unknown>, 'url' | 'form']>([
+      ['URL elicitation only', { url: {} }, 'url'],
+      ['both modes', { form: {}, url: {} }, 'url'],
+      ['form only', { form: {} }, 'form'],
+    ])("asks a modern client with %s, by the Connection's link when it takes a URL (X32 §8)", async (_label, elicitation, mode) => {
+      const { socketPath, token } = await start();
+      h.addConnection(CLOSED_ID, 'prod', { shared: true });
+      const seen: unknown[] = [];
+      const onElicit: ElicitAnswer = async (params) => {
+        seen.push(params);
+        return { action: 'accept' };
+      };
+      const modern = await agentFor(socketPath, token, { modern: true, capabilities: { elicitation }, onElicit });
+      // Accepting a link only means the user followed it: the retry reads the Connection's real state.
+      expect(textOf(await modern.client.callTool(findOn(CLOSED_ID)))).toBe(`NOT_OPEN: ${notOpenAskedMessage(CLOSED_ID)}`);
+      const message = `The Connection "prod" is closed. Open it in L'Atelier, then accept to continue.`;
+      expect(seen).toEqual([
+        mode === 'url'
+          ? expect.objectContaining({ mode: 'url', message, url: `latelier://connection/${CLOSED_ID}` })
+          : expect.objectContaining({ message, requestedSchema: expect.anything() }),
+      ]);
+      if (mode === 'form') expect(seen[0]).not.toHaveProperty('url');
+      expect(rows().map((r) => r.outcome)).toEqual(['INPUT_REQUIRED', 'NOT_OPEN']);
     });
 
     it('never asks about a Connection that is not shared', async () => {
@@ -527,7 +551,7 @@ describe('X29 pause on a real Connection', () => {
       ['propose_reference_rule', { connectionId: f.connectionId, sourceDb: f.dbName, sourceCollection: 'orders', sourceField: 'g', targetDb: f.dbName, targetCollection: 'groups', reason: 'g names a group' }],
       // The same token in both eras: the second call replaces the line it filed and answers the same Note Proposal.
       ['submit_notes', { ...on, notes: [{ field: 'g', text: 'The group the order belongs to.' }] }],
-      // Each era is its own session, so each files its own Query request: only the request id differs.
+      // Each era is its own session, so each files its own Query request: only the request id and the session link differ.
       ['show_query', { ...on, kind: 'find', filter: { n: 1 } }],
       ['distinct', { ...on, field: 'g' }],
       ['server_info', { connectionId: f.connectionId }],
@@ -536,7 +560,7 @@ describe('X29 pause on a real Connection', () => {
     // The first line carries the duration, the envelope tag is random per call, explain output carries the server's own timings, and storage sizes move as the server checkpoints. None is the era's doing.
     const stable = (result: { content?: unknown; isError?: boolean }) => ({
       isError: result.isError === true,
-      text: textOf(result).split('\n').slice(1).join('\n').replaceAll(/untrusted-data-[0-9a-f]{32}/g, 'untrusted-data-TAG').replace(/"requestId":"[0-9a-f-]{36}"/g, '"requestId":"ID"').replace(/"(executionTimeMillis\w*|millis|works|advanced|needTime|saveState|restoreState)":\s*\d+/g, '"$1":0').replace(/"(storageSize|totalIndexSize)":\s*\d+/g, '"$1":0').replace(/"indexSizes":\{[^}]*\}/g, '"indexSizes":{}'),
+      text: textOf(result).split('\n').slice(1).join('\n').replaceAll(/untrusted-data-[0-9a-f]{32}/g, 'untrusted-data-TAG').replace(/"requestId":"[0-9a-f-]{36}"/g, '"requestId":"ID"').replace(/latelier:\/\/session\/[0-9a-f-]{36}/g, 'latelier://session/ID').replace(/"(executionTimeMillis\w*|millis|works|advanced|needTime|saveState|restoreState)":\s*\d+/g, '"$1":0').replace(/"(storageSize|totalIndexSize)":\s*\d+/g, '"$1":0').replace(/"indexSizes":\{[^}]*\}/g, '"indexSizes":{}'),
     });
     // Other integration files create and drop databases on the same server
     // between the two calls, so for the two tools that list databases keep

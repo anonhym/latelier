@@ -6,6 +6,7 @@ import { invalidInputText } from './invalidInput.ts';
 import { misspeltSentence, misspeltToken, type Misspelt } from './misspeltOperator.ts';
 import { hintFor, safeCodeName } from './serverHints.ts';
 import { describeZodIssues, type ZodDescribeContext } from './zodDescribe.ts';
+import { buildAppLink } from '../links/appLink.ts';
 
 /** The stable codes an Agent can see (X27 §9.4). */
 export const AGENT_ERROR_CODES = [
@@ -99,6 +100,16 @@ export const RECORD_FAILED_MESSAGE =
  */
 export const NOT_OPEN_DECLINED_MESSAGE =
   'The Connection is shared but not open, and the user chose not to open it now. Do not retry unless the user asks you to.';
+
+/**
+ * The default NOT_OPEN text with the Connection's link (X32 §7): the user was
+ * asked to open it, and the link shows them where. An id that is not one of
+ * the app's own gets the text alone.
+ */
+export function notOpenAskedMessage(connectionId: string): string {
+  const link = buildAppLink({ kind: 'connection', connectionId });
+  return link === null ? DEFAULT_MESSAGES.NOT_OPEN : `${DEFAULT_MESSAGES.NOT_OPEN} The user can open it from ${link}.`;
+}
 
 /** The user accepted the question and the Connection has not finished opening: waiting briefly is the whole remedy. */
 export const NOT_OPEN_OPENING_MESSAGE = 'This Connection is still opening. Call the tool again in a few seconds.';

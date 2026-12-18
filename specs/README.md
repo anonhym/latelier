@@ -117,6 +117,7 @@ The project started as **MongoLab**. Iteration 1 — F01–F06, C01–C08, W01�
 | [X29](./X29-agent-access-mcp-2026.md) | Agent Access on MCP 2026-07-28: protocol negotiation and a pause for a closed Connection | main + build |
 | [X30](./X30-agents-mode.md) | Agents mode: a sidebar for Agents and their sessions, Home, session pages, toasts | renderer + main |
 | [X31](./X31-catalog.md) | Catalog: Notes on Databases, Collections and fields, shared through a Family, read by Agents and proposed or saved by them | main + renderer |
+| [X32](./X32-app-links.md) | App links: `latelier://` takes the user to a Connection, collection, Proposal, session or call; a link only navigates | main + renderer + build |
 
 ### Plans
 

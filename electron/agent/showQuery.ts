@@ -8,6 +8,7 @@ import { revive } from './readOps.ts';
 import { MAX_REASON } from './proposalInput.ts';
 import { hasUnsafeChars } from './safeText.ts';
 import type { ToolContext, ToolOutcome } from './tools.ts';
+import { buildAppLink } from '../links/appLink.ts';
 
 /**
  * `show_query` (X28 §4.4): one flat object rather than one schema per kind, so
@@ -129,6 +130,9 @@ export function runShowQuery(input: ShowQueryInput, ctx: ToolContext): ToolOutco
     reason: input.reason ?? null,
   });
   const body = JSON.stringify({ requestId: plan.id, kind: input.kind, database: cutName(input.database), collection: cutName(input.collection) });
+  // The session page lists the request; its link holds the app's own id only, so it sits outside the envelope (X32 §7).
+  const link = buildAppLink({ kind: 'session', sessionId: ctx.session.sessionId });
+  const note = link === null ? filedNote(input.kind) : `${filedNote(input.kind)}\nOpen the session in L'Atelier: ${link}`;
   // Reads nothing, so the Read Log counts no document; the answer is one item, the request.
-  return { text: wrap(body, { truncationNote: filedNote(input.kind) }), count: 0, returned: 1, afterCommit: plan.add };
+  return { text: wrap(body, { truncationNote: note }), count: 0, returned: 1, afterCommit: plan.add };
 }

@@ -108,6 +108,9 @@ import { registerAgentProposalsChannels } from './ipc/handlers/agentProposals.ts
 import { AgentProposalService } from './services/AgentProposalService.ts';
 import { NeedsYouNotifier } from './services/NeedsYouNotifier.ts';
 import { NeedsYouFocus } from './services/needsYouFocus.ts';
+import { AppLinkInbox } from './links/appLinkInbox.ts';
+import { APP_LINK_SCHEME, linkFromArgv } from './links/appLink.ts';
+import { registerAppLinkChannels } from './ipc/handlers/appLinks.ts';
 import { AgentProposalRepo } from './db/repositories/AgentProposalRepo.ts';
 import { registerAgentNoteProposalsChannels } from './ipc/handlers/agentNoteProposals.ts';
 import { AgentNoteProposalService } from './services/AgentNoteProposalService.ts';
@@ -232,6 +235,29 @@ let tabsSvc: WorkspaceStateService | null = null;
 let agentSvc: AgentAccessService | null = null;
 // A click on an OS notification, held until the window it needs is up (X30 §8.1).
 let needsYouFocus: NeedsYouFocus | null = null;
+// `latelier://` links (X32 §4). It lives from the first line, not from `ready`:
+// macOS delivers the link that launched the app before then. Until the window
+// is created it only holds the link; the renderer takes it when it mounts.
+let appLinksReady = false;
+const appLinks = new AppLinkInbox({
+  window: () =>
+    win === null
+      ? null
+      : {
+          isDestroyed: () => win?.isDestroyed() ?? true,
+          isMinimized: () => win?.isMinimized() ?? false,
+          restore: () => win?.restore(),
+          show: () => win?.show(),
+          focus: () => win?.focus(),
+          sendLinkPing: () => win?.webContents.send(IPC_CHANNELS.appOpenLinkEvent),
+        },
+  createWindow: () => {
+    if (db) createWindow();
+  },
+  ready: () => appLinksReady,
+  // The kind only: the link's text is whatever its sender wrote.
+  onReceived: (kind) => log?.info('app-link', 'link received', { kind }),
+});
 // Electron frees a Notification when nothing holds it, and its click never fires; each is held until it ends.
 const liveNotifications = new Set<Notification>();
 let renderCrashesInWindow = 0;
@@ -521,10 +547,23 @@ function createWindow(): void {
 
 // Platform events ------------------------------------------------------------
 
-app.on('second-instance', () => {
+// Windows and Linux hand a link to the running app as the second launch's argument.
+app.on('second-instance', (_event, argv) => {
+  const link = linkFromArgv(argv);
+  if (link !== null) {
+    appLinks.receive(link);
+    return;
+  }
   if (!win) return;
   if (win.isMinimized()) win.restore();
   win.focus();
+});
+
+// macOS hands a link over as an event, the one that launched the app included,
+// so this listener is registered before `ready`.
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  appLinks.receive(url);
 });
 
 app.on('window-all-closed', () => {
@@ -1075,6 +1114,7 @@ app.whenReady().then(() => {
     router, () => win, pickedImports, pickedCredentialPaths, diagnostic, unsaved, () => flushAck?.(),
     { log, gate: rendererLogGate },
   );
+  registerAppLinkChannels(router, appLinks);
   registerMongoChannels(router, pool, () => win?.webContents ?? null);
   registerMetaChannels(router, metaSvc);
   registerIndexChannels(router, indexSvc);
@@ -1197,6 +1237,15 @@ app.whenReady().then(() => {
   app.once('will-quit', () => updateSvc.stop());
 
   // 6. Window
+  // Only an installed build takes the scheme: a dev build or an e2e run would
+  // take it over from the installed app, and links would open the wrong one.
+  if (app.isPackaged && !isTestInstance && !app.setAsDefaultProtocolClient(APP_LINK_SCHEME)) {
+    log.warn('app-link', 'could not register the latelier:// scheme');
+  }
+  // A cold start on Windows and Linux carries its link as an argument.
+  const launchLink = linkFromArgv(process.argv);
+  if (launchLink !== null) appLinks.receive(launchLink);
+  appLinksReady = true;
   createWindow();
   // Off the critical path: start() never rejects.
   void updateSvc.start().then(() => updateSvc.startPeriodic());

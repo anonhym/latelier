@@ -19,6 +19,8 @@ export type AgentsPage =
       tool?: string;
       /** How far back to read; resolved to a time at each read, so "last hour" keeps moving. */
       since?: SinceWindow;
+      /** A call to open, from a `latelier://call/` link (X32 §6). Not a filter: it names one row. */
+      callId?: string;
     }
   | { kind: 'agent'; tokenId: string }
   | {
@@ -42,8 +44,8 @@ export type AgentsPage =
 export const HOME_PAGE: AgentsPage = { kind: 'home' };
 
 export type ActivityPage = Extract<AgentsPage, { kind: 'activity' }>;
-/** What All activity's filters hold: every field of its page but the kind. */
-export type ActivityFilters = Omit<ActivityPage, 'kind'>;
+/** What All activity's filters hold: every field of its page but the kind and the call it was opened on. */
+export type ActivityFilters = Omit<ActivityPage, 'kind' | 'callId'>;
 
 /**
  * What a page remembers of how it was left, for the life of the Agents tab
@@ -94,10 +96,11 @@ export function activityFiltersOf(page: ActivityPage): ActivityFilters {
  * A link to All activity that names no filter (the sidebar, Home's button, the
  * command) opens it where it was left: with the filters it last had. A link
  * that names one (a chip, a session, a collection) is the user's own ask and wins.
+ * A link to one call opens with no filter at all, so no filter can hide it.
  */
 export function restoreActivityFilters(page: AgentsPage, saved: AgentsPageView['filters']): AgentsPage {
   if (page.kind !== 'activity' || saved === undefined) return page;
-  if (Object.keys(activityFiltersOf(page)).length > 0) return page;
+  if (page.callId !== undefined || Object.keys(activityFiltersOf(page)).length > 0) return page;
   return { ...page, ...saved };
 }
 
