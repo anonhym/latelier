@@ -617,7 +617,11 @@ mod over_a_socket {
         }
 
         fn next(&self) -> String {
-            self.0.recv_timeout(PATIENCE).expect("the bridge wrote nothing in time")
+            self.next_within(PATIENCE)
+        }
+
+        fn next_within(&self, patience: Duration) -> String {
+            self.0.recv_timeout(patience).expect("the bridge wrote nothing in time")
         }
     }
 
@@ -702,13 +706,13 @@ mod over_a_socket {
 
         send(&mut stdin, INITIALIZE);
         let init = lines.next();
-        assert!(init.contains("\"id\":0,") && init.contains("\"protocolVersion\":\"2025-06-18\"") && init.contains("L'Atelier is not running"), "{init}");
+        assert!(init.contains("\"id\":0,") && init.contains("\"protocolVersion\":\"2025-06-18\"") && init.contains("L'Atelier is not running or Agent Access is off"), "{init}");
         send(&mut stdin, INITIALIZED);
         send(&mut stdin, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}");
         assert!(lines.next().contains("\"id\":1,\"result\":{\"tools\":[]"));
         send(&mut stdin, &call(2));
         let unreachable = lines.next();
-        assert!(unreachable.contains("\"id\":2,") && unreachable.contains("\"isError\":true") && unreachable.contains("UNREACHABLE: L'Atelier is not running. Ask the user to open it."), "{unreachable}");
+        assert!(unreachable.contains("\"id\":2,") && unreachable.contains("\"isError\":true") && unreachable.contains("UNREACHABLE: L'Atelier is not running or Agent Access is off. Ask the user to open L'Atelier and check Agent Access."), "{unreachable}");
 
         // The app starts. The bridge finds it on its own and brings the new socket to the client's state.
         let listener = UnixListener::bind(&sock).unwrap();
@@ -726,6 +730,46 @@ mod over_a_socket {
         let mut rest = String::new();
         app.reader.read_to_string(&mut rest).unwrap();
         drop(app);
+        assert_eq!(wait_within(&mut child, 10).code(), Some(0));
+    }
+
+    #[test]
+    fn a_new_socket_that_never_answers_the_replay_is_let_go_and_the_next_one_is_used() {
+        let dir = TempDir::new("wedged");
+        let sock = dir.path().join("a.sock");
+        let (mut child, mut stdin, lines) = start(&sock);
+        send(&mut stdin, INITIALIZE);
+        assert!(lines.next().contains("\"id\":0,"));
+        send(&mut stdin, INITIALIZED);
+
+        // An app that takes the connection and the replay and says nothing.
+        let listener = UnixListener::bind(&sock).unwrap();
+        let mut wedged = accept_within(&listener);
+        assert!(wedged.line().contains(SECRET));
+        assert!(wedged.line().contains("\"method\":\"initialize\""));
+        send(&mut stdin, &call(2));
+        // The call waits behind the replay for ten seconds, then is answered by the bridge.
+        let gave_up = lines.next_within(Duration::from_secs(20));
+        assert!(gave_up.contains("\"id\":2,") && gave_up.contains("UNREACHABLE"), "{gave_up}");
+        // The bridge let go of that socket: its write side is shut, so the app reads the end of the stream.
+        assert_eq!(wedged.line(), "");
+
+        // It looks again, and a socket that does answer is used, as a second replay.
+        let mut healthy = accept_within(&listener);
+        assert!(healthy.line().contains(SECRET));
+        assert!(healthy.line().contains("\"id\":\"latelier-bridge-replay-2\""));
+        healthy.say(&REPLAY_ANSWER.replace("replay-1", "replay-2"));
+        assert!(healthy.line().contains("notifications/initialized"));
+        assert_eq!(lines.next(), LIST_CHANGED);
+        send(&mut stdin, &call(3));
+        assert!(healthy.line().contains("\"id\":3"));
+        healthy.say(&answer(3));
+        assert!(lines.next().contains("answer 3"));
+
+        drop(stdin);
+        let mut rest = String::new();
+        healthy.reader.read_to_string(&mut rest).unwrap();
+        drop(healthy);
         assert_eq!(wait_within(&mut child, 10).code(), Some(0));
     }
 
@@ -767,7 +811,8 @@ mod over_a_socket {
         let listener = UnixListener::bind(&sock).unwrap();
         let mut app = accept_within(&listener);
         serve_replay(&mut app);
-        assert_eq!(lines.next(), LIST_CHANGED);
+        // This client started with the app open, and the app's initialize did not say tools may change,
+        // so no notification comes: the next line is the answer to the next call.
         send(&mut stdin, &call(5));
         assert!(app.line().contains("\"id\":5"));
         app.say(&answer(5));

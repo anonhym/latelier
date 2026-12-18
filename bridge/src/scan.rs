@@ -14,7 +14,10 @@ pub struct Id {
     /// The id's bytes as written: a valid JSON number or string literal, safe to paste into a reply.
     pub raw: Vec<u8>,
     /// What two ids are compared by: a string's decoded text (the app may escape it differently), or a
-    /// number's digits. The prefix keeps the number 1 and the string "1" apart.
+    /// number's literal text. The prefix keeps the number 1 and the string "1" apart. Known limit: two
+    /// spellings of one number (`1` and `1.0`, `1e0`) compare unequal, so such a reply would not clear
+    /// its request from the in-flight list. JSON-RPC clients and servers echo an id as it was sent, so
+    /// a different spelling is not seen in practice, and the cost of a miss is one extra UNREACHABLE.
     key: String,
 }
 
@@ -54,6 +57,8 @@ pub struct Message {
     pub method: Option<String>,
     /// The `protocolVersion` a request's `params` carries, as the string literal it was written as.
     pub protocol_version: Option<Vec<u8>>,
+    /// The `requestId` a `notifications/cancelled` carries: the request the client has given up on.
+    pub cancelled_request: Option<Id>,
 }
 
 /// Reads the envelope of one message line. `None` when the line is not a JSON object.
@@ -85,7 +90,14 @@ pub fn classify(line: &[u8]) -> Option<Message> {
     } else {
         None
     };
-    Some(Message { kind, id, id_span, method, protocol_version })
+    let cancelled_request = if kind == Kind::Notification && method.as_deref() == Some("notifications/cancelled") {
+        last("params").and_then(|p| members_of(line, &p.value)).and_then(|params| {
+            params.iter().rev().find(|m| m.key == "requestId").and_then(|m| id_of(line, &m.value))
+        })
+    } else {
+        None
+    };
+    Some(Message { kind, id, id_span, method, protocol_version, cancelled_request })
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -477,6 +489,21 @@ mod tests {
         let line = br#"{"jsonrpc":"2.0", "id" : 12 ,"method":"initialize"}"#;
         let span = classify(line).unwrap().id_span.unwrap();
         assert_eq!(&line[span], b"12");
+    }
+
+    #[test]
+    fn a_cancellation_names_the_request_it_gives_up_on() {
+        let m = msg(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"reason":"x","requestId":"a\u0062"}}"#);
+        assert_eq!(m.cancelled_request, Some(Id::bridge_owned("ab")));
+        let number = msg(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}"#);
+        assert_eq!(number.cancelled_request.unwrap().raw, b"7");
+        let none = msg(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{}}"#);
+        assert_eq!(none.cancelled_request, None);
+        // Another notification, or a request, that happens to carry a requestId is not a cancellation.
+        let other = msg(r#"{"jsonrpc":"2.0","method":"notifications/progress","params":{"requestId":7}}"#);
+        assert_eq!(other.cancelled_request, None);
+        let request = msg(r#"{"jsonrpc":"2.0","id":1,"method":"notifications/cancelled","params":{"requestId":7}}"#);
+        assert_eq!(request.cancelled_request, None);
     }
 
     #[test]

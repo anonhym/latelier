@@ -34,7 +34,8 @@ pub struct Timing {
     pub drain_grace: Duration,
 }
 
-pub const TIMING: Timing = Timing { idle: Duration::from_millis(1), drain_grace: Duration::from_millis(200) };
+/// The grace is the driver's own drain, so Windows lets the app finish what is in flight for as long as the other platforms do.
+pub const TIMING: Timing = Timing { idle: Duration::from_millis(1), drain_grace: crate::driver::TIMING.drain };
 
 /// How a failed pipe or stdout call ends the run: a closed peer is a clean end, anything else is an error.
 fn settle(result: io::Result<()>, end: SessionEnd) -> io::Result<SessionEnd> {

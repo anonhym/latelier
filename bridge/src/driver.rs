@@ -69,6 +69,8 @@ pub struct Timing {
     pub probe_delay: Duration,
     /// After the client closed its input, how long the app gets to answer what is in flight.
     pub drain: Duration,
+    /// How long a new socket gets to answer the replayed `initialize`, while the client's lines wait.
+    pub replay: Duration,
 }
 
 pub const TIMING: Timing = Timing {
@@ -76,6 +78,7 @@ pub const TIMING: Timing = Timing {
     retry_cap: Duration::from_secs(5),
     probe_delay: Duration::from_millis(250),
     drain: Duration::from_secs(2),
+    replay: Duration::from_secs(10),
 };
 
 /// The wait after `current`, doubled up to the cap.
@@ -165,6 +168,8 @@ struct Driver {
     probe: bool,
     /// When the client closed its input: the time the app has to finish.
     draining: Option<Instant>,
+    /// When the app must have answered the replayed `initialize` by, while the session waits for it.
+    replay_deadline: Option<Instant>,
 }
 
 /// Runs the bridge until it has an exit code. `handshake` is the first line of every connection.
@@ -187,6 +192,7 @@ pub fn run(handshake: Vec<u8>) -> ExitCode {
         wait: TIMING.first_retry,
         probe: false,
         draining: None,
+        replay_deadline: None,
     };
     if let Some(code) = driver.attempt() {
         return code;
@@ -197,7 +203,10 @@ pub fn run(handshake: Vec<u8>) -> ExitCode {
 impl Driver {
     fn run_loop(&mut self, inbox: &Receiver<Event>) -> ExitCode {
         loop {
-            let deadline = self.draining.or(self.next_attempt);
+            if !self.session.replaying() {
+                self.replay_deadline = None;
+            }
+            let deadline = [self.draining, self.next_attempt, self.replay_deadline].into_iter().flatten().min();
             let received = match deadline {
                 Some(at) => inbox.recv_timeout(at.saturating_duration_since(Instant::now())),
                 None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -222,7 +231,13 @@ impl Driver {
             // The client left and the app did not finish in time.
             return Some(ExitCode::SUCCESS);
         }
-        if self.link.is_none() {
+        let now = Instant::now();
+        if self.replay_deadline.is_some_and(|at| at <= now) {
+            self.replay_deadline = None;
+            let actions = self.session.replay_timed_out();
+            return self.perform(actions);
+        }
+        if self.link.is_none() && self.next_attempt.is_some_and(|at| at <= now) {
             return self.attempt();
         }
         None
@@ -306,6 +321,16 @@ impl Driver {
         None
     }
 
+    /// Lets go of a socket the session gave up on, and looks for the app again after the usual wait.
+    /// The session has already answered the client for what was in flight. Events from the old
+    /// connection are stale from here, so its reader may report whatever it likes.
+    fn drop_app(&mut self) {
+        self.link = None;
+        self.probe = false;
+        self.next_attempt = Some(Instant::now() + self.wait);
+        self.wait = next_wait(self.wait, self.timing);
+    }
+
     /// One try at reaching the app. `None` means the loop goes on, connected or waiting.
     fn attempt(&mut self) -> Option<ExitCode> {
         let resolved = endpoint::resolve(self.platform, &Env::from_process(), |path| std::fs::read_to_string(path));
@@ -351,6 +376,9 @@ impl Driver {
         self.wait = self.timing.first_retry;
         self.app_lines = LineBuffer::default();
         let actions = self.session.connected();
+        if self.session.replaying() {
+            self.replay_deadline = Some(Instant::now() + self.timing.replay);
+        }
         self.perform(actions)
     }
 
@@ -377,6 +405,7 @@ impl Driver {
                     }
                 },
                 Action::Refused(refusal) => return Some(refusal_exit(refusal)),
+                Action::DropApp => self.drop_app(),
             }
         }
         None
