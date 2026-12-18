@@ -1877,16 +1877,8 @@ function WorkspaceInner() {
     },
     [tabsRef, setPendingSavedTick],
   );
-  // An Agent surface's "Open collection": the collection's tab, reused when it has one, never run.
-  const openAgentCollection = React.useCallback(
-    (target: CollectionTarget) => {
-      tabsRef.current
-        .openCollection({ connectionId: target.connectionId, dbName: target.database, collection: target.collection, reuseExisting: true })
-        .catch((e: unknown) => notify.error(getErrorMessage(e, String(e)), { title: 'Could not open the collection' }));
-    },
-    [tabsRef],
-  );
-  // X32 §6: a link's collection opens in its tab, reused when it has one, and does not run: the link carries no query.
+  // A collection opened from an Agent surface (X30 §5.2) or from a link (X32 §6): its tab, reused when it
+  // has one, held back from the automatic first find: neither carries a query.
   const openLinkedCollection = React.useCallback(
     (target: CollectionTarget) => {
       tabsRef.current
@@ -2126,7 +2118,7 @@ function WorkspaceInner() {
       activity={connectionActivity}
       onRetryActivity={retryConnectionActivity}
       onOpenQuery={openAgentQuery}
-      onOpenCollection={openAgentCollection}
+      onOpenCollection={openLinkedCollection}
     />
   ) : null;
 
