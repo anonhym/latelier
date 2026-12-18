@@ -80,7 +80,7 @@ From top to bottom:
 
 > Amended on 2026-12-10 by §19.5 and §19.8: a session's label carries its start time, and the breadcrumb's crumbs open their pages.
 
-- One tab, labelled "Agents · {page}" (Home, the Agent's name, or "{Agent} · {folder or client}" for a session), with the plug as its kind icon. The breadcrumb ([W01 §14.2](./W01-workspace-shell.md)) reads `Agents › {page}`, or `Agents › {Agent} › {session}`.
+- One tab, labelled "Agents · {page}" (Home, the Agent's name, or "{Agent} · {folder or client}" for a session), with the plug as its kind icon and the Needs you count (§8) after the label, nothing at zero. It is neutral: a grey rule in place of a Connection colour, and no Connection header, so it cannot be taken for a Connection's group. The breadcrumb ([W01 §14.2](./W01-workspace-shell.md)) reads `Agents › {page}`, or `Agents › {Agent} › {session}`.
 - Opening any sidebar item shows it in this tab. There is never a second Agents tab.
 - While the first read of Agent Access state is out the tab says "Loading…". If that read fails it says "Could not read Agent Access state." with a **Retry**, never "Loading…" for good.
 - It is a **renderer-only tab**. It is never sent to `tabs:*` or stored in `workspace_tabs`: every row there belongs to a Connection by foreign key, and the Agents tab has none. So:

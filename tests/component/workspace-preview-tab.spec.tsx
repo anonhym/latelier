@@ -143,6 +143,18 @@ describe('preview tab', () => {
     expect(labels(hook.result.current.tabs)).toEqual(['users']);
   });
 
+  it('the Agent mark on a pipeline, set or cleared, does not keep the preview', async () => {
+    const { hook } = await mount();
+    const first = await act(() => hook.result.current.openCollection({ ...ns('orders'), preview: true }));
+    act(() => hook.result.current.patchAggregationState(first.id, { agentSeeded: true }));
+    expect(hook.result.current.previewId).toBe(first.id);
+    act(() => hook.result.current.patchAggregationState(first.id, { lastRun: undefined, agentSeeded: undefined }));
+    expect(hook.result.current.previewId).toBe(first.id);
+    // An edit alongside the mark still keeps it.
+    act(() => hook.result.current.patchAggregationState(first.id, { name: 'p', agentSeeded: true }));
+    expect(hook.result.current.previewId).toBeNull();
+  });
+
   it('a pipeline edit keeps it; pinning keeps it; a non-preview open of it keeps it', async () => {
     const { hook } = await mount();
     const a = await act(() => hook.result.current.openCollection({ ...ns('a'), preview: true }));

@@ -26,7 +26,7 @@ export function NeedsYouBadge({ count, tone = 'accent' }: { count: number; tone?
           boxSizing: 'border-box',
           textAlign: 'center',
           background: tone === 'warn' ? themeVars.warn : themeVars.accent,
-          color: '#fff',
+          color: tone === 'warn' ? themeVars.onWarn : '#fff',
           display: 'inline-block',
         }}
       >
