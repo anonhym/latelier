@@ -35,6 +35,7 @@ const OUTCOME_WORDS: Readonly<Record<AgentRefusedCode | AgentFailedCode, string>
   PROPOSAL_DECLINED: 'pair declined',
   ALREADY_CONFIGURED: 'already configured',
   PROPOSAL_LIMIT: 'too many open Proposals',
+  NOTE_HAS_VALUE: 'Note holds a value',
   BUSY: 'busy',
   TIMEOUT: 'timed out',
   CANCELLED: 'cancelled',

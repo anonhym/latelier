@@ -43,6 +43,10 @@ const PROTECTED_TABLES = [
   // A Note's body is born sealed, so it cannot be read without the key and a
   // reset removes every Note with it. The `notes` table has no other cell.
   'notes',
+  // A proposed Note's body is born sealed. The Note Proposals go with their
+  // lines, as X28's Proposals go with their backers.
+  'agent_note_proposal_lines',
+  'agent_note_proposals',
   'column_keys',
 ] as const;
 

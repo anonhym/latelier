@@ -42,6 +42,10 @@ export const TOOL_GROUPS: ReadonlyArray<{ title: string; tools: ReadonlyArray<{ 
         names: ['propose_reference_rule'],
         desc: 'Creates a Proposal for you to review — never a rule. Nothing changes until you accept it.',
       },
+      {
+        names: ['submit_notes'],
+        desc: 'Proposes Notes on a database, collection or field for you to review, or saves them marked Unreviewed if you allowed it. Nothing waiting is in effect until you accept it.',
+      },
       { names: ['get_proposal'], desc: 'Read the status of a Proposal it filed.' },
     ],
   },

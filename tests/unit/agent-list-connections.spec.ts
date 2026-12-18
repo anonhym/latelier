@@ -17,6 +17,14 @@ const NO_PROPOSALS = {
   },
 };
 
+/** No test here files or reads a Note Proposal: a call that reaches one is a bug in the test. */
+const NO_NOTE_PROPOSALS = {
+  submit: (): never => {
+    throw new Error('no Note Proposals in this test');
+  },
+  statusFor: () => null,
+};
+
 const tool = AGENT_TOOLS.find((t) => t.name === 'list_connections')!;
 const session: AgentSessionIdentity = { sessionId: 's', tokenId: 't', tokenHash: 'h', tokenName: 'n', clientName: null, clientVersion: null };
 
@@ -54,7 +62,7 @@ function context(options: FakeOptions): ToolContext {
       };
     },
   };
-  return { gate: gate as unknown as AgentGate, session, signal: new AbortController().signal, log: { warn: (...args: unknown[]) => options.warned?.push(args) }, refs: { effective: () => [] }, notes: { effective: () => [] }, proposals: NO_PROPOSALS };
+  return { gate: gate as unknown as AgentGate, session, signal: new AbortController().signal, log: { warn: (...args: unknown[]) => options.warned?.push(args) }, refs: { effective: () => [] }, notes: { effective: () => [] }, proposals: NO_PROPOSALS, noteProposals: NO_NOTE_PROPOSALS };
 }
 
 const names = (count: number, prefix = 'db'): string[] => Array.from({ length: count }, (_, i) => `${prefix}${String(i).padStart(6, '0')}`);

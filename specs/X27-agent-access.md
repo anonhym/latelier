@@ -262,6 +262,8 @@ The same rule filters `list_databases` and `list_collections`, so the Agent is n
 > Amended on 2026-12-10 by §17.4 and §17.9: every input field carries a description, results say when a collection does not exist and how to read the next page, `list_connections` says why a Connection's databases are missing, and three tools join: `distinct`, `server_info` and `collection_stats`.
 >
 > Amended by [X31](./X31-catalog.md) §5: three read tools join, `describe_database`, `describe_collection` and `search_catalog`. They read Notes through `NotesService.effective`, keep every name and Note inside §9.3's envelope, leave out a Note on a §7.4 namespace, and write one Agent Read Log row each. `describe_database` and `search_catalog` keep 64 KiB; `describe_collection` answers one item and keeps 1 MiB, like `collection_schema`; it does not sample a view or a time-series collection, and `describe_database` reads no count for a time-series collection.
+>
+> Amended by [X31](./X31-catalog.md) §5.4: two tools write, and only app state, never a database: `propose_reference_rule` and `submit_notes`. `submit_notes` carries the same annotation as `propose_reference_rule`: submitting the same Notes again replaces the lines of the same Note Proposal.
 
 Every tool has a short `title` (also in `annotations.title`, for clients that read only that), and `annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false }`: a read changes nothing, so repeating it is safe. `propose_reference_rule` keeps its own annotation, `{ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }` ([X28](./X28-agent-proposals.md) §4): it writes app state, and filing the same pair again returns the same Proposal. Every tool has a strict input schema. The server reports the app's own version as `serverInfo.version`, so a client's log says which L'Atelier it talked to. A tool returns no `outputSchema` and no `structuredContent`: some clients show the model only the structured part of a result and drop the text, which hid the documents themselves (found in a real client).
 
@@ -364,13 +366,15 @@ A new table `agent_read_log` with these columns:
 
 One row per tool call, including refused ones: a refusal is the most interesting row.
 
+> Amended by [X31](./X31-catalog.md) §2: migration 028 adds `result_summary`, what a `submit_notes` call did per item (each field path with saved, waiting for the user or unchanged, and the Note Proposal's id), sealed by `ColumnCipher` like `request_json`. It is null on every other tool's row and on a refused call. A call's detail reads it back, parsed in main; a summary read opens no sealed column and leaves it null.
+
 ### 11.2 Rules
 
 - `request_json` holds literals from the user's data, so it goes through `ColumnCipher` like the filters X21 encrypts in `recent_queries` and `audit_log`. Database and collection names follow the Audit Log's treatment.
 - **No foreign key cascade.** Rows survive the deletion of their Connection or token, because the history is the point, and the copied names keep them readable.
 - **Retention: 90 days**, the same as the Audit Log, pruned by `MaintenanceService`.
 - It is not the Audit Log: [ADR 0002](../docs/adr/0002-audit-log-scope.md) scopes that to writes with undo, and its `op` CHECK constraint is fixed.
-- **Fail closed.** The row is written before any data is returned to the Agent, and a call whose row cannot be written returns `INTERNAL` with no data: "L'Atelier could not record this call in its Agent Read Log, so it returned no data. Not caused by your query." A read the user cannot see afterwards does not happen. (Until 2026-12-10 this was `DB_ERROR`, which sent Agents looking for a fault in their query; §17.2.)
+- **Fail closed.** The row is written before any data is returned to the Agent, and a call whose row cannot be written returns `INTERNAL` with no data: "L'Atelier could not record this call in its Agent Read Log, so it returned no data. Not caused by your query." A read the user cannot see afterwards does not happen. (Until 2026-12-10 this was `DB_ERROR`, which sent Agents looking for a fault in their query; §17.2.) A tool that writes app state ([X28](./X28-agent-proposals.md), [X31](./X31-catalog.md) §5.4) writes it in the same transaction as its row; when that transaction rolls back, because the write or the row failed, the call is still recorded, on a row of its own with outcome `INTERNAL`, no count and no result summary. Only when that insert fails too is nothing recorded.
 - **Error detail** (§17.3): a row that ends in an error also stores the server's numeric code and code name, in plaintext, and the exact error text the Agent received, sealed by `ColumnCipher` like `request_json`.
 - `request_json` is capped at 16 KiB, with a truncation marker, so oversized requests (which are refused and still logged) cannot grow the table.
 
@@ -419,6 +423,8 @@ Renderer-facing channels. None takes or returns a token. All go through `shared/
 - `agentAccess:state-event` (push): the same state object
 
 No channel carries a secret from the renderer, so the `SECRET_INPUT` allowlist is unchanged. The `ipc-channel-auditor` agent confirms this.
+
+> Amended by [X31](./X31-catalog.md) §9: `agentAccess:set-note-trust` `{ tokenId, allow }` turns "Save Notes without asking" on, after main's own dialog, or off without one, and is the only channel that sets it. `agentAccess:get-state` gives each token `saveNotesUnreviewed` and `unreviewedNoteCount`.
 
 ## 14. Alternatives considered
 
@@ -661,7 +667,7 @@ This replaces §5.2's token window (a native message box with five copy buttons 
 
 ### 16.9 IPC
 
-Added, through the 5-file contract and `registerAgentAccessChannels`: `agentAccess:list-calls`, `agentAccess:list-sessions`, `agentAccess:call-event` (push), `agentAccess:end-session`, `agentAccess:dismiss-request`, `agentAccess:connect-client`, `agentAccess:copy-setup`, and [X30 §13](./X30-agents-mode.md)'s `agentAccess:rename-token`. `agentAccess:get-state` and `agentAccess:state-event` carry §16.4's fields. Removed: `agentAccess:add-token`, `agentAccess:regenerate-token`. No channel carries a secret from the renderer, and none returns a token, so the `SECRET_INPUT` allowlist is unchanged.
+Added, through the 5-file contract and `registerAgentAccessChannels`: `agentAccess:list-calls`, `agentAccess:list-sessions`, `agentAccess:call-event` (push), `agentAccess:end-session`, `agentAccess:dismiss-request`, `agentAccess:connect-client`, `agentAccess:copy-setup`, and [X30 §13](./X30-agents-mode.md)'s `agentAccess:rename-token`. `agentAccess:get-state` and `agentAccess:state-event` carry §16.4's fields. Removed: `agentAccess:add-token`, `agentAccess:regenerate-token`. [X31 §9](./X31-catalog.md)'s `agentAccess:set-note-trust` joins them. No channel carries a secret from the renderer, and none returns a token, so the `SECRET_INPUT` allowlist is unchanged.
 
 ### 16.10 Acceptance criteria
 
@@ -738,6 +744,8 @@ An audit of real sessions found three gaps:
 | `STAGE_NOT_ALLOWED` | §7.2 | "The pipeline stage <op> is not allowed." then the stage's alternative, if it has one, then "Allowed stages: <the §7.2 list>." |
 | `JS_NOT_ALLOWED` | §7.3 | "<op> runs JavaScript on the server and is not allowed. Use $expr instead." `<op>` is one of the three fixed names. |
 | `INVALID_INPUT` | schema and shape errors | field-level text, below |
+| `NOTE_HAS_VALUE` | [X31](./X31-catalog.md) §3: a `submit_notes` call where any submitted text (the database name, the collection name, a field path or a Note) looks like a value copied from the data | "These Notes hold what looks like a value copied from the data: <argument>: <kinds>; .... Notes, and the names and field paths they sit on, describe data and must not contain it. Nothing was saved or proposed." Each argument is named (`database`, `collection`, `notes[i].field`, `notes[i].text`), and a value cut across arguments by its join (`database + collection + notes[i].field`, `notes[i].field + notes[i].text`), with the kinds found (an email address, an ObjectId, a UUID, a long number). The scan reads the text folded and with invisible characters and combining marks removed (X31 §3). No submitted text is quoted, since any of it may be the value. |
+| `PROPOSAL_LIMIT` | [X31](./X31-catalog.md) §5.4: a `submit_notes` call that would open a 21st Note Proposal, or add a line past a Note Proposal's 200th | "This Agent already has 20 open Note Proposals. Add to one of them (the same database or collection), or wait until the user decides some." or "This Note Proposal already holds 200 lines, the most one can hold. Submit new text for fields it already has, or wait until the user decides it." |
 | `BUSY` | §6.4, the queue is full | "Too many Agent operations on this Connection: 2 run at once and up to 16 more wait. Try again in a few seconds." |
 | `BUSY` | §6.4, the call waited 15 s for a slot | "This call waited 15 s for a free slot on this Connection and was not run. Try again in a few seconds, or send fewer calls at once." |
 | `TIMEOUT` | `maxTimeMS` | "Stopped after 10 s (maxTimeMS). Narrow the filter, add a limit, or call explain_find or explain_aggregate to check for a COLLSCAN; list_indexes shows the indexes a query can use." |
@@ -812,7 +820,7 @@ They are written in the same insert as the rest of the row. `list-calls` returns
 
 Every outcome other than `ok` and `INPUT_REQUIRED` is one of two kinds, everywhere it is counted, filtered or labelled:
 
-- **Refused**, a policy decision: `NOT_SHARED`, `NOT_OPEN`, `ACCESS_OFF`, `NAMESPACE_DENIED`, `STAGE_NOT_ALLOWED`, `JS_NOT_ALLOWED`, `INVALID_INPUT`, `PROPOSAL_DECLINED`, `ALREADY_CONFIGURED`, `PROPOSAL_LIMIT`.
+- **Refused**, a policy decision: `NOT_SHARED`, `NOT_OPEN`, `ACCESS_OFF`, `NAMESPACE_DENIED`, `STAGE_NOT_ALLOWED`, `JS_NOT_ALLOWED`, `INVALID_INPUT`, `PROPOSAL_DECLINED`, `ALREADY_CONFIGURED`, `PROPOSAL_LIMIT`, and [X31](./X31-catalog.md)'s `NOTE_HAS_VALUE`.
 - **Failed**, a runtime fault: `TIMEOUT`, `DB_ERROR`, `UNREACHABLE`, `INTERNAL`, `BUSY`, `CANCELLED`, and any outcome a later version adds that is not listed as refused.
 
 `shared/types.ts` names both lists as string-literal unions, and main and the renderer each hold a `Record` over them, so a code added to one side and not classified fails the type check. `list-calls`' `outcome` takes `all`, `ok`, `refused` or `failed`. `refusedCount` counts refusals only, and `failedCount` joins it on `AgentSessionInfo` and `AgentSessionRow`.

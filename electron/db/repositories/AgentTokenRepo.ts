@@ -8,6 +8,8 @@ export interface AgentTokenRow {
   token_hash: string;
   created_at: string;
   last_used_at: string | null;
+  /** "Save Notes without asking" (X31 §6.1). The insert leaves it to the column's default, 0. */
+  save_notes_unreviewed?: 0 | 1;
 }
 
 /** Named Agent Tokens, by hash only: the plaintext token never reaches this class. */
@@ -19,6 +21,7 @@ export class AgentTokenRepo {
   private listStmt: Statement;
   private touchStmt: Statement<[string, string]>;
   private renameStmt: Statement<[string, string]>;
+  private noteTrustStmt: Statement<[0 | 1, string]>;
 
   constructor(db: Database) {
     this.insertStmt = db.prepare(
@@ -31,6 +34,7 @@ export class AgentTokenRepo {
     this.listStmt = db.prepare('SELECT * FROM agent_tokens ORDER BY created_at ASC, rowid ASC');
     this.touchStmt = db.prepare('UPDATE agent_tokens SET last_used_at = ? WHERE id = ?');
     this.renameStmt = db.prepare('UPDATE agent_tokens SET name = ? WHERE id = ?');
+    this.noteTrustStmt = db.prepare('UPDATE agent_tokens SET save_notes_unreviewed = ? WHERE id = ?');
   }
 
   insert(row: AgentTokenRow): void {
@@ -63,6 +67,14 @@ export class AgentTokenRepo {
   /** Renames the Agent. The Read Log and session rows keep the name they were written with. Returns whether a row matched. */
   rename(id: string, name: string): boolean {
     return this.renameStmt.run(name, id).changes > 0;
+  }
+
+  /**
+   * "Save Notes without asking". Only `AgentAccessService.setNoteTrust` calls
+   * it, after main's own dialog when turning it on. Returns whether a row matched.
+   */
+  setSaveNotesUnreviewed(id: string, on: boolean): boolean {
+    return this.noteTrustStmt.run(on ? 1 : 0, id).changes > 0;
   }
 
   touchLastUsed(id: string, at: string): void {

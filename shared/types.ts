@@ -1894,6 +1894,10 @@ export interface AgentTokenInfo {
   sessionCount: number;
   /** Of those, the ended ones with no call. */
   emptySessionCount: number;
+  /** "Save Notes without asking" (X31 §6.1): set only after main's own dialog. */
+  saveNotesUnreviewed: boolean;
+  /** The Unreviewed Notes this Agent saved that are still in place. */
+  unreviewedNoteCount: number;
 }
 
 /**
@@ -1995,6 +1999,12 @@ export interface AgentCallRow extends AgentCallSummary {
   request: string | null;
   /** The request was over the size cap and `request` holds only its start. */
   requestTruncated: boolean;
+  /**
+   * What a `submit_notes` call did per item (X31 §7), opened in main for this
+   * answer only; null on every other tool's row, on a refused call and on a
+   * `summary` read. Field paths are the Agent's text: untrusted.
+   */
+  resultSummary: AgentNoteSubmitSummary | null;
 }
 
 /**
@@ -2012,7 +2022,8 @@ export type AgentRefusedCode =
   | 'INVALID_INPUT'
   | 'PROPOSAL_DECLINED'
   | 'ALREADY_CONFIGURED'
-  | 'PROPOSAL_LIMIT';
+  | 'PROPOSAL_LIMIT'
+  | 'NOTE_HAS_VALUE';
 
 /** Outcomes that are a runtime fault (X27 §17.5). An outcome a later version adds that is not listed as refused is failed. */
 export type AgentFailedCode = 'TIMEOUT' | 'DB_ERROR' | 'UNREACHABLE' | 'INTERNAL' | 'BUSY' | 'CANCELLED';
@@ -2278,4 +2289,96 @@ export type AgentProposalCheck =
 export interface AgentProposalEvent {
   id: string;
   status: AgentProposalStatus;
+}
+
+// ─── Note Proposals (X31 §5.4, §5.5) ─────────────────────────────────────────
+
+/** What `submit_notes` answered for one item. */
+export type AgentNoteSubmitStatus = 'saved' | 'waiting for the user' | 'unchanged';
+
+/** What one `submit_notes` call did, stored sealed on its Agent Read Log row. `field` is '' for the Collection's or Database's Note. */
+export interface AgentNoteSubmitSummary {
+  items: Array<{ field: string; status: AgentNoteSubmitStatus }>;
+  proposalId: string | null;
+}
+
+/** Where a Note Proposal is in its life. `pending` and `later` are open. */
+export type AgentNoteProposalStatus = 'pending' | 'later' | 'decided' | 'expired';
+export type AgentNoteLineStatus = 'pending' | 'accepted' | 'declined' | 'obsolete';
+
+/** One proposed Note. `field` is '' for the Note on the Collection, or on the Database. Text and field came from an Agent: untrusted. */
+export interface AgentNoteProposalLine {
+  id: string;
+  field: string;
+  /** The Agent's text, opened in main for this answer; null when the cell cannot be opened. */
+  text: string | null;
+  status: AgentNoteLineStatus;
+  noteId: string | null;
+  /** The effective Note on this Connection now, for "Now" beside "Proposed"; null when there is none. Hidden Notes read as null. */
+  current: { text: string; origin: SettingOrigin; reviewed: boolean } | null;
+  /**
+   * The Family's own Note on this target, shown beside `current` when they
+   * differ: set only when the Connection holds its own row for the target
+   * (its own Note, an Override, or a hidden Note) and the Family holds a
+   * readable Note there. Saving for the Family replaces this text, not
+   * `current`. null otherwise.
+   */
+  familyCurrent: { text: string; reviewed: boolean } | null;
+  /** Who this line is best saved for: `connection` when the Connection is in no Family or holds its own row for the target. */
+  suggestedSavedFor: AgentProposalSavedFor;
+}
+
+/**
+ * A set of Notes one Agent proposed for one Database or Collection (X31 §5.5).
+ * Names came from an Agent: untrusted text. `collection` is '' for a
+ * Database's Notes.
+ */
+export interface AgentNoteProposal {
+  id: string;
+  status: AgentNoteProposalStatus;
+  connectionId: string;
+  /** The Connection's name when the Proposal was filed. */
+  connectionName: string;
+  dbName: string;
+  collection: string;
+  tokenId: string;
+  tokenName: string | null;
+  sessionId: string | null;
+  clientName: string | null;
+  createdAt: string;
+  updatedAt: string;
+  decidedAt: string | null;
+  expiresAt: string;
+  /** The Connection's Family id now; null when it is in none. */
+  familyId: string | null;
+  /** The default for Save ticked: `family` only when the Connection is in a Family and every pending line suggests it. */
+  suggestedSavedFor: AgentProposalSavedFor;
+  lines: AgentNoteProposalLine[];
+}
+
+export interface AgentNoteProposalsQuery {
+  /** `open`: pending or later. `decided`: decided or expired. Absent or `all`: both. */
+  status?: 'open' | 'decided' | 'all';
+  sessionId?: string;
+  tokenId?: string;
+}
+
+/** Save ticked: the lines whose field is in `acceptFields` are saved for `savedFor`, every other pending line is declined. */
+export interface AgentNoteProposalDecideInput {
+  id: string;
+  /** The Proposal's `updatedAt` as the user was shown it: a decide on a Proposal changed since answers CONFLICT and writes nothing. */
+  updatedAt: string;
+  acceptFields: string[];
+  savedFor: AgentProposalSavedFor;
+}
+
+export interface AgentNoteProposalDecideResult {
+  accepted: number;
+  declined: number;
+}
+
+/** What `agentNoteProposals:changed-event` pushes: a Note Proposal was added, changed or moved. The renderer lists again. */
+export interface AgentNoteProposalEvent {
+  id: string;
+  status: AgentNoteProposalStatus;
 }

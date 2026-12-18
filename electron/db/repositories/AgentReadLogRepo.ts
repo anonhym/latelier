@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Database, Statement } from 'better-sqlite3';
-import type { AgentCallFacets, AgentCallRow, AgentCallsQuery, AgentSessionReach } from '@shared/types';
+import { z } from 'zod';
+import type { AgentCallFacets, AgentCallRow, AgentCallsQuery, AgentNoteSubmitSummary, AgentSessionReach } from '@shared/types';
 import { SystemError } from '../../errors.ts';
 import type { Logger } from '../../log.ts';
 import { AGENT_ERROR_CODES, type AgentOutcome } from '../../agent/errorMap.ts';
@@ -99,11 +100,19 @@ export interface AgentReadLogEntry {
   codeName?: string | null;
   /** The exact text of the error result the Agent received; absent or null on `ok` and `INPUT_REQUIRED`. Sealed here. */
   errorMessage?: string | null;
+  /** What a `submit_notes` call did, as `AgentNoteSubmitSummary` JSON; absent or null on every other row. Sealed here. */
+  resultSummary?: string | null;
 }
+
+/** The stored summary's shape, checked on read: a cell that opens but does not parse reads as none, with a warning. */
+const ResultSummarySchema = z.strictObject({
+  items: z.array(z.strictObject({ field: z.string(), status: z.enum(['saved', 'waiting for the user', 'unchanged']) })),
+  proposalId: z.string().nullable(),
+});
 
 const OUTCOMES: ReadonlySet<string> = new Set<string>(['ok', 'INPUT_REQUIRED', ...AGENT_ERROR_CODES]);
 
-/** Every column but the two sealed ones: what a `summary` read selects, so it never even loads them. */
+/** Every column but the sealed ones: what a `summary` read selects, so it never even loads them. */
 const SUMMARY_COLUMNS =
   'id, session_id, ts, token_id, token_name, client_name, client_version, connection_id, connection_name, database, collection, tool, doc_count, bytes, duration_ms, outcome, truncated, applied_limits, server_code, code_name';
 
@@ -132,6 +141,8 @@ interface LogDbRow {
   code_name: string | null;
   /** Absent from a `summary` read. */
   error_message?: Buffer | null;
+  /** Absent from a `summary` read. */
+  result_summary?: Buffer | null;
 }
 
 /**
@@ -163,11 +174,11 @@ export class AgentReadLogRepo {
       INSERT INTO agent_read_log
         (id, session_id, ts, token_id, token_name, client_name, client_version, connection_id, connection_name,
          database, collection, tool, request_json, doc_count, bytes, duration_ms, outcome, truncated,
-         applied_limits, server_code, code_name, error_message)
+         applied_limits, server_code, code_name, error_message, result_summary)
       VALUES
         (@id, @session_id, @ts, @token_id, @token_name, @client_name, @client_version, @connection_id, @connection_name,
          @database, @collection, @tool, @request_json, @doc_count, @bytes, @duration_ms, @outcome, @truncated,
-         @applied_limits, @server_code, @code_name, @error_message)
+         @applied_limits, @server_code, @code_name, @error_message, @result_summary)
     `);
     // The session's lifetime counters move with the row (X27 §17.6). `last_call_at` only moves forward,
     // so it stays the newest `ts` whatever order rows arrive in, as the backfill's MAX(ts) is. A session
@@ -260,6 +271,9 @@ export class AgentReadLogRepo {
       entry.errorMessage == null
         ? null
         : this.cipher.seal('agent_read_log', 'error_message', id, capErrorMessage(entry.errorMessage));
+    // Bounded by the call: at most 50 items of a field path each, so no cap of its own.
+    const resultSummary =
+      entry.resultSummary == null ? null : this.cipher.seal('agent_read_log', 'result_summary', id, entry.resultSummary);
     const kind = outcomeKind(entry.outcome);
     const sessionId = entry.sessionId ?? null;
     // A paused call's asking round is not a call, and a row outside a session counts for no session.
@@ -290,6 +304,7 @@ export class AgentReadLogRepo {
       server_code: entry.serverCode ?? null,
       code_name: entry.codeName ?? null,
       error_message: errorMessage,
+      result_summary: resultSummary,
     };
     this.writeRow(params, bump);
     return id;
@@ -323,6 +338,7 @@ export class AgentReadLogRepo {
         summary || row.error_message == null
           ? null
           : openListedCell(this.cipher, this.log, 'agent_read_log', 'error_message', row.id, row.error_message);
+      const resultSummary = summary || row.result_summary == null ? null : this.resultSummaryOf(row.id, row.result_summary);
       return {
         id: row.id,
         sessionId: row.session_id,
@@ -347,8 +363,29 @@ export class AgentReadLogRepo {
         errorMessage,
         request,
         requestTruncated: request !== null && isTruncatedMarker(request, REQUEST_JSON_MAX_BYTES),
+        resultSummary,
       };
     });
+  }
+
+  /** A row's call summary, opened and parsed; one that cannot be opened or does not have the stored shape reads as none. */
+  private resultSummaryOf(id: string, cell: Buffer): AgentNoteSubmitSummary | null {
+    const text = openListedCell(this.cipher, this.log, 'agent_read_log', 'result_summary', id, cell);
+    if (text === null) return null;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      this.log?.warn('db', 'skipped an unreadable call summary', { id });
+      return null;
+    }
+    const parsed = ResultSummarySchema.safeParse(raw);
+    if (!parsed.success) {
+      this.log?.warn('db', 'skipped an unreadable call summary', { id });
+      return null;
+    }
+    return parsed.data;
   }
 
   /**

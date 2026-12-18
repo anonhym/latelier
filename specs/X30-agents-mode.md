@@ -268,6 +268,7 @@ On top of X27 §16.9 and X28 §8, through the 5-file contract:
 - `AgentAccessState.bridgeError`: `string | null`, why the bridge copy is missing (§7); null while it is installed.
 - `agentAccess:focus-needs-you-event` (push, no payload): the user clicked an OS notification (§8.1). The renderer subscribes with `window.atelier.agentAccess.onFocusNeedsYou`. Its name carries the `-event` suffix every push channel has.
 - `AgentCallSummary.appliedLimits` and `AgentCallRow.appliedLimits`: `Array<'limit' | 'bytes'> | null`, the limits that cut the result (§19.6; X27 §11.1).
+- [X31 §9](./X31-catalog.md)'s `agentNoteProposals:list`, `:decide`, `:later`, `:reopen` and `:changed-event`, and `agentAccess:set-note-trust`. `AgentTokenInfo` gains `saveNotesUnreviewed` and `unreviewedNoteCount`, and a call row gains `resultSummary`.
 
 No channel carries a secret, and the `SECRET_INPUT` allowlist is unchanged.
 

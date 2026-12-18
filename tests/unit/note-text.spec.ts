@@ -125,6 +125,40 @@ describe('scanNoteValues: each kind is found', () => {
   });
 });
 
+describe('scanNoteValues: look-alike and invisible characters do not hide a value', () => {
+  // Each probe is written with escapes, so the test file shows which code point it uses.
+  it.each([
+    ['fullwidth digits', '\uFF14\uFF11\uFF11\uFF11\uFF11\uFF11\uFF11\uFF11\uFF11', ['digits']],
+    ['a fullwidth @', 'ann\uFF20example.com', ['email']],
+    ['a small commercial at', 'ann\uFE6Bexample.com', ['email']],
+    ['a one-dot leader as the dot', 'ann@example\u2024com', ['email']],
+    ['an ideographic full stop as the dot', 'ann@example\u3002com', ['email']],
+    ['a halfwidth ideographic full stop as the dot', 'ann@example\uFF61com', ['email']],
+    ['Arabic-Indic digits', '\u0664\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661', ['digits']],
+    ['Devanagari digits', '\u0967\u0968\u0969\u096A\u096B\u096C\u096D\u096E\u096F', ['digits']],
+    ['combining marks between digits', '1\u03012\u03013\u03014\u03015\u03016\u03017\u03018\u03019', ['digits']],
+    ['a combining grapheme joiner between digits', '1234\u034F56789', ['digits']],
+    ['a Hangul filler between digits', '1234\u316456789', ['digits']],
+    ['a halfwidth Hangul filler between digits', '1234\uFFA056789', ['digits']],
+    ['a Hangul choseong filler between digits', '1234\u115F56789', ['digits']],
+    ['a Braille blank between digits', '1234\u280056789', ['digits']],
+    ['a zero-width space between digits', '1234\u200B56789', ['digits']],
+    ['a soft hyphen between digits', '1234\u00AD56789', ['digits']],
+    ['a word joiner inside an address', 'ann\u2060@example.com', ['email']],
+    ['an ObjectId in fullwidth', Array.from('64b7f2a1c3e9d84f1a2b3c4d', (c) => String.fromCodePoint(c.codePointAt(0)! + 0xfee0)).join(''), ['objectId']],
+    ['an ObjectId with Arabic-Indic digits', '\u0666\u0664b7f2a1c3e9d84f1a2b3c4d', ['objectId']],
+    ['a UUID with a zero-width space', 'abcdef12-3456-7890-abcd-\u200Bef12ab34cd56', ['uuid']],
+  ])('%s', (_name, text, kinds) => {
+    expect(scanNoteValues(text)).toEqual(kinds);
+  });
+
+  it('still passes prose in other scripts and short numbers in other digits', () => {
+    expect(scanNoteValues('Le statut de la commande : expédiée, payée ou annulée.')).toEqual([]);
+    expect(scanNoteValues('\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668 items')).toEqual([]);
+    expect(scanNoteValues('upgrade react\uFF2018.2')).toEqual([]);
+  });
+});
+
 describe('scanNoteValues: near misses pass', () => {
   it.each([
     ['a 23-character hex run', 'a'.repeat(23)],

@@ -60,10 +60,14 @@ describe('migration 023: error detail on the Agent Read Log', () => {
     runMigrations(d, all);
 
     const after = d.prepare('SELECT * FROM agent_read_log ORDER BY id').all() as Array<Record<string, unknown>>;
-    // Later migrations add their own nullable columns, which stay null on rows this one predates.
-    expect(after.map(({ server_code, code_name, error_message, ...rest }) => [rest, server_code, code_name, error_message])).toEqual(
-      before.map((row) => [{ ...row, applied_limits: null }, null, null, null]),
-    );
+    // Every column the row had keeps its value; every column added since, this one's three and any later migration's, reads null.
+    const oldColumns = Object.keys(before[0]!);
+    expect(after.map((row) => Object.fromEntries(oldColumns.map((k) => [k, row[k]])))).toEqual(before);
+    for (const row of after) {
+      const added = Object.keys(row).filter((k) => !oldColumns.includes(k));
+      expect(added).toEqual(expect.arrayContaining(['server_code', 'code_name', 'error_message']));
+      for (const k of added) expect(row[k], k).toBeNull();
+    }
     // The repository reads an old failed row as one with no recorded detail, not as an error.
     const repo = new AgentReadLogRepo(d, createTempCipher());
     expect(repo.listCalls({ outcome: 'failed', limit: 10 })).toEqual([

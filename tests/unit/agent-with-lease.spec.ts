@@ -14,6 +14,14 @@ const NO_PROPOSALS = {
   },
 };
 
+/** No test here files or reads a Note Proposal: a call that reaches one is a bug in the test. */
+const NO_NOTE_PROPOSALS = {
+  submit: (): never => {
+    throw new Error('no Note Proposals in this test');
+  },
+  statusFor: () => null,
+};
+
 const session: AgentSessionIdentity = { sessionId: 's', tokenId: 't', tokenHash: 'h', tokenName: 'n', clientName: null, clientVersion: null };
 
 function context(state: { revoked: boolean; released: number }, controller = new AbortController()): ToolContext {
@@ -30,7 +38,7 @@ function context(state: { revoked: boolean; released: number }, controller = new
       },
     }),
   };
-  return { gate: gate as unknown as AgentGate, session, signal: new AbortController().signal, log: { warn: () => undefined }, refs: { effective: () => [] }, notes: { effective: () => [] }, proposals: NO_PROPOSALS };
+  return { gate: gate as unknown as AgentGate, session, signal: new AbortController().signal, log: { warn: () => undefined }, refs: { effective: () => [] }, notes: { effective: () => [] }, proposals: NO_PROPOSALS, noteProposals: NO_NOTE_PROPOSALS };
 }
 
 describe('withLease', () => {

@@ -876,7 +876,7 @@ describe('agentAccess:* channels', () => {
       await addTokenAndCopy('One');
       const state = await ok<AgentAccessState>(IPC_CHANNELS.agentAccessGetState, {});
       expect(state.tokens).toHaveLength(1);
-      for (const key of Object.keys(state.tokens[0]!)) expect(['id', 'name', 'createdAt', 'lastUsedAt', 'sessionCount', 'emptySessionCount']).toContain(key);
+      for (const key of Object.keys(state.tokens[0]!)) expect(['id', 'name', 'createdAt', 'lastUsedAt', 'sessionCount', 'emptySessionCount', 'saveNotesUnreviewed', 'unreviewedNoteCount']).toContain(key);
     });
   });
 

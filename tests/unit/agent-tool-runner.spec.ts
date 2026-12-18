@@ -19,6 +19,14 @@ const NO_PROPOSALS = {
   },
 };
 
+/** No test here files or reads a Note Proposal: a call that reaches one is a bug in the test. */
+const NO_NOTE_PROPOSALS = {
+  submit: (): never => {
+    throw new Error('no Note Proposals in this test');
+  },
+  statusFor: () => null,
+};
+
 const session: AgentSessionIdentity = {
   sessionId: 's',
   tokenId: 't',
@@ -40,12 +48,13 @@ function runner(rows: AgentReadLogEntry[]) {
   return new AgentToolRunner({
     gate: { checkToken: () => 'ok' } as unknown as AgentGate,
     tools: AGENT_TOOLS,
-    readLog: { insert: (row) => (rows.push(row), 'id') },
+    readLog: { insert: (row) => (rows.push(row), 'id'), transaction: (fn) => fn() },
     tokens: { touchLastUsed: () => undefined },
     connections: { findById: () => null },
     log: { warn: () => undefined, error: () => undefined },
     refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
+      noteProposals: NO_NOTE_PROPOSALS,
   });
 }
 
@@ -121,12 +130,14 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
           rows.push(row);
           return `row-${rows.length}`;
         },
+        transaction: (fn) => fn(),
       },
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => (opts.name === null ? null : { id: CONNECTION, name: opts.name ?? 'prod' }) },
       log: { warn: () => undefined, error: () => undefined },
       refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
+      noteProposals: NO_NOTE_PROPOSALS,
       onRowWritten: (row, call) => {
         summaries.push(row);
         written.push(row.outcome);
@@ -325,12 +336,13 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
     const r = new AgentToolRunner({
       gate: { checkToken: () => 'ok', acquire: async () => Promise.reject(new AgentToolError('NOT_SHARED')) } as unknown as AgentGate,
       tools: AGENT_TOOLS,
-      readLog: { insert: (row) => (rows.push(row), 'id') },
+      readLog: { insert: (row) => (rows.push(row), 'id'), transaction: (fn) => fn() },
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => ({ id: CONNECTION, name: 'prod' }) },
       log: { warn: () => undefined, error: () => undefined },
       refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
+      noteProposals: NO_NOTE_PROPOSALS,
     });
     const reply = await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'none' });
     expect(reply.kind).toBe('result');
@@ -339,11 +351,12 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
 });
 
 describe('AgentToolRunner tool context', () => {
-  it('hands a tool the Reference Rules, the Notes and the Proposals it was built with', async () => {
+  it('hands a tool the Reference Rules, the Notes, the Proposals and the Note Proposals it was built with', async () => {
     const refs = { effective: () => [] };
     const notes = { effective: () => [] };
     const proposals = { ...NO_PROPOSALS };
-    let seen: { refs: unknown; notes: unknown; proposals: unknown } | null = null;
+    const noteProposals = { ...NO_NOTE_PROPOSALS };
+    let seen: { refs: unknown; notes: unknown; proposals: unknown; noteProposals: unknown } | null = null;
     const r = new AgentToolRunner({
       gate: { checkToken: () => 'ok' } as unknown as AgentGate,
       tools: [
@@ -354,24 +367,26 @@ describe('AgentToolRunner tool context', () => {
           inputSchema: z.strictObject({}),
           annotations: { readOnlyHint: true, openWorldHint: false },
           run: (_input, ctx) => {
-            seen = { refs: ctx.refs, notes: ctx.notes, proposals: ctx.proposals };
+            seen = { refs: ctx.refs, notes: ctx.notes, proposals: ctx.proposals, noteProposals: ctx.noteProposals };
             return { text: 'x', count: 0 };
           },
         },
       ],
-      readLog: { insert: () => 'id' },
+      readLog: { insert: () => 'id', transaction: (fn) => fn() },
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => null },
       log: { warn: () => undefined, error: () => undefined },
       refs,
       notes,
       proposals,
+      noteProposals,
     });
     await r.call(session, 'probe', {}, new AbortController().signal);
-    expect(seen).toEqual({ refs, notes, proposals });
+    expect(seen).toEqual({ refs, notes, proposals, noteProposals });
     expect(seen!.refs).toBe(refs);
     expect(seen!.notes).toBe(notes);
     expect(seen!.proposals).toBe(proposals);
+    expect(seen!.noteProposals).toBe(noteProposals);
   });
 
   it('refuses a Proposal ACCESS_OFF once the token is no longer valid, and never reaches the Proposals', async () => {
@@ -379,12 +394,13 @@ describe('AgentToolRunner tool context', () => {
     const r = new AgentToolRunner({
       gate: { checkToken: () => 'ACCESS_OFF', assertConnection: () => undefined } as unknown as AgentGate,
       tools: AGENT_TOOLS,
-      readLog: { insert: (row) => (rows.push(row), 'id') },
+      readLog: { insert: (row) => (rows.push(row), 'id'), transaction: (fn) => fn() },
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => null },
       log: { warn: () => undefined, error: () => undefined },
       refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
+      noteProposals: NO_NOTE_PROPOSALS,
     });
     const args = {
       connectionId: '2b1f6a3e-6f0e-4c1e-9b7a-0d6f7b5e9a11',
@@ -408,12 +424,13 @@ describe('AgentToolRunner tool context', () => {
     const r = new AgentToolRunner({
       gate: { checkToken: () => 'ok', assertConnection: () => undefined } as unknown as AgentGate,
       tools: AGENT_TOOLS,
-      readLog: { insert: (row) => (rows.push(row), 'id') },
+      readLog: { insert: (row) => (rows.push(row), 'id'), transaction: (fn) => fn() },
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => ({ id: CONNECTION, name: 'prod' }) },
       log: { warn: () => undefined, error: () => undefined },
       refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: { ...NO_PROPOSALS, propose: () => ({ id: '9b2f5c0e-8c1d-4b8e-9a39-1c3f9d2e7a10' }) },
+      noteProposals: NO_NOTE_PROPOSALS,
     });
     const args = {
       connectionId: CONNECTION,
@@ -430,29 +447,28 @@ describe('AgentToolRunner tool context', () => {
 });
 
 describe('AgentToolRunner committing a tool write with its row', () => {
-  function writing(opts: { tool: (log: string[]) => { text: string; count: number; commit?: () => void; afterCommit?: () => void }; insert?: () => string; withTransaction?: boolean }) {
+  function writing(opts: { tool: (log: string[]) => { text: string; count: number; commit?: () => void; afterCommit?: () => void }; insert?: () => string }) {
     const events: string[] = [];
     const warned: unknown[] = [];
+    const errors: unknown[] = [];
+    const rows: AgentReadLogEntry[] = [];
     const readLog = {
-      insert: () => {
+      insert: (row: AgentReadLogEntry) => {
         events.push('insert');
+        rows.push(row);
         return opts.insert ? opts.insert() : 'row';
       },
-      ...(opts.withTransaction === false
-        ? {}
-        : {
-            transaction: <T>(fn: () => T): T => {
-              events.push('begin');
-              try {
-                const out = fn();
-                events.push('commit');
-                return out;
-              } catch (err) {
-                events.push('rollback');
-                throw err;
-              }
-            },
-          }),
+      transaction: <T>(fn: () => T): T => {
+        events.push('begin');
+        try {
+          const out = fn();
+          events.push('commit');
+          return out;
+        } catch (err) {
+          events.push('rollback');
+          throw err;
+        }
+      },
     };
     const r = new AgentToolRunner({
       gate: { checkToken: () => 'ok' } as unknown as AgentGate,
@@ -460,11 +476,12 @@ describe('AgentToolRunner committing a tool write with its row', () => {
       readLog,
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => null },
-      log: { warn: (_s: string, _m: string, ctx?: unknown) => void warned.push(ctx), error: () => undefined },
+      log: { warn: (_s: string, _m: string, ctx?: unknown) => void warned.push(ctx), error: (_s: string, _m: string, ctx?: unknown) => void errors.push(ctx) },
       refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
+      noteProposals: NO_NOTE_PROPOSALS,
     });
-    return { events, warned, call: () => r.call(session, 'write', {}, new AbortController().signal) };
+    return { events, warned, errors, rows, call: () => r.call(session, 'write', {}, new AbortController().signal) };
   }
   const plan = (log: string[]) => ({ text: 'done', count: 1, commit: () => void log.push('write'), afterCommit: () => void log.push('announce') });
 
@@ -483,20 +500,45 @@ describe('AgentToolRunner committing a tool write with its row', () => {
       },
     });
     const reply = await w.call();
-    expect(w.events).toEqual(['begin', 'write', 'insert', 'rollback']);
+    // The rolled-back call is tried once more on its own; the log is what failed, so that fails too, and is logged.
+    expect(w.events).toEqual(['begin', 'write', 'insert', 'rollback', 'insert']);
+    expect(w.errors).toEqual([{ errName: 'Error' }, { errName: 'Error' }]);
     expect(reply).toMatchObject({ kind: 'result', result: { isError: true, content: [{ text: expect.stringMatching(/^INTERNAL: L'Atelier could not record this call/) }] } });
+  });
+
+  it('records a write whose commit throws as INTERNAL, on a row of its own after the rollback, and announces nothing', async () => {
+    const w = writing({
+      tool: (log) => ({
+        ...plan(log),
+        commit: () => {
+          log.push('write');
+          throw new Error('UNIQUE constraint failed');
+        },
+      }),
+    });
+    const reply = await w.call();
+    expect(w.events).toEqual(['begin', 'write', 'rollback', 'insert']);
+    expect(w.rows).toHaveLength(1);
+    expect(w.rows[0]).toMatchObject({ tool: 'write', outcome: 'INTERNAL', docCount: 0, resultSummary: null, truncated: false });
+    expect(w.rows[0]!.errorMessage).toMatch(/^INTERNAL: L'Atelier could not record this call/);
+    expect(reply).toMatchObject({ kind: 'result', result: { isError: true } });
+  });
+
+  it('writes no second row when a call that writes nothing cannot be recorded', async () => {
+    const w = writing({
+      tool: () => ({ text: 'read', count: 0 }),
+      insert: () => {
+        throw new Error('disk I/O error');
+      },
+    });
+    await w.call();
+    expect(w.events).toEqual(['insert']);
   });
 
   it('opens no transaction for a call that writes nothing', async () => {
     const w = writing({ tool: () => ({ text: 'read', count: 0 }) });
     await w.call();
     expect(w.events).toEqual(['insert']);
-  });
-
-  it('still writes and answers when the log has no transaction to offer', async () => {
-    const w = writing({ tool: plan, withTransaction: false });
-    await w.call();
-    expect(w.events).toEqual(['write', 'insert', 'announce']);
   });
 
   it('logs an announcement that fails, by its class only, and still answers: the write already committed', async () => {
@@ -533,12 +575,13 @@ describe('AgentToolRunner error answers', () => {
     const r = new AgentToolRunner({
       gate: { checkToken: () => token } as unknown as AgentGate,
       tools: [tool, ...AGENT_TOOLS],
-      readLog: { insert: (row) => (rows.push(row), 'id') },
+      readLog: { insert: (row) => (rows.push(row), 'id'), transaction: (fn) => fn() },
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => null },
       log: { warn: (_t: string, msg: string, data?: unknown) => void warned.push({ msg, data }), error: () => undefined },
       refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
+      noteProposals: NO_NOTE_PROPOSALS,
     });
     const text = async (name: string, args: unknown): Promise<string> => {
       const reply = await r.call(session, name, args, new AbortController().signal);
@@ -674,12 +717,13 @@ describe('AgentToolRunner error detail on the row (X27 §17.3)', () => {
     const r = new AgentToolRunner({
       gate: { checkToken: () => 'ok' } as unknown as AgentGate,
       tools: [tool],
-      readLog: { insert: (row) => (rows.push(row), 'id') },
+      readLog: { insert: (row) => (rows.push(row), 'id'), transaction: (fn) => fn() },
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => ({ id: CONNECTION, name: 'prod' }) },
       log: { warn: () => undefined, error: () => undefined },
       refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
+      noteProposals: NO_NOTE_PROPOSALS,
       ...(opts.onRowWritten === false ? {} : { onRowWritten: (row: AgentCallSummary) => void pushed.push(row) }),
     });
     const call = async (ask?: { canAsk: boolean; answer: 'none' | 'accept' | 'refused' }): Promise<string> => {
@@ -777,12 +821,13 @@ describe('AgentToolRunner footer count', () => {
     const r = new AgentToolRunner({
       gate: { checkToken: () => 'ok' } as unknown as AgentGate,
       tools: [tool],
-      readLog: { insert: (row) => (rows.push(row), 'id') },
+      readLog: { insert: (row) => (rows.push(row), 'id'), transaction: (fn) => fn() },
       tokens: { touchLastUsed: () => undefined },
       connections: { findById: () => null },
       log: { warn: () => undefined, error: () => undefined },
       refs: { effective: () => [] }, notes: { effective: () => [] },
       proposals: NO_PROPOSALS,
+      noteProposals: NO_NOTE_PROPOSALS,
     });
     return { rows, call: () => r.call(session, 'sampler', {}, new AbortController().signal) };
   }

@@ -42,6 +42,10 @@ const SEALED_ONLY_COLUMNS: ReadonlySet<string> = new Set([
   'agent_proposal_backers.reason',
   // Born sealed by migration 026: a Note can quote a value copied from the data.
   'notes.body',
+  // Born sealed by migration 028: an Agent's proposed Note is its own text, which can quote a value.
+  'agent_note_proposal_lines.body',
+  // Born sealed by migration 028: what a submit_notes call did names the field paths the Agent typed.
+  'agent_read_log.result_summary',
 ]);
 
 /**

@@ -76,11 +76,17 @@ A new append-only migration (the next free number) adds three tables and one col
 - One partial unique index per owner on `(owner, db_name, collection, field_path)`, as `reference_rules` has. A Connection-owned row and a Family-owned row with the same target collide by design: that is an Override.
 - `author_token_id` is not a foreign key. A Note outlives the Agent that wrote it.
 
-`agent_note_proposals`: `id`, `status` (`pending`, `later`, `decided`, `expired`), `connection_id`, `connection_name`, `db_name`, `collection`, `token_id`, `token_name`, `session_id`, `client_name`, `created_at`, `updated_at`, `decided_at`, `expires_at`. A partial unique index on `(token_id, connection_id, db_name, collection)` where the status is open: one open Note Proposal per Agent and target Collection. No foreign keys, like X28's table.
+Migration 028 adds the rest of this section: the two Note Proposal tables, the token column and `agent_read_log.result_summary`.
 
-`agent_note_proposal_lines`: `id`, `proposal_id`, `field_path`, `body` (sealed `BLOB`), `status` (`pending`, `accepted`, `declined`, `obsolete`), `note_id` once accepted. Primary key `(proposal_id, field_path)`.
+`agent_note_proposals`: `id`, `status` (`pending`, `later`, `decided`, `expired`), `connection_id`, `connection_name`, `db_name`, `collection`, `token_id`, `token_name`, `session_id`, `client_name`, `created_at`, `updated_at`, `decided_at`, `expires_at`. A partial unique index on `(token_id, connection_id, db_name, collection)` where the status is open: one open Note Proposal per Agent and target Collection (`collection` is `''` for a Database's Notes). `CHECK ((status IN ('pending','later')) = (decided_at IS NULL))`: `decided_at` is set when a Proposal is decided or expires, and only then. `expires_at` is 30 days after `updated_at`, and every submit that touches the Proposal moves both and names its own session and client. No foreign keys, like X28's table.
 
-`agent_tokens` gains `save_notes_unreviewed INTEGER NOT NULL DEFAULT 0`.
+`agent_note_proposal_lines`: `id`, `proposal_id`, `field_path`, `body` (sealed `BLOB`), `status` (`pending`, `accepted`, `declined`, `obsolete`), `note_id` once accepted, and only then (`CHECK ((status = 'accepted') = (note_id IS NOT NULL))`). Primary key `(proposal_id, field_path)`; `id` is unique too, and a line whose text is replaced keeps its id. `body` is sealed against the line's id.
+
+`agent_read_log` gains `result_summary`, a sealed `BLOB`: what a `submit_notes` call did per item (X27 §11.1). It is null on every other row.
+
+`agent_tokens` gains `save_notes_unreviewed INTEGER NOT NULL DEFAULT 0 CHECK (save_notes_unreviewed IN (0,1))`, so every Agent that exists when it runs starts with it off.
+
+"Reset protected data" empties both Note Proposal tables with `notes`.
 
 Retention: decided and expired Note Proposals are pruned 90 days after `decided_at`, in `MaintenanceService`'s existing pass. Notes are never pruned.
 
@@ -91,12 +97,13 @@ One pure module validates Note text for every writer.
 - 1 to 500 characters after trimming. Plain text that may span lines.
 - No control, format (bidi or zero-width) or line or paragraph separator character except a line feed and a tab: X28 §4.1's rule for an Agent's reason, through the same helper.
 - **The value scan** reports each of: an email address; a 24-character hexadecimal run (an ObjectId); a UUID; a run of 9 or more digits. Each pattern is linear, with no nested quantifier. An email address is a candidate with one `@`, a dotted domain, and a letter in the domain's last label, so `react@18.2` passes. Candidates are the runs of letters, digits and `. _ % + - @`, so `a@b.com,c@d.com` is two.
+- **What the scan reads**: the text folded by NFKC (a fullwidth digit, a fullwidth or small `@` and the one-dot leader `․` become their ASCII selves), with the ideographic full stop read as a dot, and with every format character (zero-width spaces and joiners, bidi controls, the soft hyphen), the Hangul fillers, the Braille blank and every combining mark removed, so none of them can hide a value or cut it in two. A digit of any script counts: 9 Arabic-Indic or Devanagari digits in a row are a long number, and such a digit takes its place in a hexadecimal run. Each step is one pass over one character class, so the scan stays linear.
 - **The scan's limit**: it looks for 9 or more digits in a row, so a card number or a social security number written with spaces or dashes (`4111 1111 1111 1111`, `123-45-6789`) passes. It is a guard against pasting data by accident, not a detector of every kind of personal data.
 - A database or collection name is as the server gives it. A field path is 1 to 255 characters in dotted segments that are non-empty, do not start with `$` and are not all digits, as X28 §4.1 has it.
 
 What a hit does depends on the writer:
 
-- **An Agent**: the call is refused with the new code `NOTE_HAS_VALUE`, naming the lines by field path and the kind of value, never the value. Nothing is written.
+- **An Agent**: the scan runs over everything the Agent submitted, not only the Note text: the database name, the collection name, each field path and each Note. A name or a path is stored, shown and read back by other Agents like the Note itself, and §3's name and path rules accept a value-shaped segment such as `x.ann@example.com`. A hit refuses the call with the new code `NOTE_HAS_VALUE`, naming each argument (`database`, `collection`, `notes[i].field`, `notes[i].text`) and the kinds of value, and quoting none of the submitted text, since any of it may be the value. Nothing is written. Two joins are scanned too, since a value can be cut across arguments: each note's names as the dotted path they make (`database.collection.field`, named `database + collection + notes[i].field`), and its field path run straight into its text (named `notes[i].field + notes[i].text`; not spaced, since a space ends every pattern). A join reports only the kinds none of its pieces already showed.
 - **The user**: `notes:set` answers `VALIDATION` with the kinds found. The editor shows "This looks like it contains {an email address}. Notes describe data and should not contain it." with **Save anyway**, which sends `allowDetected: true`.
 - **A Family Export being Applied**: the Note is added, and the summary counts the Notes the scan flagged (§8).
 
@@ -162,16 +169,18 @@ Four tools join X27's. All pass the three gates and the token, respect X27 §7.4
   1. The gates and the token: `ACCESS_OFF`, `NOT_SHARED`, `NOT_OPEN`, with X29 §4's pause.
   2. The namespace: `NAMESPACE_DENIED`.
   3. Each field path and text against §3, and no target twice: `INVALID_INPUT`.
-  4. The value scan: `NOTE_HAS_VALUE`.
-  5. The token's 20 open Note Proposals, counted apart from X28's: `PROPOSAL_LIMIT`.
+  4. The value scan, over the database and collection names, every field path and every text: `NOTE_HAS_VALUE`.
+  5. The token's 20 open Note Proposals, counted apart from X28's: `PROPOSAL_LIMIT`. Also a Proposal's 200 lines: a call that would add a line for a field past the 200th is refused whole with `PROPOSAL_LIMIT`, "This Note Proposal already holds 200 lines, the most one can hold. Submit new text for fields it already has, or wait until the user decides it."; new text for a field it already holds adds no line and passes. Expiry applied on the way covers only the submitting Agent's Proposals.
 - **Effect**, per item:
   - For a trusted Agent, the Note is **saved** when §6.2 allows it.
   - Otherwise it becomes a line of this token's open Note Proposal for that Collection, which is created if there is none. A line for a target the Proposal already has replaces that line's text.
-  - An item equal to the effective Note changes nothing.
+  - An item equal to the visible effective Note (trimmed) changes nothing. A Note the Connection hides reads as none here, but still holds the target, so an item for it becomes a line.
+  - The Notes saved, the lines filed and the call's Agent Read Log row are written in one transaction: a row that cannot be written leaves none of them.
 - **Returns**, for each item, one of `saved`, `waiting for the user` or `unchanged`, and the Proposal id when any item is waiting. The text says "Nothing waiting is in effect until the user accepts it."
 - It reads no documents. It does not check that a field exists.
+- The call's Agent Read Log row counts the items and stores `result_summary` (§2).
 
-`get_proposal` answers for a Note Proposal as it does for X28's: only to the token that filed it, with the Proposal's status and each line's status. It never returns the Note's text or another Agent's.
+`get_proposal` answers for a Note Proposal as it does for X28's: only to the token that filed it, with `kind: "notes"`, the Proposal's status and each line's field path and status. It never returns the Note's text or another Agent's. For any other token the id reads exactly like one that does not exist.
 
 ### 5.5 Note Proposals
 
@@ -185,10 +194,14 @@ pending / later ──Decline all──▶ decided
 pending / later ──30 days after last update──▶ expired
 ```
 
-- **Save ticked** (`agentNoteProposals:decide` `{ id, acceptFields, savedFor }`): each ticked line is written as a Note and becomes `accepted`; each other line becomes `declined`. Every line starts ticked.
-- `savedFor` defaults to **the Family** when the Connection is in one (ADR 0020), with **This connection only** beside it.
+- **Save ticked** (`agentNoteProposals:decide` `{ id, updatedAt, acceptFields, savedFor }`): each ticked line is written as a Note and becomes `accepted`; each other line becomes `declined`. Every line starts ticked.
+- **Only what the user saw is saved.** `updatedAt` is the Proposal's, as `list` showed it. Every submit that touches the Proposal moves it, strictly forward even within one millisecond. A decide whose `updatedAt` no longer matches answers `CONFLICT` and writes nothing, checked in the same transaction that reads the lines it saves; the renderer lists again and the user decides on the new text.
+- `savedFor` defaults to **the Family** when the Connection is in one (ADR 0020), with **This connection only** beside it, except where the Connection holds its own row for a target: its own Note, an Override or a hidden Note. There a Family Note would not change what the Connection shows, so `list` suggests **This connection only** for that line (`suggestedSavedFor`), and for the whole Proposal unless every pending line suggests the Family.
 - A line whose target already has an effective Note shows both texts, "Now" and "Proposed". Accepting replaces the Note. When the current Note is shared and the choice is this Connection only, it writes an Override.
-- A line whose text already equals the effective Note becomes `obsolete` when the Proposal is listed.
+- **The Family's text is shown too.** Where the Connection holds its own row for the target and the Family holds a Note there, the line also carries the Family's text (`familyCurrent`), because saving for the Family replaces that Note, which "Now" does not show. Saving for the Family stays allowed.
+- A line whose text already equals the visible effective Note becomes `obsolete` when the Proposal is listed or read. A Proposal left with no pending line is then `decided`, since nothing is left to decide.
+- **Not now** (`agentNoteProposals:later` `{ id }`) applies to a pending Proposal and **reopen** (`agentNoteProposals:reopen` `{ id }`) to a later one; anything else, and deciding a Proposal that is no longer open, answers `CONFLICT`. `acceptFields` naming a field that is not a line of the Proposal, or `savedFor: 'family'` on a Connection in no Family, answers `VALIDATION`. A line whose stored text cannot be opened is declined, never saved.
+- Expiry is applied when Proposals are listed or read and by `MaintenanceService`'s daily pass.
 - Declining keeps no "never" list. A later, reworded Note for the same target is a new suggestion.
 - A Proposal whose Connection was deleted becomes `expired`. The Agent's session ending, unsharing the Connection and turning Agent Access off do not touch it.
 - Two Agents proposing for one target make two Proposals. Each shows the current Note, so the user keeps at most one text.
@@ -204,11 +217,12 @@ pending / later ──30 days after last update──▶ expired
 
 ### 6.2 What a trusted Agent may save
 
-A submitted Note is saved directly only when, for its target on that Connection, the effective Note is absent or is an Unreviewed Note this same Agent wrote, and the Family, when there is one, holds no other Note for the target. In every other case the item becomes a Proposal line.
+A submitted Note is saved directly only when, for its target on that Connection, the effective Note is absent or is an Unreviewed Note this same Agent wrote for the owner the save would write, and no other row is stored for the target on the Connection or in its Family: a hidden Note and a row whose text cannot be opened count. In every other case the item becomes a Proposal line. An Unreviewed Note this Agent saved on the Connection before the Connection joined a Family is not replaced by a Family Note: replacing it would leave an Override behind.
 
 - It is saved for the Family when the Connection is in one, otherwise for the Connection.
 - It is written with `reviewed = 0` and the Agent as author.
-- An Agent may hold at most 200 Unreviewed Notes. Past that, items become Proposal lines.
+- An Agent may hold at most 200 Unreviewed Notes, counting the ones the same call saves. Past that, items become Proposal lines. Replacing its own Unreviewed Note does not count.
+- Whether the setting is on is read from the token row at each call, so turning it off takes effect on the next call.
 - It never writes an Override and never hides a Note.
 
 ### 6.3 Reviewing
@@ -263,8 +277,8 @@ Through the 5-file contract, with a `registerNotesChannels` call in `electron/ma
 - `notes:listUnreviewed` `{ tokenId? }`, `notes:deleteUnreviewed` `{ tokenId }`
 - `notes:copyToCollection` `{ connectionId, dbName, from, to }`
 - `notes:changed-event` (push): the renderer lists again
-- `agentNoteProposals:list`, `agentNoteProposals:decide` `{ id, acceptFields, savedFor }`, `agentNoteProposals:later`, `agentNoteProposals:reopen`, `agentNoteProposals:changed-event` (push)
-- `agentAccess:set-note-trust` `{ tokenId, allow }` (main dialog when `allow` is true)
+- `agentNoteProposals:list` `{ status?: 'open' | 'decided' | 'all', sessionId?, tokenId? }` → each Proposal with its lines, line texts decrypted in main, and the Proposal's current Family and `suggestedSavedFor`. Each line is `{ id, field, text, status, noteId, current, familyCurrent, suggestedSavedFor }`: `current` `{ text, origin, reviewed } | null` is the Note in effect on the Connection now (a hidden one reads as null), `familyCurrent` `{ text, reviewed } | null` the Family's own Note when the Connection holds its own row there (§5.5), `suggestedSavedFor` `'family' | 'connection'`. `agentNoteProposals:decide` `{ id, updatedAt, acceptFields, savedFor }` → `{ accepted, declined }`, the text read from the stored lines, never from the renderer; `CONFLICT` when `updatedAt` is not the Proposal's now; `acceptFields` is at most 200 field paths of at most 255 characters, the most a Proposal can hold; `agentNoteProposals:later` `{ id }`, `agentNoteProposals:reopen` `{ id }`; `agentNoteProposals:changed-event` (push) `{ id, status }`
+- `agentAccess:set-note-trust` `{ tokenId, allow }` → `{ saveNotesUnreviewed, cancelled? }` (main dialog when `allow` is true; a cancelled dialog, or one answered after quit began, sets nothing). `agentAccess:get-state` gives each token `saveNotesUnreviewed` and `unreviewedNoteCount`.
 - `families:overrides` also returns Notes.
 
 No channel takes a secret, so `scripts/ipc-secret-allowlist.txt` is unchanged. `notes:set` is an upsert: it creates the owner's Note for a target or replaces it, and an edit goes through it too. Errors: `VALIDATION` (§3, with the kinds the scan found), `CONFLICT` (a second row for the same owner and target reaching the repository, which the service's upsert never does), `NOT_FOUND`.

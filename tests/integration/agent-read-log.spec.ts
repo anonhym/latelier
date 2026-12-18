@@ -338,6 +338,7 @@ describe('AgentReadLogRepo.listCalls', () => {
         errorMessage: null,
         request: '{"filter":{"ssn":"123-45-6789"}}',
         requestTruncated: false,
+        resultSummary: null,
       },
     ]);
     // Still sealed at rest: only the answer holds the text.

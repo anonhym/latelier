@@ -134,6 +134,8 @@ X27 §8 says every tool is `readOnlyHint: true`. `propose_reference_rule` is the
 - **Returns** the status and, once accepted, whether the rule was saved for the Connection or its Family. Nothing else: not the rule's id, and not what other Agents proposed.
 - Any backer may read it. For a token that does not back the Proposal it reads as unknown (`INVALID_INPUT`), so an Agent cannot find out what exists. A token that joined an existing Proposal backs it, so the id it was given always works for it.
 
+> Amended by [X31](./X31-catalog.md) §5.4: `get_proposal` also answers for a Note Proposal filed by `submit_notes`, with `kind: "notes"`, its status and each line's field path and status, only to the token that filed it. Its `proposalId` description and its refusal name both tools.
+
 Both calls write an Agent Read Log row like any tool call, with the arguments, the reason included, in the sealed `request_json`. The server's `instructions` describe both tools and say that a Proposal is a suggestion the user may decline.
 
 ## 5. Showing a Proposal

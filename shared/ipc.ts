@@ -12,6 +12,11 @@ import type {
   AgentProposal,
   AgentProposalCheck,
   AgentProposalEvent,
+  AgentNoteProposal,
+  AgentNoteProposalDecideInput,
+  AgentNoteProposalDecideResult,
+  AgentNoteProposalEvent,
+  AgentNoteProposalsQuery,
   AgentProposalSavedFor,
   AgentProposalsQuery,
   AgentAccessState,
@@ -430,6 +435,12 @@ export interface IpcApi {
     copySetup: (input: { id: string; client: SnippetClient }) => Promise<AgentCopyResult>;
     /** Renames an Agent. Stored log and session rows keep the name they were written with. */
     renameToken: (input: { id: string; name: string }) => Promise<AgentTokenInfo>;
+    /**
+     * "Save Notes without asking" (X31 §6.1). Turning it on asks in main's own
+     * dialog; `saveNotesUnreviewed` is the value now in force, so a cancelled
+     * dialog comes back false with `cancelled`. Turning it off asks nothing.
+     */
+    setNoteTrust: (input: { tokenId: string; allow: boolean }) => Promise<{ saveNotesUnreviewed: boolean; cancelled?: true }>;
   };
 
   /**
@@ -452,6 +463,24 @@ export interface IpcApi {
     decline: (input: { id: string }) => Promise<{ ok: true }>;
     /** Main pushes each Proposal added or changed; returns the unsubscribe. */
     onChanged: (cb: (event: AgentProposalEvent) => void) => () => void;
+  };
+
+  /**
+   * Note Proposals (X31 §5.5). An Agent proposes Notes; only `decide`, on the
+   * user's click, writes them, from the stored lines. Every text and name a
+   * Proposal holds came from an Agent: untrusted text.
+   */
+  agentNoteProposals: {
+    /** Newest first; expiry and the obsolete rule are applied first. Line texts decrypted in main, each with the Note in effect now. */
+    list: (input: AgentNoteProposalsQuery) => Promise<AgentNoteProposal[]>;
+    /** Save ticked: the ticked lines become Notes for the Connection or its Family, the rest are declined. CONFLICT once not open. */
+    decide: (input: AgentNoteProposalDecideInput) => Promise<AgentNoteProposalDecideResult>;
+    /** Not now: pending becomes later. */
+    later: (input: { id: string }) => Promise<{ ok: true }>;
+    /** later becomes pending. */
+    reopen: (input: { id: string }) => Promise<{ ok: true }>;
+    /** Main pushes each Note Proposal added or changed; returns the unsubscribe. */
+    onChanged: (cb: (event: AgentNoteProposalEvent) => void) => () => void;
   };
 
   /** Refuses any URL that does not start with https://www.mongodb.com/docs/. */
@@ -867,6 +896,7 @@ export const IPC_CHANNELS = {
   agentAccessConnectClient:   'agentAccess:connect-client',
   agentAccessCopySetup:       'agentAccess:copy-setup',
   agentAccessRenameToken:     'agentAccess:rename-token',
+  agentAccessSetNoteTrust:    'agentAccess:set-note-trust',
   agentProposalsList:         'agentProposals:list',
   agentProposalsCheck:        'agentProposals:check',
   agentProposalsAccept:       'agentProposals:accept',
@@ -874,6 +904,11 @@ export const IPC_CHANNELS = {
   agentProposalsReopen:       'agentProposals:reopen',
   agentProposalsDecline:      'agentProposals:decline',
   agentProposalsChangedEvent: 'agentProposals:changed-event',
+  agentNoteProposalsList:         'agentNoteProposals:list',
+  agentNoteProposalsDecide:       'agentNoteProposals:decide',
+  agentNoteProposalsLater:        'agentNoteProposals:later',
+  agentNoteProposalsReopen:       'agentNoteProposals:reopen',
+  agentNoteProposalsChangedEvent: 'agentNoteProposals:changed-event',
 
   // Docs-restricted external opener -----------------------------------------
   docsOpenExternal:  'docs:openExternal',
@@ -1139,6 +1174,7 @@ interface AdaptedSig {
   'agentAccess:connect-client':   { in: ApiArg<'agentAccess', 'connectClient'>; out: ApiOut<'agentAccess', 'connectClient'> };
   'agentAccess:copy-setup':       { in: ApiArg<'agentAccess', 'copySetup'>; out: ApiOut<'agentAccess', 'copySetup'> };
   'agentAccess:rename-token':     { in: ApiArg<'agentAccess', 'renameToken'>; out: ApiOut<'agentAccess', 'renameToken'> };
+  'agentAccess:set-note-trust':   { in: ApiArg<'agentAccess', 'setNoteTrust'>; out: ApiOut<'agentAccess', 'setNoteTrust'> };
   'query:find':     { in: ApiArg<'query', 'find'>; out: FindResultWire };
   'agg:run':        { in: ApiArg<'agg', 'run'>; out: AggResultWire };
   'agg:runAndSave': { in: ApiArg<'agg', 'runAndSave'>; out: AggResultWire & AggSaveCounts };

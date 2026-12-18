@@ -40,7 +40,7 @@ function filterKey(filter: ActivityFilter): string {
 
 /** A pushed summary as a row, until its request is read. */
 function summaryRow(call: AgentCallSummary): AgentCallRow {
-  return { ...call, request: null, requestTruncated: false, errorMessage: null };
+  return { ...call, request: null, requestTruncated: false, errorMessage: null, resultSummary: null };
 }
 
 /** Merges rows by id, the later list winning, newest first. */

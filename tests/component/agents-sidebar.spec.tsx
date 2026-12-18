@@ -485,7 +485,15 @@ describe("an Agent row's menu", () => {
   };
 
   it('renames after the dialog, 1 to 64 characters, without opening the Agent page', async () => {
-    const renameToken = vi.fn(async ({ id, name }: { id: string; name: string }) => ({ id, name, createdAt: '', sessionCount: 0, emptySessionCount: 0 }));
+    const renameToken = vi.fn(async ({ id, name }: { id: string; name: string }) => ({
+      id,
+      name,
+      createdAt: '',
+      sessionCount: 0,
+      emptySessionCount: 0,
+      saveNotesUnreviewed: false,
+      unreviewedNoteCount: 0,
+    }));
     installAtelierMock({ agentAccess: { renameToken } });
     const onNavigate = vi.fn();
     render(<AgentsSidebar state={STATE} page={null} onNavigate={onNavigate} />);
