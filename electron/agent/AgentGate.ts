@@ -2,7 +2,7 @@ import { MongoError, type MongoClient } from 'mongodb';
 import type { ConnectionRuntime } from '@shared/types';
 import type { Logger } from '../log.ts';
 import { Semaphore } from './concurrency.ts';
-import { AgentToolError, APP_STOPPED_MESSAGE, CONNECTION_STOPPED_MESSAGE } from './errorMap.ts';
+import { AgentToolError, APP_STOPPED_MESSAGE, CONNECTION_STOPPED_MESSAGE, unreachableMessage } from './errorMap.ts';
 import { evaluateGates, type GateVerdict } from './gate.ts';
 import { matchHash } from './token.ts';
 
@@ -170,9 +170,10 @@ export class AgentGate {
   }
 
   /**
-   * Admits one operation: the gates and the token, a concurrency slot (BUSY past
-   * the queue), then the Connection's agent client, opened on first use. The
-   * gates are read again after each wait. Never connects the Connection.
+   * Admits one operation: the gates and the token, the Connection's agent
+   * client (opened on first use, within its own time limit), then a concurrency
+   * slot (BUSY past the queue, or after waiting too long). The gates are read
+   * again after each wait. Never connects the Connection.
    */
   async acquire(connectionId: string, session: AgentSessionIdentity, mcpSignal: AbortSignal): Promise<AgentLease> {
     if (this.checkToken(session) !== 'ok') throw new AgentToolError('ACCESS_OFF');
@@ -191,11 +192,12 @@ export class AgentGate {
       if (limit.idle && this.limits.get(connectionId) === limit) this.limits.delete(connectionId);
     };
     try {
-      releaseSlot = await limit.acquire(signal);
-      // Before the open: a revocation that landed while this call waited found no client to close, so opening one now would cache a client for a Connection that is no longer open.
-      assertStill();
+      // The client first, then the slot: opening is bounded by its own short timeout and shared by every call, so a slow server cannot make a call hold a slot through server selection.
       const client = await untilAborted(this.clientFor(connectionId), signal);
-      // And again after it: a gate that closed during the open refuses the call here.
+      // A gate that closed during the open refuses the call here, before it queues.
+      assertStill();
+      releaseSlot = await limit.acquire(signal);
+      // And again after the wait: a revocation that landed while this call queued closed the client, and the catch below closes any that a late open re-created.
       assertStill();
       return { client, signal, assertStill, stopReason: (cause) => this.stopReason(connectionId, session, cause, entry), release };
     } catch (err) {
@@ -292,7 +294,8 @@ export class AgentGate {
   private explain(err: unknown, connectionId: string, session: AgentSessionIdentity, signal: AbortSignal, entry: InFlight): unknown {
     if (this.stopped(connectionId, session, signal)) return this.stopReason(connectionId, session, err, entry);
     if (err instanceof AgentToolError) return err;
-    return new AgentToolError(err instanceof MongoError ? 'UNREACHABLE' : 'INTERNAL', undefined, undefined, { cause: err });
+    if (err instanceof MongoError) return new AgentToolError('UNREACHABLE', unreachableMessage(err), undefined, { cause: err });
+    return new AgentToolError('INTERNAL', undefined, undefined, { cause: err });
   }
 
   private limitFor(connectionId: string): Semaphore {

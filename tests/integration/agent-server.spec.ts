@@ -588,7 +588,8 @@ describe('Agent server', () => {
       for (const fact of [
         '10 seconds',
         'at most 2 run at once',
-        'up to 4 more wait',
+        'up to 16 more wait, each for at most 15 seconds',
+        "opening the Connection's Agent client is limited to 5 seconds",
         'BUSY',
         '50 documents by default',
         'at most 200',
@@ -616,7 +617,7 @@ describe('Agent server', () => {
         'suggest_references',
         'allowDiskUse is off, so a $sort or $group over more than 100 MB fails',
         'sort on an indexed field, or $match and $limit first',
-        'The 10-second limit applies to each call.',
+        'The 10-second limit applies to each operation once it runs.',
       ]) {
         expect(text, fact).toContain(fact);
       }

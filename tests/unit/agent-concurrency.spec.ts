@@ -1,6 +1,8 @@
 import { getEventListeners } from 'node:events';
-import { describe, it, expect } from 'vitest';
-import { MAX_RUNNING, MAX_WAITING, Semaphore } from '../../electron/agent/concurrency';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { AGENT_OPEN_TIMEOUT_MS } from '../../electron/agent/agentLimits';
+import { MAX_QUEUE_WAIT_MS, MAX_RUNNING, MAX_WAITING, Semaphore } from '../../electron/agent/concurrency';
+import { BUSY_WAITED_MESSAGE, defaultAgentMessage } from '../../electron/agent/errorMap';
 
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -23,9 +25,11 @@ function track<T>(promise: Promise<T>) {
 const live = () => new AbortController().signal;
 
 describe('Semaphore', () => {
-  it('takes the limits from X27 §6.4: two running, four waiting', () => {
+  it('takes the limits from X27 §6.4: two running, sixteen waiting, each for 15 s, and a 5 s open', () => {
     expect(MAX_RUNNING).toBe(2);
-    expect(MAX_WAITING).toBe(4);
+    expect(MAX_WAITING).toBe(16);
+    expect(MAX_QUEUE_WAIT_MS).toBe(15_000);
+    expect(AGENT_OPEN_TIMEOUT_MS).toBe(5_000);
   });
 
   it('admits two at once and makes the third wait', async () => {
@@ -50,10 +54,10 @@ describe('Semaphore', () => {
     expect(track(b).settled).toBe(false);
   });
 
-  it('refuses the seventh concurrent call with BUSY and keeps the six in place', async () => {
+  it('refuses the nineteenth concurrent call with BUSY and keeps the eighteen in place', async () => {
     const s = new Semaphore();
     const held = [await s.acquire(live()), await s.acquire(live())];
-    const waiting = Array.from({ length: 4 }, () => track(s.acquire(live())));
+    const waiting = Array.from({ length: 16 }, () => track(s.acquire(live())));
     await expect(s.acquire(live())).rejects.toMatchObject({ code: 'BUSY' });
     await flush();
     expect(waiting.every((w) => !w.settled)).toBe(true);
@@ -195,5 +199,159 @@ describe('Semaphore', () => {
     const waiter = s.acquire(live());
     expect(s.idle).toBe(false);
     track(waiter);
+  });
+
+  describe('the bounded wait', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const rejection = (p: Promise<unknown>) => p.then(() => null, (e: { code?: string; message?: string }) => e);
+
+    it('answers all ten calls of a parallel batch, two at a time, none refused', async () => {
+      vi.useFakeTimers();
+      const s = new Semaphore();
+      const done: number[] = [];
+      let running = 0;
+      let peak = 0;
+      const batch = Array.from({ length: 10 }, (_, i) =>
+        s.acquire(live()).then(async (release) => {
+          running += 1;
+          peak = Math.max(peak, running);
+          await new Promise((r) => setTimeout(r, 1000));
+          running -= 1;
+          done.push(i);
+          release();
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(5000);
+      await Promise.all(batch);
+      expect(done).toHaveLength(10);
+      expect(peak).toBe(2);
+    });
+
+    it('fails a call BUSY with the waited wording once it has waited the whole bound, and not a moment before', async () => {
+      vi.useFakeTimers();
+      const s = new Semaphore(1, 1);
+      await s.acquire(live());
+      const waiter = track(s.acquire(live()));
+      await vi.advanceTimersByTimeAsync(MAX_QUEUE_WAIT_MS - 1);
+      expect(waiter.settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(waiter.settled).toBe(true);
+      expect(waiter.error).toMatchObject({ code: 'BUSY', message: BUSY_WAITED_MESSAGE });
+    });
+
+    it('says something different from the queue-full BUSY, and both name the numbers', async () => {
+      vi.useFakeTimers();
+      expect(BUSY_WAITED_MESSAGE).toBe(
+        'This call waited 15 s for a free slot on this Connection and was not run. Try again in a few seconds, or send fewer calls at once.',
+      );
+      const s = new Semaphore(1, 0);
+      await s.acquire(live());
+      const full = await rejection(s.acquire(live()));
+      expect(full?.message).toBe(defaultAgentMessage('BUSY'));
+      expect(full?.message).not.toBe(BUSY_WAITED_MESSAGE);
+    });
+
+    it('takes the wait from the third constructor argument', async () => {
+      vi.useFakeTimers();
+      const s = new Semaphore(1, 1, 250);
+      await s.acquire(live());
+      const waiter = track(s.acquire(live()));
+      await vi.advanceTimersByTimeAsync(249);
+      expect(waiter.settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(waiter.error).toMatchObject({ code: 'BUSY' });
+    });
+
+    it('times each waiter from its own start', async () => {
+      vi.useFakeTimers();
+      const s = new Semaphore(1, 2, 1000);
+      await s.acquire(live());
+      const first = track(s.acquire(live()));
+      await vi.advanceTimersByTimeAsync(600);
+      const second = track(s.acquire(live()));
+      await vi.advanceTimersByTimeAsync(400);
+      expect(first.error).toMatchObject({ code: 'BUSY' });
+      expect(second.settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(second.error).toMatchObject({ code: 'BUSY' });
+    });
+
+    it('takes a timed-out waiter out of the queue, so a freed slot goes to the next one and the count stays right', async () => {
+      vi.useFakeTimers();
+      const s = new Semaphore(1, 2, 1000);
+      const release = await s.acquire(live());
+      const expired = track(s.acquire(live()));
+      await vi.advanceTimersByTimeAsync(600);
+      const kept = track(s.acquire(live()));
+      await vi.advanceTimersByTimeAsync(400);
+      expect(expired.error).toMatchObject({ code: 'BUSY' });
+      // Its place is free again: a new waiter queues instead of being refused.
+      const third = track(s.acquire(live()));
+      expect(third.error).toBeUndefined();
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(kept.settled).toBe(true);
+      expect(kept.error).toBeUndefined();
+      expect(third.settled).toBe(false);
+    });
+
+    it('is idle again once its only waiter has timed out and the holder has finished', async () => {
+      vi.useFakeTimers();
+      const s = new Semaphore(1, 1, 1000);
+      const release = await s.acquire(live());
+      track(s.acquire(live()));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(s.idle).toBe(false);
+      release();
+      expect(s.idle).toBe(true);
+    });
+
+    it('clears the timer when a slot is granted, so a served call is never failed later', async () => {
+      vi.useFakeTimers();
+      const s = new Semaphore(1, 1, 1000);
+      const release = await s.acquire(live());
+      const waiter = track(s.acquire(live()));
+      expect(vi.getTimerCount()).toBe(1);
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(waiter.settled).toBe(true);
+      expect(waiter.error).toBeUndefined();
+    });
+
+    it('clears the timer when a waiter aborts, and answers CANCELLED rather than BUSY', async () => {
+      vi.useFakeTimers();
+      const s = new Semaphore(1, 1, 1000);
+      await s.acquire(live());
+      const ctrl = new AbortController();
+      const waiter = track(s.acquire(ctrl.signal));
+      ctrl.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(waiter.error).toMatchObject({ code: 'CANCELLED' });
+    });
+
+    it('stops listening to the waiter signal once the wait has run out', async () => {
+      vi.useFakeTimers();
+      const s = new Semaphore(1, 1, 1000);
+      await s.acquire(live());
+      const ctrl = new AbortController();
+      track(s.acquire(ctrl.signal));
+      expect(getEventListeners(ctrl.signal, 'abort')).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(getEventListeners(ctrl.signal, 'abort')).toHaveLength(0);
+    });
+
+    it('starts no timer for a call that gets a slot at once or is refused for a full queue', async () => {
+      vi.useFakeTimers();
+      const s = new Semaphore(1, 0, 1000);
+      await s.acquire(live());
+      await rejection(s.acquire(live()));
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 });

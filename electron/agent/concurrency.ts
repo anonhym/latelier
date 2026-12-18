@@ -1,27 +1,30 @@
-import { AgentToolError } from './errorMap.ts';
+import { MAX_QUEUE_WAIT_MS, MAX_RUNNING, MAX_WAITING } from './agentLimits.ts';
+import { AgentToolError, BUSY_WAITED_MESSAGE } from './errorMap.ts';
 
-/** X27 §6.4: two operations run per Connection, up to four more wait. */
-export const MAX_RUNNING = 2;
-export const MAX_WAITING = 4;
+export { MAX_QUEUE_WAIT_MS, MAX_RUNNING, MAX_WAITING };
 
 interface Waiter {
   grant: () => void;
 }
 
 /**
- * The per-Connection cap on Agent operations. A call takes a slot, or waits in
- * a short queue for one, or is refused with BUSY. A waiter whose signal aborts
- * leaves the queue with CANCELLED, so a revoked call never holds a place.
+ * The per-Connection cap on Agent operations (X27 §6.4). A call takes a slot,
+ * or waits in the queue for one for at most `maxWaitMs`, or is refused with
+ * BUSY: at once when the queue is full, with its own wording when the wait ran
+ * out. A waiter whose signal aborts leaves the queue with CANCELLED, so a
+ * revoked call never holds a place.
  */
 export class Semaphore {
   private running = 0;
   private queue: Waiter[] = [];
   private maxRunning: number;
   private maxWaiting: number;
+  private maxWaitMs: number;
 
-  constructor(maxRunning = MAX_RUNNING, maxWaiting = MAX_WAITING) {
+  constructor(maxRunning = MAX_RUNNING, maxWaiting = MAX_WAITING, maxWaitMs = MAX_QUEUE_WAIT_MS) {
     this.maxRunning = maxRunning;
     this.maxWaiting = maxWaiting;
+    this.maxWaitMs = maxWaitMs;
   }
 
   /** Resolves with an idempotent `release`. */
@@ -33,16 +36,27 @@ export class Semaphore {
     }
     if (this.queue.length >= this.maxWaiting) return Promise.reject(new AgentToolError('BUSY'));
     return new Promise<() => void>((resolve, reject) => {
-      const onAbort = () => {
+      const leave = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
         this.queue = this.queue.filter((w) => w !== waiter);
+      };
+      const onAbort = () => {
+        leave();
         reject(new AgentToolError('CANCELLED'));
       };
       const waiter: Waiter = {
         grant: () => {
+          clearTimeout(timer);
           signal.removeEventListener('abort', onAbort);
           resolve(this.releaser());
         },
       };
+      // A call that never gets a slot answers in time to be retried, instead of holding its place for ever.
+      const timer = setTimeout(() => {
+        leave();
+        reject(new AgentToolError('BUSY', BUSY_WAITED_MESSAGE));
+      }, this.maxWaitMs);
       signal.addEventListener('abort', onAbort, { once: true });
       this.queue.push(waiter);
     });

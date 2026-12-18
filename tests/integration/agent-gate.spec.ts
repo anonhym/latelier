@@ -401,17 +401,33 @@ describe('AgentGate with a real pool', () => {
     });
   });
 
-  describe('a revocation that lands while a call waits for its slot', () => {
-    it('refuses the call before any client is opened', async () => {
+  describe('a revocation that lands while a call waits for its client or its slot', () => {
+    it('refuses the call and leaves no client open, whichever wait it landed in', async () => {
       await setup();
-      // The revocation is already queued when the call starts: it finds no client to close and no slot yet.
+      // The revocation is already queued when the call starts, so it lands while the client is still opening.
       queueMicrotask(() => {
         f.h.connRepo.setShared(f.connectionId, false);
         gate.revokeConnection(f.connectionId);
       });
       expect(await refusal(gate.acquire(f.connectionId, identity(), live()))).toBe('CANCELLED');
       await gate.whenClosed();
-      expect(f.m.agentClients.opened).toBe(0);
+      // A client abandoned mid-open is closed by the pool and again by the gate: every one opened is closed at least once.
+      expect(f.m.agentClients.opened).toBe(1);
+      expect(f.m.agentClients.closed).toBeGreaterThanOrEqual(1);
+      expect(gate.hasClient(f.connectionId)).toBe(false);
+    });
+
+    it('closes the client of a call that was revoked while it waited in the queue, once the open had finished', async () => {
+      await setup();
+      const held = await Promise.all([1, 2].map(() => gate.acquire(f.connectionId, identity(), live())));
+      const queued = refusal(gate.acquire(f.connectionId, identity(), live()));
+      await flush();
+      f.h.connRepo.setShared(f.connectionId, false);
+      gate.revokeConnection(f.connectionId);
+      expect(await queued).toBe('CANCELLED');
+      for (const l of held) l.release();
+      await gate.whenClosed();
+      expect(f.m.agentClients.closed).toBe(f.m.agentClients.opened);
       expect(gate.hasClient(f.connectionId)).toBe(false);
     });
 
@@ -468,6 +484,30 @@ describe('AgentGate with a real pool', () => {
       expect(gate.hasClient(id)).toBe(false);
     });
 
+    it('gives the agent client its own 5 s open and selection limits, and leaves the user\'s client on the Connection\'s own', async () => {
+      await setup();
+      (await gate.acquire(f.connectionId, identity(), live())).release();
+      const opened = f.m.factoryCalls.find((o) => o.maxPoolSize === 2);
+      expect(opened).toMatchObject({ serverSelectionTimeoutMS: 5000, connectTimeoutMS: 5000 });
+      const user = f.m.factoryCalls.find((o) => o.maxPoolSize !== 2);
+      expect(user?.serverSelectionTimeoutMS).not.toBe(5000);
+    });
+
+    it('fails a call UNREACHABLE after the 5 s limit when the server never answers, naming it, and holds no slot afterwards', async () => {
+      await setup();
+      const id = await silentConnection();
+      const started = Date.now();
+      const err = await gate.acquire(id, identity(), live()).catch((e: unknown) => e);
+      const took = Date.now() - started;
+      expect(toAgentError(err)).toEqual({
+        code: 'UNREACHABLE',
+        message: "L'Atelier could not reach this Connection's server within 5 s. Ask the user to check the Connection in L'Atelier.",
+      });
+      expect(took).toBeGreaterThanOrEqual(4500);
+      expect(took).toBeLessThan(9000);
+      expect((gate as unknown as { limits: Map<string, unknown> }).limits.size).toBe(0);
+    }, 20_000);
+
     it('rejects the pool open as soon as its signal aborts, against a server that never answers', async () => {
       await setup();
       const id = await silentConnection();
@@ -509,11 +549,11 @@ describe('AgentGate with a real pool', () => {
   });
 
   describe('concurrency', () => {
-    it('lets two run, queues four, and refuses the seventh with BUSY', async () => {
+    it('lets two run, queues sixteen, and refuses the nineteenth with BUSY', async () => {
       await setup();
       const first = await gate.acquire(f.connectionId, identity(), live());
       const second = await gate.acquire(f.connectionId, identity(), live());
-      const queued = Array.from({ length: 4 }, () => gate.acquire(f.connectionId, identity(), live()));
+      const queued = Array.from({ length: 16 }, () => gate.acquire(f.connectionId, identity(), live()));
       const settled = queued.map((p) => {
         const s = { done: false };
         p.then(() => (s.done = true), () => (s.done = true));
@@ -526,6 +566,53 @@ describe('AgentGate with a real pool', () => {
       (await queued[0]!).release();
       second.release();
       for (const p of queued.slice(1)) (await p).release();
+    });
+
+    it('admits a parallel batch of ten on one Connection, none refused, two running at a time', async () => {
+      await setup();
+      let running = 0;
+      let peak = 0;
+      const outcomes = await Promise.all(
+        Array.from({ length: 10 }, async () => {
+          const lease = await gate.acquire(f.connectionId, identity(), live());
+          running += 1;
+          peak = Math.max(peak, running);
+          await flush();
+          running -= 1;
+          lease.release();
+          return 'admitted';
+        }),
+      );
+      expect(outcomes).toEqual(Array.from({ length: 10 }, () => 'admitted'));
+      expect(peak).toBe(2);
+      expect(f.m.agentClients.opened).toBe(1);
+    });
+
+    it('opens the client before it takes a slot, so calls waiting on a slow open are never refused BUSY', async () => {
+      await setup();
+      let fail!: (err: unknown) => void;
+      vi.spyOn(f.m.pool, 'openAgentClient').mockImplementation(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+      );
+      // Twenty calls are more than the two that run and the sixteen that wait: they would be refused if they held places while the open is pending.
+      const outcomes = Array.from({ length: 20 }, () => refusal(gate.acquire(f.connectionId, identity(), live())));
+      await flush();
+      fail(new MongoNetworkError('nothing answered'));
+      expect(await Promise.all(outcomes)).toEqual(Array.from({ length: 20 }, () => 'UNREACHABLE'));
+    });
+
+    it('holds no slot while the client is still opening', async () => {
+      await setup();
+      vi.spyOn(f.m.pool, 'openAgentClient').mockImplementation(() => new Promise(() => undefined));
+      const callers = Array.from({ length: 3 }, () => refusal(gate.acquire(f.connectionId, identity(), live())));
+      await flush();
+      const limits = (gate as unknown as { limits: Map<string, { idle: boolean }> }).limits;
+      expect(limits.get(f.connectionId)?.idle).toBe(true);
+      gate.revokeConnection(f.connectionId);
+      expect(await Promise.all(callers)).toEqual(['CANCELLED', 'CANCELLED', 'CANCELLED']);
     });
 
     it('counts per Connection', async () => {
@@ -766,21 +853,35 @@ describe('revocation mid-query, through the socket', () => {
     expect(f.rows().map((r) => r.outcome).sort((a, b) => a.localeCompare(b))).toEqual(['CANCELLED', 'ok']);
   });
 
-  it('refuses the 7th concurrent call with BUSY, and the six that were admitted all finish', async () => {
+  it('refuses the 19th concurrent call with BUSY, and the eighteen that were admitted all finish', async () => {
     f = await createReadFixture();
     await f.db.collection('orders').insertMany(Array.from({ length: 3 }, (_, i) => ({ _id: i + 1 })) as never);
     f.m.hold.arm('after');
-    const six = Array.from({ length: 6 }, () => f.call('find', f.on('orders')));
+    const eighteen = Array.from({ length: 18 }, () => f.call('find', f.on('orders')));
     await f.m.hold.waitEntered(2);
-    const seventh = await f.call('find', f.on('orders'));
-    expect(textOf(seventh)).toMatch(/^BUSY: /);
-    expect(textOf(seventh)).toBe('BUSY: Too many Agent operations on this Connection: 2 run at once and up to 4 more wait. Try again shortly.');
-    expect(seventh.isError).toBe(true);
+    // Every message of the eighteen is handled before this one: the socket reads them in order, and each reaches the gate within a few ticks.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const nineteenth = await f.call('find', f.on('orders'));
+    expect(textOf(nineteenth)).toBe(
+      'BUSY: Too many Agent operations on this Connection: 2 run at once and up to 16 more wait. Try again in a few seconds.',
+    );
+    expect(nineteenth.isError).toBe(true);
     expect(f.m.agentClients.opened).toBe(1);
     f.m.hold.release();
-    const replies = await Promise.all(six);
+    const replies = await Promise.all(eighteen);
     expect(replies.every((r) => r.isError === undefined)).toBe(true);
     expect(f.rows().map((r) => r.outcome).filter((o) => o === 'BUSY')).toHaveLength(1);
-    expect(f.rows().filter((r) => r.outcome === 'ok')).toHaveLength(6);
+    expect(f.rows().filter((r) => r.outcome === 'ok')).toHaveLength(18);
+  });
+
+  it('answers a parallel batch of ten reads on one Connection, none refused', async () => {
+    f = await createReadFixture();
+    await f.db.collection('orders').insertMany(Array.from({ length: 5 }, (_, i) => ({ _id: i + 1, label: `order-${i + 1}` })) as never);
+    const replies = await Promise.all(Array.from({ length: 10 }, (_, i) => f.call('find', { ...f.on('orders'), filter: { _id: (i % 5) + 1 } })));
+    expect(replies.map((r) => r.isError)).toEqual(Array.from({ length: 10 }, () => undefined));
+    expect(replies.every((r, i) => textOf(r).includes(`order-${(i % 5) + 1}`))).toBe(true);
+    expect(f.rows().filter((r) => r.outcome === 'ok')).toHaveLength(10);
+    expect(f.rows().filter((r) => r.outcome === 'BUSY')).toHaveLength(0);
+    expect(f.m.agentClients.opened).toBe(1);
   });
 });
