@@ -1,5 +1,5 @@
 import type { Logger } from '../log.ts';
-import { needsYouEntries, notificationsFor, type NeedsYouNotice, type NoteProposalFacts, type ProposalFacts, type RequestFacts } from '../agent/needsYou.ts';
+import { needsYouEntries, notificationsFor, type NeedsYouNotice, type NoteProposalFacts, type ProposalFacts, type QueryFacts, type RequestFacts } from '../agent/needsYou.ts';
 
 export interface NeedsYouNotifierDeps {
   /** `app.setBadgeCount`. */
@@ -16,6 +16,8 @@ export interface NeedsYouNotifierDeps {
   proposals: () => readonly ProposalFacts[];
   /** The Note Proposals open now (pending or later). */
   noteProposals: () => readonly NoteProposalFacts[];
+  /** The Query requests open now (X30 §20); none when not given. */
+  queries?: () => readonly QueryFacts[];
   /** The user clicked a notification: focus the window and show Agents Home. */
   onClick: () => void;
   log: Pick<Logger, 'warn'>;
@@ -65,7 +67,7 @@ export class NeedsYouNotifier {
   }
 
   private look(): void {
-    const entries = needsYouEntries(this.deps.requests(), this.deps.proposals(), this.deps.noteProposals());
+    const entries = needsYouEntries(this.deps.requests(), this.deps.proposals(), this.deps.noteProposals(), this.deps.queries?.() ?? []);
     if (entries.length !== this.badge) {
       this.badge = entries.length;
       if (this.deps.platform !== 'win32') this.deps.setBadgeCount(entries.length);

@@ -919,6 +919,7 @@ app.whenReady().then(() => {
     notifyEnabled: () => appState?.get<boolean>(NOTIFY_OUTSIDE_WINDOW_KEY) === true,
     // Read at call time: both services are built below, and nothing calls these before they are.
     requests: () => agentSvc?.openConnectionRequests() ?? [],
+    queries: () => agentSvc?.openQueryRequests() ?? [],
     proposals: () => agentProposalSvc.list({ status: 'open', limit: 200 }),
     noteProposals: () => agentNoteProposalSvc.list({ status: 'open' }),
     onClick: () => needsYouFocus?.request(),

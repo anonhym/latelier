@@ -2200,6 +2200,7 @@ function WorkspaceInner() {
                 : { kind: 'home', proposalId: item.proposal.id },
             ),
           onOpenAgents: () => showAgentsPage(HOME_PAGE),
+          onOpenQuery: (seed) => void openAgentQuery(seed),
         }}
       />
 

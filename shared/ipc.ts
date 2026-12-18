@@ -18,6 +18,7 @@ import type {
   AgentNoteProposalEvent,
   AgentNoteProposalsQuery,
   AgentProposalSavedFor,
+  AgentQueryRequestSeed,
   AgentProposalsQuery,
   AgentAccessState,
   AgentCallFacets,
@@ -425,6 +426,10 @@ export interface IpcApi {
     onCall: (cb: (row: AgentCallSummary) => void) => () => void;
     /** Ends a Connection request; that session makes no new one for that Connection (X27 §16.6). */
     dismissRequest: (input: { sessionId: string; connectionId: string }) => Promise<{ ok: true }>;
+    /** Opens a Query request (X30 §20): it leaves Needs you, and the query comes back to fill an unrun tab. NOT_FOUND once it is no longer waiting. */
+    openQueryRequest: (input: { id: string }) => Promise<AgentQueryRequestSeed>;
+    /** Declines a Query request: it goes, and its session cannot show the same query again. */
+    declineQueryRequest: (input: { id: string }) => Promise<{ ok: true }>;
     /**
      * After main's confirm, creates an Agent Token and copies the client's
      * setup, which holds it, to the clipboard (X27 §16.8). Resolves once the
@@ -893,6 +898,8 @@ export const IPC_CHANNELS = {
   agentAccessClearSessions:   'agentAccess:clear-sessions',
   agentAccessEndSession:      'agentAccess:end-session',
   agentAccessDismissRequest:  'agentAccess:dismiss-request',
+  agentAccessOpenQueryRequest:    'agentAccess:open-query-request',
+  agentAccessDeclineQueryRequest: 'agentAccess:decline-query-request',
   agentAccessConnectClient:   'agentAccess:connect-client',
   agentAccessCopySetup:       'agentAccess:copy-setup',
   agentAccessRenameToken:     'agentAccess:rename-token',
@@ -1171,6 +1178,8 @@ interface AdaptedSig {
   'agentAccess:clear-sessions':   { in: ApiArg<'agentAccess', 'clearSessions'>; out: ApiOut<'agentAccess', 'clearSessions'> };
   'agentAccess:end-session':      { in: ApiArg<'agentAccess', 'endSession'>; out: ApiOut<'agentAccess', 'endSession'> };
   'agentAccess:dismiss-request':  { in: ApiArg<'agentAccess', 'dismissRequest'>; out: ApiOut<'agentAccess', 'dismissRequest'> };
+  'agentAccess:open-query-request':    { in: ApiArg<'agentAccess', 'openQueryRequest'>; out: ApiOut<'agentAccess', 'openQueryRequest'> };
+  'agentAccess:decline-query-request': { in: ApiArg<'agentAccess', 'declineQueryRequest'>; out: ApiOut<'agentAccess', 'declineQueryRequest'> };
   'agentAccess:connect-client':   { in: ApiArg<'agentAccess', 'connectClient'>; out: ApiOut<'agentAccess', 'connectClient'> };
   'agentAccess:copy-setup':       { in: ApiArg<'agentAccess', 'copySetup'>; out: ApiOut<'agentAccess', 'copySetup'> };
   'agentAccess:rename-token':     { in: ApiArg<'agentAccess', 'renameToken'>; out: ApiOut<'agentAccess', 'renameToken'> };

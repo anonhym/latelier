@@ -109,7 +109,7 @@ pending / later ──the source field gains an effective rule──▶ obsolete
 
 ## 4. Tools
 
-X27 §8 says every tool is `readOnlyHint: true`. `propose_reference_rule` is the exception, and the only one: it writes a row to app state, never to a database.
+X27 §8 says every tool is `readOnlyHint: true`. `propose_reference_rule` is an exception: it writes a row to app state, never to a database. `submit_notes` ([X31](./X31-catalog.md) §5.4) and `show_query` (§4.4) are the others, and they too write app state only.
 
 ### 4.1 `propose_reference_rule`
 
@@ -143,6 +143,28 @@ X27 §8 says every tool is `readOnlyHint: true`. `propose_reference_rule` is the
 - **Only this token's rows.** The query joins on the backers table, so a Proposal another Agent filed never appears, even on a pair this token proposed and did not back. A token that joined an existing Proposal backs it and sees it. Note Proposals (X31 §5.4) are not listed.
 - Like `get_proposal` it names no Connection to the gates and reads no database, so it works with the Connection closed, and a Proposal on a Connection since unshared or deleted is still listed. Before listing, main applies expiry and the obsolete rule (§3), so a status is never stale.
 - Names are the Agent's own and the database's, so the rows sit inside X27 §9.3's envelope, each name cut to 64 characters. The answer keeps 64 KiB and the `limit`; a cut is stated in the note ("Showing the newest {n} Proposals; more exist. Narrow with status or connectionId.") with `truncated` and `appliedLimits`.
+
+### 4.4 `show_query`
+
+> **Draft**, added 2026-12-18. The maintainer accepts it; until then it is built to this text. It was written without a Claude Design pass, by the maintainer's waiver for that run: every default below is open to review. The user-facing half is [X30 §20](./X30-agents-mode.md).
+
+Not a Proposal: nothing is configured when the user says yes. It follows the Proposal pattern all the same (the user decides in the app, a limit per session, a declined one is not filed again), so it is described here, beside the Proposal tools.
+
+- **Input** (strict schema): `connectionId`, `database`, `collection`, `kind` (`find` or `aggregate`), then for `find` `filter?`, `projection?`, `sort?`, `limit?` (1 to 200) and `skip?` (0 to 10,000), for `aggregate` `pipeline` (at most 30 stages), and `reason?` (1 to 500 characters). `limit` and `skip` have no default: the tab shows only what the Agent sent, as Open as query does (X30 §5.2). One flat object rather than one schema per kind, so `tools/list` keeps a top-level `type: "object"` and an unknown field is named.
+- **Annotations**: `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`. It writes a request to app memory, never a database, and showing the same query again returns the same request.
+- **Checks, in order**, each refusing with an X27 §9.4 code:
+  1. Agent Access and the share flag (X27 §2): `ACCESS_OFF`, `NOT_SHARED`. **A closed Connection is not refused**: nothing runs, and the tab opens when the user says yes. So the call never pauses to ask the user to open it ([X29 §4](./X29-agent-access-mcp-2026.md)) and never makes a Connection request.
+  2. The fields fit the kind: a `pipeline` with `find`, a `filter`, `projection`, `sort`, `limit` or `skip` with `aggregate`, or `aggregate` without a `pipeline`: `INVALID_INPUT`, naming the field.
+  3. The namespace and the query's shape, with the guards `find` and `aggregate` use: `NAMESPACE_DENIED`, `JS_NOT_ALLOWED`, `STAGE_NOT_ALLOWED`, `INVALID_INPUT` (sizes, depth, a stage that is not one operator). A request carries only what Open as query accepts.
+  4. A database or collection name, or the reason, holding a control, format (bidi or zero-width) or line or paragraph separator character: `INVALID_INPUT`, since each is shown to the user. The reason may hold line feeds and tabs, as a Proposal's does.
+  5. This session's user declined the same query: the new code `QUERY_DECLINED`, "The user declined to look at this query. Do not show it again unless asked."
+  6. The same query is already open in this session: nothing is filed, and the call returns that request's id. This comes before the cap, so a retry whose first answer was lost always recovers its id.
+  7. The session already has 5 open requests: the new code `QUERY_LIMIT`, "This session already has 5 queries waiting for the user. Wait until the user opens or declines some of them."
+- **The same query** is the same Connection, database, collection and kind, and the same `filter`, `projection`, `sort`, `limit` and `skip`, or the same `pipeline`, as sent, key order included (a sort's order matters). The reason is not part of it: a repeat with another reason keeps the first.
+- **Effect**: an open Query request in main's memory, for this session. It is never stored, so a restart forgets it; it needs no migration. It goes when the user opens or declines it, when its session ends, and when its Connection is unshared, edited to point elsewhere or deleted. Opening it is not remembered, so the same query shown again after an Open is a new request.
+- **Returns** the app-written note "Filed: the user sees a request to look at this {find|aggregation} on the collection below in L'Atelier. Nothing ran." then, inside X27 §9.3's envelope, `{ requestId, kind, database, collection }`, each name cut to 256 characters as §9.3 cuts every name. The metadata line counts one item. The Agent is not told whether the user opened it.
+- The server's `instructions` say: to have the user look at a query rather than paste it in chat, call `show_query`; it runs nothing, the user decides whether to open it, and a declined query is not shown again unless the user asks.
+- The tool reads no documents and runs nothing: it never reaches the gate's client or its slots. Its Agent Read Log row has `doc_count` 0 and the arguments, reason included, in the sealed `request_json`.
 
 Both Proposal tools and `list_proposals` write an Agent Read Log row like any tool call, with the arguments, the reason included, in the sealed `request_json`. The server's `instructions` describe the tools, say that a Proposal is a suggestion the user may decline, and tell the Agent to call `list_proposals` before it proposes, to see what it already proposed and what the user decided, and not to propose a declined pair again.
 

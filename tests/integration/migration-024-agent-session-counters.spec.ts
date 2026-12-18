@@ -10,7 +10,7 @@ import { createTempCipher, loadMigrationsFromDisk, latestMigrationVersion } from
 
 const MIGRATION_FILE = path.join(__dirname, '../../electron/db/migrations/024-agent-session-counters.sql');
 /** Refused codes added after migration 024 was merged: its backfill SQL cannot name them. */
-const CODES_ADDED_AFTER_024: readonly string[] = ['NOTE_HAS_VALUE'];
+const CODES_ADDED_AFTER_024: readonly string[] = ['NOTE_HAS_VALUE', 'QUERY_DECLINED', 'QUERY_LIMIT'];
 
 describe('migration 024: stored counters on Agent sessions', () => {
   let db: BetterSqlite3.Database | null = null;

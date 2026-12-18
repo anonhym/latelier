@@ -3,6 +3,7 @@ import type {
   AgentCallSummary,
   AgentCallsQuery,
   AgentFailedCode,
+  AgentQueryRequestSeed,
   AgentRefusedCode,
   AgentSessionEndReason,
   AgentSessionReach,
@@ -36,6 +37,8 @@ const OUTCOME_WORDS: Readonly<Record<AgentRefusedCode | AgentFailedCode, string>
   ALREADY_CONFIGURED: 'already configured',
   PROPOSAL_LIMIT: 'too many open Proposals',
   NOTE_HAS_VALUE: 'Note holds a value',
+  QUERY_DECLINED: 'query declined',
+  QUERY_LIMIT: 'too many queries waiting',
   BUSY: 'busy',
   TIMEOUT: 'timed out',
   CANCELLED: 'cancelled',
@@ -117,7 +120,8 @@ function cutText(row: Pick<AgentCallSummary, 'docCount' | 'tool' | 'appliedLimit
  * The result column: `50 documents · 38 ms`, `50 documents · cut at the limit (50)`,
  * `12 documents · cut at the size limit`, `refused · not open`, `failed · timed out`, or
  * `asked you to open Shop` for a paused call's asking round (X29 §5). A `count`
- * is always one count: the number it holds is the answer, not rows read.
+ * is always one count: the number it holds is the answer, not rows read. A
+ * `show_query` reads nothing: what it did is file a Query request (X30 §20).
  */
 export function resultText(
   row: Pick<AgentCallSummary, 'outcome' | 'docCount' | 'durationMs' | 'truncated' | 'bytes' | 'connectionName' | 'tool' | 'appliedLimits'>,
@@ -125,6 +129,7 @@ export function resultText(
   if (row.outcome === 'INPUT_REQUIRED') return `asked you to open ${row.connectionName ?? 'the Connection'}`;
   const kind = outcomeKind(row.outcome);
   if (kind === 'refused' || kind === 'failed') return `${kind} · ${outcomeWords(row.outcome)}`;
+  if (row.tool === 'show_query') return `filed a query request · ${row.durationMs} ms`;
   const noun = RESULT_NOUNS[row.tool] ?? ITEM_NOUN;
   const counted = row.tool === 'count' ? '1 count' : `${row.docCount} ${row.docCount === 1 ? noun.one : noun.many}`;
   if (row.truncated) return `${counted} · ${cutText(row)}`;
@@ -251,6 +256,36 @@ function skipText(value: unknown): string {
 }
 
 /**
+ * What a tab is filled with from an Agent's own arguments, as JSON text: a
+ * find's or count's filter, sort, projection, limit and skip, or an
+ * aggregate's stages. Null when the text does not parse into that shape, or a
+ * stage writes. One parser for Open as query and for a Query request (X30 §20).
+ */
+function seedFromRequest(tool: 'find' | 'count' | 'aggregate', target: QueryTarget, requestJson: string): QuerySeed | null {
+  let request: unknown;
+  try {
+    request = ejsonParse(requestJson);
+  } catch {
+    return null;
+  }
+  if (!isPlainDocument(request)) return null;
+  const args = request as Record<string, unknown>;
+  if (tool === 'aggregate') {
+    const stages = pipelineStages(Object.hasOwn(args, 'pipeline') ? args.pipeline : undefined);
+    return stages ? { kind: 'aggregate', ...target, stages } : null;
+  }
+  const own = (key: string) => (Object.hasOwn(args, key) ? args[key] : undefined);
+  const queryRaw = documentText(own('filter'), '{}');
+  // A count takes a filter only.
+  const sort = tool === 'find' ? documentText(own('sort'), '') : '';
+  const projectionRaw = tool === 'find' ? documentText(own('projection'), '') : '';
+  if (queryRaw === null || sort === null || projectionRaw === null) return null;
+  const limit = tool === 'find' ? limitText(own('limit')) : '';
+  const skip = tool === 'find' ? skipText(own('skip')) : '';
+  return { kind: 'find', ...target, queryRaw, sort, projectionRaw, limit, skip };
+}
+
+/**
  * What Open as query (and History's Load) fills a tab with, or null when the
  * row offers Copy only: anything but an `ok` find, count or aggregate, a
  * request cut at the size cap, a request that does not parse into that
@@ -260,28 +295,18 @@ export function querySeed(row: AgentCallRow): QuerySeed | null {
   if (row.outcome !== 'ok' || !OPENABLE_TOOLS.has(row.tool)) return null;
   if (row.requestTruncated || row.request === null) return null;
   if (!row.connectionId || !row.database || !row.collection) return null;
-  let request: unknown;
-  try {
-    request = ejsonParse(row.request);
-  } catch {
-    return null;
-  }
-  if (!isPlainDocument(request)) return null;
-  const args = request as Record<string, unknown>;
   const target: QueryTarget = { connectionId: row.connectionId, database: row.database, collection: row.collection };
-  if (row.tool === 'aggregate') {
-    const stages = pipelineStages(Object.hasOwn(args, 'pipeline') ? args.pipeline : undefined);
-    return stages ? { kind: 'aggregate', ...target, stages } : null;
-  }
-  const own = (key: string) => (Object.hasOwn(args, key) ? args[key] : undefined);
-  const queryRaw = documentText(own('filter'), '{}');
-  // A count takes a filter only.
-  const sort = row.tool === 'find' ? documentText(own('sort'), '') : '';
-  const projectionRaw = row.tool === 'find' ? documentText(own('projection'), '') : '';
-  if (queryRaw === null || sort === null || projectionRaw === null) return null;
-  const limit = row.tool === 'find' ? limitText(own('limit')) : '';
-  const skip = row.tool === 'find' ? skipText(own('skip')) : '';
-  return { kind: 'find', ...target, queryRaw, sort, projectionRaw, limit, skip };
+  return seedFromRequest(row.tool as 'find' | 'count' | 'aggregate', target, row.request);
+}
+
+/**
+ * What Open on a Query request fills a tab with (X30 §20): the query main held
+ * for it, parsed as Open as query parses a call. Null when it does not parse,
+ * which main's checks make a defect rather than an Agent's doing.
+ */
+export function queryRequestSeed(seed: AgentQueryRequestSeed): QuerySeed | null {
+  const target: QueryTarget = { connectionId: seed.connectionId, database: seed.database, collection: seed.collection };
+  return seedFromRequest(seed.kind, target, seed.request);
 }
 
 /** Open as query is offered only where `querySeed` has something to open. */

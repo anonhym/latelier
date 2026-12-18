@@ -1,13 +1,26 @@
 import React from 'react';
 import { Button, UnstyledButton } from '@mantine/core';
-import { IconChevronDown, IconChevronRight, IconLink, IconNotes, IconPlugConnectedX } from '@tabler/icons-react';
+import { IconChevronDown, IconChevronRight, IconCode, IconLink, IconNotes, IconPlugConnectedX } from '@tabler/icons-react';
 import { themeVars } from '../../theme/themeVars';
-import { DECLINE, MOVE_BACK, NOT_NOW, REVIEW } from './actionWords';
-import { shortId } from './activityRow';
+import { DECLINE, MOVE_BACK, NOT_NOW, OPEN, REVIEW } from './actionWords';
+import { shortId, type QuerySeed } from './activityRow';
 import { NeedsYouBadge } from './AgentsModeSwitch';
-import { groupNeedsYou, requestLabel, type ConnectionRequestGroup, type ConnectionRequestItem, type LaterItem, type NeedsYouItem, type NeedsYouListItem, type NoteProposalItem, type ProposalItem, type UnreviewedNotesItem } from './needsYou';
+import {
+  groupNeedsYou,
+  requestLabel,
+  type ConnectionRequestGroup,
+  type ConnectionRequestItem,
+  type LaterItem,
+  type NeedsYouItem,
+  type NeedsYouListItem,
+  type NoteProposalItem,
+  type ProposalItem,
+  type QueryRequestItem,
+  type UnreviewedNotesItem,
+} from './needsYou';
 import { NoteProposalReviewDialog } from './NoteProposalReviewDialog';
 import { notesCount, unreviewedSentenceTail } from './noteProposalView';
+import { declineQueryRequest, openQueryRequest } from './queryRequestActions';
 import { ProposalCard } from './ProposalCard';
 import { UnreviewedNotesDialog } from './UnreviewedNotesDialog';
 import { useNoteProposalActions } from './useNoteProposalActions';
@@ -27,6 +40,8 @@ export interface NeedsYouHandlers {
   onReview: (item: ProposalItem) => void;
   /** True when Review opens the Proposal under its row rather than on another page: only then is it a disclosure. */
   reviewsInPlace: (item: ProposalItem) => boolean;
+  /** Fills a tab with a Query request's query, never run (X30 §20): Open as query's own path. */
+  onOpenQuery: (seed: QuerySeed) => void;
 }
 
 /** The sentence of a Connection request (X30 §8). Every name in it came from elsewhere: text only. */
@@ -62,6 +77,16 @@ export function NoteProposalSentence({ item }: { item: NoteProposalItem }) {
   );
 }
 
+/** The sentence of a Query request (X30 §20.2). The names came from the Agent: text only. */
+export function QueryRequestSentence({ item }: { item: QueryRequestItem }) {
+  return (
+    <>
+      <b>{item.agent}</b> wants to show you {item.what} on{' '}
+      <code style={{ fontFamily: MONO, overflowWrap: 'anywhere' }}>{item.namespace}</code>
+    </>
+  );
+}
+
 /** The sentence of an Agent's Unreviewed group (X31 §7). Text only. */
 export function UnreviewedSentence({ item }: { item: UnreviewedNotesItem }) {
   return (
@@ -71,9 +96,55 @@ export function UnreviewedSentence({ item }: { item: UnreviewedNotesItem }) {
   );
 }
 
+/**
+ * The Agent's reason under a Query request, as a Proposal's is shown: plain
+ * text in a quoted style, its line breaks kept, never Markdown, HTML or a link.
+ */
+export function QueryRequestReason({ item }: { item: QueryRequestItem }) {
+  if (item.request.reason === null) return null;
+  return (
+    <figure
+      data-testid="query-request-reason"
+      style={{
+        margin: '6px 0 0',
+        fontSize: T.fsSm,
+        color: T.textMuted,
+        border: `1px dashed ${T.borderMed}`,
+        background: T.surface,
+        borderRadius: T.rs,
+        padding: '6px 8px',
+      }}
+    >
+      <figcaption style={{ fontSize: T.fsXs, color: T.textGhost, marginBottom: 2 }}>In {item.agent}&apos;s words</figcaption>
+      <blockquote style={{ margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontStyle: 'italic' }}>{item.request.reason}</blockquote>
+    </figure>
+  );
+}
+
+/**
+ * How each kind's tile reads. Warning: a Connection request is a refusal, and
+ * Unreviewed Notes are saved Notes nobody has kept yet. Accent: a Proposal, a
+ * Note Proposal and a Query request are suggestions. Each kind named, so a
+ * kind added later fails the typecheck here.
+ */
+function tileFor(kind: NeedsYouItem['kind'] | NeedsYouListItem['kind']): { warn: boolean; Icon: typeof IconLink } {
+  switch (kind) {
+    case 'connection-request':
+    case 'connection-group':
+      return { warn: true, Icon: IconPlugConnectedX };
+    case 'unreviewed-notes':
+      return { warn: true, Icon: IconNotes };
+    case 'note-proposal':
+      return { warn: false, Icon: IconNotes };
+    case 'proposal':
+      return { warn: false, Icon: IconLink };
+    case 'query-request':
+      return { warn: false, Icon: IconCode };
+  }
+}
+
 function IconTile({ kind }: { kind: NeedsYouItem['kind'] | NeedsYouListItem['kind'] }) {
-  const request = kind === 'connection-request' || kind === 'connection-group';
-  const notes = kind === 'note-proposal' || kind === 'unreviewed-notes';
+  const { warn: request, Icon } = tileFor(kind);
   return (
     <span
       aria-hidden
@@ -88,7 +159,7 @@ function IconTile({ kind }: { kind: NeedsYouItem['kind'] | NeedsYouListItem['kin
         color: request ? T.warn : T.accentInk,
       }}
     >
-      {request ? <IconPlugConnectedX size={14} stroke={1.5} /> : notes ? <IconNotes size={14} stroke={1.5} /> : <IconLink size={14} stroke={1.5} />}
+      <Icon size={14} stroke={1.5} />
     </span>
   );
 }
@@ -312,6 +383,42 @@ function NoteProposalRow({ item, first, onReview }: { item: NoteProposalItem; fi
   );
 }
 
+/** A Query request (X30 §20.2): Open fills an unrun tab, Decline refuses it. No Not now: the request already waits here. */
+function QueryRow({ item, handlers, first }: { item: QueryRequestItem; handlers: NeedsYouHandlers; first: boolean }) {
+  // Each button waits for main's answer, so a second click cannot send it again.
+  const [busy, setBusy] = React.useState(false);
+  const act = (run: () => Promise<void>) => {
+    setBusy(true);
+    void run().finally(() => setBusy(false));
+  };
+  const label = `${item.agent} ${item.what} on ${item.namespace}`;
+  return (
+    <li data-testid="needs-you-query" data-request-id={item.request.id}>
+      <Row
+        kind={item.kind}
+        meta={item.meta}
+        first={first}
+        sentence={
+          <>
+            <QueryRequestSentence item={item} />
+            <QueryRequestReason item={item} />
+          </>
+        }
+        actions={
+          <>
+            <Button size="compact-sm" disabled={busy} aria-label={`${OPEN}: ${label}`} onClick={() => act(() => openQueryRequest(item, handlers.onOpenQuery))}>
+              {OPEN}
+            </Button>
+            <Button size="compact-sm" variant="subtle" color="gray" disabled={busy} aria-label={`${DECLINE}: ${label}`} onClick={() => act(() => declineQueryRequest(item))}>
+              {DECLINE}
+            </Button>
+          </>
+        }
+      />
+    </li>
+  );
+}
+
 function UnreviewedRow({ item, first, onReview }: { item: UnreviewedNotesItem; first: boolean; onReview: () => void }) {
   return (
     <li data-testid="needs-you-unreviewed" data-token-id={item.tokenId}>
@@ -348,6 +455,7 @@ function ItemRow({
   reviewing: string | null;
   noteReviews: NoteReviews;
 }) {
+  if (item.kind === 'query-request') return <QueryRow item={item} handlers={handlers} first={first} />;
   if (item.kind === 'note-proposal') return <NoteProposalRow item={item} first={first} onReview={() => noteReviews.note(item)} />;
   if (item.kind === 'unreviewed-notes') return <UnreviewedRow item={item} first={first} onReview={() => noteReviews.unreviewed(item)} />;
   if (item.kind === 'connection-group') {

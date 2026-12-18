@@ -63,6 +63,7 @@ describe('NeedsYouNotifier', () => {
       requests: () => h.svc.openConnectionRequests(),
       proposals: () => h.proposals.list({ status: 'open', limit: 200 }),
       noteProposals: () => h.noteProposals.list({ status: 'open' }),
+      queries: () => h.svc.openQueryRequests(),
       onClick: () => void (clicks += 1),
       log: { warn: (...args) => void warns.push(args) },
       platform,
@@ -86,6 +87,8 @@ describe('NeedsYouNotifier', () => {
       name: 'submit_notes',
       arguments: { connectionId: conn, database: 'shop', collection: 'orders', notes: [{ field, text: 'Where the order is.' }] },
     });
+  const showQuery = () =>
+    open.client.callTool({ name: 'show_query', arguments: { connectionId: conn, database: 'shop', collection: 'orders', kind: 'find', filter: { n: 1 } } });
   const askToOpen = () => closed.client.callTool({ name: 'find', arguments: { connectionId: closedConn, database: 'shop', collection: 'orders' } });
 
   describe('the badge', () => {
@@ -110,6 +113,19 @@ describe('NeedsYouNotifier', () => {
       h.svc.setShared(closedConn, false);
       n.refresh();
       expect(badges.at(-1)).toBe(2);
+    });
+
+    it('counts each Query request, and drops it once the user declines it (X30 §20.4)', async () => {
+      const n = notifier();
+      n.refresh();
+      await showQuery();
+      n.refresh();
+      await propose('customerId');
+      n.refresh();
+      expect(badges).toEqual([1, 2]);
+      h.svc.declineQueryRequest(h.svc.openQueryRequests()[0]!.id);
+      n.refresh();
+      expect(badges).toEqual([1, 2, 1]);
     });
 
     it('does not count a Proposal that was set aside, and counts it again when reopened', async () => {
@@ -177,6 +193,16 @@ describe('NeedsYouNotifier', () => {
   });
 
   describe('the notification', () => {
+    it('tells which Agent wants to show a query on which collection', async () => {
+      h.appState.set(NOTIFY_OUTSIDE_WINDOW_KEY, true);
+      const n = notifier();
+      n.refresh();
+      await showQuery();
+      n.refresh();
+      n.refresh();
+      expect(notices).toEqual([{ title: "L'Atelier", body: 'laptop-claude wants to show you a query on shop.orders' }]);
+    });
+
     it('is off until the user turns it on', async () => {
       const n = notifier();
       n.refresh();

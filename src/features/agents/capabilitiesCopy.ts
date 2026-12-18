@@ -50,6 +50,15 @@ export const TOOL_GROUPS: ReadonlyArray<{ title: string; tools: ReadonlyArray<{ 
       { names: ['list_proposals'], desc: 'List the Proposals it filed, with what you decided.' },
     ],
   },
+  {
+    title: 'Show',
+    tools: [
+      {
+        names: ['show_query'],
+        desc: 'Asks you to look at a query in a tab it fills but never runs. You open it or decline it; nothing runs until you do.',
+      },
+    ],
+  },
 ];
 
 export const LIMITS: ReadonlyArray<{ value: string; caption: string }> = [

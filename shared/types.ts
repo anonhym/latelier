@@ -2023,7 +2023,9 @@ export type AgentRefusedCode =
   | 'PROPOSAL_DECLINED'
   | 'ALREADY_CONFIGURED'
   | 'PROPOSAL_LIMIT'
-  | 'NOTE_HAS_VALUE';
+  | 'NOTE_HAS_VALUE'
+  | 'QUERY_DECLINED'
+  | 'QUERY_LIMIT';
 
 /** Outcomes that are a runtime fault (X27 §17.5). An outcome a later version adds that is not listed as refused is failed. */
 export type AgentFailedCode = 'TIMEOUT' | 'DB_ERROR' | 'UNREACHABLE' | 'INTERNAL' | 'BUSY' | 'CANCELLED';
@@ -2150,6 +2152,42 @@ export interface AgentConnectionRequest {
   lastOutcome: 'refused' | 'waiting';
 }
 
+/** What a Query request opens as: a find in its collection's tab, or a pipeline in an Aggregation tab. */
+export type AgentQueryKind = 'find' | 'aggregate';
+
+/**
+ * A Query request (X30 §20, X28 §4.4): an Agent asked the user to look at a
+ * query in a pre-filled, unrun tab. In main's memory only, per session. Token,
+ * client, folder, database, collection and reason came from the Agent's side:
+ * text only, never markup or a link.
+ */
+export interface AgentQueryRequest {
+  id: string;
+  sessionId: string;
+  tokenName: string | null;
+  clientName: string | null;
+  /** The session's folder in display form, or null. Reported by the bridge, not proven. */
+  folder: string | null;
+  connectionId: string;
+  connectionName: string;
+  database: string;
+  collection: string;
+  kind: AgentQueryKind;
+  /** The Agent's own words, or null when it gave none. */
+  reason: string | null;
+  createdAt: string;
+}
+
+/** What Open on a Query request answers: the target and the query parts as the Agent sent them, as JSON text. */
+export interface AgentQueryRequestSeed {
+  kind: AgentQueryKind;
+  connectionId: string;
+  database: string;
+  collection: string;
+  /** For a find, its `filter`, `projection`, `sort`, `limit` and `skip` when sent; for an aggregate, its `pipeline`. */
+  request: string;
+}
+
 /** The MCP clients a setup can be copied for (X27 §16.8). */
 export type SnippetClient = 'claude-code-cli' | 'claude-code' | 'claude-desktop' | 'cursor';
 
@@ -2199,6 +2237,8 @@ export interface AgentAccessState {
   privilege: Record<string, PrivilegeResult>;
   /** Shared Connections an Agent asked for while they were closed, newest first (X27 §16.6). */
   connectionRequests: AgentConnectionRequest[];
+  /** Queries Agents asked the user to look at, oldest first (X30 §20). Without the query itself. */
+  queryRequests: AgentQueryRequest[];
 }
 
 // ─── Agent Proposals (X28) ───────────────────────────────────────────────────

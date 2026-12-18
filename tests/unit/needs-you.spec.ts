@@ -1,8 +1,8 @@
 // X30 §8: one Needs you list for Home, a session page and the toasts —
 // Connection requests and pending Proposals merged, Later apart and uncounted.
 import { describe, expect, it } from 'vitest';
-import type { AgentConnectionRequest } from '@shared/types';
-import { forSession, groupNeedsYou, laterItems, needsYouBySession, needsYouCount, needsYouItems, proposalItem, requestLabel } from '../../src/features/agents/needsYou';
+import type { AgentConnectionRequest, AgentQueryRequest } from '@shared/types';
+import { forSession, groupNeedsYou, laterItems, needsYouBySession, needsYouCount, needsYouItems, proposalItem, queryWhat, requestLabel } from '../../src/features/agents/needsYou';
 import { backer, proposal } from '../helpers/agentProposalFixture';
 import { noteLine, noteProposal, unreviewedNote } from '../helpers/noteProposalFixture';
 
@@ -23,6 +23,22 @@ const request = (over: Partial<AgentConnectionRequest> = {}): AgentConnectionReq
   database: 'shop',
   collection: 'orders',
   lastOutcome: 'refused',
+  ...over,
+});
+
+const queryRequest = (over: Partial<AgentQueryRequest> = {}): AgentQueryRequest => ({
+  id: 'q1',
+  sessionId: 's1',
+  tokenName: 'laptop-claude',
+  clientName: 'claude-code',
+  folder: '~/Projects/shop-api',
+  connectionId: 'c-shop',
+  connectionName: 'Shop (prod)',
+  database: 'shop',
+  collection: 'orders',
+  kind: 'find',
+  reason: 'Orders still open',
+  createdAt: minutesAgo(1),
   ...over,
 });
 
@@ -190,6 +206,48 @@ describe('laterItems', () => {
     );
     expect(items[0]?.meta).toContain('~/Projects/shop-api');
     expect(items.map((i) => i.key)).toEqual(['proposal:l-new', 'proposal:l-old']);
+  });
+});
+
+describe('Query requests (X30 §20)', () => {
+  it('counts each one beside the requests and Proposals', () => {
+    const state = { connectionRequests: [request()], queryRequests: [queryRequest(), queryRequest({ id: 'q2' })] };
+    expect(needsYouCount(state, [proposal({ id: 'p' })])).toBe(4);
+    expect(needsYouCount({ connectionRequests: [], queryRequests: [queryRequest()] }, [])).toBe(1);
+  });
+
+  it('builds an item: who asks, a find or an aggregation, on which namespace, and its meta', () => {
+    const [item] = needsYouItems({ connectionRequests: [], queryRequests: [queryRequest()] }, NOW, [], []);
+    expect(item).toEqual({
+      kind: 'query-request',
+      key: 'query:q1',
+      request: queryRequest(),
+      sessionId: 's1',
+      agent: 'laptop-claude',
+      what: 'a find',
+      namespace: 'shop.orders',
+      at: minutesAgo(1),
+      meta: 'claude-code · ~/Projects/shop-api · 1m ago',
+    });
+    expect(queryWhat('aggregate')).toBe('an aggregation');
+    expect(queryWhat('find')).toBe('a find');
+  });
+
+  it('names an Agent with no name "An Agent", and leaves unknown parts out of the meta', () => {
+    const [item] = needsYouItems({ connectionRequests: [], queryRequests: [queryRequest({ tokenName: null, clientName: null, folder: null })] }, NOW, [], []);
+    expect(item).toMatchObject({ agent: 'An Agent', meta: '1m ago' });
+  });
+
+  it('merges with the other items newest first, and never groups', () => {
+    const state = { connectionRequests: [request()], queryRequests: [queryRequest({ id: 'old', createdAt: minutesAgo(9) }), queryRequest({ id: 'new', createdAt: minutesAgo(0) })] };
+    const items = needsYouItems(state, NOW, [], []);
+    expect(items.map((i) => i.key)).toEqual(['query:new', 's1\u0000c-shop', 'query:old']);
+    expect(groupNeedsYou(items).map((i) => i.kind)).toEqual(['query-request', 'connection-group', 'query-request']);
+  });
+
+  it("belongs to the session that filed it", () => {
+    const state = { connectionRequests: [], queryRequests: [queryRequest({ id: 'a' }), queryRequest({ id: 'b', sessionId: 's2' })] };
+    expect(forSession(needsYouItems(state, NOW, [], []), 's2').map((i) => i.key)).toEqual(['query:b']);
   });
 });
 

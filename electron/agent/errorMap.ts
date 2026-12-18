@@ -1,7 +1,7 @@
 import { BSON, MongoError, MongoNetworkError, MongoServerSelectionError, MongoTopologyClosedError } from 'mongodb';
 import { ZodError } from 'zod';
 import { isMaxTimeMSExpired } from '../mongo/errors.ts';
-import { AGENT_OPEN_TIMEOUT_MS, MAX_QUEUE_WAIT_MS, MAX_RUNNING, MAX_WAITING } from './agentLimits.ts';
+import { AGENT_OPEN_TIMEOUT_MS, MAX_OPEN_QUERY_REQUESTS, MAX_QUEUE_WAIT_MS, MAX_RUNNING, MAX_WAITING } from './agentLimits.ts';
 import { invalidInputText } from './invalidInput.ts';
 import { misspeltSentence, misspeltToken, type Misspelt } from './misspeltOperator.ts';
 import { hintFor, safeCodeName } from './serverHints.ts';
@@ -28,6 +28,9 @@ export const AGENT_ERROR_CODES = [
   'PROPOSAL_LIMIT',
   // X31 §5.4: submit_notes refuses a Note the value scan flags.
   'NOTE_HAS_VALUE',
+  // X28 §4.4: refusals of show_query.
+  'QUERY_DECLINED',
+  'QUERY_LIMIT',
 ] as const;
 
 export type AgentErrorCode = (typeof AGENT_ERROR_CODES)[number];
@@ -62,6 +65,8 @@ const DEFAULT_MESSAGES: Record<AgentErrorCode, string> = {
   ALREADY_CONFIGURED: 'A Reference Rule already covers this source field.',
   PROPOSAL_LIMIT: 'This Agent already has 20 open Proposals. Wait until the user decides some of them.',
   NOTE_HAS_VALUE: 'A Note, or a name or field path it sits on, holds what looks like a value copied from the data. Notes describe data and must not contain it.',
+  QUERY_DECLINED: 'The user declined to look at this query. Do not show it again unless asked.',
+  QUERY_LIMIT: `This session already has ${MAX_OPEN_QUERY_REQUESTS} queries waiting for the user. Wait until the user opens or declines some of them.`,
 };
 
 /** A call that waited its whole turn for a slot and was not run. */

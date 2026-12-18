@@ -17,6 +17,7 @@ import {
   outcomeTint,
   outcomeWords,
   querySeed,
+  queryRequestSeed,
   requestText,
   resultText,
   rowKind,
@@ -83,6 +84,9 @@ describe('result text', () => {
 
   it('reads a count as one count, whatever number it holds', () => {
     expect(resultText(callRow({ tool: 'count', docCount: 18_204 }))).toBe('1 count · 38 ms');
+    // show_query reads nothing: its row says what it did, never "0 items" (X30 §20).
+    expect(resultText(callRow({ tool: 'show_query', docCount: 0 }))).toBe('filed a query request · 38 ms');
+    expect(resultText(callRow({ tool: 'show_query', outcome: 'QUERY_LIMIT' }))).toBe('refused · too many queries waiting');
   });
 
   it('says a result was cut at the limit, with the limit', () => {
@@ -158,6 +162,9 @@ describe('result text', () => {
       PROPOSAL_DECLINED: 'pair declined',
       ALREADY_CONFIGURED: 'already configured',
       PROPOSAL_LIMIT: 'too many open Proposals',
+      NOTE_HAS_VALUE: 'Note holds a value',
+      QUERY_DECLINED: 'query declined',
+      QUERY_LIMIT: 'too many queries waiting',
     };
     for (const [code, text] of Object.entries(words)) expect(outcomeWords(code)).toBe(text);
     expect(outcomeWords('SOMETHING_NEW')).toBe('SOMETHING_NEW');
@@ -244,6 +251,38 @@ describe('requestText', () => {
   it('shows text that is not JSON as stored, and nothing when none was stored', () => {
     expect(requestText(callRow({ request: 'not json' }))).toBe('not json');
     expect(requestText(callRow({ request: null }))).toBeNull();
+  });
+});
+
+describe('queryRequestSeed (X30 §20)', () => {
+  const target = { connectionId: 'c-shop', database: 'shop', collection: 'orders' };
+
+  it('fills a find tab from what main held, as Open as query reads a call', () => {
+    expect(queryRequestSeed({ kind: 'find', ...target, request: '{"filter":{"status":"open"},"sort":{"at":-1},"projection":{"_id":0},"limit":20,"skip":40}' })).toEqual({
+      kind: 'find',
+      ...target,
+      queryRaw: '{"status":"open"}',
+      sort: '{"at":-1}',
+      projectionRaw: '{"_id":0}',
+      limit: '20',
+      skip: '40',
+    });
+  });
+
+  it('fills an empty filter for a find sent without one', () => {
+    expect(queryRequestSeed({ kind: 'find', ...target, request: '{}' })).toMatchObject({ kind: 'find', queryRaw: '{}', sort: '', projectionRaw: '', limit: '', skip: '' });
+  });
+
+  it('fills an aggregation tab with its stages', () => {
+    const seed = queryRequestSeed({ kind: 'aggregate', ...target, request: '{"pipeline":[{"$match":{"a":1}},{"$limit":5}]}' });
+    expect(seed?.kind).toBe('aggregate');
+    expect(seed?.kind === 'aggregate' && seed.stages.map((s) => s.op)).toEqual(['$match', '$limit']);
+  });
+
+  it('opens nothing it cannot read, or a stage that writes', () => {
+    expect(queryRequestSeed({ kind: 'find', ...target, request: 'not json' })).toBeNull();
+    expect(queryRequestSeed({ kind: 'find', ...target, request: '[]' })).toBeNull();
+    expect(queryRequestSeed({ kind: 'aggregate', ...target, request: '{"pipeline":[{"$out":"x"}]}' })).toBeNull();
   });
 });
 

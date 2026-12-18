@@ -9,7 +9,8 @@ import { laterItems, needsYouItems } from '../../src/features/agents/needsYou';
 import { resetProposalStore } from '../../src/features/agents/proposalStore';
 import { noteProposal, unreviewedNote } from '../helpers/noteProposalFixture';
 import { refreshUnreviewedNotes, resetUnreviewedNotesStore } from '../../src/features/agents/unreviewedNotesStore';
-import type { AgentConnectionRequest, AgentNoteProposal, AgentNoteProposalDecideInput, AgentNoteProposalDecideResult, AgentProposal, Note } from '@shared/types';
+import type { AgentConnectionRequest, AgentNoteProposal, AgentNoteProposalDecideInput, AgentNoteProposalDecideResult, AgentProposal, AgentQueryRequest, Note } from '@shared/types';
+import { notify } from '../../src/theme/notifications';
 
 afterEach(() => {
   uninstallAtelierMock();
@@ -30,7 +31,7 @@ function mount(proposals: AgentProposal[], reviewing: string | null = null) {
       check: async () => ({ kind: 'not-open' as const, connectionName: 'Shop (prod)' }),
     },
   });
-  const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(async () => {}), onReview: vi.fn(), reviewsInPlace: (item) => item.proposal.id !== 'p-elsewhere' };
+  const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(async () => {}), onReview: vi.fn(), reviewsInPlace: (item) => item.proposal.id !== 'p-elsewhere', onOpenQuery: vi.fn() };
   render(
     <NeedsYouList
       items={needsYouItems(null, NOW, proposals, [])}
@@ -146,7 +147,7 @@ describe('Needs you, grouped by Connection', () => {
 
   function mountRequests(requests: AgentConnectionRequest[], proposals: AgentProposal[] = []) {
     installAtelierMock({ agentProposals: { list: async () => [] } });
-    const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(async () => {}), onReview: vi.fn(), reviewsInPlace: () => true };
+    const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(async () => {}), onReview: vi.fn(), reviewsInPlace: () => true, onOpenQuery: vi.fn() };
     render(
       <NeedsYouList
         items={needsYouItems({ connectionRequests: requests }, NOW, proposals, [])}
@@ -279,7 +280,7 @@ describe('Needs you, Notes', () => {
     });
     resetUnreviewedNotesStore();
     const noteProposals = opts.noteProposals ?? [];
-    const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(async () => {}), onReview: vi.fn(), reviewsInPlace: () => false };
+    const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(async () => {}), onReview: vi.fn(), reviewsInPlace: () => false, onOpenQuery: vi.fn() };
     const more = { noteProposals, unreviewedNotes: opts.unreviewed ?? [] };
     render(
       <NeedsYouList
@@ -290,6 +291,13 @@ describe('Needs you, Notes', () => {
     );
     return { decide, reopen, later, keep, remove, deleteUnreviewed };
   };
+
+  it('draws a Note Proposal on the accent tile, as a suggestion, and the Unreviewed group on the warning tile', () => {
+    mountNotes({ noteProposals: [noteProposal()], unreviewed: [unreviewedNote()] });
+    const tile = (testId: string) => (screen.getByTestId(testId).querySelector('span[aria-hidden]') as HTMLElement).style.background;
+    expect(tile('needs-you-note-proposal')).toBe('var(--atelier-accent-soft)');
+    expect(tile('needs-you-unreviewed')).toBe('var(--atelier-warn-soft)');
+  });
 
   it('lists a pending Note Proposal in words, with Review and Decline', () => {
     mountNotes({ noteProposals: [noteProposal()] });
@@ -361,5 +369,83 @@ describe('Needs you, Notes', () => {
     await waitFor(() => expect(m.keep).toHaveBeenCalledWith({ id: 'n1' }));
     expect(within(rows[0]!).getByRole('button', { name: 'Edit: shop.orders.status' })).toBeTruthy();
     expect(within(rows[0]!).getByRole('button', { name: 'Delete: shop.orders.status' })).toBeTruthy();
+  });
+});
+
+describe('Needs you: a Query request (X30 §20.2)', () => {
+  const query = (over: Partial<AgentQueryRequest> = {}): AgentQueryRequest => ({
+    id: 'q1',
+    sessionId: 's1',
+    tokenName: 'laptop-claude',
+    clientName: 'claude-code',
+    folder: null,
+    connectionId: 'c-shop',
+    connectionName: 'Shop (prod)',
+    database: 'shop',
+    collection: 'orders',
+    kind: 'find',
+    reason: 'Orders still open\n<b>not markup</b>',
+    createdAt: '2026-11-27T10:28:00.000Z',
+    ...over,
+  });
+
+  function mountQuery(request: AgentQueryRequest, agentAccess: Record<string, unknown> = {}) {
+    const openQueryRequest = vi.fn(async () => ({ kind: 'find' as const, connectionId: 'c-shop', database: 'shop', collection: 'orders', request: '{"filter":{"status":"open"},"limit":20}' }));
+    const declineQueryRequest = vi.fn(async () => ({ ok: true as const }));
+    installAtelierMock({ agentProposals: { list: async () => [] }, agentAccess: { openQueryRequest, declineQueryRequest, ...agentAccess } });
+    const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(async () => {}), onReview: vi.fn(), reviewsInPlace: () => true, onOpenQuery: vi.fn() };
+    render(<NeedsYouList items={needsYouItems({ connectionRequests: [], queryRequests: [request] }, NOW, [], [])} later={[]} handlers={handlers} reviewing={null} />);
+    return { handlers, openQueryRequest, declineQueryRequest };
+  }
+
+  it('says who wants to show what on which collection, with the reason quoted as plain text', () => {
+    mountQuery(query());
+    const row = screen.getByTestId('needs-you-query');
+    expect(row.textContent).toContain('laptop-claude wants to show you a find on shop.orders');
+    const reason = within(row).getByTestId('query-request-reason');
+    expect(reason.textContent).toContain("In laptop-claude's words");
+    const quote = reason.querySelector('blockquote')!;
+    expect(quote.textContent).toBe('Orders still open\n<b>not markup</b>');
+    expect(quote.querySelector('b')).toBeNull();
+    expect(quote.style.fontStyle).toBe('italic');
+    // Open and Decline only: the request already waits here, so there is no Not now.
+    expect(within(row).getAllByRole('button').map((b) => b.textContent)).toEqual(['Open', 'Decline']);
+  });
+
+  it('names an aggregation, and shows no reason box when the Agent gave none', () => {
+    mountQuery(query({ kind: 'aggregate', reason: null }));
+    const row = screen.getByTestId('needs-you-query');
+    expect(row.textContent).toContain('wants to show you an aggregation on shop.orders');
+    expect(within(row).queryByTestId('query-request-reason')).toBeNull();
+  });
+
+  it('Open asks main for the query and fills a tab with it, never run', async () => {
+    const m = mountQuery(query());
+    fireEvent.click(screen.getByRole('button', { name: 'Open: laptop-claude a find on shop.orders' }));
+    await waitFor(() => expect(m.handlers.onOpenQuery).toHaveBeenCalledTimes(1));
+    expect(m.openQueryRequest).toHaveBeenCalledWith({ id: 'q1' });
+    expect(m.handlers.onOpenQuery).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'find', connectionId: 'c-shop', database: 'shop', collection: 'orders', queryRaw: '{"status":"open"}', limit: '20' }),
+    );
+  });
+
+  it('says the query is no longer waiting when main has dropped it, and opens nothing', async () => {
+    const error = vi.spyOn(notify, 'error').mockImplementation(() => undefined as never);
+    const m = mountQuery(query(), {
+      openQueryRequest: vi.fn(async () => {
+        throw { code: 'NOT_FOUND', message: 'This query is no longer waiting.' };
+      }),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open: laptop-claude a find on shop.orders' }));
+    await waitFor(() => expect(error).toHaveBeenCalledWith('This query is no longer waiting.'));
+    expect(m.handlers.onOpenQuery).not.toHaveBeenCalled();
+  });
+
+  it('Decline refuses it in main, with no confirm, and opens nothing', async () => {
+    const m = mountQuery(query());
+    fireEvent.click(screen.getByRole('button', { name: 'Decline: laptop-claude a find on shop.orders' }));
+    await waitFor(() => expect(m.declineQueryRequest).toHaveBeenCalledWith({ id: 'q1' }));
+    expect(m.handlers.onOpenQuery).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

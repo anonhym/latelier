@@ -277,7 +277,7 @@ describe('a submit_notes call, opened', () => {
 });
 
 describe('the toast for a Note Proposal', () => {
-  const handlers: AgentToastHandlers = { onOpenConnection: vi.fn(), onViewSession: vi.fn(), onReview: vi.fn(), onOpenAgents: vi.fn() };
+  const handlers: AgentToastHandlers = { onOpenConnection: vi.fn(), onViewSession: vi.fn(), onReview: vi.fn(), onOpenAgents: vi.fn(), onOpenQuery: vi.fn() };
   function mount(noteProposals: AgentNoteProposal[], loaded = true) {
     const later = vi.fn(async () => ({ ok: true as const }));
     installAtelierMock({ agentNoteProposals: { later, list: async () => [] } });

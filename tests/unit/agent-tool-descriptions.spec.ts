@@ -33,15 +33,16 @@ describe('what an Agent reads in tools/list', () => {
     }
   });
 
-  it('marks every read as read-only and idempotent, and only propose_reference_rule and submit_notes as writes', () => {
+  it('marks every read as read-only and idempotent, and only propose_reference_rule, submit_notes and show_query as writes', () => {
     for (const entry of entries) {
-      const writes = entry.name === 'propose_reference_rule' || entry.name === 'submit_notes';
+      const writes = entry.name === 'propose_reference_rule' || entry.name === 'submit_notes' || entry.name === 'show_query';
       expect(entry.annotations.readOnlyHint, entry.name).toBe(!writes);
       expect(entry.annotations.idempotentHint, entry.name).toBe(true);
       expect(entry.annotations.openWorldHint, entry.name).toBe(false);
     }
     expect(entries.find((e) => e.name === 'propose_reference_rule')!.annotations.destructiveHint).toBe(false);
     expect(entries.find((e) => e.name === 'submit_notes')!.annotations.destructiveHint).toBe(false);
+    expect(entries.find((e) => e.name === 'show_query')!.annotations.destructiveHint).toBe(false);
   });
 
   it('describes the stages of a pipeline as well as the pipeline', () => {

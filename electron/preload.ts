@@ -209,6 +209,8 @@ const api: IpcApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.agentAccessCallEvent, listener);
     },
     dismissRequest: (input) => call(IPC_CHANNELS.agentAccessDismissRequest, input),
+    openQueryRequest: (input) => call(IPC_CHANNELS.agentAccessOpenQueryRequest, input),
+    declineQueryRequest: (input) => call(IPC_CHANNELS.agentAccessDeclineQueryRequest, input),
     connectClient: (input) => call(IPC_CHANNELS.agentAccessConnectClient, input),
     copySetup: (input) => call(IPC_CHANNELS.agentAccessCopySetup, input),
     renameToken: (input) => call(IPC_CHANNELS.agentAccessRenameToken, input),

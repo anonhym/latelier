@@ -21,6 +21,12 @@ const NO_PROPOSALS = {
 };
 
 /** No test here files or reads a Note Proposal: a call that reaches one is a bug in the test. */
+/** `show_query` is not under test here: filing a request is a test failure. */
+const NO_QUERY_REQUESTS = {
+  plan: () => {
+    throw new Error('not under test');
+  },
+};
 const NO_NOTE_PROPOSALS = {
   submit: (): never => {
     throw new Error('no Note Proposals in this test');
@@ -65,7 +71,7 @@ function context(options: FakeOptions): ToolContext {
       };
     },
   };
-  return { gate: gate as unknown as AgentGate, session, signal: new AbortController().signal, log: { warn: (...args: unknown[]) => options.warned?.push(args) }, refs: { effective: () => [] }, notes: { effective: () => [] }, proposals: NO_PROPOSALS, noteProposals: NO_NOTE_PROPOSALS };
+  return { gate: gate as unknown as AgentGate, session, signal: new AbortController().signal, log: { warn: (...args: unknown[]) => options.warned?.push(args) }, refs: { effective: () => [] }, notes: { effective: () => [] }, proposals: NO_PROPOSALS, noteProposals: NO_NOTE_PROPOSALS, queryRequests: NO_QUERY_REQUESTS };
 }
 
 const names = (count: number, prefix = 'db'): string[] => Array.from({ length: count }, (_, i) => `${prefix}${String(i).padStart(6, '0')}`);

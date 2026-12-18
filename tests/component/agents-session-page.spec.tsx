@@ -76,6 +76,7 @@ function mount(
   const endSession = vi.fn(async () => ({ ok: true as const }));
   const revokeToken = vi.fn(async () => ({ ok: true as const }));
   const dismissRequest = vi.fn(async () => ({ ok: true as const }));
+  const openQueryRequest = vi.fn(async () => ({ kind: 'find' as const, connectionId: 'c1', database: 'shop', collection: 'orders', request: '{}' }));
   const getSession = vi.fn(async ({ id }: { id: string }) => {
     const hit = (opts.stored ?? []).find((r) => r.id === id);
     return hit ? { session: hit, olderId: opts.olderId ?? null, newerId: opts.newerId ?? null } : null;
@@ -93,6 +94,7 @@ function mount(
       endSession,
       revokeToken,
       dismissRequest,
+      openQueryRequest,
       onCall: (cb) => {
         listeners.add(cb);
         return () => listeners.delete(cb);
@@ -126,6 +128,28 @@ function mount(
 }
 
 describe('the session page', () => {
+  it("lists this session's Query requests under Needs you, and Open fills a tab from there (X30 §20.2)", async () => {
+    const query = (id: string, sessionId: string) => ({
+      id,
+      sessionId,
+      tokenName: 'laptop-claude',
+      clientName: 'claude-code',
+      folder: null,
+      connectionId: 'c1',
+      connectionName: 'Shop',
+      database: 'shop',
+      collection: id === 'mine' ? 'orders' : 'users',
+      kind: 'find' as const,
+      reason: null,
+      createdAt: ago(1),
+    });
+    const m = mount({ state: { ...STATE, queryRequests: [query('mine', 's1'), query('theirs', 's2')] } });
+    const rows = await screen.findAllByTestId('needs-you-query');
+    expect(rows.map((r) => r.dataset.requestId)).toEqual(['mine']);
+    fireEvent.click(within(rows[0]!).getByRole('button', { name: /^Open: / }));
+    await waitFor(() => expect(m.onOpenQuery).toHaveBeenCalledWith(expect.objectContaining({ kind: 'find', collection: 'orders' })));
+  });
+
   it('shows each identity value with where it comes from', async () => {
     mount();
     const identity = await screen.findByTestId('session-identity');

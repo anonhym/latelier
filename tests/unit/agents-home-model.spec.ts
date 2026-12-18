@@ -409,6 +409,28 @@ describe('needsYou', () => {
     expect(needsYouBySession(null, []).size).toBe(0);
   });
 
+  it('counts the Query requests of each session, beside its Connection requests (X30 §20)', () => {
+    const query = (id: string, sessionId: string) => ({
+      id,
+      sessionId,
+      tokenName: 'laptop-claude',
+      clientName: null,
+      folder: null,
+      connectionId: 'c1',
+      connectionName: 'Shop',
+      database: 'shop',
+      collection: 'orders',
+      kind: 'find' as const,
+      reason: null,
+      createdAt: minutesAgo(1),
+    });
+    const by = needsYouBySession({ connectionRequests: [request()], queryRequests: [query('q1', 's1'), query('q2', 's3')] }, []);
+    expect([...by.entries()]).toEqual([
+      ['s1', 2],
+      ['s3', 1],
+    ]);
+  });
+
   it('counts the pending Proposals each session backs, beside its requests', () => {
     const by = needsYouBySession({ connectionRequests: [request()] }, [
       proposal({ id: 'p1', backers: [backer({ sessionId: 's1' }), backer({ tokenId: 't2', sessionId: 's2' }), backer({ tokenId: 't3', sessionId: null })] }),

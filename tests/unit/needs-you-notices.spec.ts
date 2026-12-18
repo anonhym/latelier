@@ -64,6 +64,18 @@ describe('needsYouEntries and needsYouCount', () => {
     expect(needsYouEntries([req('c1', { tokenName: '' })], [])[0]!.agent).toBe('An Agent');
   });
 
+  it('counts each Query request as an item of its own, keyed apart from the others (X30 §20.4)', () => {
+    const queries = [
+      { id: 'x', tokenName: 'laptop-claude', database: 'shop', collection: 'orders' },
+      { id: 'q2', tokenName: null, database: 'shop', collection: 'orders' },
+    ];
+    expect(needsYouCount([req('x')], [proposal('x', 'pending')], [], queries)).toBe(4);
+    expect(needsYouEntries([], [], [], queries)).toEqual([
+      { key: 'query:x', kind: 'query', agent: 'laptop-claude', connectionName: '', namespace: 'shop.orders' },
+      { key: 'query:q2', kind: 'query', agent: 'An Agent', connectionName: '', namespace: 'shop.orders' },
+    ]);
+  });
+
   it('names a Proposal by its first backer, and tolerates one with no backer', () => {
     const p = { id: 'p1', status: 'pending' as const, backers: [{ tokenName: 'first' }, { tokenName: 'second' }] };
     expect(needsYouEntries([], [p])[0]!.agent).toBe('first');
@@ -102,6 +114,17 @@ describe('notificationsFor', () => {
     expect(notificationsFor(new Set(), [connection, filed], false, true)).toEqual([
       { key: 'connection:c1', title: "L'Atelier", body: 'laptop-claude asks you to open Shop (prod)' },
       { key: 'proposal:p1', title: "L'Atelier", body: 'laptop-claude proposes a Reference Rule' },
+    ]);
+  });
+
+  it('words a Query request by its Agent and namespace, and stands alone without one', () => {
+    const query: NeedsYouEntry = { key: 'query:q1', kind: 'query', agent: 'laptop-claude', connectionName: '', namespace: 'shop.orders' };
+    const bare: NeedsYouEntry = { key: 'query:q2', kind: 'query', agent: 'laptop-claude', connectionName: '', namespace: '\u0007' };
+    const none: NeedsYouEntry = { key: 'query:q3', kind: 'query', agent: 'laptop-claude', connectionName: '' };
+    expect(notificationsFor(new Set(), [query, bare, none], false, true).map((n) => n.body)).toEqual([
+      'laptop-claude wants to show you a query on shop.orders',
+      'laptop-claude wants to show you a query on a collection',
+      'laptop-claude wants to show you a query on a collection',
     ]);
   });
 

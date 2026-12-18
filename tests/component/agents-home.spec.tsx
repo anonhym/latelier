@@ -106,7 +106,7 @@ function mount(
   });
   const onNavigate = vi.fn();
   const openConnection = vi.fn();
-  const props = { connections: opts.connections ?? CONNECTIONS, onNavigate, openConnection };
+  const props = { connections: opts.connections ?? CONNECTIONS, onNavigate, openConnection, onOpenQuery: vi.fn() };
   const view = render(<HomeWithActivity state={opts.state ?? agentState()} {...props} />);
   return {
     api,

@@ -1,4 +1,4 @@
-import type { ConnectionRequestItem, NeedsYouItem, NoteProposalItem, ProposalItem } from './needsYou';
+import type { ConnectionRequestItem, NeedsYouItem, NoteProposalItem, ProposalItem, QueryRequestItem } from './needsYou';
 
 /**
  * Agent toasts (X30 §10.1), as a pure state step. Each new
@@ -114,17 +114,25 @@ export function hideNoteProposalToasts(prev: ToastState, items: readonly NeedsYo
   return open.length === prev.open.length ? prev : { ...prev, open };
 }
 
+/** Hides every Query request toast at once: what Open on the folded query toast acts on. */
+export function hideQueryToasts(prev: ToastState, items: readonly NeedsYouItem[]): ToastState {
+  return hideKind(prev, items, 'query-request');
+}
+
 export type ToastCard =
   | { kind: 'request'; key: string; item: ConnectionRequestItem }
   | { kind: 'proposal'; key: string; item: ProposalItem }
   | { kind: 'note-proposal'; key: string; item: NoteProposalItem }
+  | { kind: 'query'; key: string; item: QueryRequestItem }
   | { kind: 'fold'; key: 'fold'; count: number }
   /** `agent` is the one Agent every folded Proposal came from, else null. */
   | { kind: 'proposal-fold'; key: 'proposal-fold'; count: number; agent: string | null }
   /** One Agent's Note Proposals; `tokenId` names the Agent, `key` carries it so two Agents' folds never collide. */
-  | { kind: 'note-proposal-fold'; key: string; count: number; agent: string; tokenId: string };
+  | { kind: 'note-proposal-fold'; key: string; count: number; agent: string; tokenId: string }
+  /** `agent` is the one Agent every folded Query request came from, else null. */
+  | { kind: 'query-fold'; key: 'query-fold'; count: number; agent: string | null };
 
-type SingleCard = Extract<ToastCard, { kind: 'request' | 'proposal' | 'note-proposal' }>;
+type SingleCard = Extract<ToastCard, { kind: 'request' | 'proposal' | 'note-proposal' | 'query' }>;
 
 /**
  * Folds one kind of card into one from the fourth, where the newest of them
@@ -164,9 +172,8 @@ export function toastCards(state: ToastState, items: readonly NeedsYouItem[], ne
   for (const key of state.open) {
     const item = byKey.get(key);
     if (!item) continue;
-    if (item.kind === 'proposal') cards.push({ kind: 'proposal', key, item });
-    else if (item.kind === 'note-proposal') cards.push({ kind: 'note-proposal', key, item });
-    else if (item.kind === 'connection-request') cards.push({ kind: 'request', key, item });
+    const card = cardFor(key, item);
+    if (card !== null) cards.push(card);
   }
   const requestsFolded = foldKind(cards, 'request', (singles) => ({ kind: 'fold', key: 'fold', count: singles.length }));
   const proposalsFolded = foldKind(requestsFolded, 'proposal', (singles) => ({
@@ -175,7 +182,27 @@ export function toastCards(state: ToastState, items: readonly NeedsYouItem[], ne
     count: singles.length,
     agent: soleAgent(singles),
   }));
-  return foldNoteProposals(proposalsFolded);
+  const queriesFolded = foldKind(proposalsFolded, 'query', (singles) => ({ kind: 'query-fold', key: 'query-fold', count: singles.length, agent: soleAgent(singles) }));
+  return foldNoteProposals(queriesFolded);
+}
+
+/**
+ * Each kind named, so a kind added later fails the typecheck here rather than
+ * drawing as another's card. Unreviewed Notes are already saved: they never toast.
+ */
+function cardFor(key: string, item: NeedsYouItem): SingleCard | null {
+  switch (item.kind) {
+    case 'connection-request':
+      return { kind: 'request', key, item };
+    case 'proposal':
+      return { kind: 'proposal', key, item };
+    case 'note-proposal':
+      return { kind: 'note-proposal', key, item };
+    case 'query-request':
+      return { kind: 'query', key, item };
+    case 'unreviewed-notes':
+      return null;
+  }
 }
 
 /**
@@ -229,4 +256,9 @@ export function proposalFoldTitle(count: number, agent: string | null): string {
 /** The folded Note Proposal card's title: "{n} Note Proposals from {Agent}". */
 export function noteProposalFoldTitle(count: number, agent: string): string {
   return `${count} Note Proposals from ${agent}`;
+}
+
+/** The folded query card's title (X30 §20.3): "{n} queries from {Agent}", or "{n} Agent queries" when they come from several. */
+export function queryFoldTitle(count: number, agent: string | null): string {
+  return agent === null ? `${count} Agent queries` : `${count} queries from ${agent}`;
 }

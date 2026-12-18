@@ -36,6 +36,7 @@ export const AGENT_ACCESS_OFF: AgentAccessState = {
   platformCaveat: null,
   privilege: {},
   connectionRequests: [],
+  queryRequests: [],
 };
 
 export function installAtelierMock(overrides: Deep<IpcApi> = {}): IpcApi {
@@ -98,6 +99,8 @@ export function installAtelierMock(overrides: Deep<IpcApi> = {}): IpcApi {
       endSession: async () => ({ ok: true as const }),
       onCall: () => () => {},
       dismissRequest: async () => ({ ok: true as const }),
+      openQueryRequest: async () => ({ kind: 'find' as const, connectionId: 'c1', database: 'db', collection: 'coll', request: '{}' }),
+      declineQueryRequest: async () => ({ ok: true as const }),
       connectClient: async () => ({ tokenId: 'agent-token-1', copiedAt: '2026-11-19T00:00:00.000Z' }),
       copySetup: async ({ id }) => ({ tokenId: id, copiedAt: '2026-11-19T00:00:00.000Z' }),
       renameToken: async ({ id, name }) => ({
@@ -551,6 +554,8 @@ function makePermissiveStub(): IpcApi {
       endSession: async () => ({ ok: true as const }),
       onCall: () => () => {},
       dismissRequest: async () => ({ ok: true as const }),
+      openQueryRequest: async () => ({ kind: 'find' as const, connectionId: 'c1', database: 'db', collection: 'coll', request: '{}' }),
+      declineQueryRequest: async () => ({ ok: true as const }),
       connectClient: async () => ({ tokenId: 'agent-token-1', copiedAt: '2026-11-19T00:00:00.000Z' }),
       copySetup: async ({ id }) => ({ tokenId: id, copiedAt: '2026-11-19T00:00:00.000Z' }),
       renameToken: async ({ id, name }) => ({

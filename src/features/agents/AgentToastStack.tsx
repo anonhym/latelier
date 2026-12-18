@@ -1,25 +1,29 @@
 import React from 'react';
 import { Button, CloseButton } from '@mantine/core';
-import { IconLink, IconNotes, IconPlugConnectedX } from '@tabler/icons-react';
+import { IconCode, IconLink, IconNotes, IconPlugConnectedX } from '@tabler/icons-react';
 import { themeVars } from '../../theme/themeVars';
 import type { AgentAccessState, AgentNoteProposal, AgentProposal } from '@shared/types';
-import { NOT_NOW, OPEN, REVIEW } from './actionWords';
+import { DECLINE, NOT_NOW, OPEN, REVIEW } from './actionWords';
+import type { QuerySeed } from './activityRow';
 import {
   INITIAL_TOASTS,
   foldTitle,
   hideNoteProposalToasts,
   hideProposalToasts,
+  hideQueryToasts,
   hideRequestToasts,
   hideToast,
   noteProposalFoldTitle,
   proposalFoldTitle,
+  queryFoldTitle,
   stepToasts,
   toastCards,
   type ToastState,
 } from './agentToasts';
-import { needsYouItems, type ConnectionRequestItem, type NoteProposalItem, type ProposalItem } from './needsYou';
-import { NoteProposalSentence, ProposalSentence, RequestSentence } from './NeedsYouList';
+import { needsYouItems, type ConnectionRequestItem, type NoteProposalItem, type ProposalItem, type QueryRequestItem } from './needsYou';
+import { NoteProposalSentence, ProposalSentence, QueryRequestReason, QueryRequestSentence, RequestSentence } from './NeedsYouList';
 import { NoteProposalReviewDialog } from './NoteProposalReviewDialog';
+import { declineQueryRequest, openQueryRequest } from './queryRequestActions';
 import { useNoteProposalActions } from './useNoteProposalActions';
 import { useProposalActions } from './useProposalActions';
 import { useNow } from './useNow';
@@ -33,6 +37,8 @@ export interface AgentToastHandlers {
   /** Switches to Agents mode on the Proposal. */
   onReview: (item: ProposalItem) => void;
   onOpenAgents: () => void;
+  /** Fills a tab with a Query request's query, never run (X30 §20). */
+  onOpenQuery: (seed: QuerySeed) => void;
 }
 
 function Card({
@@ -163,6 +169,53 @@ function NoteProposalToast({ item, hide, onReview }: { item: NoteProposalItem; h
         }}
       >
         {NOT_NOW}
+      </Button>
+    </Card>
+  );
+}
+
+/**
+ * A Query request's toast (X30 §20.3): Open fills an unrun tab, Not now hides
+ * the toast only, Decline refuses the query. Each hides the toast at once.
+ */
+function QueryToast({ item, hide, onOpenQuery }: { item: QueryRequestItem; hide: () => void; onOpenQuery: (seed: QuerySeed) => void }) {
+  return (
+    <Card
+      tone="accent"
+      icon={<IconCode size={13} />}
+      title={
+        <>
+          <QueryRequestSentence item={item} />
+          <QueryRequestReason item={item} />
+        </>
+      }
+      sub={item.meta}
+      onDismiss={hide}
+      dismissLabel={`Dismiss query from ${item.agent}`}
+      testId="agent-toast-query"
+    >
+      <Button
+        size="compact-sm"
+        onClick={() => {
+          hide();
+          void openQueryRequest(item, onOpenQuery);
+        }}
+      >
+        {OPEN}
+      </Button>
+      <Button size="compact-sm" variant="subtle" color="gray" onClick={hide}>
+        {NOT_NOW}
+      </Button>
+      <Button
+        size="compact-sm"
+        variant="subtle"
+        color="gray"
+        onClick={() => {
+          hide();
+          void declineQueryRequest(item);
+        }}
+      >
+        {DECLINE}
       </Button>
     </Card>
   );
@@ -308,8 +361,36 @@ export function AgentToastStack({
         if (card.kind === 'note-proposal') {
           return <NoteProposalToast key={card.key} item={card.item} hide={() => hide(card.key)} onReview={() => setReviewingNote(card.item.proposal.id)} />;
         }
+        if (card.kind === 'query-fold') {
+          const title = queryFoldTitle(card.count, card.agent);
+          return (
+            <Card
+              key={card.key}
+              tone="accent"
+              icon={<IconCode size={13} />}
+              title={<b>{title}</b>}
+              sub="Queries an Agent wants you to look at. Nothing ran."
+              onDismiss={() => setToasts((s) => hideQueryToasts(s, items))}
+              dismissLabel={`Dismiss ${title}`}
+              testId="agent-toast-query-fold"
+            >
+              <Button
+                size="compact-sm"
+                onClick={() => {
+                  setToasts((s) => hideQueryToasts(s, items));
+                  handlers.onOpenAgents();
+                }}
+              >
+                {OPEN}
+              </Button>
+            </Card>
+          );
+        }
         if (card.kind === 'proposal') {
           return <ProposalToast key={card.key} item={card.item} hide={() => hide(card.key)} onReview={handlers.onReview} />;
+        }
+        if (card.kind === 'query') {
+          return <QueryToast key={card.key} item={card.item} hide={() => hide(card.key)} onOpenQuery={handlers.onOpenQuery} />;
         }
         const item = card.item;
         return (

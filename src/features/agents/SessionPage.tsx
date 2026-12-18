@@ -303,6 +303,7 @@ export function SessionPage({ page, state, openConnection, onOpenQuery, onNaviga
               onNotNow: (items) => dismissRequests(items),
               onReview: review,
               reviewsInPlace: () => true,
+              onOpenQuery,
             }}
           />
           <SessionNotes sessionId={page.sessionId} />
