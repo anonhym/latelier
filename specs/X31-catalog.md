@@ -143,6 +143,7 @@ Four tools join X27's. All pass the three gates and the token, respect X27 §7.4
   4. the effective Reference Rules out of and into the Collection;
   5. the indexes, as `list_indexes` returns them;
   6. the sizes, as `collection_stats` returns them.
+- A view or a time-series Collection is not sampled, because `$sample` there reads all of its underlying data: `fields` is empty and the app-written line says so. Everything else is returned as usual.
 - The sample is `collection_schema`'s: a leading `$sample`, through the same code. A failed sample fails the call. A failed index or size read leaves that part as `unavailable: <CODE>` and the rest stands.
 - `collection_schema` is unchanged and stays, so existing setups keep working. The server's `instructions` point to `describe_collection` first.
 
@@ -285,8 +286,8 @@ Each slice is usable alone, and each owes the gates in §13.
 - Note text is stored sealed, and rendered as plain text everywhere.
 - The value scan refuses an Agent's Note holding an email, an ObjectId, a UUID or 9 digits in a row, naming the line and the kind and never the value. The same text from the user is saved after Save anyway.
 - A Note is never deleted by a sample, a rename or a drop. Structure lists a Note whose field the sample lacks under "Not seen in this sample".
-- `describe_database` samples nothing and returns at most 200 Collections with a stated cut. A count it had no time for reads `unknown`.
-- `describe_collection` returns the Note, the sampled fields with their Notes, Notes not seen, Reference Rules both ways, indexes and sizes, with one sample that never scans a Collection of more than 4,000 documents.
+- `describe_database` samples nothing and returns at most 200 Collections with a stated cut. A count it had no time for reads `unknown`, as does the count of a time-series Collection, which would scan it.
+- `describe_collection` returns the Note, the sampled fields with their Notes, Notes not seen, Reference Rules both ways, indexes and sizes, with one sample that never scans a Collection of more than 4,000 documents. A view or a time-series Collection is not sampled: its fields are empty, with the fixed line "Fields are not sampled for a view or a time-series collection."
 - `search_catalog` makes no sample and says what it does not search.
 - No tool returns a Note or a name outside the envelope, and none returns a Note on a §7.4 namespace.
 - By default `submit_notes` creates or updates one open Note Proposal per Agent and Collection and writes no Note. No path writes a Note from a Proposal except `agentNoteProposals:decide`.
