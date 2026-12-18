@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import net from 'node:net';
 import { createReadFixture, type ReadFixture } from '../helpers/agentFixture';
 import { AgentSession } from '../../electron/agent/AgentSession';
-import { CLOSE_GRACE_MS } from '../../electron/agent/AgentServer';
+import { APP_QUIT_DRAIN_MS, APP_QUIT_GRACE_MS, CLOSE_GRACE_MS } from '../../electron/agent/AgentServer';
 import { handshakeLine, openSocket } from '../helpers/agentSocket';
 
 const MODERN = '2026-07-28';
@@ -147,6 +147,71 @@ describe('switching Agent Access off with a call in flight', () => {
     f.m.hold.release();
     await stopping;
     expect(f.m.hold.entered).toBe(1);
-    expect(f.rows().filter((r) => r.tool === 'find')).toHaveLength(1);
+    // One row per call, the refused one too: the running call the quit cut short, and the refusal of the second.
+    expect(f.rows().filter((r) => r.tool === 'find').map((r) => r.outcome)).toEqual(['CANCELLED', 'CANCELLED']);
+  }, 15_000);
+
+  it('refuses a call from the instant the quit starts, before any drain runs', async () => {
+    f = await createReadFixture();
+    await f.db.collection('orders').insertMany([{ _id: 1 }] as never);
+    const first = await observedCall(f.socketPath, f.token, { name: 'list_connections', arguments: {} });
+    await vi.waitFor(() => expect(first.replyText()).not.toBeNull());
+    // The drain is held back, so only the flag set by the quit itself can refuse the call.
+    let releaseDrain!: () => void;
+    const held = new Promise<void>((resolve) => (releaseDrain = resolve));
+    vi.spyOn(AgentSession.prototype, 'drain').mockImplementation(() => held);
+    const stopping = f.h.svc.stop();
+    const replies: string[] = [];
+    first.socket.on('data', (c: Buffer) => replies.push(c.toString('utf8')));
+    const envelope = { _meta: { 'io.modelcontextprotocol/protocolVersion': MODERN, 'io.modelcontextprotocol/clientCapabilities': {} } };
+    first.socket.write(
+      `${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'find', arguments: { ...f.on('orders'), limit: 1 }, ...envelope } })}\n`,
+    );
+    await vi.waitFor(() => expect(replies.join('')).toContain('"id":2'));
+    expect(replies.join('')).toContain("CANCELLED: L'Atelier is closing");
+    expect(f.rows().filter((r) => r.tool === 'find')).toMatchObject([{ outcome: 'CANCELLED', doc_count: 0 }]);
+    releaseDrain();
+    await stopping;
+  }, 15_000);
+
+  // Slack for the listener's own close, the file removal and a loaded CI machine.
+  const QUIT_SLACK_MS = 1_500;
+
+  it('bounds a quit by the quit budgets when a call never ends and its socket never closes', async () => {
+    f = await createReadFixture();
+    await f.db.collection('orders').insertMany([{ _id: 1 }] as never);
+    stickServerSockets();
+    f.m.hold.arm('after');
+    await observedCall(f.socketPath, f.token, { name: 'find', arguments: { ...f.on('orders'), limit: 1 } });
+    await f.m.hold.waitEntered(1);
+    const startedAt = Date.now();
+    await f.h.svc.stop();
+    // The drain and the grace at quit are 0.5 s each, against 3 s and 2 s for Agent Access going off.
+    expect(Date.now() - startedAt).toBeLessThan(APP_QUIT_DRAIN_MS + APP_QUIT_GRACE_MS + QUIT_SLACK_MS);
+    expect(f.h.svc.socketPath).toBeNull();
+  }, 15_000);
+
+  it('cuts an access-off stop that is still running to the quit budgets when the app quits', async () => {
+    f = await createReadFixture();
+    await f.db.collection('orders').insertMany([{ _id: 1 }] as never);
+    stickServerSockets();
+    f.m.hold.arm('after');
+    await observedCall(f.socketPath, f.token, { name: 'find', arguments: { ...f.on('orders'), limit: 1 } });
+    await f.m.hold.waitEntered(1);
+    const drain = AgentSession.prototype.drain;
+    let draining!: () => void;
+    const started = new Promise<void>((resolve) => (draining = resolve));
+    vi.spyOn(AgentSession.prototype, 'drain').mockImplementation(function (this: AgentSession, ...args) {
+      draining();
+      return drain.apply(this, args);
+    });
+    const off = f.h.svc.disable();
+    await started;
+    const startedAt = Date.now();
+    await f.h.svc.stop();
+    await off;
+    // Left alone the access-off stop would wait 3 s for the call and 2 s for the socket.
+    expect(Date.now() - startedAt).toBeLessThan(APP_QUIT_DRAIN_MS + APP_QUIT_GRACE_MS + QUIT_SLACK_MS);
+    expect(f.h.svc.socketPath).toBeNull();
   }, 15_000);
 });

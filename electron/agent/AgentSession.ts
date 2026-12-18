@@ -13,7 +13,6 @@ import type { AgentSessionRepo } from '../db/repositories/AgentSessionRepo.ts';
 import type { Logger } from '../log.ts';
 import type { AgentSessionIdentity } from './AgentGate.ts';
 import type { AgentAskState, AgentToolRunner } from './AgentToolRunner.ts';
-import { APP_STOPPED_MESSAGE } from './errorMap.ts';
 import { sessionRecordFailedLine } from './handshake.ts';
 import {
   OPEN_CONNECTION_KEY,
@@ -195,23 +194,40 @@ export class AgentSession {
     this.markClosed();
   }
 
+  /** From now on a call that arrives is refused unread, so nothing starts after the user quit. */
+  refuseNewCalls(): void {
+    this.refusingNew = true;
+  }
+
   /**
    * Resolves once every running `tools/call` has handed its answer to the
    * transport (and the transport has had a turn to write it), or after
    * `budgetMs`, whichever is first. Closing after this ends the socket with
-   * the answers already queued ahead of the FIN.
+   * the answers already queued ahead of the FIN. When `quit` fires while it
+   * waits, it waits at most `quit.budgetMs` more.
    */
-  async drain(budgetMs: number, refuseNew = false): Promise<void> {
+  async drain(budgetMs: number, refuseNew = false, quit?: { signal: Promise<void>; budgetMs: number }): Promise<void> {
     if (refuseNew) this.refusingNew = true;
     if (this.inFlight > 0) {
-      let timer: NodeJS.Timeout | undefined;
-      const idle = new Promise<void>((resolve) => this.idleWaiters.push(resolve));
+      const timers: NodeJS.Timeout[] = [];
+      let wake!: () => void;
+      const idle = new Promise<void>((resolve) => {
+        wake = resolve;
+        this.idleWaiters.push(resolve);
+      });
       const expired = new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, budgetMs);
-        timer.unref();
+        const arm = (after: number): void => {
+          const timer = setTimeout(resolve, after);
+          timer.unref();
+          timers.push(timer);
+        };
+        arm(budgetMs);
+        if (quit) void quit.signal.then(() => arm(quit.budgetMs));
       });
       await Promise.race([idle, expired]);
-      clearTimeout(timer);
+      for (const timer of timers) clearTimeout(timer);
+      // An expired wait must not leave its resolver behind for a later call to wake.
+      this.idleWaiters = this.idleWaiters.filter((waiter) => waiter !== wake);
     }
     // The SDK writes a handler's answer a turn after the handler returns.
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -246,11 +262,16 @@ export class AgentSession {
     const entries = toolListEntries(this.deps.tools);
     server.setRequestHandler('tools/list', () => ({ tools: entries }));
     server.setRequestHandler('tools/call', async (request, ctx) => {
-      if (this.refusingNew) {
-        return { isError: true, content: [{ type: 'text' as const, text: `CANCELLED: ${APP_STOPPED_MESSAGE}` }] };
-      }
       const modern = era === 'modern';
       const { envelope, inputResponses, droppedInputResponseKeys } = ctx.mcpReq;
+      if (this.refusingNew) {
+        // Still a call, so it still has its row: one per call, refusals included.
+        const refusedIdentity: AgentSessionIdentity = {
+          ...this.identity,
+          ...(modern ? envelopeClientInfo(envelope) : clientInfoOf(server.getClientVersion())),
+        };
+        return this.deps.runner.refuseAppStopped(refusedIdentity, request.params.name, request.params.arguments);
+      }
       // Per call: in the modern era nothing ties one request's client info to the next, and calls can overlap.
       const identity: AgentSessionIdentity = {
         ...this.identity,

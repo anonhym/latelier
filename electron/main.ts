@@ -649,6 +649,8 @@ function beginShutdown(): void {
 
   void Promise.race([work, new Promise<void>((r) => setTimeout(r, timeoutMs))]).then(() => {
     log?.info('shutdown', 'end');
+    // The icon's number must not outlive the app on a platform that keeps it. Here, not on `will-quit`: `app.exit` below emits neither `before-quit` nor `will-quit`.
+    app.setBadgeCount(0);
     app.exit(0);
   });
 }
@@ -980,8 +982,6 @@ app.whenReady().then(() => {
           },
     createWindow,
   });
-  // The icon's number must not outlive the app on a platform that keeps it.
-  app.once('will-quit', () => app.setBadgeCount(0));
   // Agent Proposals (X28): the tools file them, the user's click accepts one through `refsSvc`.
   const agentProposalRepo = new AgentProposalRepo(db, cipher, log);
   const agentProposalSvc = new AgentProposalService({

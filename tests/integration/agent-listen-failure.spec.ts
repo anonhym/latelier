@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAgentHarness, type AgentHarness } from '../helpers/agentHarness';
 import { AgentServer } from '../../electron/agent/AgentServer';
 import { LISTEN_ERROR_ANSWERED } from '../../electron/agent/listenError';
+import { endpointFile } from '../../electron/agent/endpoint';
 
 describe('a failed listen is reported in the Agents state', () => {
   let h: AgentHarness;
@@ -45,6 +46,33 @@ describe('a failed listen is reported in the Agents state', () => {
     await h.svc.settled();
     expect(h.svc.getState().listenError).toBe(reason);
     expect(h.log.error).toHaveBeenCalledWith('agent', 'Agent server could not listen', { errCode: 'EACCES', errName: 'Error' });
+  });
+
+  it('removes a stale endpoint file when the probe fails on its own, and keeps it when another copy answers', async () => {
+    h = createAgentHarness();
+    const path = await h.enable();
+    await h.disable();
+    const file = endpointFile(h.tmp.dir);
+    const other = net.createServer();
+    others.push(other);
+    await new Promise<void>((resolve) => other.listen(path, resolve));
+
+    // Another copy owns the socket: its endpoint file is not ours to remove.
+    fs.writeFileSync(file, `${path}\n`);
+    h.appState.set('agentAccess.enabled', true);
+    await h.svc.settled();
+    expect(h.svc.getState().listenError).toBe(LISTEN_ERROR_ANSWERED);
+    expect(fs.existsSync(file)).toBe(true);
+
+    // The probe failed for a reason of its own: nothing is known to serve the name the file holds.
+    h.appState.set('agentAccess.enabled', false);
+    await h.svc.settled();
+    fs.writeFileSync(file, `${path}\n`);
+    fs.chmodSync(path, 0o000);
+    h.appState.set('agentAccess.enabled', true);
+    await h.svc.settled();
+    expect(h.svc.getState().listenError).toBe('permission was denied on the socket folder');
+    expect(fs.existsSync(file)).toBe(false);
   });
 
   it.each([
