@@ -21,6 +21,7 @@ const ConnectClientInput = z.strictObject({ name: AgentName, client: Client });
 const CopySetupInput = z.strictObject({ id: z.string().uuid(), client: Client });
 const RenameTokenInput = z.strictObject({ id: z.string().uuid(), name: AgentName });
 const DismissRequestInput = z.strictObject({ sessionId: z.string().uuid(), connectionId: z.string().uuid() });
+const SetNoteTrustInput = z.strictObject({ tokenId: z.string().uuid(), allow: z.boolean() });
 
 const PAGE_LIMIT = z.number().int().min(1).max(200);
 // Names an Agent sent or a log row holds: matched exactly, never parsed.
@@ -98,6 +99,10 @@ export function registerAgentAccessChannels(router: Router, svc: AgentAccessServ
   );
   router.register(IPC_CHANNELS.agentAccessCopySetup, zodValidator(CopySetupInput), ({ id, client }) => svc.copySetup(id, client));
   router.register(IPC_CHANNELS.agentAccessRenameToken, zodValidator(RenameTokenInput), ({ id, name }) => svc.renameToken(id, name));
+  // X31 §6.1: the only channel that sets "Save Notes without asking"; turning it on goes through main's own dialog.
+  router.register(IPC_CHANNELS.agentAccessSetNoteTrust, zodValidator(SetNoteTrustInput), ({ tokenId, allow }) =>
+    svc.setNoteTrust(tokenId, allow),
+  );
   router.register(IPC_CHANNELS.agentAccessRevokeToken, zodValidator(TokenIdInput), ({ id }) => svc.revokeTokenAndNotify(id));
   router.register(IPC_CHANNELS.agentAccessRemoveBridge, zodValidator(NoInput), () => svc.removeBridge());
   // Reading the log (X27 §16.5): the renderer never reads SQLite or decrypts anything itself.

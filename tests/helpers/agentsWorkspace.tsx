@@ -55,7 +55,16 @@ function agentStateBase(over: Partial<AgentAccessState>): AgentAccessState {
 }
 
 export function token(id: string, name: string, over: Partial<AgentTokenInfo> = {}): AgentTokenInfo {
-  return { id, name, createdAt: '2026-11-01T00:00:00.000Z', sessionCount: 0, emptySessionCount: 0, ...over };
+  return {
+    id,
+    name,
+    createdAt: '2026-11-01T00:00:00.000Z',
+    sessionCount: 0,
+    emptySessionCount: 0,
+    saveNotesUnreviewed: false,
+    unreviewedNoteCount: 0,
+    ...over,
+  };
 }
 
 export function liveSession(over: Partial<AgentSessionInfo> = {}): AgentSessionInfo {

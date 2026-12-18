@@ -106,6 +106,9 @@ import { registerAgentAccessChannels } from './ipc/handlers/agentAccess.ts';
 import { registerAgentProposalsChannels } from './ipc/handlers/agentProposals.ts';
 import { AgentProposalService } from './services/AgentProposalService.ts';
 import { AgentProposalRepo } from './db/repositories/AgentProposalRepo.ts';
+import { registerAgentNoteProposalsChannels } from './ipc/handlers/agentNoteProposals.ts';
+import { AgentNoteProposalService } from './services/AgentNoteProposalService.ts';
+import { AgentNoteProposalRepo } from './db/repositories/AgentNoteProposalRepo.ts';
 import { AgentReadLogRepo } from './db/repositories/AgentReadLogRepo.ts';
 import { AgentSessionRepo } from './db/repositories/AgentSessionRepo.ts';
 import { AgentTokenRepo } from './db/repositories/AgentTokenRepo.ts';
@@ -878,8 +881,9 @@ app.whenReady().then(() => {
   const refsSvc = new ReferenceRulesService(refsRepo, pool);
   // Notes (X31): one service every surface reads through, and the Agent tools reuse it. It reads
   // `connections.family_id` itself, so it needs neither the Family repo (built below) nor the pool.
+  const notesRepo = new NotesRepo(db, cipher, log);
   const notesSvc = new NotesService({
-    repo: new NotesRepo(db, cipher, log),
+    repo: notesRepo,
     emit: (event) => {
       if (win && !win.isDestroyed()) win.webContents.send(IPC_CHANNELS.notesChangedEvent, event);
     },
@@ -898,10 +902,24 @@ app.whenReady().then(() => {
       if (win && !win.isDestroyed()) win.webContents.send(IPC_CHANNELS.agentProposalsChangedEvent, event);
     },
   });
+  // One token repository for Agent Access and the Note Proposals, which read "Save Notes without asking" from it.
+  const agentTokenRepo = new AgentTokenRepo(db);
+  // Note Proposals (X31 §5.4): `submit_notes` files them, the user's click decides one through `notesSvc`.
+  const agentNoteProposalRepo = new AgentNoteProposalRepo(db, cipher, log);
+  const agentNoteProposalSvc = new AgentNoteProposalService({
+    repo: agentNoteProposalRepo,
+    notes: notesSvc,
+    notesRepo,
+    tokenRepo: agentTokenRepo,
+    connections: connRepo,
+    emit: (event) => {
+      if (win && !win.isDestroyed()) win.webContents.send(IPC_CHANNELS.agentNoteProposalsChangedEvent, event);
+    },
+  });
   agentSvc = new AgentAccessService({
     appVersion: app.getVersion(),
     appState,
-    tokenRepo: new AgentTokenRepo(db),
+    tokenRepo: agentTokenRepo,
     readLogRepo: agentReadLogRepo,
     sessionRepo: agentSessionRepo,
     connRepo,
@@ -923,6 +941,8 @@ app.whenReady().then(() => {
     refs: refsSvc,
     notes: notesSvc,
     proposals: agentProposalSvc,
+    noteProposals: agentNoteProposalSvc,
+    countUnreviewedNotes: (tokenId) => notesRepo.countUnreviewedByToken(tokenId),
     // The state holds no token; the renderer learns of every change from here.
     emit: (state) => {
       if (win && !win.isDestroyed()) win.webContents.send(IPC_CHANNELS.agentAccessStateEvent, state);
@@ -967,6 +987,7 @@ app.whenReady().then(() => {
     agentReadLogRepo,
     agentSessionRepo,
     agentProposalRepo,
+    agentNoteProposalRepo,
     checkpoint: () => {
       if (!truncateWal(checkpointDb)) checkpointLog.warn('maintenance', 'wal checkpoint was blocked');
     },
@@ -1021,6 +1042,7 @@ app.whenReady().then(() => {
   }, () => ({ columnKeyProtected: columnKey.protected }));
   registerAgentAccessChannels(router, agentSvc);
   registerAgentProposalsChannels(router, agentProposalSvc);
+  registerAgentNoteProposalsChannels(router, agentNoteProposalSvc);
   registerTabsChannels(router, tabsSvc);
   // Same window-lookup + `saveFilters` pattern as `app.ts`'s `saveFile`,
   // kept as a closure here rather than an import into query.ts so that file

@@ -206,6 +206,7 @@ const api: IpcApi = {
     connectClient: (input) => call(IPC_CHANNELS.agentAccessConnectClient, input),
     copySetup: (input) => call(IPC_CHANNELS.agentAccessCopySetup, input),
     renameToken: (input) => call(IPC_CHANNELS.agentAccessRenameToken, input),
+    setNoteTrust: (input) => call(IPC_CHANNELS.agentAccessSetNoteTrust, input),
   },
 
   agentProposals: {
@@ -219,6 +220,18 @@ const api: IpcApi = {
       const listener = (_evt: unknown, event: unknown) => cb(event as Parameters<typeof cb>[0]);
       ipcRenderer.on(IPC_CHANNELS.agentProposalsChangedEvent, listener);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.agentProposalsChangedEvent, listener);
+    },
+  },
+
+  agentNoteProposals: {
+    list: (input) => call(IPC_CHANNELS.agentNoteProposalsList, input),
+    decide: (input) => call(IPC_CHANNELS.agentNoteProposalsDecide, input),
+    later: (input) => call(IPC_CHANNELS.agentNoteProposalsLater, input),
+    reopen: (input) => call(IPC_CHANNELS.agentNoteProposalsReopen, input),
+    onChanged: (cb) => {
+      const listener = (_evt: unknown, event: unknown) => cb(event as Parameters<typeof cb>[0]);
+      ipcRenderer.on(IPC_CHANNELS.agentNoteProposalsChangedEvent, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.agentNoteProposalsChangedEvent, listener);
     },
   },
 

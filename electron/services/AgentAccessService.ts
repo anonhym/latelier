@@ -32,6 +32,8 @@ import {
   copySetupBox,
   enableAndShareBox,
   enableBox,
+  NOTE_TRUST_CONFIRMED,
+  noteTrustBox,
   notOpenBox,
   shareBox,
   type AgentMessageBox,
@@ -47,7 +49,7 @@ import { displayFolder } from '../agent/folderDisplay.ts';
 import { outcomeKind } from '../agent/outcomeClass.ts';
 import { sessionKeyFitsSort, sessionSortKey } from '../agent/callQuery.ts';
 import { AgentToolRunner } from '../agent/AgentToolRunner.ts';
-import { AGENT_TOOLS, type AgentNotes, type AgentProposals, type AgentReferenceRules } from '../agent/tools.ts';
+import { AGENT_TOOLS, type AgentNoteProposals, type AgentNotes, type AgentProposals, type AgentReferenceRules } from '../agent/tools.ts';
 import { generateToken, hashToken } from '../agent/token.ts';
 import type { AgentTokenRepo, AgentTokenRow } from '../db/repositories/AgentTokenRepo.ts';
 import type { AgentReadLogRepo } from '../db/repositories/AgentReadLogRepo.ts';
@@ -104,6 +106,10 @@ export interface AgentAccessDeps {
   notes: AgentNotes;
   /** The Proposals the X28 tools file and read. */
   proposals: AgentProposals;
+  /** The Note Proposals `submit_notes` files and `get_proposal` reads (X31 §5.4). */
+  noteProposals: AgentNoteProposals;
+  /** How many Unreviewed Notes an Agent saved that are still in place (X31 §6.3), for its row in the state. */
+  countUnreviewedNotes: (tokenId: string) => number;
   /** The clock Connection requests and copies are timed by. */
   now?: () => number;
 }
@@ -128,7 +134,7 @@ export const CLIPBOARD_CLEAR_MS = 5 * 60 * 1000;
 /** How often quiet Connection requests are looked for; each one lives 30 minutes past its last refusal. */
 const REQUEST_SWEEP_MS = 60 * 1000;
 
-function toInfo(row: AgentTokenRow, counts: SessionCounts | undefined): AgentTokenInfo {
+function toInfo(row: AgentTokenRow, counts: SessionCounts | undefined, unreviewedNoteCount = 0): AgentTokenInfo {
   return {
     id: row.id,
     name: row.name,
@@ -136,6 +142,8 @@ function toInfo(row: AgentTokenRow, counts: SessionCounts | undefined): AgentTok
     lastUsedAt: row.last_used_at ?? undefined,
     sessionCount: counts?.sessionCount ?? 0,
     emptySessionCount: counts?.emptySessionCount ?? 0,
+    saveNotesUnreviewed: row.save_notes_unreviewed === 1,
+    unreviewedNoteCount,
   };
 }
 
@@ -213,6 +221,7 @@ export class AgentAccessService {
       refs: deps.refs,
       notes: deps.notes,
       proposals: deps.proposals,
+      noteProposals: deps.noteProposals,
       onRowWritten: (row, call) => this.onRowWritten(row, call.answered),
       openDeclined: (sessionId, connectionId) => this.requests.isOpenDeclined(sessionId, connectionId),
       markOpenDeclined: (sessionId, connectionId) => this.requests.declineInHost(sessionId, connectionId),
@@ -447,7 +456,7 @@ export class AgentAccessService {
 
   listTokens(): AgentTokenInfo[] {
     const counts = this.sessionCounts();
-    return this.deps.tokenRepo.list().map((row) => toInfo(row, counts.get(row.id)));
+    return this.deps.tokenRepo.list().map((row) => toInfo(row, counts.get(row.id), this.deps.countUnreviewedNotes(row.id)));
   }
 
   private storedServerNames(): Record<string, string> {
@@ -497,7 +506,7 @@ export class AgentAccessService {
     this.server.closeSessionsForToken(id);
     const row = this.deps.tokenRepo.findById(id);
     if (!row) throw new NotFoundError(`agent token ${id} not found`);
-    return { info: toInfo(row, this.sessionCounts().get(id)), token };
+    return { info: toInfo(row, this.sessionCounts().get(id), this.deps.countUnreviewedNotes(id)), token };
   }
 
   revokeToken(id: string): void {
@@ -751,7 +760,31 @@ export class AgentAccessService {
     const row = this.deps.tokenRepo.findById(id);
     if (!row) throw new NotFoundError(`agent token ${id} not found`);
     this.emitState();
-    return toInfo(row, this.sessionCounts().get(id));
+    return toInfo(row, this.sessionCounts().get(id), this.deps.countUnreviewedNotes(id));
+  }
+
+  /**
+   * "Save Notes without asking" (X31 §6.1). Turning it on asks in main's own
+   * dialog, which a compromised renderer cannot answer; only Allow, while the
+   * app is not quitting, sets it. Turning it off asks nothing. Either way the
+   * Agent's Unreviewed Notes stay where they are.
+   */
+  async setNoteTrust(tokenId: string, allow: boolean): Promise<{ saveNotesUnreviewed: boolean; cancelled?: true }> {
+    const row = this.deps.tokenRepo.findById(tokenId);
+    if (!row) throw new NotFoundError(`agent token ${tokenId} not found`);
+    if (!allow) {
+      this.deps.tokenRepo.setSaveNotesUnreviewed(tokenId, false);
+      this.emitState();
+      return { saveNotesUnreviewed: false };
+    }
+    const answer = await this.deps.dialogs.showMessageBox(noteTrustBox(row.name));
+    if (answer.response !== NOTE_TRUST_CONFIRMED || this.stopped) {
+      return { saveNotesUnreviewed: this.deps.tokenRepo.findById(tokenId)?.save_notes_unreviewed === 1, cancelled: true };
+    }
+    // Revoked while the question was open: there is no Agent left to trust.
+    if (!this.deps.tokenRepo.setSaveNotesUnreviewed(tokenId, true)) throw new NotFoundError(`agent token ${tokenId} not found`);
+    this.emitState();
+    return { saveNotesUnreviewed: true };
   }
 
   /**

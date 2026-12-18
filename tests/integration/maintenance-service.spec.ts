@@ -5,6 +5,7 @@ import { AuditRepo } from '../../electron/db/repositories/AuditRepo';
 import { AgentReadLogRepo } from '../../electron/db/repositories/AgentReadLogRepo';
 import { AgentSessionRepo } from '../../electron/db/repositories/AgentSessionRepo';
 import { AgentProposalRepo } from '../../electron/db/repositories/AgentProposalRepo';
+import { AgentNoteProposalRepo } from '../../electron/db/repositories/AgentNoteProposalRepo';
 import { MaintenanceService } from '../../electron/services/MaintenanceService';
 import { createTempDb, type TempDb, createTempCipher } from '../helpers/db';
 
@@ -94,7 +95,8 @@ describe('RecentQueryRepo.deleteOlderThan + MaintenanceService.purgeExpired', ()
 
     const svc = new MaintenanceService({ recentRepo: repo, recentFieldValueRepo: new RecentFieldValueRepo(tmp.db, createTempCipher()), auditRepo: new AuditRepo(tmp.db, createTempCipher()), agentReadLogRepo: new AgentReadLogRepo(tmp.db, createTempCipher()),
       agentSessionRepo: new AgentSessionRepo(tmp.db, createTempCipher()),
-      agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()), checkpoint: () => {} });
+      agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()),
+      agentNoteProposalRepo: new AgentNoteProposalRepo(tmp.db, createTempCipher()), checkpoint: () => {} });
 
     // First run — old row gone, lastRunAt set.
     svc.runIfNeeded(appState);
@@ -127,6 +129,7 @@ describe('RecentQueryRepo.deleteOlderThan + MaintenanceService.purgeExpired', ()
       agentReadLogRepo: new AgentReadLogRepo(tmp.db, createTempCipher()),
       agentSessionRepo: new AgentSessionRepo(tmp.db, createTempCipher()),
       agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()),
+      agentNoteProposalRepo: new AgentNoteProposalRepo(tmp.db, createTempCipher()),
       checkpoint: () => {},
     }).runIfNeeded({
       get: <T>(key: string) => (store.get(key) ?? null) as T | null,
@@ -172,6 +175,7 @@ describe('RecentQueryRepo.deleteOlderThan + MaintenanceService.purgeExpired', ()
       agentReadLogRepo: log,
       agentSessionRepo: sessions,
       agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()),
+      agentNoteProposalRepo: new AgentNoteProposalRepo(tmp.db, createTempCipher()),
       checkpoint: () => {},
     }).runIfNeeded({
       get: <T>(key: string) => (store.get(key) ?? null) as T | null,
@@ -198,6 +202,7 @@ describe('RecentQueryRepo.deleteOlderThan + MaintenanceService.purgeExpired', ()
       agentReadLogRepo: new AgentReadLogRepo(tmp.db, createTempCipher()),
       agentSessionRepo: new AgentSessionRepo(tmp.db, createTempCipher()),
       agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()),
+      agentNoteProposalRepo: new AgentNoteProposalRepo(tmp.db, createTempCipher()),
       checkpoint: () => {},
     }).runIfNeeded({
       get: <T>(key: string) => (store.get(key) ?? null) as T | null,
@@ -233,6 +238,7 @@ describe('RecentQueryRepo.deleteOlderThan + MaintenanceService.purgeExpired', ()
       agentReadLogRepo: new AgentReadLogRepo(tmp.db, createTempCipher()),
       agentSessionRepo: new AgentSessionRepo(tmp.db, createTempCipher()),
       agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()),
+      agentNoteProposalRepo: new AgentNoteProposalRepo(tmp.db, createTempCipher()),
       checkpoint: () => {},
     }).runIfNeeded({
       get: <T>(key: string) => (store.get(key) ?? null) as T | null,
@@ -266,7 +272,8 @@ describe('RecentQueryRepo.deleteOlderThan + MaintenanceService.purgeExpired', ()
 
     new MaintenanceService({ recentRepo: new RecentQueryRepo(tmp.db, createTempCipher()), recentFieldValueRepo: new RecentFieldValueRepo(tmp.db, createTempCipher()), auditRepo: new AuditRepo(tmp.db, createTempCipher()), agentReadLogRepo: new AgentReadLogRepo(tmp.db, createTempCipher()),
       agentSessionRepo: new AgentSessionRepo(tmp.db, createTempCipher()),
-      agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()), checkpoint: () => {} }).runIfNeeded(appState);
+      agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()),
+      agentNoteProposalRepo: new AgentNoteProposalRepo(tmp.db, createTempCipher()), checkpoint: () => {} }).runIfNeeded(appState);
 
     const ids = (tmp.db.prepare('SELECT id FROM audit_log ORDER BY id').all() as { id: string }[]).map((r) => r.id);
     expect(ids).toEqual(['audit-89d', 'audit-now']);
@@ -308,7 +315,8 @@ describe('RecentQueryRepo.deleteOlderThan + MaintenanceService.purgeExpired', ()
 
       new MaintenanceService({ recentRepo: queryRepo, recentFieldValueRepo: fieldValueRepo, auditRepo: new AuditRepo(tmp.db, createTempCipher()), agentReadLogRepo: new AgentReadLogRepo(tmp.db, createTempCipher()),
       agentSessionRepo: new AgentSessionRepo(tmp.db, createTempCipher()),
-      agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()), checkpoint: () => {} }).runIfNeeded(appState);
+      agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()),
+      agentNoteProposalRepo: new AgentNoteProposalRepo(tmp.db, createTempCipher()), checkpoint: () => {} }).runIfNeeded(appState);
 
       const remaining = fieldValueRepo.list({ connectionId: CONNECTION_ID, dbName: 'mydb', collection: 'items', field: 'status' });
       expect(remaining.map((r) => r.id)).toEqual(['field-fresh']);

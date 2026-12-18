@@ -10,6 +10,8 @@ import { AgentReadLogRepo } from '../../electron/db/repositories/AgentReadLogRep
 import { AgentSessionRepo } from '../../electron/db/repositories/AgentSessionRepo';
 import { AgentProposalRepo } from '../../electron/db/repositories/AgentProposalRepo';
 import { AgentProposalService } from '../../electron/services/AgentProposalService';
+import { AgentNoteProposalRepo } from '../../electron/db/repositories/AgentNoteProposalRepo';
+import { AgentNoteProposalService } from '../../electron/services/AgentNoteProposalService';
 import { AgentTokenRepo } from '../../electron/db/repositories/AgentTokenRepo';
 import { ConnectionRepo, inputToRow } from '../../electron/db/repositories/ConnectionRepo';
 import { NotesRepo } from '../../electron/db/repositories/NotesRepo';
@@ -20,7 +22,7 @@ import type { MongoPool } from '../../electron/mongo/MongoPool';
 import { AppStateService } from '../../electron/services/AppStateService';
 import { AgentAccessService, type AgentAccessPool } from '../../electron/services/AgentAccessService';
 import { AGENT_ACCESS_KEY } from '../../electron/ipc/prefKeys';
-import type { AgentAccessState, AgentCallSummary, AgentProposalEvent, ConnectionInput } from '@shared/types';
+import type { AgentAccessState, AgentCallSummary, AgentNoteProposalEvent, AgentProposalEvent, ConnectionInput, NotesChangedEvent } from '@shared/types';
 import { createTempCipher, createTempDb, type TempDb } from './db';
 
 /** The version the harness's service reports as the MCP server's. */
@@ -48,6 +50,8 @@ export interface AgentHarnessOptions {
   now?: () => number;
   /** The Proposal service's clock. Default the real one. */
   proposalsNow?: () => number;
+  /** The Note Proposal service's clock. Default the real one. */
+  noteProposalsNow?: () => number;
 }
 
 /** A pool that only reports the statuses a test sets, and emits `status` like the real one. */
@@ -131,6 +135,13 @@ export interface AgentHarness {
   proposalRepo: AgentProposalRepo;
   /** Every Proposal event the service pushed to the renderer. */
   proposalEvents: AgentProposalEvent[];
+  /** The real Note Proposals `submit_notes` files, on the harness database. */
+  noteProposals: AgentNoteProposalService;
+  noteProposalRepo: AgentNoteProposalRepo;
+  /** Every Note Proposal event the service pushed to the renderer. */
+  noteProposalEvents: AgentNoteProposalEvent[];
+  /** Every Notes event the Notes service pushed to the renderer. */
+  notesEvents: NotesChangedEvent[];
   answers: number[];
   bridge: FakeBridge;
   /** Runs when a message box opens, before it is answered. */
@@ -195,7 +206,8 @@ export function createAgentHarness(options: AgentHarnessOptions = {}): AgentHarn
   const rulesRepo = new ReferenceRulesRepo(tmp.db);
   const refs = new ReferenceRulesService(rulesRepo, null as unknown as MongoPool);
   const notesRepo = new NotesRepo(tmp.db, cipher, log);
-  const notesSvc = new NotesService({ repo: notesRepo, emit: () => undefined });
+  const notesEvents: NotesChangedEvent[] = [];
+  const notesSvc = new NotesService({ repo: notesRepo, emit: (event) => void notesEvents.push(event) });
   const proposalRepo = new AgentProposalRepo(tmp.db, cipher, log);
   const proposalEvents: AgentProposalEvent[] = [];
   const proposals = new AgentProposalService({
@@ -208,6 +220,17 @@ export function createAgentHarness(options: AgentHarnessOptions = {}): AgentHarn
     log,
     emit: (event) => void proposalEvents.push(event),
     ...(options.proposalsNow ? { now: options.proposalsNow } : {}),
+  });
+  const noteProposalRepo = new AgentNoteProposalRepo(tmp.db, cipher, log);
+  const noteProposalEvents: AgentNoteProposalEvent[] = [];
+  const noteProposals = new AgentNoteProposalService({
+    repo: noteProposalRepo,
+    notes: notesSvc,
+    notesRepo,
+    tokenRepo,
+    connections: connRepo,
+    emit: (event) => void noteProposalEvents.push(event),
+    ...(options.noteProposalsNow ? { now: options.noteProposalsNow } : {}),
   });
   const svc = new AgentAccessService({
     appVersion: HARNESS_APP_VERSION,
@@ -248,6 +271,8 @@ export function createAgentHarness(options: AgentHarnessOptions = {}): AgentHarn
     refs,
     notes: notesSvc,
     proposals,
+    noteProposals,
+    countUnreviewedNotes: (tokenId) => notesRepo.countUnreviewedByToken(tokenId),
     ...(options.now ? { now: options.now } : {}),
     emit: (state) => void states.push(state),
     emitCall: (row) => void calls.push(row),
@@ -280,6 +305,10 @@ export function createAgentHarness(options: AgentHarnessOptions = {}): AgentHarn
     proposals,
     proposalRepo,
     proposalEvents,
+    noteProposals,
+    noteProposalRepo,
+    noteProposalEvents,
+    notesEvents,
     answers,
     bridge,
     onBox: null,
