@@ -161,10 +161,16 @@ export function toastCards(state: ToastState, items: readonly NeedsYouItem[], ne
   return foldKind(proposalsFolded, 'query', (singles) => ({ kind: 'query-fold', key: 'query-fold', count: singles.length, agent: onlyAgent(singles) }));
 }
 
+/** Each kind named, so a kind added later fails the typecheck here rather than drawing as another's card. */
 function cardFor(key: string, item: NeedsYouItem): SingleCard {
-  if (item.kind === 'proposal') return { kind: 'proposal', key, item };
-  if (item.kind === 'query-request') return { kind: 'query', key, item };
-  return { kind: 'request', key, item };
+  switch (item.kind) {
+    case 'connection-request':
+      return { kind: 'request', key, item };
+    case 'proposal':
+      return { kind: 'proposal', key, item };
+    case 'query-request':
+      return { kind: 'query', key, item };
+  }
 }
 
 /** The one Agent every card came from, or null when they came from several. A fold always holds at least one card. */

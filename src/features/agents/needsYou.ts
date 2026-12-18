@@ -239,9 +239,16 @@ export function laterItems(proposals: readonly AgentProposal[], now: number, ses
 
 /** The items of one session: its Connection requests and Query requests, and the Proposals any of its backers filed in it. */
 export function forSession<T extends NeedsYouItem>(items: readonly T[], sessionId: string): T[] {
-  return items.filter((item) =>
-    item.kind === 'proposal' ? item.proposal.backers.some((b) => b.sessionId === sessionId) : item.sessionId === sessionId,
-  );
+  // Each kind named, so a kind added later fails the typecheck here rather than landing on the wrong session.
+  return items.filter((item): boolean => {
+    switch (item.kind) {
+      case 'connection-request':
+      case 'query-request':
+        return item.sessionId === sessionId;
+      case 'proposal':
+        return item.proposal.backers.some((b) => b.sessionId === sessionId);
+    }
+  });
 }
 
 /**
