@@ -1070,6 +1070,7 @@ app.whenReady().then(() => {
       families: familyRepo,
       rules: refsRepo,
       summaries: rowSummaryRepo,
+      notes: notesSvc,
       log: log ?? undefined,
       dialogs: {
         savePath: async (defaultName, message) => {

@@ -12,6 +12,7 @@ import type {
   FamilyExportItem,
   FamilyExportResult,
   FamilyReadExportResult,
+  Note,
   ReferenceRule,
   RowSummary,
 } from '@shared/types';
@@ -21,10 +22,14 @@ import type { ReferenceRulesRepo } from '../db/repositories/ReferenceRulesRepo.t
 import type { RowSummaryRepo } from '../db/repositories/RowSummaryRepo.ts';
 import type { Logger } from '../log.ts';
 import { ruleKey } from './effectiveRules.ts';
+import type { NotesService } from './NotesService.ts';
+import { scanNoteValues } from './noteText.ts';
 import {
   decideApply,
+  describeNote,
   describeRule,
   describeSummary,
+  noteItemKey,
   planApply,
   ruleItemKey,
   summaryItemKey,
@@ -36,6 +41,7 @@ import {
   parseFamilyExport,
   writeFamilyExport,
   type FamilyExportFile,
+  type FamilyExportNote,
   type FamilyExportRule,
   type FamilyExportRowSummary,
 } from './familyExportFormat.ts';
@@ -82,6 +88,13 @@ function toSummary(summary: RowSummary): FamilyExportRowSummary {
   return { dbName: summary.dbName, collection: summary.collection, fields: summary.fields };
 }
 
+function toNote(note: Note): FamilyExportNote {
+  const out: FamilyExportNote = { dbName: note.dbName, text: note.text };
+  if (note.collection !== '') out.collection = note.collection;
+  if (note.field !== '') out.field = note.field;
+  return out;
+}
+
 function targetId(target: FamilyApplyTarget): string {
   return 'familyId' in target ? `id:${target.familyId}` : `new:${target.newName}`;
 }
@@ -96,6 +109,10 @@ export class FamilyExportService {
   private readonly families: FamilyRepo;
   private readonly rules: ReferenceRulesRepo;
   private readonly summaries: RowSummaryRepo;
+  private readonly notes: Pick<
+    NotesService,
+    'listFamilyNotes' | 'applyFamilyNote' | 'notifyFamily' | 'ownNoteTargets'
+  >;
   private readonly dialogs: FamilyExportDialogs;
   private readonly log: Logger | undefined;
   private readonly now: () => Date;
@@ -105,6 +122,7 @@ export class FamilyExportService {
     families: FamilyRepo;
     rules: ReferenceRulesRepo;
     summaries: RowSummaryRepo;
+    notes: Pick<NotesService, 'listFamilyNotes' | 'applyFamilyNote' | 'notifyFamily' | 'ownNoteTargets'>;
     dialogs: FamilyExportDialogs;
     log?: Logger;
     now?: () => Date;
@@ -112,6 +130,7 @@ export class FamilyExportService {
     this.families = opts.families;
     this.rules = opts.rules;
     this.summaries = opts.summaries;
+    this.notes = opts.notes;
     this.dialogs = opts.dialogs;
     this.log = opts.log;
     this.now = opts.now ?? (() => new Date());
@@ -122,11 +141,17 @@ export class FamilyExportService {
     const settings = {
       rules: this.rules.listByOwner({ familyId: family.id }),
       rowSummaries: this.summaries.listByOwner({ familyId: family.id }),
+      notes: this.notes.listFamilyNotes(family.id),
     };
-    const empty = settings.rules.length === 0 && settings.rowSummaries.length === 0;
+    // Only reviewed Notes reach the file, so only they are counted and warned about.
+    const noteCount = settings.notes.filter((n) => n.reviewed && !n.hidden).length;
+    const empty = settings.rules.length === 0 && settings.rowSummaries.length === 0 && noteCount === 0;
+    const sentences: string[] = [];
+    if (empty) sentences.push('This family shares nothing yet, so the file will be empty.');
+    if (noteCount > 0) sentences.push('Notes are written to the file as readable text.');
     const target = await this.dialogs.savePath(
       familyFileName(family.name),
-      empty ? 'This family shares nothing yet, so the file will be empty.' : undefined,
+      sentences.length > 0 ? sentences.join(' ') : undefined,
     );
     if (target === null) return { saved: false };
     const content = writeFamilyExport({ familyName: family.name, settings, now: this.now() });
@@ -154,6 +179,7 @@ export class FamilyExportService {
       path: target,
       ruleCount: settings.rules.length,
       rowSummaryCount: settings.rowSummaries.length,
+      noteCount,
     };
   }
 
@@ -173,6 +199,7 @@ export class FamilyExportService {
       familyName: parsed.familyName,
       ruleCount: parsed.referenceRules.length,
       rowSummaryCount: parsed.rowSummaries.length,
+      noteCount: parsed.notes.length,
     };
   }
 
@@ -262,9 +289,19 @@ export class FamilyExportService {
         });
       }
 
+      const writtenNotes = [...decision.addNotes, ...decision.replaceNotes];
+      for (const note of writtenNotes) {
+        this.notes.applyFamilyNote(
+          familyId,
+          { dbName: note.dbName, collection: note.collection ?? '', field: note.field ?? '' },
+          note.text,
+        );
+      }
+
       const touched: FamilyExportItem[] = [
         ...[...decision.addRules, ...decision.replaceRules].map(describeRule),
         ...[...decision.addRowSummaries, ...decision.replaceRowSummaries].map(describeSummary),
+        ...writtenNotes.map(describeNote),
       ];
       return {
         familyId,
@@ -272,10 +309,15 @@ export class FamilyExportService {
         replaced: decision.replaced,
         kept: decision.kept,
         unchanged: decision.unchanged,
+        notesAdded: writtenNotes.length,
+        // The scan only counts here: the user chose this file, so a flagged Note is still written.
+        notesFlagged: writtenNotes.filter((n) => scanNoteValues(n.text).length > 0).length,
         overriddenBy: this.overriddenBy(familyId, touched),
       };
     });
     this.held.delete(input.token);
+    // After the commit: a rolled-back Apply tells nobody anything.
+    if (result.notesAdded > 0) this.notes.notifyFamily(result.familyId);
     return result;
   }
 
@@ -288,7 +330,9 @@ export class FamilyExportService {
       const ownSummaries = new Set(
         this.summaries.listByOwner({ connectionId }).map((s) => summaryItemKey(s)),
       );
-      const items = touched.filter((i) => (i.kind === 'rule' ? ownRules : ownSummaries).has(i.key));
+      const ownNotes = new Set(this.notes.ownNoteTargets(connectionId).map((t) => noteItemKey(t)));
+      const own = { rule: ownRules, rowSummary: ownSummaries, note: ownNotes };
+      const items = touched.filter((i) => own[i.kind].has(i.key));
       if (items.length > 0) out.push({ connectionId, keys: items.map((i) => i.key), items });
     }
     return out;
@@ -307,17 +351,18 @@ export class FamilyExportService {
 
   /** What the target holds today; a new Family holds nothing. */
   private targetItems(target: FamilyApplyTarget): ApplyItems {
-    if (!('familyId' in target)) return { rules: [], rowSummaries: [] };
+    if (!('familyId' in target)) return { rules: [], rowSummaries: [], notes: [] };
     this.families.findByIdOrThrow(target.familyId);
     const owner = { familyId: target.familyId };
     return {
       rules: this.rules.listByOwner(owner).map(toRule),
       rowSummaries: this.summaries.listByOwner(owner).map(toSummary),
+      notes: this.notes.listFamilyNotes(target.familyId).map(toNote),
     };
   }
 
   private fileItems(file: FamilyExportFile): ApplyItems {
-    return { rules: file.referenceRules, rowSummaries: file.rowSummaries };
+    return { rules: file.referenceRules, rowSummaries: file.rowSummaries, notes: file.notes };
   }
 
   private heldFor(token: string): Held {

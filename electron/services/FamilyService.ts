@@ -54,7 +54,7 @@ function copyOfRule(rule: ReferenceRule, connectionId: string, now: string): Ref
 /** What Families need of Notes: the copy that "keep" makes, hidden Overrides going, and telling the renderer. */
 export type NotesForFamilies = Pick<
   NotesService,
-  'copyFamilyToConnection' | 'dropHiddenOverrides' | 'notifyConnections'
+  'copyFamilyToConnection' | 'dropHiddenOverrides' | 'notifyConnections' | 'listFamilyNotes' | 'familyNoteOverrides'
 >;
 
 /** Connection Families: naming, membership, and what happens to shared settings on leave and delete. */
@@ -142,6 +142,7 @@ export class FamilyService {
     return {
       rules: this.rules.listByOwner({ familyId: id }),
       rowSummaries: this.summaries.listByOwner({ familyId: id }),
+      notes: this.notes.listFamilyNotes(id),
     };
   }
 
@@ -150,7 +151,7 @@ export class FamilyService {
     const family = this.families.findByIdOrThrow(id);
     const sharedRules = this.rules.listByOwner({ familyId: id });
     const sharedSummaries = this.summaries.listByOwner({ familyId: id });
-    const out: FamilyOverrides = { rules: [], rowSummaries: [] };
+    const out: FamilyOverrides = { rules: [], rowSummaries: [], notes: [] };
 
     const ownRuleKeys = new Map(
       family.memberIds.map((m) => [m, new Set(this.rules.listByOwner({ connectionId: m }).map(ruleKey))]),
@@ -167,6 +168,7 @@ export class FamilyService {
       );
       if (connectionIds.length > 0) out.rowSummaries.push({ summaryId: shared.id, connectionIds });
     }
+    out.notes = this.notes.familyNoteOverrides(id, family.memberIds);
     return out;
   }
 

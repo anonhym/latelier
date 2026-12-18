@@ -58,7 +58,7 @@ describe('Connections table — Family Export', () => {
   const list = vi.fn();
 
   beforeEach(() => {
-    exportFn.mockReset().mockResolvedValue({ saved: true, path: '/x', ruleCount: 2, rowSummaryCount: 1 });
+    exportFn.mockReset().mockResolvedValue({ saved: true, path: '/x', ruleCount: 2, rowSummaryCount: 1, noteCount: 3 });
     readExport.mockReset().mockResolvedValue({ token: 't', familyName: 'Other', ruleCount: 1, rowSummaryCount: 0 });
     planApply.mockReset().mockResolvedValue({ added: [], unchanged: [], conflicts: [] });
     apply.mockReset().mockResolvedValue({ familyId: 'fam-9', added: 1, replaced: 0, kept: 0, unchanged: 0, overriddenBy: [] });
@@ -107,11 +107,11 @@ describe('Connections table — Family Export', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Acme' }));
     await user.click(await screen.findByRole('button', { name: 'Export…' }));
     await waitFor(() => expect(exportFn).toHaveBeenCalledWith({ familyId: 'fam-1' }));
-    expect(await screen.findByText('Exported 2 rules and 1 row summary from "Acme".')).toBeTruthy();
+    expect(await screen.findByText('Exported 2 rules, 1 row summary and 3 notes from "Acme".')).toBeTruthy();
   });
 
   it('says so when the exported family shared nothing', async () => {
-    exportFn.mockResolvedValue({ saved: true, path: '/x', ruleCount: 0, rowSummaryCount: 0 });
+    exportFn.mockResolvedValue({ saved: true, path: '/x', ruleCount: 0, rowSummaryCount: 0, noteCount: 0 });
     const user = userEvent.setup();
     renderTable();
     fireEvent.click(await screen.findByRole('button', { name: 'Acme' }));

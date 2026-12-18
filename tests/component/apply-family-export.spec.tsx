@@ -35,6 +35,7 @@ const READ: Extract<FamilyReadExportResult, { token: string }> = {
   familyName: 'Client deployments',
   ruleCount: 2,
   rowSummaryCount: 1,
+  noteCount: 3,
 };
 
 const ruleItem = (field: string, detail: string): FamilyExportItem => ({
@@ -62,7 +63,16 @@ const PLAN_CONFLICTS: FamilyApplyPlan = {
     { key: summaryItem('').key, current: summaryItem('old'), incoming: summaryItem('status, total') },
   ],
 };
-const RESULT: FamilyApplyResult = { familyId: 'f1', added: 1, replaced: 1, kept: 1, unchanged: 1, overriddenBy: [] };
+const RESULT: FamilyApplyResult = {
+  familyId: 'f1',
+  added: 1,
+  replaced: 1,
+  kept: 1,
+  unchanged: 1,
+  notesAdded: 0,
+  notesFlagged: 0,
+  overriddenBy: [],
+};
 
 /** Holds the family list the way the table does, so a created family shows up in the next open. */
 function Harness({ onClose, initialFamilyId }: { onClose: () => void; initialFamilyId?: string | null }) {
@@ -109,7 +119,7 @@ describe('ApplyFamilyExportDialog', () => {
 
   async function toTarget(user: ReturnType<typeof userEvent.setup>) {
     await user.click(await screen.findByRole('button', { name: 'Choose a file…' }));
-    await screen.findByText(/reference rules and/);
+    await screen.findByText(/reference rules,/);
   }
 
   it('starts on Open and moves to Target once a file is read, naming what it carries', async () => {
@@ -118,7 +128,7 @@ describe('ApplyFamilyExportDialog', () => {
     expect(progress()).toBe('Step 1 of 4: Open');
     await toTarget(user);
     expect(progress()).toBe('Step 2 of 4: Target');
-    expect(screen.getByText(/2 reference rules and 1 row summary/)).toBeTruthy();
+    expect(screen.getByText(/2 reference rules, 1 row summary and 3 notes/)).toBeTruthy();
   });
 
   it('stays on Open when the dialog is cancelled', async () => {
@@ -142,7 +152,7 @@ describe('ApplyFamilyExportDialog', () => {
     expect(progress()).toBe('Step 1 of 4: Open');
     expect(apply).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Choose another file…' }));
-    await screen.findByText(/reference rules and/);
+    await screen.findByText(/reference rules,/);
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -341,6 +351,34 @@ describe('ApplyFamilyExportDialog', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }));
       await screen.findByRole('list', { name: 'Members that override what was applied' });
     }
+
+    it('says nothing about values when no applied note was flagged', async () => {
+      const user = userEvent.setup();
+      await toSummary(user);
+      expect(screen.queryByText(/look like they contain a value/)).toBeNull();
+    });
+
+    it('says how many applied notes look like they hold a value, and where to review them', async () => {
+      const user = userEvent.setup();
+      apply.mockResolvedValue({ ...RESULT, notesAdded: 3, notesFlagged: 2 });
+      render(<Harness onClose={onClose} />);
+      await toTarget(user);
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      expect(
+        await screen.findByText('2 applied notes look like they contain a value such as an email or id. Review them in Structure.'),
+      ).toBeTruthy();
+    });
+
+    it('uses the singular for one flagged note', async () => {
+      const user = userEvent.setup();
+      apply.mockResolvedValue({ ...RESULT, notesAdded: 1, notesFlagged: 1 });
+      render(<Harness onClose={onClose} />);
+      await toTarget(user);
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      expect(
+        await screen.findByText('1 applied note looks like it contains a value such as an email or id. Review it in Structure.'),
+      ).toBeTruthy();
+    });
 
     it('lists the members that override what was brought in, by name', async () => {
       const user = userEvent.setup();

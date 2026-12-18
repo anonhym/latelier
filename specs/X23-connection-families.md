@@ -101,7 +101,7 @@ No channel carries a secret, so nothing is added to `scripts/ipc-secret-allowlis
 | `families:rename` | `{id, name}` | `ConnectionFamily` |
 | `families:setMembership` | `{connectionIds, familyId \| null, keepAsLocal?: boolean}` | `ConnectionFamily[]` |
 | `families:delete` | `{id, keepAsLocal: boolean}` | `void` |
-| `families:overrides` | `{id}` | `{ruleId: string, connectionIds: string[]}[]` and the same for Row Summaries |
+| `families:overrides` | `{id}` | `{ruleId: string, connectionIds: string[]}[]` and the same for Row Summaries and, as `notes`, for Notes (`{noteId, connectionIds}`; a hidden Override counts) |
 | `refs:list` | as X05, plus `effective?: boolean` | `ReferenceRule[]`, or `EffectiveReferenceRule[]` with `effective` |
 | `refs:create` | X05 input with `owner` in place of `connectionId` | `ReferenceRule` |
 | `refs:override` | `{connectionId, sharedRuleId, patch}` (`patch: {enabled: false}` switches it off) | `ReferenceRule` |
@@ -157,6 +157,7 @@ Chosen from the Tree view: a **Row summary…** item in the view's menu opens a 
 - **Family view**: selecting a Family's name in the table opens a panel with:
   - its name (editable) and its members;
   - its shared Reference Rules and Row Summaries, each with the members that override it;
+  - its shared Notes ([X31](./X31-catalog.md)), each with its target and text as plain text and, under it, "Overridden on" the members that override it; when there are none, "This family shares no notes.";
   - **Export…** ([X24](./X24-family-export.md)), **Apply a family export…** ([X24](./X24-family-export.md)) and **Delete family…**.
 - **Reference Rules editor**: each rule shows a badge, **Shared**, **Overridden here** or **Local**. An Overridden rule has **Reset to shared**, which deletes the Override through `refs:resetToShared` without a confirm, since the shared rule takes over again at once.
 - **Connection Switcher** rows and **Tab Group** headers show the Family name in a muted style after the Connection name. It is read-only, and clicking it does nothing beyond what the row or header already does.

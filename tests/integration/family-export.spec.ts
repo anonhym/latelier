@@ -28,6 +28,8 @@ import { createTempDb, type TempDb } from '../helpers/db';
 import { createIpcShim } from '../helpers/ipcShim';
 import { testSenderCheck } from '../helpers/ipcSender';
 import { createNotes } from '../helpers/notes';
+import type { NotesChangedEvent } from '@shared/types';
+import type { NotesService } from '../../electron/services/NotesService';
 
 function addConnection(db: Database, id: string, name: string): void {
   const now = new Date().toISOString();
@@ -45,6 +47,8 @@ describe('Family Export', () => {
   let summaryRepo: RowSummaryRepo;
   let families: FamilyService;
   let svc: FamilyExportService;
+  let notes: NotesService;
+  let noteEvents: NotesChangedEvent[];
   let clock: number;
   let savePath: string | null;
   let openPath: string | null;
@@ -58,7 +62,9 @@ describe('Family Export', () => {
     familyRepo = new FamilyRepo(tmp.db);
     rulesRepo = new ReferenceRulesRepo(tmp.db);
     summaryRepo = new RowSummaryRepo(tmp.db);
-    families = new FamilyService(familyRepo, rulesRepo, summaryRepo, createNotes(tmp.db).svc);
+    noteEvents = [];
+    notes = createNotes(tmp.db, (e) => noteEvents.push(e)).svc;
+    families = new FamilyService(familyRepo, rulesRepo, summaryRepo, notes);
     clock = Date.parse('2026-11-18T12:00:00.000Z');
     savePath = null;
     openPath = null;
@@ -74,6 +80,7 @@ describe('Family Export', () => {
       families: familyRepo,
       rules: rulesRepo,
       summaries: summaryRepo,
+      notes,
       dialogs,
       now: () => new Date(clock),
     });
@@ -131,7 +138,7 @@ describe('Family Export', () => {
       addRule({ connectionId: 'c-s' }, 'localField');
       savePath = path.join(files, 'nested', 'dir', 'out.json');
       const res = (await svc.export({ familyId: f.id })) as Extract<FamilyExportResult, { saved: true }>;
-      expect(res).toEqual({ saved: true, path: savePath, ruleCount: 2, rowSummaryCount: 1 });
+      expect(res).toEqual({ saved: true, path: savePath, ruleCount: 2, rowSummaryCount: 1, noteCount: 0 });
       const text = fs.readFileSync(savePath, 'utf8');
       const file = JSON.parse(text) as { familyName: string; referenceRules: { sourceField: string }[]; rowSummaries: unknown[]; exportedAt: string };
       expect(file.familyName).toBe('Source');
@@ -167,9 +174,9 @@ describe('Family Export', () => {
       const f = families.create({ name: 'Empty' });
       savePath = path.join(files, 'e.json');
       const res = await svc.export({ familyId: f.id });
-      expect(res).toMatchObject({ saved: true, ruleCount: 0, rowSummaryCount: 0 });
+      expect(res).toMatchObject({ saved: true, ruleCount: 0, rowSummaryCount: 0, noteCount: 0 });
       expect(lastSaveArgs?.message).toMatch(/file will be empty/);
-      expect(JSON.parse(fs.readFileSync(savePath, 'utf8'))).toMatchObject({ referenceRules: [], rowSummaries: [] });
+      expect(JSON.parse(fs.readFileSync(savePath, 'utf8'))).toMatchObject({ referenceRules: [], rowSummaries: [], notes: [] });
     });
 
     it('refuses an unknown family before showing a dialog', async () => {
@@ -185,6 +192,230 @@ describe('Family Export', () => {
     });
   });
 
+  describe('Notes in the file', () => {
+    const NOTE = (collection: string, field = '') => ({ dbName: 'shop', collection, field });
+    const share = (familyId: string, text: string, collection: string, field = '') =>
+      notes.set({ owner: { familyId }, dbName: 'shop', collection, field, text });
+    const agentNote = (familyId: string, collection: string, reviewed: boolean) =>
+      notes.write({ familyId }, NOTE(collection), 'An agent wording.', {
+        reviewed,
+        authorKind: 'agent',
+        authorTokenId: 'tok-1',
+        authorName: 'Claude',
+      });
+    const fileOf = (p: string) =>
+      JSON.parse(fs.readFileSync(p, 'utf8')) as { version: number; notes: { collection?: string; field?: string; text: string }[] };
+
+    it('writes a version 2 file with the reviewed Notes, and leaves out Overrides, local Notes and Unreviewed ones', async () => {
+      const f = source();
+      families.setMembership({ connectionIds: ['c-a'], familyId: f.id });
+      const orders = share(f.id, 'Orders placed.', 'orders');
+      share(f.id, 'Where it is.', 'orders', 'status');
+      agentNote(f.id, 'unseen', false);
+      notes.set({ owner: { connectionId: 'c-a' }, dbName: 'shop', collection: 'local', field: '', text: 'Local only.' });
+      notes.override({ connectionId: 'c-a', sharedNoteId: orders.id, patch: { text: 'Alpha wording.' } });
+      savePath = path.join(files, 'n.json');
+      const res = await svc.export({ familyId: f.id });
+      expect(res).toMatchObject({ saved: true, noteCount: 2 });
+      const file = fileOf(savePath);
+      expect(file.version).toBe(2);
+      expect(file.notes).toEqual([
+        { dbName: 'shop', collection: 'orders', text: 'Orders placed.' },
+        { dbName: 'shop', collection: 'orders', field: 'status', text: 'Where it is.' },
+      ]);
+      expect(fs.readFileSync(savePath, 'utf8')).not.toMatch(/Alpha wording|Local only|agent wording|tok-1|Claude/);
+    });
+
+    it('writes an Agent Note once the user has reviewed it', async () => {
+      const f = source();
+      const draft = agentNote(f.id, 'drafted', false);
+      savePath = path.join(files, 'r.json');
+      expect(await svc.export({ familyId: f.id })).toMatchObject({ noteCount: 0 });
+      notes.review(draft.id);
+      expect(await svc.export({ familyId: f.id })).toMatchObject({ noteCount: 1 });
+      expect(fileOf(savePath).notes.map((n) => n.text)).toEqual(['An agent wording.']);
+    });
+
+    it('says in the save dialog that Notes are written as readable text, only when there are some', async () => {
+      const f = families.create({ name: 'Empty' });
+      savePath = path.join(files, 'm.json');
+      await svc.export({ familyId: f.id });
+      expect(lastSaveArgs?.message).toBe('This family shares nothing yet, so the file will be empty.');
+      share(f.id, 'Some words.', 'orders');
+      await svc.export({ familyId: f.id });
+      expect(lastSaveArgs?.message).toBe('Notes are written to the file as readable text.');
+      addRule({ familyId: f.id }, 'customerId');
+      await svc.export({ familyId: f.id });
+      expect(lastSaveArgs?.message).toBe('Notes are written to the file as readable text.');
+    });
+
+    it('calls a family with only Unreviewed Notes empty, since none reach the file', async () => {
+      const f = families.create({ name: 'Drafts' });
+      agentNote(f.id, 'unseen', false);
+      savePath = path.join(files, 'd.json');
+      await svc.export({ familyId: f.id });
+      expect(lastSaveArgs?.message).toBe('This family shares nothing yet, so the file will be empty.');
+    });
+
+    it('applies Notes to a second family as reviewed Notes by the user, and tells that family changed', async () => {
+      const src = source();
+      share(src.id, 'Orders placed.', 'orders');
+      agentNote(src.id, 'drafted', false);
+      const token = await exported(src.id);
+      const target = families.create({ name: 'Target' });
+      const plan = svc.planApply({ token, target: { familyId: target.id } });
+      expect(plan.added.filter((i) => i.kind === 'note').map((i) => [i.collection, i.detail])).toEqual([
+        ['orders', 'Orders placed.'],
+      ]);
+      noteEvents.length = 0;
+      const res = svc.apply({ token, target: { familyId: target.id }, resolutions: {} });
+      expect(res).toMatchObject({ added: 4, notesAdded: 1, notesFlagged: 0 });
+      const [applied] = notes.listFamilyNotes(target.id);
+      expect(applied).toMatchObject({
+        collection: 'orders',
+        text: 'Orders placed.',
+        reviewed: true,
+        authorKind: 'user',
+        authorTokenId: null,
+        authorName: null,
+      });
+      expect(noteEvents).toEqual([{ familyId: target.id }]);
+    });
+
+    it('counts a Note that looks like it holds a value, and still writes it', async () => {
+      const src = families.create({ name: 'Source' });
+      notes.set({ owner: { familyId: src.id }, dbName: 'shop', collection: 'a', field: '', text: 'Plain.' });
+      notes.set({ owner: { familyId: src.id }, dbName: 'shop', collection: 'b', field: '', text: 'Ask ann@example.com.', allowDetected: true });
+      notes.set({ owner: { familyId: src.id }, dbName: 'shop', collection: 'c', field: '', text: 'Order 5f1d7f3e9b1c2a0012ab34cd.', allowDetected: true });
+      const token = await exported(src.id);
+      const res = svc.apply({ token, target: { newName: 'Fresh' }, resolutions: {} });
+      expect(res).toMatchObject({ notesAdded: 3, notesFlagged: 2 });
+      expect(notes.listFamilyNotes(res.familyId).map((n) => n.text)).toContain('Ask ann@example.com.');
+    });
+
+    it('asks about a Note the target words differently, and never deletes one the file lacks', async () => {
+      const src = families.create({ name: 'Source' });
+      share(src.id, 'Incoming.', 'orders');
+      const token = await exported(src.id);
+      const target = families.create({ name: 'Target' });
+      share(target.id, 'Current.', 'orders');
+      share(target.id, 'Only here.', 'carts');
+      const plan = svc.planApply({ token, target: { familyId: target.id } });
+      expect(plan.conflicts).toHaveLength(1);
+      expect(plan.conflicts[0]!.current.detail).toBe('Current.');
+      const key = plan.conflicts[0]!.key;
+      noteEvents.length = 0;
+      const kept = svc.apply({ token, target: { familyId: target.id }, resolutions: { [key]: 'keep' } });
+      expect(kept).toMatchObject({ kept: 1, replaced: 0, notesAdded: 0 });
+      expect(noteEvents).toEqual([]);
+      expect(notes.listFamilyNotes(target.id).map((n) => n.text).sort()).toEqual(['Current.', 'Only here.']);
+    });
+
+    it('replaces a Note the user chose to take, keeping the rest', async () => {
+      const src = families.create({ name: 'Source' });
+      share(src.id, 'Incoming.', 'orders');
+      const token = await exported(src.id);
+      const target = families.create({ name: 'Target' });
+      share(target.id, 'Current.', 'orders');
+      share(target.id, 'Only here.', 'carts');
+      const plan = svc.planApply({ token, target: { familyId: target.id } });
+      const res = svc.apply({ token, target: { familyId: target.id }, resolutions: { [plan.conflicts[0]!.key]: 'take' } });
+      expect(res).toMatchObject({ replaced: 1, notesAdded: 1 });
+      expect(notes.listFamilyNotes(target.id).map((n) => n.text).sort()).toEqual(['Incoming.', 'Only here.']);
+    });
+
+    it('refuses a take when the target Note changed since the plan', async () => {
+      const src = families.create({ name: 'Source' });
+      share(src.id, 'Incoming.', 'orders');
+      const token = await exported(src.id);
+      const target = families.create({ name: 'Target' });
+      share(target.id, 'Current.', 'orders');
+      const plan = svc.planApply({ token, target: { familyId: target.id } });
+      share(target.id, 'Edited meanwhile.', 'orders');
+      expect(() =>
+        svc.apply({ token, target: { familyId: target.id }, resolutions: { [plan.conflicts[0]!.key]: 'take' } }),
+      ).toThrow(ConflictError);
+      expect(notes.listFamilyNotes(target.id).map((n) => n.text)).toEqual(['Edited meanwhile.']);
+    });
+
+    it('applying the same file twice finds the Notes unchanged and writes nothing', async () => {
+      const src = families.create({ name: 'Source' });
+      share(src.id, 'Words.', 'orders');
+      const target = families.create({ name: 'Target' });
+      svc.apply({ token: await exported(src.id), target: { familyId: target.id }, resolutions: {} });
+      noteEvents.length = 0;
+      const second = svc.apply({ token: await exported(src.id), target: { familyId: target.id }, resolutions: {} });
+      expect(second).toMatchObject({ added: 0, unchanged: 1, notesAdded: 0 });
+      expect(noteEvents).toEqual([]);
+    });
+
+    it('rolls back the Notes with everything else, and tells nobody, when a write fails', async () => {
+      const src = source();
+      share(src.id, 'Words.', 'orders');
+      const token = await exported(src.id);
+      const spy = vi.spyOn(notes, 'applyFamilyNote').mockImplementation(() => {
+        throw new Error('disk full');
+      });
+      noteEvents.length = 0;
+      expect(() => svc.apply({ token, target: { newName: 'Fresh' }, resolutions: {} })).toThrow('disk full');
+      spy.mockRestore();
+      expect(familyRepo.list().map((f) => f.name)).toEqual(['Source']);
+      expect(noteEvents).toEqual([]);
+      expect(svc.apply({ token, target: { newName: 'Fresh' }, resolutions: {} }).notesAdded).toBe(1);
+    });
+
+    it('refuses a file with one invalid Note whole, holding nothing', async () => {
+      const src = families.create({ name: 'Source' });
+      share(src.id, 'Words.', 'orders');
+      savePath = path.join(files, 'bad.json');
+      await svc.export({ familyId: src.id });
+      const file = JSON.parse(fs.readFileSync(savePath, 'utf8')) as { notes: { text: string }[] };
+      file.notes.push({ text: 'x'.repeat(501), dbName: 'shop', collection: 'other' } as never);
+      fs.writeFileSync(savePath, JSON.stringify(file));
+      openPath = savePath;
+      await expect(svc.readExport()).rejects.toThrow(/damaged: a note/);
+    });
+
+    it('reads a version 1 file and applies its rules, with no Notes', async () => {
+      const v1 = {
+        format: 'latelier-family-export',
+        version: 1,
+        exportedAt: 't',
+        familyName: 'Old',
+        referenceRules: [],
+        rowSummaries: [{ dbName: 'shop', collection: 'orders', fields: ['status'] }],
+      };
+      openPath = path.join(files, 'v1.json');
+      fs.writeFileSync(openPath, JSON.stringify(v1));
+      const read = (await svc.readExport()) as Extract<FamilyReadExportResult, { token: string }>;
+      expect(read).toMatchObject({ familyName: 'Old', rowSummaryCount: 1, noteCount: 0 });
+      const target = families.create({ name: 'Target' });
+      const res = svc.apply({ token: read.token, target: { familyId: target.id }, resolutions: {} });
+      expect(res).toMatchObject({ added: 1, notesAdded: 0, notesFlagged: 0 });
+    });
+
+    it('refuses a version 3 file as newer', async () => {
+      openPath = path.join(files, 'v3.json');
+      fs.writeFileSync(openPath, JSON.stringify({ format: 'latelier-family-export', version: 3 }));
+      await expect(svc.readExport()).rejects.toThrow(/newer version/);
+    });
+
+    it('reports a member that overrides an applied Note, comparing Notes with Notes and not with Row Summaries', async () => {
+      const src = families.create({ name: 'Source' });
+      share(src.id, 'Orders placed.', 'orders');
+      share(src.id, 'Customers.', 'customers');
+      const target = families.create({ name: 'Target', memberIds: ['c-a', 'c-b'] });
+      notes.set({ owner: { connectionId: 'c-a' }, dbName: 'shop', collection: 'orders', field: '', text: 'Alpha wording.' });
+      // A Row Summary on the same namespace must not count as a Note override.
+      addSummary({ connectionId: 'c-b' }, 'customers', ['name']);
+      const res = svc.apply({ token: await exported(src.id), target: { familyId: target.id }, resolutions: {} });
+      expect(res.overriddenBy).toHaveLength(1);
+      expect(res.overriddenBy[0]).toMatchObject({ connectionId: 'c-a' });
+      expect(res.overriddenBy[0]!.items.map((i) => [i.kind, i.collection])).toEqual([['note', 'orders']]);
+      expect(notes.effective('c-a').map((n) => [n.text, n.origin])).toContainEqual(['Alpha wording.', 'override']);
+    });
+  });
+
   describe('export cleanup', () => {
     it('keeps the write error when removing the partial file fails too, and logs the cleanup failure', async () => {
       const warn = vi.fn();
@@ -192,6 +423,7 @@ describe('Family Export', () => {
         families: familyRepo,
         rules: rulesRepo,
         summaries: summaryRepo,
+        notes,
         dialogs: { savePath: async () => path.join(files, 'out.json'), openPath: async () => null },
         log: { warn } as never,
       });
@@ -222,7 +454,7 @@ describe('Family Export', () => {
       await svc.export({ familyId: f.id });
       openPath = savePath;
       const read = (await svc.readExport()) as Extract<FamilyReadExportResult, { token: string }>;
-      expect(read).toMatchObject({ familyName: 'Source', ruleCount: 2, rowSummaryCount: 1 });
+      expect(read).toMatchObject({ familyName: 'Source', ruleCount: 2, rowSummaryCount: 1, noteCount: 0 });
       expect(read.token).toMatch(/\S/);
     });
 
@@ -271,7 +503,7 @@ describe('Family Export', () => {
       const plan = svc.planApply({ token, target: { familyId: target.id } });
       expect({ a: plan.added.length, u: plan.unchanged.length, c: plan.conflicts.length }).toEqual({ a: 3, u: 0, c: 0 });
       const res = svc.apply({ token, target: { familyId: target.id }, resolutions: {} });
-      expect(res).toEqual({ familyId: target.id, added: 3, replaced: 0, kept: 0, unchanged: 0, overriddenBy: [] });
+      expect(res).toEqual({ familyId: target.id, added: 3, replaced: 0, kept: 0, unchanged: 0, notesAdded: 0, notesFlagged: 0, overriddenBy: [] });
       expect(rulesOf(target.id)).toEqual(rulesOf(src.id));
       expect(summariesOf(target.id)).toEqual(summariesOf(src.id));
       // The disabled flag and projection survive.
@@ -542,6 +774,7 @@ describe('families:* export channels through the router', () => {
         families: familyRepo,
         rules: new ReferenceRulesRepo(tmp.db),
         summaries: new RowSummaryRepo(tmp.db),
+        notes: createNotes(tmp.db).svc,
         dialogs: { savePath: async () => path.join(tmp.dir, 'x.json'), openPath: async () => open },
       }),
     );

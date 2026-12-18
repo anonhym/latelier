@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type {
   EffectiveNote,
+  FamilyNoteOverride,
   Note,
   NoteValueDetails,
   NoteValueKind,
@@ -12,7 +13,7 @@ import type {
   NotesSetInput,
   SettingOwner,
 } from '@shared/types';
-import { NotFoundError, ValidationError } from '../errors.ts';
+import { AppError, NotFoundError, ValidationError } from '../errors.ts';
 import type { NoteAuthor, NoteLocation, NotesRepo } from '../db/repositories/NotesRepo.ts';
 import { effectiveNotes, noteKey, visibleNotes } from './effectiveNotes.ts';
 import { noteTargetProblem, noteTextProblem, normalizeNoteText, scanNoteValues } from './noteText.ts';
@@ -143,10 +144,12 @@ export class NotesService {
    * same target updates it.
    */
   override(input: NotesOverrideInput): Note {
-    const shared = this.repo.findByIdOrThrow(input.sharedNoteId);
+    // Located without opening the text, so a shared Note that cannot be opened is refused below in words, not by a decryption error.
+    const shared = this.locateOrThrow(input.sharedNoteId);
     if (!('familyId' in shared.owner)) {
       throw new ValidationError(`note ${shared.id} is not a shared note`);
     }
+    this.assertReadable(shared.id);
     if (!this.repo.connectionExists(input.connectionId)) {
       throw new NotFoundError(`connection ${input.connectionId} not found`);
     }
@@ -200,9 +203,54 @@ export class NotesService {
 
   /** The user keeps an Unreviewed Note: it stops being marked, and the Agent stays its author. */
   review(id: string): Note {
-    const note = this.repo.markReviewed(id, this.now().toISOString());
+    const note = this.repo.transaction(() => this.repo.markReviewed(id, this.now().toISOString()));
     this.emit(eventFor(note.owner));
     return note;
+  }
+
+  /** A Family's own Notes, text opened; one that cannot be opened is skipped and logged. */
+  listFamilyNotes(familyId: string): Note[] {
+    return this.repo.listByOwner({ familyId });
+  }
+
+  /**
+   * For each shared Note of a Family, the members holding their own row for its
+   * target: an Override or a hidden Override. A Note nobody overrides is left
+   * out. A member's rows are read without opening their text.
+   */
+  familyNoteOverrides(familyId: string, memberIds: readonly string[]): FamilyNoteOverride[] {
+    const ownKeys = new Map(
+      memberIds.map((m) => [m, new Set(this.repo.locateByOwner({ connectionId: m }).map(noteKey))]),
+    );
+    const out: FamilyNoteOverride[] = [];
+    for (const shared of this.repo.listByOwner({ familyId })) {
+      const key = noteKey(shared);
+      const connectionIds = memberIds.filter((m) => ownKeys.get(m)?.has(key));
+      if (connectionIds.length > 0) out.push({ noteId: shared.id, connectionIds: [...connectionIds] });
+    }
+    return out;
+  }
+
+  /** Where each of a Connection's own rows sits, hidden Overrides included, read without opening their text. */
+  ownNoteTargets(connectionId: string): NoteTarget[] {
+    return this.repo
+      .locateByOwner({ connectionId })
+      .map(({ dbName, collection, field }) => ({ dbName, collection, field }));
+  }
+
+  /**
+   * A Family Export being applied (X24): the Family's Note for a target, new or
+   * replaced, reviewed and authored by the user, because the user chose it
+   * from a file they opened. No scan refusal: the caller counts what the scan
+   * finds. The caller holds the transaction and calls `notifyFamily` after it.
+   */
+  applyFamilyNote(familyId: string, target: NoteTarget, text: string): Note {
+    return this.write({ familyId }, target, text, USER);
+  }
+
+  /** Tells the renderer this Family's Notes changed. */
+  notifyFamily(familyId: string): void {
+    this.emit({ familyId });
   }
 
   /** Owner-level rows, text opened: every Agent's, or one Agent's. */
@@ -292,6 +340,18 @@ export class NotesService {
   /** Tells the renderer these Connections' Notes changed. Called once a Family change has committed. */
   notifyConnections(connectionIds: Iterable<string>): void {
     for (const connectionId of new Set(connectionIds)) this.emit({ connectionId });
+  }
+
+  /** Throws a `ValidationError` when the Note's text cannot be opened; any other failure passes. */
+  private assertReadable(id: string): void {
+    try {
+      this.repo.findByIdOrThrow(id);
+    } catch (err) {
+      if (err instanceof AppError && err.code === 'COLUMN_DECRYPT_FAILED') {
+        throw new ValidationError(`note ${id} cannot be read, so it cannot be overridden. Delete it or write it again.`);
+      }
+      throw err;
+    }
   }
 
   private locateOrThrow(id: string): NoteLocation {

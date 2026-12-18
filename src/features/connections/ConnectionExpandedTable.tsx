@@ -105,9 +105,9 @@ function FamilyViewHost({ family, connections, onClose, onChanged, onApplyExport
       const res = await api.families.export({ familyId: family.id });
       if (!res.saved) return;
       notify.success(
-        res.ruleCount === 0 && res.rowSummaryCount === 0
+        res.ruleCount === 0 && res.rowSummaryCount === 0 && res.noteCount === 0
           ? `Saved an empty export: "${family.name}" shares nothing yet.`
-          : `Exported ${plural(res.ruleCount, 'rule')} and ${plural(res.rowSummaryCount, 'row summary')} from "${family.name}".`,
+          : `Exported ${plural(res.ruleCount, 'rule')}, ${plural(res.rowSummaryCount, 'row summary')} and ${plural(res.noteCount, 'note')} from "${family.name}".`,
       );
     } catch (e) {
       notify.error(getErrorMessage(e, 'Could not write the family export'));

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fc from 'fast-check';
-import type { ReferenceRule, RowSummary } from '@shared/types';
+import type { Note, ReferenceRule, RowSummary } from '@shared/types';
+import { noteKey } from '../../electron/services/effectiveNotes';
 import { ruleKey, rowSummaryKey } from '../../electron/services/effectiveRules';
 import { parseFamilyExport, writeFamilyExport } from '../../electron/services/familyExportFormat';
 
@@ -33,6 +34,31 @@ const summaryArb = fc
   })
   .map((s): RowSummary => ({ ...s, id: 'i', owner: { familyId: 'f' }, updatedAt: 'u' }));
 
+const noteArb = fc
+  .record({
+    dbName: fc.constantFrom('shop', 'crm', 'é'),
+    collection: fc.constantFrom('', 'orders', 'a,b', 'a|b'),
+    field: fc.constantFrom('', 'status', 'a.b', 'é'),
+    text: fc.constantFrom('One.', 'Two words', '<b>x</b>', 'line\nbreak', 'tab\there', '😀 emoji'),
+    reviewed: fc.boolean(),
+    hidden: fc.boolean(),
+  })
+  // A field needs a collection, and a hidden row holds no text.
+  .filter((n) => n.field === '' || n.collection !== '')
+  .map(
+    (n): Note => ({
+      ...n,
+      text: n.hidden ? '' : n.text,
+      id: 'i',
+      owner: { familyId: 'f' },
+      authorKind: 'user',
+      authorTokenId: null,
+      authorName: null,
+      createdAt: 'c',
+      updatedAt: 'u',
+    }),
+  );
+
 const dedupe = <T>(rows: T[], key: (r: T) => string): T[] => [...new Map(rows.map((r) => [key(r), r])).values()];
 
 describe('Family Export round trip', () => {
@@ -44,7 +70,7 @@ describe('Family Export round trip', () => {
         fc.constantFrom('Acme', 'Client deployments', 'é', 'a b'),
         (rules, rowSummaries, familyName) => {
           const file = parseFamilyExport(
-            writeFamilyExport({ familyName, settings: { rules, rowSummaries }, now: new Date(0) }),
+            writeFamilyExport({ familyName, settings: { rules, rowSummaries, notes: [] }, now: new Date(0) }),
           );
           expect(file.familyName).toBe(familyName);
           const byKey = new Map(file.referenceRules.map((r) => [ruleKey(r), r]));
@@ -70,6 +96,26 @@ describe('Family Export round trip', () => {
           }
         },
       ),
+    );
+  });
+
+  it('parse(write(family)) recovers exactly the reviewed, shared Notes', () => {
+    fc.assert(
+      fc.property(fc.array(noteArb, { maxLength: 10 }).map((ns) => dedupe(ns, noteKey)), (notes) => {
+        const file = parseFamilyExport(
+          writeFamilyExport({ familyName: 'Acme', settings: { rules: [], rowSummaries: [], notes }, now: new Date(0) }),
+        );
+        const kept = notes.filter((n) => n.reviewed && !n.hidden);
+        expect(file.notes).toHaveLength(kept.length);
+        const byKey = new Map(file.notes.map((n) => [noteKey({ dbName: n.dbName, collection: n.collection ?? '', field: n.field ?? '' }), n]));
+        for (const n of kept) {
+          const got = byKey.get(noteKey(n))!;
+          expect(got.text).toBe(n.text);
+          expect(got.dbName).toBe(n.dbName);
+          expect(got.collection ?? '').toBe(n.collection);
+          expect(got.field ?? '').toBe(n.field);
+        }
+      }),
     );
   });
 });

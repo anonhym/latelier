@@ -2,17 +2,20 @@ import { z } from 'zod';
 import type { FamilySettings } from '@shared/types';
 import { ValidationError } from '../errors.ts';
 import { EXPORT_FORMAT as CONNECTION_EXPORT_FORMAT } from './connectionExportFormat.ts';
+import { noteKey } from './effectiveNotes.ts';
 import { ruleKey, rowSummaryKey } from './effectiveRules.ts';
+import { noteTargetProblem, noteTextProblem, normalizeNoteText } from './noteText.ts';
 import { rowSummaryFieldsProblem } from './rowSummaryValidate.ts';
 
 /**
  * The Family Export file (X24): pure writing, parsing and validation. It
- * carries a Family's shared Reference Rules and Row Summaries and nothing
- * else, so there are no ids, timestamps per item, Connections or secrets.
+ * carries a Family's shared Reference Rules, Row Summaries and reviewed Notes
+ * and nothing else, so there are no ids, timestamps per item, Connections or
+ * secrets. Version 1 files, which have no Notes, still read.
  */
 
 export const FAMILY_EXPORT_FORMAT = 'latelier-family-export';
-export const FAMILY_EXPORT_VERSION = 1;
+export const FAMILY_EXPORT_VERSION = 2;
 export const FAMILY_EXPORT_MAX_BYTES = 5 * 1024 * 1024;
 export const FAMILY_FILE_SUFFIX = '.latelier-family.json';
 
@@ -34,13 +37,23 @@ export interface FamilyExportRowSummary {
   fields: string[];
 }
 
+/** A shared Note: its target (an absent `collection` or `field` means "not this level") and its text. */
+export interface FamilyExportNote {
+  dbName: string;
+  collection?: string;
+  field?: string;
+  text: string;
+}
+
 export interface FamilyExportFile {
   format: typeof FAMILY_EXPORT_FORMAT;
-  version: typeof FAMILY_EXPORT_VERSION;
+  version: 1 | 2;
   exportedAt: string;
   familyName: string;
   referenceRules: FamilyExportRule[];
   rowSummaries: FamilyExportRowSummary[];
+  /** Always present once parsed: empty for a version 1 file. */
+  notes: FamilyExportNote[];
 }
 
 // The rule handlers enforce the same bounds on what they save, so a saved rule always fits a file this reads back.
@@ -96,13 +109,26 @@ const RowSummarySchema = z.strictObject({
   fields: Paths,
 });
 
-const FileSchema = z.strictObject({
+// Text and target limits are checked after parsing with the same functions every Note writer uses, so one place says what a Note is.
+const NoteSchema = z.strictObject({
+  dbName: z.string(),
+  collection: z.string().optional(),
+  field: z.string().optional(),
+  text: z.string(),
+});
+
+const FileSchemaV1 = z.strictObject({
   format: z.literal(FAMILY_EXPORT_FORMAT),
-  version: z.literal(FAMILY_EXPORT_VERSION),
+  version: z.literal(1),
   exportedAt: z.string().min(1).max(64),
   familyName: z.string().trim().min(1).max(80),
   referenceRules: z.array(RuleSchema).max(MAX_ITEMS),
   rowSummaries: z.array(RowSummarySchema).max(MAX_ITEMS),
+});
+
+const FileSchemaV2 = FileSchemaV1.extend({
+  version: z.literal(2),
+  notes: z.array(NoteSchema).max(MAX_ITEMS),
 });
 
 const NOT_A_FAMILY_EXPORT = "This file isn't a L'Atelier Family Export.";
@@ -147,6 +173,16 @@ export function writeFamilyExport(input: {
   const rowSummaries: FamilyExportRowSummary[] = input.settings.rowSummaries
     .map((s) => ({ dbName: s.dbName, collection: s.collection, fields: [...s.fields] }))
     .sort((a, b) => rowSummaryKey(a).localeCompare(rowSummaryKey(b)));
+  // Only what the user has seen and a Family shares: an Unreviewed Note is an Agent's draft, and a hidden row is a Connection's Override.
+  const notes: FamilyExportNote[] = input.settings.notes
+    .filter((n) => n.reviewed && !n.hidden)
+    .sort((a, b) => noteKey(a).localeCompare(noteKey(b)))
+    .map((n) => {
+      const note: FamilyExportNote = { dbName: n.dbName, text: n.text };
+      if (n.collection !== '') note.collection = n.collection;
+      if (n.field !== '') note.field = n.field;
+      return note;
+    });
   const file: FamilyExportFile = {
     format: FAMILY_EXPORT_FORMAT,
     version: FAMILY_EXPORT_VERSION,
@@ -154,6 +190,7 @@ export function writeFamilyExport(input: {
     familyName: input.familyName,
     referenceRules,
     rowSummaries,
+    notes,
   };
   return `${JSON.stringify(file, null, 2)}\n`;
 }
@@ -182,27 +219,39 @@ export function parseFamilyExport(text: string): FamilyExportFile {
   const head = value as { format?: unknown; version?: unknown };
   if (head.format === CONNECTION_EXPORT_FORMAT) throw new ValidationError(CONNECTION_EXPORT_MESSAGE);
   if (head.format !== FAMILY_EXPORT_FORMAT) throw new ValidationError(NOT_A_FAMILY_EXPORT);
-  if (head.version !== FAMILY_EXPORT_VERSION) {
+  if (head.version !== 1 && head.version !== FAMILY_EXPORT_VERSION) {
     throw new ValidationError(
       typeof head.version === 'number' && head.version > FAMILY_EXPORT_VERSION
         ? NEWER_VERSION_MESSAGE
         : UNKNOWN_VERSION_MESSAGE,
     );
   }
-  const parsed = FileSchema.safeParse(value);
+  const parsed = (head.version === 1 ? FileSchemaV1 : FileSchemaV2).safeParse(value);
   if (!parsed.success) {
     const issue = parsed.error.issues[0]!;
     const where = issue.path.length > 0 ? ` at ${issue.path.join('.')}` : '';
     throw new ValidationError(`This Family Export is damaged${where}: ${issue.message}.`);
   }
-  const file = parsed.data as FamilyExportFile;
+  const data = parsed.data;
+  // A Note's text is stored trimmed, so it is compared and written trimmed.
+  const notes = ('notes' in data ? data.notes : []).map((n) => ({ ...n, text: normalizeNoteText(n.text) }));
+  const file: FamilyExportFile = { ...data, notes };
   assertNoDuplicates(file.referenceRules.map(ruleKey), 'reference rule');
   assertNoDuplicates(file.rowSummaries.map(rowSummaryKey), 'row summary');
+  assertNoDuplicates(
+    file.notes.map((n) => noteKey({ dbName: n.dbName, collection: n.collection ?? '', field: n.field ?? '' })),
+    'note',
+  );
   for (const s of file.rowSummaries) {
     const problem = rowSummaryFieldsProblem(s.fields);
     if (problem !== null) {
       throw new ValidationError(`This Family Export is damaged: ${s.dbName}.${s.collection}: ${problem}.`);
     }
+  }
+  for (const n of file.notes) {
+    // The problem never quotes the Note's text or names, so it is safe to show.
+    const problem = noteTextProblem(n.text) ?? noteTargetProblem(n);
+    if (problem !== null) throw new ValidationError(`This Family Export is damaged: a note: ${problem}.`);
   }
   return file;
 }
