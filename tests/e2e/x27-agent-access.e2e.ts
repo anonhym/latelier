@@ -230,7 +230,7 @@ test('an Agent reads a shared Connection through the bridge, and every gate hold
       await mongoApi('disconnect');
       const notOpen = await client.callTool({ name: 'find', arguments: { connectionId, database: DB, collection: 'items' } });
       expect(notOpen.isError).toBe(true);
-      expect(textOf(notOpen)).toBe("NOT_OPEN: This Connection is not open. L'Atelier has asked the user to open it. Call list_connections to see when its state is \"available\", or ask the user to tell you when it is open.");
+      expect(textOf(notOpen)).toBe(`NOT_OPEN: This Connection is not open. L'Atelier has asked the user to open it. Call list_connections to see when its state is "available", or ask the user to tell you when it is open. The user can open it from latelier://connection/${connectionId}.`);
       expect((await state(win)).connectionRequests).toEqual([expect.objectContaining({ connectionId, lastOutcome: 'refused', lastTool: 'find' })]);
       // Opening it, as the user would from the request, ends the request, and the Agent's retry reads.
       await mongoApi('connect');
