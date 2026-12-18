@@ -179,7 +179,10 @@ export class AgentAccessService {
 
   /** A Connection the user opened ends every request for it: there is nothing left to ask. */
   private onPoolStatus = (runtime: { id: string; status: ConnectionRuntime['status'] }): void => {
-    if (runtime.status === 'connected' && this.requests.endConnection(runtime.id)) this.emitState();
+    if (runtime.status !== 'connected') return;
+    // The user's earlier no is spent once the Connection has been open: a later close and call may ask again.
+    this.requests.clearMarks(runtime.id);
+    if (this.requests.endConnection(runtime.id)) this.emitState();
   };
 
   constructor(deps: AgentAccessDeps) {

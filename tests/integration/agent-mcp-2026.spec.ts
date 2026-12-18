@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import type { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { createAgentHarness, type AgentHarness } from '../helpers/agentHarness';
 import { createReadFixture, docsIn, type ReadFixture } from '../helpers/agentFixture';
@@ -343,6 +344,23 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       expect(textOf(second)).toBe(`NOT_OPEN: ${NOT_OPEN_DECLINED_MESSAGE}`);
       expect(asked).toHaveLength(1);
       expect(rows().map((r) => r.outcome)).toEqual(['INPUT_REQUIRED', 'NOT_OPEN', 'NOT_OPEN']);
+    });
+
+    it('asks again after the user opened the Connection and closed it, once the host had declined', async () => {
+      const { socketPath, token } = await start();
+      h.addConnection(CLOSED_ID, 'prod', { shared: true });
+      const { asked, onElicit } = answering('decline');
+      const modern = await agentFor(socketPath, token, { modern: true, capabilities: FORM, onElicit });
+      await modern.client.callTool(findOn(CLOSED_ID));
+      // Quiet while nothing opened in between.
+      await modern.client.callTool(findOn(CLOSED_ID));
+      expect(asked).toHaveLength(1);
+      // The user opens the Connection, then closes it again.
+      (h.pool as unknown as EventEmitter).emit('status', { id: CLOSED_ID, status: 'connected' });
+      (h.pool as unknown as EventEmitter).emit('status', { id: CLOSED_ID, status: 'disconnected' });
+      const third = await modern.client.callTool(findOn(CLOSED_ID));
+      expect(textOf(third)).toBe(`NOT_OPEN: ${NOT_OPEN_DECLINED_MESSAGE}`);
+      expect(asked).toHaveLength(2);
     });
 
     it('tells an accepted retry the Connection is still opening while its status is connecting', async () => {
