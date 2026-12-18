@@ -1,5 +1,5 @@
 import { isWriteStage } from '../mongo/writeStages.ts';
-import { AgentToolError } from './errorMap.ts';
+import { AgentToolError, invalidInput } from './errorMap.ts';
 import { echoKey, UNPRINTABLE } from './safeText.ts';
 
 /** X27 §7.2: the only stages an Agent may run, at any depth. A stage a later server adds stays refused until it is listed here. */
@@ -54,10 +54,6 @@ export const STAGE_ALTERNATIVES: Readonly<Record<string, string>> = Object.freez
   $vectorSearch: 'Atlas Search is not available to Agents.',
 });
 
-function invalid(message: string): AgentToolError {
-  return new AgentToolError('INVALID_INPUT', message);
-}
-
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -66,12 +62,12 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
  * Refuses a value nested deeper than `MAX_JSON_DEPTH`. Iterative, and run before
  * anything that recurses, because a 1 MiB message of `[[[[…` is valid JSON.
  */
-export function assertDepth(value: unknown, max = MAX_JSON_DEPTH): void {
+export function assertDepth(value: unknown, max = MAX_JSON_DEPTH, input = 'input'): void {
   const stack: Array<{ node: unknown; depth: number }> = [{ node: value, depth: 1 }];
   while (stack.length > 0) {
     const { node, depth } = stack.pop()!;
     if (typeof node !== 'object' || node === null) continue;
-    if (depth > max) throw invalid('The input is nested too deeply.');
+    if (depth > max) throw invalidInput(input, 'is nested too deeply', `Nesting of at most ${max} levels is accepted`);
     for (const child of Array.isArray(node) ? node : Object.values(node)) {
       stack.push({ node: child, depth: depth + 1 });
     }
@@ -98,13 +94,16 @@ export function assertNoServerJs(value: unknown): void {
   }
 }
 
+/** What a stage is, for the refusals that name one that is not. */
+const STAGE_SHAPE = 'A stage is an object with exactly one operator';
+
 /** Called for every stage with its operator, its body and where it sits (`pipeline[2]`, `pipeline[1].$lookup.pipeline[0]`). */
 export type StageVisitor = (op: string, body: unknown, path: string) => void;
 
 /** The pipelines nested in one stage's body, each with the path that names it. A malformed container is refused rather than skipped. */
 function nestedPipelines(op: string, body: unknown, path: string): Array<[path: string, pipeline: unknown]> {
   if (op === '$facet') {
-    if (!isRecord(body)) throw invalid(`${path}: $facet takes an object of pipelines.`);
+    if (!isRecord(body)) throw invalidInput(path, 'has a $facet that is not an object of pipelines', 'A $facet takes an object whose values are pipelines');
     return Object.keys(body).map((key): [string, unknown] => [`${path}.$facet.${echoKey(key)}`, body[key]]);
   }
   if ((op === '$lookup' || op === '$unionWith') && isRecord(body) && Object.hasOwn(body, 'pipeline')) {
@@ -121,13 +120,15 @@ function nestedPipelines(op: string, body: unknown, path: string): Array<[path: 
  * `pipeline` itself; a `$facet` key in it is the Agent's own text.
  */
 export function walkStages(pipeline: unknown, visit: StageVisitor, level = 0, path = 'pipeline'): void {
-  if (level > MAX_PIPELINE_NESTING) throw invalid(`${path}: The pipeline is nested too deeply.`);
-  if (!Array.isArray(pipeline)) throw invalid(`${path}: A pipeline must be an array of stages.`);
+  if (level > MAX_PIPELINE_NESTING) {
+    throw invalidInput(path, 'is nested too deeply', `Pipelines nested at most ${MAX_PIPELINE_NESTING} levels deep are accepted`);
+  }
+  if (!Array.isArray(pipeline)) throw invalidInput(path, 'is not an array', 'A pipeline is an array of stages');
   pipeline.forEach((stage: unknown, index) => {
     const at = `${path}[${index}]`;
-    if (!isRecord(stage)) throw invalid(`${at}: Each pipeline stage must be an object.`);
+    if (!isRecord(stage)) throw invalidInput(at, 'is not an object', STAGE_SHAPE);
     const keys = Object.keys(stage);
-    if (keys.length !== 1) throw invalid(`${at}: Each pipeline stage must have exactly one operator.`);
+    if (keys.length !== 1) throw invalidInput(at, 'does not have exactly one operator', STAGE_SHAPE);
     const op = keys[0]!;
     const body = stage[op];
     visit(op, body, at);

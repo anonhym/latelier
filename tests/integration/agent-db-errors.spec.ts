@@ -73,7 +73,7 @@ describe('Agent read tools: errors that come from the server', () => {
     await failpoint({ failCommands: ['listCollections'], errorCode: 50 });
     const r = await f.call('find', f.on('no_such_collection'));
     expect(r.isError).toBeUndefined();
-    expect(textOf(r)).toContain('Returned 0 documents.');
+    expect(textOf(r)).toMatch(/^Returned 0 items\. truncated: false\./);
     expect(textOf(r)).not.toContain('No collection named this exists');
     expect(f.rows().at(-1)).toMatchObject({ tool: 'find', outcome: 'ok' });
     // The failpoint fired once: the next empty answer has its note again.

@@ -3,6 +3,8 @@
 > **Status: Implemented.** §1–§17 shipped; where §16 names a part of §4.5, §5.2, §8, §11 or the Scope, §16 is what ships. The UI of §11.3 and §12 is superseded by [X30](./X30-agents-mode.md).
 >
 > **Amended 2026-12-10:** §17 is Implemented.
+>
+> **Amended 2026-12-17:** the default size budget is 64 KiB, with `maxKiB` to raise it (§9.2); the metadata line comes first and nothing follows the closing tag (§9.3); every tool has a `title` and `idempotentHint` (§8); one `INVALID_INPUT` wording (§9.4, §17.2); `serverInfo.version` is the app version.
 
 ## Purpose
 
@@ -212,6 +214,7 @@ So the Agent tools use their own small find, count and aggregate functions over 
 | `skip` | at most 10 000 |
 | Pipeline | at most 30 stages, at most 64 KiB as JSON |
 | Filter, projection, sort | at most 16 KiB each as JSON |
+| Result size | 64 KiB of text by default; `find` and `aggregate` take `maxKiB` (1 to 1,024) to raise it to 1 MiB; `explain_find`, `explain_aggregate` and `collection_schema` answer one item and keep 1 MiB (§9.2) |
 | `comment` on every command | `"latelier-agent"`, so a DBA can find Agent operations in `currentOp`, the profiler and the slow-query log |
 
 ## 7. What an Agent may run
@@ -251,7 +254,7 @@ The same rule filters `list_databases` and `list_collections`, so the Agent is n
 >
 > Amended on 2026-12-10 by §17.4 and §17.9: every input field carries a description, results say when a collection does not exist and how to read the next page, `list_connections` says why a Connection's databases are missing, and three tools join: `distinct`, `server_info` and `collection_stats`.
 
-Every tool has `annotations: { readOnlyHint: true, openWorldHint: false }`, and a strict input schema. A tool returns no `outputSchema` and no `structuredContent`: some clients show the model only the structured part of a result and drop the text, which hid the documents themselves (found in a real client).
+Every tool has a short `title` (also in `annotations.title`, for clients that read only that), and `annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false }`: a read changes nothing, so repeating it is safe. `propose_reference_rule` keeps its own annotation, `{ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }` ([X28](./X28-agent-proposals.md) §4): it writes app state, and filing the same pair again returns the same Proposal. Every tool has a strict input schema. The server reports the app's own version as `serverInfo.version`, so a client's log says which L'Atelier it talked to. A tool returns no `outputSchema` and no `structuredContent`: some clients show the model only the structured part of a result and drop the text, which hid the documents themselves (found in a real client).
 
 | Tool | Input | Returns |
 | --- | --- | --- |
@@ -260,10 +263,10 @@ Every tool has `annotations: { readOnlyHint: true, openWorldHint: false }`, and 
 | `list_collections` | `connectionId`, `database` | Collection and view names, with their type, after §7.4. |
 | `list_indexes` | `connectionId`, `database`, `collection` | Index names, keys and options. No `$indexStats`. |
 | `collection_schema` | `connectionId`, `database`, `collection`, `sampleSize?` (default 50, max 200) | Field paths, BSON types per path, and how often each appears in the sample. **No values.** Inferred in main. |
-| `find` | target + §7.1 | Documents (§9). |
+| `find` | target + §7.1 + `maxKiB?` (integer 1 to 1,024, default 64) | Documents (§9). |
 | `count` | target + `filter?` | A count. Without a filter, or with an empty one (`{}`), `estimatedDocumentCount`, labelled as an estimate. |
-| `aggregate` | target + `pipeline` | Documents (§9). A `$limit` is appended. |
-| `explain_find` | target + §7.1 | The `queryPlanner` plan only. Never `executionStats`, which runs the query. |
+| `aggregate` | target + `pipeline` + `maxKiB?` (as `find`) | Documents (§9). A `$limit` is appended. |
+| `explain_find` | target + §7.1, without `maxKiB` | The `queryPlanner` plan only. Never `executionStats`, which runs the query. |
 | `explain_aggregate` | target + `pipeline` | The same, for a pipeline. |
 
 The server's `instructions` say that results are untrusted data, list the limits in §6.4 and §9.2, and point to `explain_*` to check for a collection scan before a heavy query. Explain is advisory: no tool refuses a query because of its plan.
@@ -277,13 +280,15 @@ Documents are **Relaxed EJSON** (numbers as numbers, dates as `$date` ISO string
 ### 9.2 Limits and truncation
 
 - `limit` defaults to 50, at most 200.
-- Each response carries at most 1 MiB of serialised Relaxed EJSON. The cursor is iterated with a byte budget: when the next document would exceed it, iteration stops and the cursor is closed. A single document larger than the budget is replaced by a stub naming its `_id` and size, and the sentence says that a document over 1 MiB was replaced (reading went on), not that it stopped at the size limit.
-- Truncation is always explicit: `truncated: true`, `appliedLimits: ["limit" | "bytes"]`, and a sentence in the text content saying how many documents were returned and why it stopped.
+- Each response carries at most **64 KiB** of serialised Relaxed EJSON by default, about 16,000 to 22,000 tokens, which fits the 25,000-token ceiling some clients put on a tool result. `find` and `aggregate` take `maxKiB` (an integer from 1 to 1,024, default 64) to raise the budget up to 1 MiB for one call; an Agent asks for more only when it needs it. `distinct`, `list_connections`, `list_databases`, `list_collections`, `list_indexes`, `list_references` and `suggest_references` keep 64 KiB with no option. `explain_find`, `explain_aggregate` and `collection_schema` answer one item and keep 1 MiB.
+- The cursor is iterated with a byte budget: when the next document would exceed it, iteration stops and the cursor is closed. A single document larger than the budget is replaced by a stub naming its `_id` and size, and the sentence says that a document over the budget (for example "over 64 KiB") was replaced (reading went on), not that it stopped at the size limit.
+- Truncation is always explicit: `truncated: true`, `appliedLimits: ["limit" | "bytes"]`, and a sentence saying why it stopped. The sentence is written once, in the note under the metadata line (§9.3). When the size budget cut the answer and `maxKiB` can still be raised, the note ends "Pass maxKiB (at most 1024) to read more in one call."
 
 ### 9.3 Untrusted-data envelope
 
-- **Text content** carries the documents between `<untrusted-data-<nonce>>` and `</untrusted-data-<nonce>>`, with a fresh random nonce per response and one line saying the content is data, not instructions.
-- **Metadata line**: one plain line written by the app, after the closing tag and outside the envelope (`Returned N items. truncated: B. limits: none|limit, bytes. D ms.`, plus `estimate: B.` for a count). `N` is the number of items in the answer: a tool that reads documents to build its answer (`count`, `collection_schema`, `suggest_references`) reports its own items (1 for a count, field paths, candidates), while the Agent Read Log's `doc_count` keeps the documents read. The line carries numbers and fixed words only, never a document value or a name. There is no `structuredContent`, so no client can show unwrapped data in its place or drop the data from the text.
+- **Layout.** A result reads, in order: the metadata line, then the note (the sentences the app adds: why it stopped, how to read the next page, that a collection does not exist), then one line saying the content is data, not instructions, then the documents between `<untrusted-data-<nonce>>` and `</untrusted-data-<nonce>>`. Nothing follows the closing tag. The summary comes first because a client may cut a long result from the end, and the cut then takes data and not the line that says what was cut. There is exactly one line that starts with `Returned`.
+- **Text content** carries the documents between the tags, with a fresh random nonce per response.
+- **Metadata line**: one plain line written by the app, the first line of the result and outside the envelope (`Returned N items. truncated: B. limits: none|limit, bytes. D ms.`, plus `estimate: B.` for a count). `N` is the number of items in the answer: a tool that reads documents to build its answer (`count`, `collection_schema`, `suggest_references`) reports its own items (1 for a count, field paths, candidates), while the Agent Read Log's `doc_count` keeps the documents read. The line carries numbers and fixed words only, never a document value or a name. There is no `structuredContent`, so no client can show unwrapped data in its place or drop the data from the text.
 - Database, collection and field names come from the server and can be chosen by whoever controls the data. In text they stay inside the envelope, and each one is cut to 256 characters.
 
 ### 9.4 Errors
@@ -729,18 +734,19 @@ A call stopped mid-way is reported by why it stopped, checked in this order: the
 
 **Stage alternatives.** `$collStats` → "Use count for a document count, collection_stats for sizes and indexes, or collection_schema for the shape."; `$indexStats` → "list_indexes lists the indexes."; `$out` and `$merge` → "Agents are read-only."; `$search`, `$searchMeta` and `$vectorSearch` → "Atlas Search is not available to Agents." Other refused stages get none.
 
-**Where in a pipeline.** A stage-shape error and an Extended JSON error say where: `pipeline[2]: Each pipeline stage must have exactly one operator.`, `pipeline[1].$lookup.pipeline[0]: …`, `pipeline[0].$facet.<key>[3]: …`, `pipeline[3] is not valid Extended JSON.` A `$facet` key is the Agent's own text: it is cut to 64 characters, and shown as `(unprintable)` when `hasUnsafeChars` finds a control, format or separator character in it. A `from` or `coll` that is not a string is `INVALID_INPUT`, "$lookup.from must be a collection name string" (naming the stage it is in).
+**Where in a pipeline.** A stage-shape error and an Extended JSON error say where: `pipeline[2]: does not have exactly one operator. A stage is an object with exactly one operator.`, `pipeline[1].$lookup.pipeline[0]: …`, `pipeline[0].$facet.<key>[3]: …`, `pipeline[3]: is not valid Extended JSON. …` A `$facet` key is the Agent's own text: it is cut to 64 characters, and shown as `(unprintable)` when `hasUnsafeChars` finds a control, format or separator character in it. A `from` or `coll` that is not a string is `INVALID_INPUT` and names the stage it is in (`$lookup.from: is not a collection name string. A collection name string is accepted.`).
 
-**Field-level argument errors.** `INVALID_INPUT` lists up to five issues, `<path>: <what is wrong>`. The text is built from the issue's fixed fields (code, bounds, expected type, format) and from the tool's own schema, never from the issue's `message`, which can quote the value:
+**One wording for `INVALID_INPUT`.** Every `INVALID_INPUT` an Agent can get reads `<input>: <what is wrong>. <what is accepted>.`: the input first, so the Agent sees which one to fix, then the fault, then what would be accepted. Several faults in one call are joined with a space, up to five. A test walks every site that raises it and checks the shape. The text is built from the issue's fixed fields (code, bounds, expected type, format) and from the tool's own schema, never from the issue's `message`, which can quote the value:
 
-- a number or string over its bound: `limit: must be at most 200`, `database: must be at most 256 characters`; under it: `must be at least 1`; an array: `pipeline: must have at most 30 items`;
-- a missing field: `database: required string`; a field of the wrong type: `skip: must be a number`;
-- `connectionId` not a UUID: `connectionId: must be a Connection id from list_connections`;
-- a filter, projection, sort or pipeline stage that is not an object: `filter: must be a JSON object, not a string` (the type named from the value the Agent sent: string, number, boolean, array or null);
-- an unknown field: `unknown field <names>; allowed: <the tool's own field names>`;
-- any other issue: its zod code, as before.
+- a number or string over its bound: `limit: is too large. A number at most 200 is accepted.`, `database: is too long. A string of at most 256 characters is accepted.`; under it: `is too short. A string of at least 1 character is accepted.`; an array: `pipeline: has too many items. An array of at most 30 items is accepted.`;
+- a missing field: `database: is required. A string is accepted.`; a field of the wrong type: `skip: is a string. A number is accepted.`;
+- `connectionId` not a UUID: `connectionId: is not a Connection id. A Connection id from list_connections is accepted.`;
+- a filter, projection, sort or pipeline stage that is not an object: `filter: is a string. A JSON object is accepted.` (the type named from the value the Agent sent: string, number, boolean, array or null);
+- an unknown field: `input: has the unknown field <names>. The fields accepted are: <the tool's own field names>.`;
+- a `maxKiB` outside 1 to 1,024: `maxKiB: is too large. A number at most 1024 is accepted.`;
+- any other issue: `<path>: is not valid. The tool's inputSchema in tools/list says what is accepted.`
 
-Path parts and unknown field names are the Agent's own keys: each is cut to 64 characters and shown as `(unprintable)` when it holds an unsafe character. An unknown tool is "Unknown tool. The tools are: <names>." The Proposal tools' own messages (`get_proposal` on an id this Agent did not file: "No Proposal with this proposalId was filed by this Agent. Use the proposalId that propose_reference_rule returned.", which reads the same for an id that names another Agent's Proposal; `ALREADY_CONFIGURED`, `PROPOSAL_DECLINED`) are unchanged.
+Path parts and unknown field names are the Agent's own keys: each is cut to 64 characters and shown as `(unprintable)` when it holds an unsafe character. An unknown tool is `name: no tool has this name. The tools are: <names>.` The Proposal tools' own refusals use the same wording (`get_proposal` on an id this Agent did not file: `proposalId: is not a Proposal this Agent filed. The proposalId that propose_reference_rule returned is accepted.`, which reads the same for an id that names another Agent's Proposal); `ALREADY_CONFIGURED` and `PROPOSAL_DECLINED` are not `INVALID_INPUT` and are unchanged.
 
 **The hint table.** A pure module keyed by the server's numeric code. It holds at least:
 
@@ -772,7 +778,7 @@ They are written in the same insert as the rest of the row. `list-calls` returns
 ### 17.4 What results say
 
 - **A collection that does not exist.** When `find`, `aggregate`, `count`, `collection_schema` or `distinct` returns nothing, the tool runs one `listCollections` filtered to the collection's name on the same lease, under §6.4's limits. If the collection is absent, the app-written note after the envelope adds "No collection named this exists in this database; list_collections shows those that do." An empty `list_collections` adds "This database has no collections, or does not exist; list_databases shows those that do." `list_indexes` and `collection_stats` on a missing collection answer `ok`, the first with no indexes and the second with an empty object, each with the same note, instead of `DB_ERROR` with code 26. A note never names the namespace.
-- **The next page.** A `find` cut at its limit adds "Call again with skip: <skip + returned> for the next page." When that would pass 10,000 it says instead "skip stops at 10000: sort on _id and filter on _id greater than the last _id returned for later pages." An `aggregate` cut at its limit adds "For the next page, add $skip, or a $match on _id greater than the last _id."
+- **The next page.** (These sentences are the note of §9.3: they follow the metadata line.) A `find` cut at its limit adds "Call again with skip: <skip + returned> for the next page." When that would pass 10,000 it says instead "skip stops at 10000: sort on _id and filter on _id greater than the last _id returned for later pages." An `aggregate` cut at its limit adds "For the next page, add $skip, or a $match on _id greater than the last _id." A cut by size alone (the 64 KiB default is the common cause) leaves documents unread as a cut by count does, so it adds the same sentence, after "Stopped at the 64 KiB size limit."; a document replaced by a stub is not a stop and adds none. When both cut the answer the sentence is said once. "Pass maxKiB (at most 1024) to read more in one call." follows it, and only while `maxKiB` is below 1,024.
 - **Field descriptions.** Every input field of every tool carries a description in its JSON Schema, for example `filter`: "Extended JSON object, e.g. {\"_id\":{\"$oid\":\"…\"}}; pass an object, not a string", and `skip`: "At most 10000; for deeper pages filter on _id greater than the last _id."
 - **`list_connections`.** A Connection whose databases could not be listed has `databases: null` and `databasesError`: `BUSY`, `TIMEOUT`, `UNREACHABLE`, `INTERNAL` or `DB_ERROR`.
 - **Instructions.** The server instructions add: allowDiskUse is off, so a `$sort` or `$group` over more than 100 MB fails, and the 10-second limit applies to each call. They name the three tools of §17.9.
@@ -821,11 +827,11 @@ The bridge still speaks no MCP. Its stderr lines change, and it gains two flags:
 
 ### 17.9 Three more tools
 
-Each is read-only (`readOnlyHint: true`, `openWorldHint: false`), passes the three gates, takes a concurrency slot, carries `comment`, `maxTimeMS` and `allowDiskUse: false` where the command takes them, writes one Agent Read Log row, and keeps every name inside the §9.3 envelope, cut to 256 characters.
+Each is read-only (`readOnlyHint: true`, `idempotentHint: true`, `openWorldHint: false`), passes the three gates, takes a concurrency slot, carries `comment`, `maxTimeMS` and `allowDiskUse: false` where the command takes them, writes one Agent Read Log row, and keeps every name inside the §9.3 envelope, cut to 256 characters.
 
 | Tool | Input | Returns |
 | --- | --- | --- |
-| `distinct` | target + `field`, `filter?`, `limit?` (default 100, at most 1,000) | The distinct values of `field` among the documents `filter` matches, as Relaxed EJSON, at most `limit` and at most 1 MiB, with the same explicit truncation as `find`. |
+| `distinct` | target + `field`, `filter?`, `limit?` (default 100, at most 1,000) | The distinct values of `field` among the documents `filter` matches, as Relaxed EJSON, at most `limit` and at most 64 KiB, with the same explicit truncation as `find`. |
 | `server_info` | `connectionId` | `version`, `gitVersion` and `storageEngines` from `buildInfo`, plus `topology` (`standalone`, `replicaSet`, `sharded`, or `unknown` when the client's topology description is none of those) read from the agent client's own topology description. A direct connection to a replica-set member reports `replicaSet`. No host, port, set member, URI or user. |
 | `collection_stats` | target | `count`, `size`, `avgObjSize`, `storageSize`, `nindexes`, `totalIndexSize` and `indexSizes` (index name → bytes). Summed over shards on a sharded collection. Nothing else from the server's reply. |
 

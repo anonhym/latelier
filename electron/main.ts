@@ -898,6 +898,7 @@ app.whenReady().then(() => {
     },
   });
   agentSvc = new AgentAccessService({
+    appVersion: app.getVersion(),
     appState,
     tokenRepo: new AgentTokenRepo(db),
     readLogRepo: agentReadLogRepo,

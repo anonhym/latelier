@@ -3,8 +3,8 @@ import type { AbstractCursor, Document, Filter } from 'mongodb';
 import { reviveEjsonDocument } from '../mongo/ejson.ts';
 import { EXACT_BSON } from '../mongo/undo.ts';
 import type { AgentLease } from './AgentGate.ts';
-import { wrap } from './envelope.ts';
-import { AgentToolError } from './errorMap.ts';
+import { joinNotes, wrap } from './envelope.ts';
+import { AgentToolError, invalidInput } from './errorMap.ts';
 import { redactExplain } from './explainRedact.ts';
 import { COLL_STATS_PIPELINE, foldCollStats } from './collectionStats.ts';
 import {
@@ -17,6 +17,7 @@ import {
   type CountInput,
   type DistinctInput,
   type ExplainAggregateInput,
+  type ExplainFindInput,
   type FindInput,
   type ListCollectionsInput,
   type ListDatabasesInput,
@@ -24,7 +25,17 @@ import {
   type ServerInfoInput,
 } from './findOptions.ts';
 import { assertTargetAllowed, cutName, visibleCollections, visibleDatabaseNames } from './namespaceGuard.ts';
-import { describeResult, describeValues, MAX_RESPONSE_BYTES, takeWithinBudget, type AppliedLimit, type NextPage } from './resultBudget.ts';
+import {
+  budgetBytes,
+  DEFAULT_RESPONSE_BYTES,
+  describeResult,
+  describeValues,
+  formatBudget,
+  MAX_OPT_IN_BYTES,
+  takeWithinBudget,
+  type AppliedLimit,
+  type NextPage,
+} from './resultBudget.ts';
 import { SchemaAccumulator } from './schemaInfer.ts';
 import { pickBuildInfo, readTopology, topologyKind } from './serverInfo.ts';
 import type { ToolContext, ToolOutcome } from './tools.ts';
@@ -48,7 +59,7 @@ function revive(value: unknown, field: string): Document {
     return reviveEjsonDocument<Document>(value, field);
   } catch (err) {
     // The parser's message can quote the value; the Agent gets a fixed one.
-    throw new AgentToolError('INVALID_INPUT', `${field} is not valid Extended JSON.`, undefined, { cause: err });
+    throw invalidInput(field, 'is not valid Extended JSON', 'An Extended JSON object such as {"_id": {"$oid": "..."}} is accepted', { cause: err });
   }
 }
 
@@ -124,24 +135,20 @@ export async function missingCollectionNote(
   return found.length === 0 ? MISSING_COLLECTION_NOTE : null;
 }
 
-/** The sentence after the envelope: the first note, then any other, on one line. */
-function joinNotes(...notes: Array<string | null>): string {
-  return notes.filter((note): note is string => note !== null).join(' ');
-}
-
 async function collect(
   cursor: AbstractCursor<Document>,
   lease: AgentLease,
   limit: number,
+  maxBytes: number,
   ctx: ToolContext,
   target: { database: string; collection: string; next: NextPage },
 ): Promise<ToolOutcome> {
   try {
-    const result = await takeWithinBudget(checked(cursor, lease.assertStill), { limit });
+    const result = await takeWithinBudget(checked(cursor, lease.assertStill), { limit, maxBytes });
     lease.assertStill();
     const missing = result.count === 0 ? await missingCollectionNote(lease, ctx, target.database, target.collection) : null;
     return {
-      text: wrap(result.json, { truncationNote: joinNotes(describeResult(result, limit, target.next), missing) }),
+      text: wrap(result.json, { truncationNote: joinNotes(describeResult(result, limit, maxBytes, target.next), missing) }),
       count: result.count,
       truncated: result.truncated,
       appliedLimits: result.appliedLimits,
@@ -170,7 +177,11 @@ export async function runFind(input: FindInput, ctx: ToolContext): Promise<ToolO
         allowDiskUse: false,
         signal: lease.signal,
       });
-    return collect(cursor, lease, input.limit, ctx, { database: input.database, collection: input.collection, next: { skip: input.skip } });
+    return collect(cursor, lease, input.limit, budgetBytes(input.maxKiB), ctx, {
+      database: input.database,
+      collection: input.collection,
+      next: { skip: input.skip },
+    });
   });
 }
 
@@ -209,7 +220,11 @@ export async function runAggregate(input: AggregateInput, ctx: ToolContext): Pro
         allowDiskUse: false,
         signal: lease.signal,
       });
-    return collect(cursor, lease, input.limit, ctx, { database: input.database, collection: input.collection, next: 'aggregate' });
+    return collect(cursor, lease, input.limit, budgetBytes(input.maxKiB), ctx, {
+      database: input.database,
+      collection: input.collection,
+      next: 'aggregate',
+    });
   });
 }
 
@@ -218,22 +233,23 @@ export const LISTING_LIMIT = 5_000;
 /** `collection_schema` reads at most this many bytes of sampled documents, whatever `sampleSize` says. */
 export const MAX_SAMPLE_BYTES = 32 * 1024 * 1024;
 
-export function listingNote(count: number, applied: readonly AppliedLimit[], noun: { one: string; many: string }): string {
+/** Why a listing stopped when it did (what the `Returned` line cannot say), or null when it was not cut. */
+export function listingNote(applied: readonly AppliedLimit[], maxBytes: number = DEFAULT_RESPONSE_BYTES): string | null {
   const reasons: string[] = [];
-  if (applied.includes('limit')) reasons.push(`stopped at ${LISTING_LIMIT} entries, so more exist`);
-  if (applied.includes('bytes')) reasons.push(`stopped at the ${MAX_RESPONSE_BYTES / 1024 / 1024} MiB size limit`);
-  const head = `Returned ${count} ${count === 1 ? noun.one : noun.many}`;
-  return reasons.length === 0 ? `${head}.` : `${head}; ${reasons.join(' and ')}.`;
+  if (applied.includes('limit')) reasons.push(`Stopped at ${LISTING_LIMIT} entries, so more exist.`);
+  if (applied.includes('bytes')) reasons.push(`Stopped at the ${formatBudget(maxBytes)} size limit.`);
+  return reasons.length === 0 ? null : reasons.join(' ');
 }
 
-async function listingOutcome(
-  items: readonly unknown[],
-  noun: { one: string; many: string },
-  note: string | null = null,
-): Promise<ToolOutcome> {
-  const result = await takeWithinBudget(items, { limit: LISTING_LIMIT });
+/**
+ * The outcome of a tool that returns a list: the items inside the envelope,
+ * cut by count then by bytes (64 KiB unless `maxBytes` says otherwise), the
+ * cut stated first. A new listing tool builds on this rather than on `wrap`.
+ */
+export async function listingOutcome(items: readonly unknown[], note: string | null = null, maxBytes?: number): Promise<ToolOutcome> {
+  const result = await takeWithinBudget(items, { limit: LISTING_LIMIT, maxBytes });
   return {
-    text: wrap(result.json, { truncationNote: joinNotes(listingNote(result.count, result.appliedLimits, noun), note) }),
+    text: wrap(result.json, { truncationNote: joinNotes(listingNote(result.appliedLimits, maxBytes), note) }),
     count: result.count,
     truncated: result.truncated,
     appliedLimits: result.appliedLimits,
@@ -256,7 +272,7 @@ export async function visibleDatabases(lease: AgentLease): Promise<string[]> {
 
 export function runListDatabases(input: ListDatabasesInput, ctx: ToolContext): Promise<ToolOutcome> {
   return withLease(input, ctx, async (lease) =>
-    listingOutcome(await visibleDatabases(lease), { one: 'database', many: 'databases' }),
+    listingOutcome(await visibleDatabases(lease)),
   );
 }
 
@@ -269,7 +285,7 @@ export function runListCollections(input: ListCollectionsInput, ctx: ToolContext
       .toArray();
     lease.assertStill();
     const visible = visibleCollections(rows);
-    return listingOutcome(visible, { one: 'collection', many: 'collections' }, visible.length === 0 ? EMPTY_DATABASE_NOTE : null);
+    return listingOutcome(visible, visible.length === 0 ? EMPTY_DATABASE_NOTE : null);
   });
 }
 
@@ -287,11 +303,11 @@ export function runListIndexes(input: ListIndexesInput, ctx: ToolContext): Promi
       // A collection that does not exist has no indexes: an empty answer with the note, like every other tool, not an error.
       if (lease.signal.aborted || !isNamespaceNotFound(err)) throw err;
       lease.assertStill();
-      return listingOutcome([], { one: 'index', many: 'indexes' }, MISSING_COLLECTION_NOTE);
+      return listingOutcome([], MISSING_COLLECTION_NOTE);
     }
     lease.assertStill();
     const indexes = rows.map((row) => ({ ...row, name: typeof row.name === 'string' ? cutName(row.name) : row.name }));
-    return listingOutcome(indexes, { one: 'index', many: 'indexes' });
+    return listingOutcome(indexes);
   });
 }
 
@@ -328,13 +344,13 @@ export function runCollectionSchema(input: CollectionSchemaInput, ctx: ToolConte
     const applied: AppliedLimit[] = [];
     if (result.pathsTruncated) applied.push('limit');
     if (cutByBytes) applied.push('bytes');
-    const body = await takeWithinBudget([{ sampled: result.sampled, fields: result.fields }], { limit: 1 });
+    const body = await takeWithinBudget([{ sampled: result.sampled, fields: result.fields }], { limit: 1, maxBytes: MAX_OPT_IN_BYTES });
     if (body.appliedLimits.includes('bytes') && !applied.includes('bytes')) applied.push('bytes');
     const noun = result.sampled === 1 ? 'document' : 'documents';
     const cuts: string[] = [];
     if (result.pathsTruncated) cuts.push('more field paths exist than are shown');
     if (cutByBytes) cuts.push('the sample hit its size limit');
-    if (body.appliedLimits.includes('bytes')) cuts.push('the answer hit the 1 MiB size limit');
+    if (body.appliedLimits.includes('bytes')) cuts.push(`the answer hit the ${formatBudget(MAX_OPT_IN_BYTES)} size limit`);
     const missing = result.sampled === 0 ? await missingCollectionNote(lease, ctx, input.database, input.collection) : null;
     const note =
       `Inferred from a random sample of ${result.sampled} ${noun} (up to ${input.sampleSize} requested): ` +
@@ -354,7 +370,7 @@ export function runCollectionSchema(input: CollectionSchemaInput, ctx: ToolConte
 
 /** One explain, at `queryPlanner` verbosity only: `executionStats` would run the query. */
 async function explainOutcome(plan: unknown): Promise<ToolOutcome> {
-  const result = await takeWithinBudget([redactExplain(plan)], { limit: 1 });
+  const result = await takeWithinBudget([redactExplain(plan)], { limit: 1, maxBytes: MAX_OPT_IN_BYTES });
   return {
     text: wrap(result.json.slice(1, -1), {
       truncationNote: 'Query plan only: the query was not executed. A plan is advisory, and nothing is refused because of it.',
@@ -365,7 +381,7 @@ async function explainOutcome(plan: unknown): Promise<ToolOutcome> {
   };
 }
 
-export async function runExplainFind(input: FindInput, ctx: ToolContext): Promise<ToolOutcome> {
+export async function runExplainFind(input: ExplainFindInput, ctx: ToolContext): Promise<ToolOutcome> {
   guardFilterShape(input);
   const filter = input.filter === undefined ? {} : revive(input.filter, 'filter');
   const projection = input.projection === undefined ? undefined : revive(input.projection, 'projection');
@@ -426,7 +442,7 @@ export async function runDistinct(input: DistinctInput, ctx: ToolContext): Promi
     const result = await takeWithinBudget(values, { limit: input.limit });
     const missing = values.length === 0 ? await missingCollectionNote(lease, ctx, input.database, input.collection) : null;
     return {
-      text: wrap(result.json, { truncationNote: joinNotes(describeValues(result, input.limit), missing) }),
+      text: wrap(result.json, { truncationNote: joinNotes(describeValues(result, input.limit, DEFAULT_RESPONSE_BYTES), missing) }),
       count: result.count,
       truncated: result.truncated,
       appliedLimits: result.appliedLimits,

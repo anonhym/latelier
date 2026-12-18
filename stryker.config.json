@@ -191,6 +191,7 @@
     "electron/agent/errorMap.ts",
     "electron/agent/serverHints.ts",
     "electron/agent/zodDescribe.ts",
+    "electron/agent/invalidInput.ts",
     "electron/agent/endpoint.ts",
     "electron/agent/ownedDir.ts",
     "electron/agent/concurrency.ts",

@@ -253,7 +253,7 @@ test('an Agent reads a shared Connection through the bridge, and every gate hold
         },
       });
       expect(proposed.isError).toBeUndefined();
-      const proposalId = (JSON.parse(textOf(proposed).split('\n')[1]!) as { proposalId: string }).proposalId;
+      const proposalId = (JSON.parse(textOf(proposed).split('\n')[2]!) as { proposalId: string }).proposalId;
       type ProposalsApi = {
         list: (q: unknown) => Promise<Array<{ id: string; status: string; sourceField: string; backers: Array<{ reason: string | null }> }>>;
         accept: (q: unknown) => Promise<{ ruleId: string; savedFor: string }>;
@@ -275,7 +275,7 @@ test('an Agent reads a shared Connection through the bridge, and every gate hold
       );
       expect(rules).toEqual([expect.objectContaining({ id: accepted.ruleId, sourceField: 'customerId', targetCollection: 'customers' })]);
       const decided = await client.callTool({ name: 'get_proposal', arguments: { proposalId } });
-      expect(textOf(decided).split('\n')[0]).toBe(JSON.stringify({ proposalId, status: 'accepted', savedFor: 'connection' }));
+      expect(textOf(decided).split('\n')[1]).toBe(JSON.stringify({ proposalId, status: 'accepted', savedFor: 'connection' }));
 
       // Unshare in the app: the very next call is refused.
       expect((await setShared(win, connectionId, false)).shared).toBe(false);

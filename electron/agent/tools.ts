@@ -4,7 +4,7 @@ import type { AgentGate, AgentSessionIdentity } from './AgentGate.ts';
 import type { Logger } from '../log.ts';
 import { cutName, wrap } from './envelope.ts';
 import { AgentToolError, toAgentError } from './errorMap.ts';
-import { MAX_RESPONSE_BYTES, takeWithinBudget, type AppliedLimit } from './resultBudget.ts';
+import { DEFAULT_RESPONSE_BYTES, formatBudget, takeWithinBudget, type AppliedLimit } from './resultBudget.ts';
 import {
   aggregateInputSchema,
   collectionSchemaInputSchema,
@@ -103,16 +103,21 @@ export interface ToolContext {
 
 /** The MCP tool annotations. Every tool reads only, except the one that files a Proposal (X28 §4). */
 export interface ToolAnnotations {
+  /** The display name again, for a client that reads the title from the annotations (MCP 2025-03) rather than the tool. */
+  title?: string;
   readOnlyHint: boolean;
   destructiveHint?: boolean;
   idempotentHint?: boolean;
   openWorldHint: false;
 }
 
-const READ_ONLY: ToolAnnotations = { readOnlyHint: true, openWorldHint: false };
+/** Every read is idempotent: asking again changes nothing, and answers the same of the same data. */
+const READ_ONLY: ToolAnnotations = { readOnlyHint: true, idempotentHint: true, openWorldHint: false };
 
 export interface AgentTool {
   name: string;
+  /** A short Title Case name for a client that shows one, such as "Find Documents". */
+  title: string;
   description: string;
   inputSchema: z.ZodType;
   annotations: ToolAnnotations;
@@ -121,6 +126,8 @@ export interface AgentTool {
 
 function defineTool<S extends z.ZodType>(def: {
   name: string;
+  /** Required, so a tool added later cannot ship without a display name. */
+  title: string;
   description: string;
   inputSchema: S;
   /** Read-only unless said otherwise. */
@@ -129,9 +136,10 @@ function defineTool<S extends z.ZodType>(def: {
 }): AgentTool {
   return {
     name: def.name,
+    title: def.title,
     description: def.description,
     inputSchema: def.inputSchema,
-    annotations: def.annotations ?? READ_ONLY,
+    annotations: { ...(def.annotations ?? READ_ONLY), title: def.title },
     // The runner parses with `inputSchema` before it calls this, so the cast only restores the type the schema already proved.
     run: (input, ctx) => def.run(input as z.infer<S>, ctx),
   };
@@ -142,6 +150,7 @@ export const NO_SHARED_CONNECTIONS_NOTE = "No Connection is shared with Agents y
 
 const listConnections = defineTool({
   name: 'list_connections',
+  title: 'List Connections',
   description:
     'List the Connections the user has shared with Agents, with the databases an Agent may read on each open one. A Connection with state "unavailable" is shared but not open: ask the user to open it in the app.',
   inputSchema: z.strictObject({}),
@@ -210,7 +219,7 @@ const DATABASES_ERRORS: ReadonlySet<string> = new Set<DatabasesError>(['BUSY', '
 function listConnectionsNote(shown: number, total: number, applied: readonly AppliedLimit[]): string {
   const cuts: string[] = [];
   if (applied.includes('limit')) cuts.push(`a Connection's database list stopped at ${LISTING_LIMIT} entries (databasesTruncated), so more exist`);
-  if (applied.includes('bytes')) cuts.push(`stopped at the ${MAX_RESPONSE_BYTES / 1024 / 1024} MiB size limit after ${shown} of ${total} Connections`);
+  if (applied.includes('bytes')) cuts.push(`stopped at the ${formatBudget(DEFAULT_RESPONSE_BYTES)} size limit after ${shown} of ${total} Connections`);
   return `Incomplete: ${cuts.join(' and ')}.`;
 }
 
@@ -246,6 +255,7 @@ async function databasesOrNull(
 
 const listDatabases = defineTool({
   name: 'list_databases',
+  title: 'List Databases',
   description: 'List the databases on a Connection that an Agent may read. admin, local and config are never shown.',
   inputSchema: listDatabasesInputSchema,
   run: runListDatabases,
@@ -253,6 +263,7 @@ const listDatabases = defineTool({
 
 const listCollections = defineTool({
   name: 'list_collections',
+  title: 'List Collections',
   description:
     'List the collections and views of a database, each with its type ("collection", "view" or "timeseries"). system.* collections are never shown.',
   inputSchema: listCollectionsInputSchema,
@@ -261,6 +272,7 @@ const listCollections = defineTool({
 
 const listIndexes = defineTool({
   name: 'list_indexes',
+  title: 'List Indexes',
   description: 'List the indexes of a collection: name, key and options. Index usage statistics are not available.',
   inputSchema: listIndexesInputSchema,
   run: runListIndexes,
@@ -268,6 +280,7 @@ const listIndexes = defineTool({
 
 const collectionSchema = defineTool({
   name: 'collection_schema',
+  title: 'Infer Collection Schema',
   description:
     'Infer a collection\'s shape from a random sample (sampleSize defaults to 50, at most 200): each field path, the BSON types seen at it and how often it appears. Array elements use the path "field.[]". No values are returned, only names and types. A sample can miss rare fields.',
   inputSchema: collectionSchemaInputSchema,
@@ -276,14 +289,16 @@ const collectionSchema = defineTool({
 
 const find = defineTool({
   name: 'find',
+  title: 'Find Documents',
   description:
-    'Read documents from a collection. Takes filter, projection, sort, limit (default 50, at most 200) and skip (at most 10000), as Extended JSON objects. Results are Relaxed Extended JSON, at most 1 MiB; truncation is always stated. Server-side JavaScript ($where, $function, $accumulator) is refused: use $expr.',
+    'Read documents from a collection. Takes filter, projection, sort, limit (default 50, at most 200) and skip (at most 10000), as Extended JSON objects. maxKiB (default 64, at most 1024) sets the most KiB of results. Results are Relaxed Extended JSON, at most 64 KiB unless maxKiB raises it, with the cut stated on the first line. Server-side JavaScript ($where, $function, $accumulator) is refused: use $expr.',
   inputSchema: findInputSchema,
   run: runFind,
 });
 
 const count = defineTool({
   name: 'count',
+  title: 'Count Documents',
   description:
     'Count documents. With a non-empty filter the count is exact; without a filter, or with an empty one, it comes from collection metadata and is labelled as an estimate.',
   inputSchema: countInputSchema,
@@ -292,22 +307,25 @@ const count = defineTool({
 
 const aggregate = defineTool({
   name: 'aggregate',
+  title: 'Run Aggregation',
   description:
-    'Run a read-only aggregation pipeline (at most 30 stages). Write stages, $collStats, $indexStats, $currentOp, $search and similar are refused. A $limit is appended (limit defaults to 50, at most 200). Results are Relaxed Extended JSON, at most 1 MiB.',
+    'Run a read-only aggregation pipeline (at most 30 stages). Write stages, $collStats, $indexStats, $currentOp, $search and similar are refused. A $limit is appended (limit defaults to 50, at most 200). maxKiB (default 64, at most 1024) sets the most KiB of results. Results are Relaxed Extended JSON, at most 64 KiB unless maxKiB raises it, with the cut stated on the first line.',
   inputSchema: aggregateInputSchema,
   run: runAggregate,
 });
 
 const distinct = defineTool({
   name: 'distinct',
+  title: 'List Distinct Values',
   description:
-    'List the distinct values of one field, as the server\'s distinct command computes them (an array field contributes each of its elements). Takes field, an optional filter as an Extended JSON object, and limit (default 100, at most 1000). Results are Relaxed Extended JSON, at most 1 MiB; a cut is always stated. Server-side JavaScript ($where, $function, $accumulator) in the filter is refused: use $expr.',
+    'List the distinct values of one field, as the server\'s distinct command computes them (an array field contributes each of its elements). Takes field, an optional filter as an Extended JSON object, and limit (default 100, at most 1000). Results are Relaxed Extended JSON, at most 64 KiB; a cut is stated on the first line. Server-side JavaScript ($where, $function, $accumulator) in the filter is refused: use $expr.',
   inputSchema: distinctInputSchema,
   run: runDistinct,
 });
 
 const serverInfo = defineTool({
   name: 'server_info',
+  title: 'Read Server Info',
   description:
     'Read the server\'s version, its git version, its storage engines and its topology (standalone, replicaSet, sharded, or unknown when the driver cannot tell). It names no host, port or member. Useful to know which operators and stages this server supports.',
   inputSchema: serverInfoInputSchema,
@@ -316,6 +334,7 @@ const serverInfo = defineTool({
 
 const collectionStats = defineTool({
   name: 'collection_stats',
+  title: 'Read Collection Stats',
   description:
     'Read a collection\'s size figures: count, size, avgObjSize, storageSize, nindexes, totalIndexSize and indexSizes (index name to bytes). Summed over shards on a sharded collection. Not available on a view. A figure the server does not report for the collection, such as count on a time-series collection, is left out.',
   inputSchema: collectionStatsInputSchema,
@@ -324,14 +343,16 @@ const collectionStats = defineTool({
 
 const explainFind = defineTool({
   name: 'explain_find',
+  title: 'Explain Find',
   description:
-    'Show the query plan for a find (same inputs as find) without running it. Look for COLLSCAN before running a heavy query. The plan is advisory: nothing is refused because of it.',
+    'Show the query plan for a find (same inputs as find, bar maxKiB) without running it. Look for COLLSCAN before running a heavy query. The plan is advisory: nothing is refused because of it.',
   inputSchema: explainFindInputSchema,
   run: runExplainFind,
 });
 
 const explainAggregate = defineTool({
   name: 'explain_aggregate',
+  title: 'Explain Aggregation',
   description:
     'Show the query plan for an aggregation pipeline (same stage rules as aggregate) without running it. Look for COLLSCAN before running a heavy pipeline. The plan is advisory: nothing is refused because of it.',
   inputSchema: explainAggregateInputSchema,
@@ -340,6 +361,7 @@ const explainAggregate = defineTool({
 
 const listReferences = defineTool({
   name: 'list_references',
+  title: 'List Reference Rules',
   description:
     "List the Reference Rules in effect on a Connection: which field of which collection points at which field of another, and whether the rule is on. They include the rules the Connection's Family shares. Optionally narrowed to one database, or one collection of it. Check here before sampling to find a relation.",
   inputSchema: listReferencesInputSchema,
@@ -348,6 +370,7 @@ const listReferences = defineTool({
 
 const suggestReferences = defineTool({
   name: 'suggest_references',
+  title: 'Suggest Reference Rules',
   description:
     'Suggest Reference Rules for a collection from a sample of its documents (sampleSize defaults to 25, at most 200): fields named like <thing>_id or <thing>Id whose <thing> names a collection in the same database. Each candidate says whether a rule for that field already exists. Field names only: no values are returned.',
   inputSchema: suggestReferencesInputSchema,
@@ -356,6 +379,7 @@ const suggestReferences = defineTool({
 
 const proposeReferenceRule = defineTool({
   name: 'propose_reference_rule',
+  title: 'Propose Reference Rule',
   description:
     "Propose a Reference Rule you found: that sourceField of sourceCollection holds values of targetField (default _id) of targetCollection. It files a Proposal the user reviews in L'Atelier; nothing changes until they accept it, and they may decline it. Give your reason as plain text, at most 500 characters; it may span lines. Proposing the same pair again returns the same proposalId. Reads no documents. Check list_references first: a field that already has a rule is refused.",
   inputSchema: proposeInputSchema,
@@ -366,6 +390,7 @@ const proposeReferenceRule = defineTool({
 
 const getProposal = defineTool({
   name: 'get_proposal',
+  title: 'Get Proposal Status',
   description:
     'Read the status of a Proposal you filed with propose_reference_rule: pending, later, accepted, declined, expired or obsolete, and once accepted whether the rule was saved for the Connection or its Family.',
   inputSchema: getProposalInputSchema,
@@ -395,6 +420,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
 
 export interface ToolListEntry {
   name: string;
+  title: string;
   description: string;
   inputSchema: { type: 'object'; [key: string]: unknown };
   annotations: ToolAnnotations;
@@ -404,6 +430,7 @@ export interface ToolListEntry {
 export function toolListEntries(tools: readonly AgentTool[]): ToolListEntry[] {
   return tools.map((tool) => ({
     name: tool.name,
+    title: tool.title,
     description: tool.description,
     inputSchema: z.toJSONSchema(tool.inputSchema, { target: 'draft-7', io: 'input', unrepresentable: 'any' }) as ToolListEntry['inputSchema'],
     annotations: { ...tool.annotations },
@@ -419,7 +446,7 @@ export const SERVER_INSTRUCTIONS = [
   "A Proposal is only a suggestion: the user reviews it in L'Atelier and may accept, set aside or decline it, and nothing changes until they accept. propose_reference_rule never reads documents and is the only tool that writes, and it writes only app state. Use get_proposal with the proposalId it returned to see the user's decision. Do not propose a pair again once it is declined.",
   'Before a query that may touch many documents, call explain_find or explain_aggregate and check the plan for a COLLSCAN. A plan is advisory: nothing is refused because of it.',
   'allowDiskUse is off, so a $sort or $group over more than 100 MB fails; sort on an indexed field, or $match and $limit first. The 10-second limit applies to each call.',
-  'Limits: every operation stops after 10 seconds; at most 2 run at once per Connection, up to 4 more wait, and further calls fail with BUSY. find and aggregate return 50 documents by default, at most 200 (limit), and at most 1 MiB of text; a cut is always stated, with truncated and appliedLimits. skip is at most 10000. A pipeline has at most 30 stages and 64 KiB; a filter, projection and sort at most 16 KiB each. collection_schema samples 50 documents by default, at most 200. distinct returns 100 values by default, at most 1000.',
+  'Limits: every operation stops after 10 seconds; at most 2 run at once per Connection, up to 4 more wait, and further calls fail with BUSY. find and aggregate return 50 documents by default, at most 200 (limit), and at most 64 KiB of text by default (maxKiB raises it to 1 MiB); the first line of a result says what was returned and what was cut, with truncated and appliedLimits. skip is at most 10000. A pipeline has at most 30 stages and 64 KiB; a filter, projection and sort at most 16 KiB each. collection_schema samples 50 documents by default, at most 200. distinct returns 100 values by default, at most 1000.',
   'Not allowed: the databases admin, local and config; collections whose name starts with system.; write stages and administrative stages ($out, $merge, $collStats, $indexStats, $currentOp, $search and others outside the read allowlist); and server-side JavaScript ($where, $function, $accumulator), where $expr does the same job.',
   'Pass filters, projections, sorts and pipelines as Extended JSON objects (for example {"_id": {"$oid": "..."}} or {"at": {"$date": "2024-01-02T00:00:00Z"}}). Results come back as Relaxed Extended JSON, which does not tell Int32, Int64 and Double apart when the value fits; use collection_schema to see the real BSON types.',
 ].join('\n');
