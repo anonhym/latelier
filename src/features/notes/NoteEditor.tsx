@@ -207,6 +207,30 @@ export function NoteEditor({
     </Alert>
   ) : null;
 
+  // Escape and Cmd/Ctrl+Enter act on the whole editor, wherever focus is inside it. A native listener on the root keeps the
+  // handler off a non-interactive element, and its stopPropagation still reaches the surfaces (a tab, a drawer) that answer Escape.
+  const keyHandler = React.useRef<(e: KeyboardEvent) => void>(() => {});
+  React.useEffect(() => {
+    keyHandler.current = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        stopEdit();
+      } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        e.stopPropagation();
+        void save(false);
+      }
+    };
+  });
+  const editing = edit !== null;
+  React.useEffect(() => {
+    const el = root.current;
+    if (!editing || !el) return;
+    const onKey = (e: KeyboardEvent) => keyHandler.current(e);
+    el.addEventListener('keydown', onKey);
+    return () => el.removeEventListener('keydown', onKey);
+  }, [editing]);
+
   if (edit !== null) {
     const length = codePoints(draft);
     const over = length > NOTE_MAX_CHARS;
@@ -214,17 +238,6 @@ export function NoteEditor({
       <div
         ref={root}
         data-note-editor={subject}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            // The editor sits inside surfaces (a tab, a drawer) that answer Escape themselves.
-            e.stopPropagation();
-            stopEdit();
-          } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            e.stopPropagation();
-            void save(false);
-          }
-        }}
       >
         <Stack gap={T.gapXs}>
           <Textarea

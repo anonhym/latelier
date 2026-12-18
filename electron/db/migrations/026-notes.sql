@@ -23,7 +23,7 @@ CREATE TABLE notes (
   updated_at      TEXT NOT NULL,
   FOREIGN KEY (connection_id) REFERENCES connections(id) ON DELETE CASCADE,
   FOREIGN KEY (family_id) REFERENCES connection_families(id) ON DELETE CASCADE,
-  CHECK ((connection_id IS NULL) <> (family_id IS NULL)),
+  CHECK ((connection_id IS NULL AND family_id IS NOT NULL) OR (connection_id IS NOT NULL AND family_id IS NULL)),
   CHECK (field_path = '' OR collection <> ''),
   CHECK (hidden = 0 OR connection_id IS NOT NULL),
   CHECK ((hidden = 1) = (body IS NULL)),
