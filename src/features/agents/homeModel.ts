@@ -1,9 +1,23 @@
-import type { AgentAccessState, AgentCallSummary, ConnectionSummary, PrivilegeResult } from '@shared/types';
+import type { AgentAccessState, AgentCallSummary, AgentSessionInfo, ConnectionSummary, PrivilegeResult } from '@shared/types';
 import { ago } from './agentsTime';
 import { outcomeKind } from './outcomeClass';
 
 /** "Used now by" counts the live sessions that called a Connection within this window (X30 §5.1). */
 export const USED_NOW_WINDOW_MS = 5 * 60_000;
+
+/** "Reading" in the status bar lasts this long after the last Agent call (X30 §10.3). */
+export const READING_WINDOW_MS = 5_000;
+
+/**
+ * The status bar's Agent item (X30 §10.3): how many Agents have a live session,
+ * and " · reading" while a call landed within `READING_WINDOW_MS`. Null when no
+ * Agent is connected, whether Agent Access is on or off: there is nothing to say.
+ */
+export function agentsStatusText(sessions: ReadonlyArray<Pick<AgentSessionInfo, 'tokenId'>>, reading: boolean): string | null {
+  const agents = new Set(sessions.map((s) => s.tokenId)).size;
+  if (agents === 0) return null;
+  return `${agents} ${agents === 1 ? 'Agent' : 'Agents'} connected${reading ? ' · reading' : ''}`;
+}
 
 /** Home's one status line (X30 §5.1). */
 export function homeStatusLine(state: Pick<AgentAccessState, 'enabled' | 'bridgeInstalled' | 'sessions'>): string {

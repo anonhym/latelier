@@ -81,6 +81,8 @@ import { AgentsTab } from '../features/agents/AgentsTab';
 import { AgentToastStack } from '../features/agents/AgentToastStack';
 import { useStoredTabsFront } from '../features/agents/useStoredTabsFront';
 import { useConnectionActivity } from '../features/agents/useConnectionActivity';
+import { useAgentReading } from '../features/agents/useAgentReading';
+import { agentsStatusText } from '../features/agents/homeModel';
 import { useOpenProposals, useProposalSync } from '../features/agents/proposalStore';
 import { findSeedPayload, type QuerySeed } from '../features/agents/activityRow';
 import { consumeLaunchRestore, isLaunchRestoreConsumed, readLaunchTabCount, settleRestoreHint } from '../hints/launchRestore';
@@ -367,6 +369,8 @@ function WorkspaceInner() {
   if (agentsTab.open && !agentsSeen) setAgentsSeen(true);
   const connectionIds = React.useMemo(() => connections.map((c) => c.id), [connections]);
   const { activity: connectionActivity, retry: retryConnectionActivity } = useConnectionActivity(connectionIds, agentsSeen);
+  // The status bar's "reading": any call in the last few seconds, from the live push alone.
+  const agentReading = useAgentReading();
   // X28: the open Proposals, read once here for every surface that shows one.
   useProposalSync();
   const openProposals = useOpenProposals();
@@ -2158,7 +2162,10 @@ function WorkspaceInner() {
           on the welcome canvas: with nothing saved there is nothing to state. */}
       {connections.length > 0 && (
         <AppShell.Footer aria-label="Status bar">
-          <StatusBar connection={focusedConnection} />
+          <StatusBar
+            connection={focusedConnection}
+            agents={{ text: agentsStatusText(agentAccess?.sessions ?? [], agentReading), onOpen: () => showAgentsPage(HOME_PAGE) }}
+          />
         </AppShell.Footer>
       )}
 

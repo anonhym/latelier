@@ -225,9 +225,15 @@ Agent calls on a collection appear in its Saved | History popover ([W10 §6](./W
 
 ### 10.2 What moves out of Databases mode
 
-- **The status-bar Agents control** (X27 §12.2) is removed. The status bar holds the Connection only ([W01 §14.6](./W01-workspace-shell.md)). The switch's badge replaces its count.
+- **The status-bar Agents control** (X27 §12.2) is removed, and its Share and Agent Access switch with it. The status bar holds the Connection, and one read-only line about Agents (§10.3). The switch's badge replaces its count.
 - **Share actions**: the navigator root's context menu keeps **Share with Agents…** and **Stop sharing with Agents**, the one in-context place. The Switcher, Connections table and Server Tab entries are removed. Home's table is where sharing is managed.
 - **The shared marker** moves before the Connection's name on the navigator root and the Tab Group header, so the row's hover buttons no longer cover it. It uses the plug icon everywhere (the navigator's Share action used a link icon). Its tooltip gives the last privilege result. The Switcher's rows and the Connections table show it too.
+
+### 10.3 The status bar's Agent item
+
+- Beside the Connection, in the status bar's text style: "{n} Agent connected" or "{n} Agents connected", n being the Agents (tokens) with a live session, and " · reading" while any Agent call landed in the last 5 seconds. "Reading" comes from the live call push alone: the bar reads no log, so it costs nothing before the Agents tab has opened.
+- Absent while no Agent has a live session, whether Agent Access is on or off. With Agent Access on and no session there is nothing to count, so it says nothing.
+- It is a button: a click or Enter shows Home in the Agents tab, in Agents mode. It carries no switch; the Agent Access switch is Home's (§5.1).
 
 ## 11. Settings → Agent Access
 

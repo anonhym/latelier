@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
+  READING_WINDOW_MS,
   USED_NOW_WINDOW_MS,
+  agentsStatusText,
   connectionRows,
   foldActivity,
   homeStatusLine,
@@ -416,5 +418,26 @@ describe('needsYou', () => {
       ['s1', 2],
       ['s2', 1],
     ]);
+  });
+});
+
+describe('agentsStatusText', () => {
+  it('is null with no live session, reading or not', () => {
+    expect(agentsStatusText([], false)).toBeNull();
+    expect(agentsStatusText([], true)).toBeNull();
+  });
+
+  it('counts Agents, not sessions, and says Agent for one', () => {
+    expect(agentsStatusText([{ tokenId: 't1' }], false)).toBe('1 Agent connected');
+    expect(agentsStatusText([{ tokenId: 't1' }, { tokenId: 't1' }], false)).toBe('1 Agent connected');
+    expect(agentsStatusText([{ tokenId: 't1' }, { tokenId: 't2' }], false)).toBe('2 Agents connected');
+  });
+
+  it('adds " · reading" while one is reading', () => {
+    expect(agentsStatusText([{ tokenId: 't1' }, { tokenId: 't2' }], true)).toBe('2 Agents connected · reading');
+  });
+
+  it('reads for five seconds', () => {
+    expect(READING_WINDOW_MS).toBe(5_000);
   });
 });
