@@ -38,7 +38,7 @@ import {
 } from '../agent/dialogCopy.ts';
 import type { BridgeHandle } from '../agent/bridgeInstall.ts';
 import { failedVerdict, privilegeVerdict } from '../agent/privilegeVerdict.ts';
-import { claudeCodeCommandTemplate, configSnippet, snippetLabel, snippetTemplates } from '../agent/snippets.ts';
+import { assignServerNames, claudeCodeCommandTemplate, configSnippet, snippetLabel, snippetTemplates } from '../agent/snippets.ts';
 import { ConnectionRequests } from '../agent/connectionRequests.ts';
 import { AgentGate, type AgentPool } from '../agent/AgentGate.ts';
 import { AgentServer, type AgentSessionEvent } from '../agent/AgentServer.ts';
@@ -437,6 +437,17 @@ export class AgentAccessService {
     return this.deps.tokenRepo.list().map((row) => toInfo(row, counts.get(row.id)));
   }
 
+  /** The MCP server name each Agent's setup registers: the oldest keeps `latelier`, the others get their own. */
+  private serverNames(): Map<string, string> {
+    return assignServerNames(this.deps.tokenRepo.list().map((r) => ({ id: r.id, name: r.name, createdAt: r.created_at })));
+  }
+
+  private serverNameOf(id: string): string {
+    const name = this.serverNames().get(id);
+    if (!name) throw new NotFoundError(`agent token ${id} not found`);
+    return name;
+  }
+
   private sessionCounts(): Map<string, SessionCounts> {
     // Only what the lists show: an open row the server does not hold is left out of them, so out of the counts too.
     this.tokenCounts ??= this.deps.sessionRepo.countsByToken(this.server.liveSessions().map((s) => s.id));
@@ -491,6 +502,10 @@ export class AgentAccessService {
     this.requests.expire();
     const sessions = this.liveSessions();
     const shared = new Set(this.deps.connRepo.listShared().map((c) => c.id));
+    const agentSetups: AgentAccessState['agentSetups'] = {};
+    for (const [id, serverName] of this.serverNames()) {
+      agentSetups[id] = { serverName, templates: snippetTemplates(this.deps.bridge.installedPath, this.deps.platform, serverName) };
+    }
     const privilege: Record<string, PrivilegeResult> = {};
     for (const [id, result] of this.privilegeByConnection) {
       if (shared.has(id)) privilege[id] = result;
@@ -506,6 +521,7 @@ export class AgentAccessService {
       bridgePath: this.deps.bridge.installedPath,
       claudeCodeCommand: claudeCodeCommandTemplate(this.deps.bridge.installedPath, this.deps.platform),
       snippetTemplates: snippetTemplates(this.deps.bridge.installedPath, this.deps.platform),
+      agentSetups,
       connectionRequests: this.requests.list(),
       platformCaveat: this.deps.platform === 'win32' ? 'windows-pipe' : null,
       privilege,
@@ -651,7 +667,7 @@ export class AgentAccessService {
     // The app may have begun quitting while the question was open: nothing is created after that.
     if (answer.response !== COPY_CONFIRMED || this.stopped) return { cancelled: true };
     const { info, token } = this.addToken(name);
-    const text = configSnippet(client, this.deps.bridge.installedPath, token, this.deps.platform);
+    const text = configSnippet(client, this.deps.bridge.installedPath, token, this.deps.platform, this.serverNameOf(info.id));
     try {
       await this.deps.dialogs.writeClipboard(text);
     } catch (err) {
@@ -679,7 +695,7 @@ export class AgentAccessService {
     if (answer.response !== COPY_CONFIRMED || this.stopped) return { cancelled: true };
     const { info, token } = this.regenerateToken(id);
     this.emitState();
-    const text = configSnippet(client, this.deps.bridge.installedPath, token, this.deps.platform);
+    const text = configSnippet(client, this.deps.bridge.installedPath, token, this.deps.platform, this.serverNameOf(info.id));
     try {
       await this.deps.dialogs.writeClipboard(text);
     } catch (err) {

@@ -3,7 +3,7 @@
 // session, and never a token in the DOM.
 import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '../helpers/render';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '../helpers/render';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { agentState, liveSession, token } from '../helpers/agentsWorkspace';
 import { ConnectAgentPanel } from '../../src/features/agents/ConnectAgentPanel';
@@ -144,7 +144,8 @@ describe('the Connect an Agent panel', () => {
     const { connect, rerender, onNavigate } = mount();
     fireEvent.change(nameInput(), { target: { value: 'Work laptop' } });
     fireEvent.click(copyButton());
-    await act(async () => connect.resolve({ tokenId: 'tok-1', copiedAt: new Date().toISOString() }));
+    // Copied before the fixture sessions began (they started 34 minutes ago).
+    await act(async () => connect.resolve({ tokenId: 'tok-1', copiedAt: new Date(Date.now() - 60 * 60_000).toISOString() }));
     rerender(agentState({ tokens: [token('tok-1', 'Work laptop')], sessions: [liveSession({ id: 'other', tokenId: 'tok-9' })] }));
     expect(screen.queryByTestId('connect-connected')).toBeNull();
     rerender(
@@ -181,6 +182,126 @@ describe('the Connect an Agent panel', () => {
     fireEvent.click(copyButton());
     await waitFor(() => expect(copySetup).toHaveBeenCalledWith({ id: 't-old', client: 'claude-code-cli' }));
     expect(connectClient).not.toHaveBeenCalled();
+  });
+
+  describe('when Copy cannot work yet (X30 §6)', () => {
+    it('disables Copy and says Agent Access is off', () => {
+      mount(agentState({ enabled: false }));
+      fireEvent.change(nameInput(), { target: { value: 'Work laptop' } });
+      expect((copyButton() as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByTestId('connect-copy-blocked').textContent).toBe('Agent Access is off');
+    });
+
+    it('disables Copy and says the bridge is not installed', () => {
+      mount(agentState({ bridgeInstalled: false }));
+      fireEvent.change(nameInput(), { target: { value: 'Work laptop' } });
+      expect((copyButton() as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByTestId('connect-copy-blocked').textContent).toBe('The Agent Bridge is not installed');
+    });
+
+    it('leaves Copy enabled, with no reason, when both are fine', () => {
+      mount(agentState());
+      fireEvent.change(nameInput(), { target: { value: 'Work laptop' } });
+      expect((copyButton() as HTMLButtonElement).disabled).toBe(false);
+      expect(screen.queryByTestId('connect-copy-blocked')).toBeNull();
+    });
+
+    it('blocks a reconnect the same way, and never calls main', () => {
+      const { copySetup } = mount(agentState({ enabled: false, tokens: [token('t-old', 'desktop')] }), 't-old');
+      expect((copyButton() as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(copyButton());
+      expect(copySetup).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('reconnecting an existing Agent (X30 §6)', () => {
+    const OLD = token('t-old', 'desktop');
+    const withSession = (over: Parameters<typeof liveSession>[0]) =>
+      agentState({ tokens: [OLD], sessions: [liveSession({ tokenId: 't-old', tokenName: 'desktop', clientName: 'cursor', clientVersion: '1.4', ...over })] });
+
+    it('is bound to that Agent: its name shown, no name to type, reconnect wording', () => {
+      mount(agentState({ tokens: [OLD] }), 't-old');
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Reconnect desktop');
+      expect(nameInput().value).toBe('desktop');
+      expect(nameInput().readOnly).toBe(true);
+      expect(screen.getByTestId('connect-step-1').textContent).toContain('Copy the setup again (this replaces the old token; its live sessions end)');
+    });
+
+    it('a first connect keeps the connect wording after its copy', async () => {
+      const { connect } = mount();
+      fireEvent.change(nameInput(), { target: { value: 'Work laptop' } });
+      fireEvent.click(copyButton());
+      await act(async () => connect.resolve({ tokenId: 'tok-1', copiedAt: new Date().toISOString() }));
+      await screen.findByTestId('connect-copied');
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Connect “Work laptop”');
+      expect(screen.getByTestId('connect-waiting').textContent).toContain('Waiting for Claude Code (command) to connect with this token…');
+    });
+
+    it('waits for the Agent to reconnect, then completes on a session started after the copy', async () => {
+      const copiedAt = new Date(Date.now() - 60_000).toISOString();
+      const m = mount(agentState({ tokens: [OLD] }), 't-old');
+      m.copySetup.mockResolvedValueOnce({ tokenId: 't-old', copiedAt });
+      fireEvent.click(copyButton());
+      await waitFor(() => expect(m.copySetup).toHaveBeenCalledWith({ id: 't-old', client: 'claude-code-cli' }));
+      expect((await screen.findByTestId('connect-waiting')).textContent).toContain('Waiting for desktop to reconnect…');
+      // The old session began before the copy: copying ended it, so it is not the reconnect.
+      m.rerender(withSession({ id: 'before', startedAt: new Date(Date.now() - 5 * 60_000).toISOString() }));
+      expect(screen.queryByTestId('connect-connected')).toBeNull();
+      m.rerender(withSession({ id: 'after', startedAt: new Date().toISOString() }));
+      const connected = await screen.findByTestId('connect-connected');
+      expect(connected.textContent).toContain('Connected: cursor 1.4');
+      fireEvent.click(within(connected).getByRole('button', { name: 'View session' }));
+      expect(m.onNavigate).toHaveBeenCalledWith(expect.objectContaining({ kind: 'session', sessionId: 'after', tokenId: 't-old', agentName: 'desktop' }));
+    });
+
+    it('opens afresh each time it is chosen from the menu: an earlier copy is not ticked', async () => {
+      const m = mount(agentState({ tokens: [OLD] }), 't-old');
+      fireEvent.click(copyButton());
+      await screen.findByTestId('connect-copied');
+      expect(m.copySetup).toHaveBeenCalledTimes(1);
+      cleanup();
+      uninstallAtelierMock();
+      const again = mount(agentState({ tokens: [OLD] }), 't-old');
+      expect(screen.queryByTestId('connect-copied')).toBeNull();
+      expect(again.copySetup).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the setup text names the server (X30 §6)', () => {
+    const two = [token('t-first', 'Work laptop', { createdAt: '2026-11-01T00:00:00.000Z' }), token('t-second', 'Mac Mini', { createdAt: '2026-11-02T00:00:00.000Z' })];
+    const setups = {
+      't-first': { serverName: 'latelier', templates: { ...agentState().snippetTemplates } },
+      't-second': {
+        serverName: 'latelier-mac-mini',
+        templates: {
+          ...agentState().snippetTemplates,
+          'claude-code-cli': 'claude mcp add latelier-mac-mini --scope user -e LATELIER_AGENT_TOKEN=YOUR_TOKEN -- /bridge/latelier-agent-bridge',
+          cursor: '{"mcpServers":{"latelier-mac-mini":{"env":{"LATELIER_AGENT_TOKEN":"YOUR_TOKEN"}}}}',
+        },
+      },
+    };
+
+    it("shows how to check and remove the server, under the Agent's own name", () => {
+      mount(agentState({ tokens: two, agentSetups: setups }), 't-second');
+      expect(screen.getByTestId('connect-snippet').textContent).toContain('claude mcp add latelier-mac-mini ');
+      const after = screen.getByTestId('connect-after-paste').textContent!;
+      expect(after).toContain('claude mcp list should show latelier-mac-mini connected.');
+      expect(after).toContain('claude mcp remove latelier-mac-mini --scope user');
+      expect(after).toContain('"/bridge/latelier-agent-bridge" --doctor');
+    });
+
+    it('a new Agent shows the first Agent\'s name, and the first Agent keeps latelier', () => {
+      mount(agentState());
+      expect(screen.getByTestId('connect-after-paste').textContent).toContain('claude mcp remove latelier --scope user');
+    });
+
+    it('merge text for a JSON client names the derived key, and only the command client has check lines', () => {
+      mount(agentState({ tokens: two, agentSetups: setups }), 't-second');
+      chooseClient('Cursor');
+      expect(screen.getByTestId('connect-step-2').textContent).toContain('merge its latelier-mac-mini entry');
+      expect(screen.getByTestId('connect-snippet').textContent).toContain('"latelier-mac-mini"');
+      expect(screen.queryByTestId('connect-after-paste')).toBeNull();
+    });
   });
 
   it('goes back to Home', () => {

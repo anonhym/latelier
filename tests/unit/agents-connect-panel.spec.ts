@@ -5,6 +5,7 @@ import {
   clipboardClearAt,
   connectDraft,
   connectPanelReducer as reduce,
+  copyBlockedReason,
   copyRequest,
   copyStepDone,
   firstSessionOf,
@@ -24,10 +25,11 @@ describe('connectPanelReducer', () => {
       client: 'cursor',
       copying: false,
       tokenId: null,
+      reconnect: false,
       copiedAt: null,
       copiedClient: null,
     });
-    expect(initialConnectPanel('cursor', 't9').tokenId).toBe('t9');
+    expect(initialConnectPanel('cursor', 't9')).toMatchObject({ tokenId: 't9', reconnect: true });
   });
 
   it('marks step 1 copied only when main resolves, for the client chosen then', () => {
@@ -89,6 +91,15 @@ describe('nameValid and canCopy', () => {
   });
 });
 
+describe('copyBlockedReason', () => {
+  it('names why a setup cannot be copied yet, Agent Access first', () => {
+    expect(copyBlockedReason({ enabled: false, bridgeInstalled: false })).toBe('Agent Access is off');
+    expect(copyBlockedReason({ enabled: false, bridgeInstalled: true })).toBe('Agent Access is off');
+    expect(copyBlockedReason({ enabled: true, bridgeInstalled: false })).toBe('The Agent Bridge is not installed');
+    expect(copyBlockedReason({ enabled: true, bridgeInstalled: true })).toBeNull();
+  });
+});
+
 describe('clipboardClearAt', () => {
   it('is five minutes after the copy', () => {
     expect(clipboardClearAt('2026-11-27T11:02:00.000Z')).toBe('2026-11-27T11:07:00.000Z');
@@ -116,11 +127,20 @@ describe('firstSessionOf', () => {
       s('other', 'tok-2', '2026-11-27T11:00:00.000Z'),
       s('early', 'tok-1', '2026-11-27T11:04:00.000Z'),
     ];
-    expect(firstSessionOf(sessions, 'tok-1')?.id).toBe('early');
-    expect(firstSessionOf(sessions, 'tok-3')).toBeNull();
+    const since = '2026-11-27T11:00:00.000Z';
+    expect(firstSessionOf(sessions, 'tok-1', since)?.id).toBe('early');
+    expect(firstSessionOf(sessions, 'tok-3', since)).toBeNull();
     // Start times compare by code unit, as everywhere else.
-    expect(firstSessionOf([s('lower', 'tok-1', 'a'), s('capital', 'tok-1', 'B')], 'tok-1')?.id).toBe('capital');
-    expect(firstSessionOf(sessions, null)).toBeNull();
+    expect(firstSessionOf([s('lower', 'tok-1', 'a'), s('capital', 'tok-1', 'B')], 'tok-1', '0')?.id).toBe('capital');
+    expect(firstSessionOf(sessions, null, since)).toBeNull();
+  });
+
+  it('ignores a session that began before the copy: copying again ended it', () => {
+    const sessions = [s('old', 'tok-1', '2026-11-27T11:00:00.000Z'), s('new', 'tok-1', '2026-11-27T11:30:00.000Z')];
+    expect(firstSessionOf(sessions, 'tok-1', '2026-11-27T11:20:00.000Z')?.id).toBe('new');
+    expect(firstSessionOf(sessions, 'tok-1', '2026-11-27T11:40:00.000Z')).toBeNull();
+    // A session starting at the very instant of the copy still counts.
+    expect(firstSessionOf(sessions, 'tok-1', '2026-11-27T11:30:00.000Z')?.id).toBe('new');
   });
 });
 

@@ -27,8 +27,9 @@ const COPY = 1;
 
 /** The token in a copied JSON setup. */
 function tokenInSetup(text: string): string {
-  return (JSON.parse(text) as { mcpServers: { latelier: { env: { LATELIER_AGENT_TOKEN: string } } } }).mcpServers.latelier.env
-    .LATELIER_AGENT_TOKEN;
+  // The entry is named for its Agent (`latelier`, or `latelier-<slug>`), so take the one entry whatever its name.
+  const [entry] = Object.values((JSON.parse(text) as { mcpServers: Record<string, { env: { LATELIER_AGENT_TOKEN: string } }> }).mcpServers);
+  return entry!.env.LATELIER_AGENT_TOKEN;
 }
 
 function connInput(name: string): ConnectionInput {
@@ -639,11 +640,14 @@ describe('agentAccess:* channels', () => {
       for (const client of ['claude-code-cli', 'claude-code', 'claude-desktop', 'cursor'] as const) {
         h.answers.push(COPY);
         await ok(IPC_CHANNELS.agentAccessConnectClient, { name: client, client });
+        // Agents are ordered by creation time, so each needs its own millisecond.
+        await new Promise((resolve) => setTimeout(resolve, 3));
       }
       const [cli, code, desktop, cursor] = h.clipboard;
       // The harness path is plain characters, so it stays a bare word; quoting is unit-tested against a real shell.
       expect(cli).toMatch(new RegExp(`^claude mcp add latelier --scope user -e LATELIER_AGENT_TOKEN=[A-Za-z0-9_-]{43} -- ${h.bridge.installedPath}$`));
-      const parsed = [code, desktop, cursor].map((c) => JSON.parse(c!).mcpServers.latelier);
+      // The first Agent took `latelier`; each later one is registered under its own name.
+      const parsed = [code, desktop, cursor].map((c, i) => JSON.parse(c!).mcpServers[['latelier-claude-code', 'latelier-claude-desktop', 'latelier-cursor'][i]!]);
       expect(parsed[0]).toEqual({ type: 'stdio', command: h.bridge.installedPath, args: [], env: { LATELIER_AGENT_TOKEN: expect.any(String) } });
       expect(parsed[1]).toEqual({ command: h.bridge.installedPath, args: [], env: { LATELIER_AGENT_TOKEN: expect.any(String) } });
       expect(parsed[2]).toEqual({ command: h.bridge.installedPath, args: [], env: { LATELIER_AGENT_TOKEN: expect.any(String) } });
@@ -653,6 +657,24 @@ describe('agentAccess:* channels', () => {
         'Copy the setup for Claude Desktop?',
         'Copy the setup for Cursor?',
       ]);
+    });
+
+    it('names the first Agent latelier and every later one after itself, in the copy and in the state', async () => {
+      h.answers.push(COPY, COPY, COPY);
+      await ok(IPC_CHANNELS.agentAccessConnectClient, { name: 'Work laptop', client: 'claude-code-cli' });
+      await new Promise((resolve) => setTimeout(resolve, 3));
+      await ok(IPC_CHANNELS.agentAccessConnectClient, { name: 'Mac Mini', client: 'claude-code-cli' });
+      expect(h.clipboard[0]).toContain('claude mcp add latelier --scope user');
+      expect(h.clipboard[1]).toContain('claude mcp add latelier-mac-mini --scope user');
+      const [first, second] = h.tokenRepo.list();
+      const state = await ok<AgentAccessState>(IPC_CHANNELS.agentAccessGetState, {});
+      expect(state.agentSetups[first!.id]!.serverName).toBe('latelier');
+      expect(state.agentSetups[second!.id]!.serverName).toBe('latelier-mac-mini');
+      expect(state.agentSetups[second!.id]!.templates['claude-code-cli']).toContain('claude mcp add latelier-mac-mini --scope user -e LATELIER_AGENT_TOKEN=YOUR_TOKEN');
+      // Copying the second Agent's setup again keeps its name, and revoking the first never renames a copy already pasted for it.
+      h.answers.push(COPY);
+      await ok(IPC_CHANNELS.agentAccessCopySetup, { id: second!.id, client: 'claude-code' });
+      expect(JSON.parse(h.clipboard.at(-1)!).mcpServers).toHaveProperty('latelier-mac-mini');
     });
 
     it('leaves no token behind and says so when the clipboard write fails', async () => {

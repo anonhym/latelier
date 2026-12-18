@@ -67,7 +67,7 @@ import { usePaletteApi } from '../commands/CommandPalette';
 import { HINTS_SUPPRESSED, useFeatureHint } from '../hints/useFeatureHint';
 import { useHints } from '../hints/HintsContext';
 import { FeatureHint } from '../hints/FeatureHint';
-import { useAgentAccessState } from '../features/agentAccess/useAgentAccessState';
+import { useAgentAccessRead } from '../features/agentAccess/useAgentAccessState';
 import { useSidebarMode, type SidebarMode } from '../features/agents/useSidebarMode';
 import { useAgentsTab } from '../features/agents/useAgentsTab';
 import { useNow } from '../features/agents/useNow';
@@ -359,13 +359,13 @@ function WorkspaceInner() {
   // Agent Access (X30 §12, X06 §4): offered once a collection is open on a live
   // Connection, while Agent Access is off and nothing is shared yet, pointing at
   // the sidebar's Agents switch, so only while the sidebar is drawn.
-  const agentAccess = useAgentAccessState();
+  const { state: agentAccess, failed: agentAccessFailed, retry: retryAgentAccess } = useAgentAccessRead();
   // Home's per-Connection Agent activity, read once the Agents tab first opens
   // and kept for the run, so coming back to Home never re-reads the log.
   const [agentsSeen, setAgentsSeen] = React.useState(false);
   if (agentsTab.open && !agentsSeen) setAgentsSeen(true);
   const connectionIds = React.useMemo(() => connections.map((c) => c.id), [connections]);
-  const connectionActivity = useConnectionActivity(connectionIds, agentsSeen);
+  const { activity: connectionActivity, retry: retryConnectionActivity } = useConnectionActivity(connectionIds, agentsSeen);
   // X28: the open Proposals, read once here for every surface that shows one.
   useProposalSync();
   const openProposals = useOpenProposals();
@@ -2025,12 +2025,15 @@ function WorkspaceInner() {
     <AgentsTab
       page={agentsTab.page}
       state={agentAccess}
+      stateFailed={agentAccessFailed}
+      onRetryState={retryAgentAccess}
       connections={connections}
       onNavigate={agentsTab.show}
       openConnection={openConnectionFromAgents}
       connectDrafts={agentsTab.connectDrafts}
       onConnectAction={agentsTab.connectAction}
       activity={connectionActivity}
+      onRetryActivity={retryConnectionActivity}
       onOpenQuery={(seed) => void openAgentQuery(seed)}
     />
   ) : null;

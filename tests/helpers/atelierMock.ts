@@ -29,6 +29,7 @@ export const AGENT_ACCESS_OFF: AgentAccessState = {
   bridgePath: '',
   claudeCodeCommand: '',
   snippetTemplates: { 'claude-code-cli': '', 'claude-code': '', 'claude-desktop': '', cursor: '' },
+  agentSetups: {},
   platformCaveat: null,
   privilege: {},
   connectionRequests: [],

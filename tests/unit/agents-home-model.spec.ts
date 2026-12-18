@@ -4,6 +4,8 @@ import {
   connectionRows,
   foldActivity,
   homeStatusLine,
+  markFailed,
+  markRead,
   lastCallText,
   privilegePill,
   setupSteps,
@@ -205,6 +207,51 @@ describe('usedNowText and lastCallText', () => {
     expect(lastCallText(failed, NOW)).toBe('failed · 2m ago');
     const future = foldActivity([{ connectionId: 'c', sessionId: null, ts: minutesAgo(2), outcome: 'FUTURE_CODE' }]).get('c');
     expect(lastCallText(future, NOW)).toBe('failed · 2m ago');
+  });
+
+  it('says it could not read, never "never", for a Connection whose log failed', () => {
+    const failed = markFailed(new Map(), 'c').get('c');
+    expect(lastCallText(failed, NOW)).toBe('could not read');
+    expect(usedNowText(failed, live, NOW)).toBe('—');
+  });
+});
+
+describe('a failed read of a Connection log', () => {
+  const row = { connectionId: 'c', sessionId: 's1', ts: minutesAgo(2), outcome: 'ok' };
+
+  it('keeps a call already folded in, and a later failed marker never overwrites it', () => {
+    const known = foldActivity([row]);
+    expect(markFailed(known, 'c')).toEqual(known);
+  });
+
+  it('a call that arrives live ends the failure', () => {
+    const failed = markFailed(new Map(), 'c');
+    const folded = foldActivity([row], failed).get('c')!;
+    expect(folded.failed).toBeUndefined();
+    expect(lastCallText(folded, NOW)).toBe('2m ago');
+  });
+
+  it('retrying drops the failed record only, so fresh rows fold in as a first read', () => {
+    const failed = markFailed(new Map(), 'c');
+    expect(markRead(failed, 'c').has('c')).toBe(false);
+    const healthy = foldActivity([row]);
+    expect(markRead(healthy, 'c')).toBe(healthy);
+  });
+});
+
+describe('connectionRows with a failed read', () => {
+  it('marks the cell failed and not a link, unlike a Connection with no call', () => {
+    const rows = connectionRows({
+      connections: [
+        { id: 'a', name: 'A', status: 'connected', shareWithAgents: true },
+        { id: 'b', name: 'B', status: 'connected', shareWithAgents: true },
+      ],
+      state: { privilege: {}, sessions: [], connectionRequests: [] },
+      activity: markFailed(new Map(), 'a'),
+      now: NOW,
+    });
+    expect(rows[0]).toMatchObject({ lastCall: 'could not read', lastCallFailed: true, hasCall: false });
+    expect(rows[1]).toMatchObject({ lastCall: 'never', lastCallFailed: false, hasCall: false });
   });
 });
 

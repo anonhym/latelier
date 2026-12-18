@@ -37,7 +37,16 @@ const CLOSED: AgentsTabState = { open: false, focused: false, page: HOME_PAGE, c
 export function useAgentsTab(): AgentsTabApi {
   const [state, setState] = React.useState<AgentsTabState>(CLOSED);
   const show = React.useCallback((page?: AgentsPage) => {
-    setState((s) => ({ ...s, open: true, focused: true, page: page ?? s.page }));
+    setState((s) => {
+      // Reconnecting an Agent starts its panel over: an earlier copy's ticks would read as this one's.
+      let drafts = s.connectDrafts;
+      if (page?.kind === 'connect' && page.tokenId !== undefined && drafts.has(page.tokenId)) {
+        const fresh = new Map(drafts);
+        fresh.delete(page.tokenId);
+        drafts = fresh;
+      }
+      return { ...s, open: true, focused: true, page: page ?? s.page, connectDrafts: drafts };
+    });
   }, []);
   const unfocus = React.useCallback(() => {
     setState((s) => (s.focused ? { ...s, focused: false } : s));

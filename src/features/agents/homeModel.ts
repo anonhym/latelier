@@ -46,6 +46,28 @@ export interface ConnectionActivity {
   lastOutcome: string;
   /** Session id → its newest call on this Connection. */
   recent: Map<string, string>;
+  /**
+   * The Read Log could not be read for this Connection, so nothing here says
+   * when it was last called. A call pushed live clears it: that call is the newest.
+   */
+  failed?: boolean;
+}
+
+/** A Connection whose read failed: no call known, and Home says so instead of "never". */
+export function markFailed(into: ReadonlyMap<string, ConnectionActivity>, id: string): Map<string, ConnectionActivity> {
+  const out = new Map(into);
+  const known = into.get(id);
+  // A call already folded in from the live push stays: it is the newest, and the failed read only lacks older rows.
+  if (!known) out.set(id, { lastAt: '', lastOutcome: '', recent: new Map(), failed: true });
+  return out;
+}
+
+/** Retrying a failed Connection: its failed record goes, so the fresh rows fold in as a first read. */
+export function markRead(into: ReadonlyMap<string, ConnectionActivity>, id: string): ReadonlyMap<string, ConnectionActivity> {
+  if (!into.get(id)?.failed) return into;
+  const out = new Map(into);
+  out.delete(id);
+  return out;
 }
 
 /**
@@ -68,6 +90,8 @@ export function foldActivity(
     } else if (row.ts > a.lastAt) {
       a.lastAt = row.ts;
       a.lastOutcome = row.outcome;
+      // A failed read has no last call; a row that names one ends the failure.
+      delete a.failed;
     }
     if (row.sessionId) {
       const seen = a.recent.get(row.sessionId);
@@ -91,6 +115,8 @@ export interface ConnectionRow {
   askedBy: string[];
   usedNowBy: string;
   lastCall: string;
+  /** The Read Log could not be read for it: the cell offers Retry. */
+  lastCallFailed: boolean;
   /** An Agent has called this Connection: the Last Agent call cell opens its activity. */
   hasCall: boolean;
   /** Open, on a shared Connection that is not open. */
@@ -118,9 +144,10 @@ export function usedNowText(
   return `${callers.length} ${callers.length === 1 ? 'session' : 'sessions'} · ${names.join(', ')}`;
 }
 
-/** "2m ago", "refused · 2m ago", "failed · 2m ago", or "never". */
+/** "2m ago", "refused · 2m ago", "failed · 2m ago", "never", or "could not read" when the log could not be. */
 export function lastCallText(activity: ConnectionActivity | undefined, now: number): string {
   if (!activity) return 'never';
+  if (activity.failed) return 'could not read';
   const when = ago(activity.lastAt, now);
   const kind = outcomeKind(activity.lastOutcome);
   return kind === 'refused' || kind === 'failed' ? `${kind} · ${when}` : when;
@@ -159,7 +186,8 @@ export function connectionRows(input: {
         askedBy,
         usedNowBy: usedNowText(a, state.sessions, now),
         lastCall: lastCallText(a, now),
-        hasCall: a !== undefined,
+        lastCallFailed: a?.failed === true,
+        hasCall: a !== undefined && !a.failed,
         showOpen: shared && !open,
       };
     });
