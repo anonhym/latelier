@@ -225,6 +225,7 @@
     "electron/agent/callQuery.ts",
     "electron/agent/outcomeClass.ts",
     "electron/agent/connectionRequests.ts",
+    "electron/agent/queryRequests.ts",
     "electron/agent/listenError.ts",
     "electron/agent/proposalInput.ts",
     "electron/agent/proposalLifecycle.ts",

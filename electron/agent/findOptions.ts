@@ -27,7 +27,7 @@ export const LIMITS = {
  * A JSON object, kept exactly as sent. Not `z.record`, which copies into a new
  * object and drops an own `__proto__` key; the guards must see every key.
  */
-const jsonObject = (description: string) =>
+export const jsonObject = (description: string) =>
   z.custom<Record<string, unknown>>((value) => isRecord(value)).meta({ type: 'object', additionalProperties: true, description });
 
 const name = (description: string) => z.string().min(1).max(256).meta({ description });

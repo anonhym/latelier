@@ -405,15 +405,20 @@ describe('the default messages', () => {
   it('states the cap of open Proposals', () => {
     expect(defaultAgentMessage('PROPOSAL_LIMIT')).toBe('This Agent already has 20 open Proposals. Wait until the user decides some of them.');
   });
+
+  it("words show_query's two refusals as X27 §17.2 gives them", () => {
+    expect(defaultAgentMessage('QUERY_DECLINED')).toBe('The user declined to look at this query. Do not show it again unless asked.');
+    expect(defaultAgentMessage('QUERY_LIMIT')).toBe('This session already has 5 queries waiting for the user. Wait until the user opens or declines some of them.');
+  });
 });
 
 describe('the code list', () => {
-  it('is the seventeen stable codes and every one has a default message', () => {
+  it('is the nineteen stable codes and every one has a default message', () => {
     expect([...AGENT_ERROR_CODES].sort((a, b) => a.localeCompare(b))).toEqual(
       [
         'ACCESS_OFF', 'ALREADY_CONFIGURED', 'BUSY', 'CANCELLED', 'DB_ERROR', 'INTERNAL', 'INVALID_INPUT', 'JS_NOT_ALLOWED',
-        'NAMESPACE_DENIED', 'NOT_OPEN', 'NOT_SHARED', 'NOTE_HAS_VALUE', 'PROPOSAL_DECLINED', 'PROPOSAL_LIMIT', 'STAGE_NOT_ALLOWED', 'TIMEOUT',
-        'UNREACHABLE',
+        'NAMESPACE_DENIED', 'NOT_OPEN', 'NOT_SHARED', 'NOTE_HAS_VALUE', 'PROPOSAL_DECLINED', 'PROPOSAL_LIMIT', 'QUERY_DECLINED', 'QUERY_LIMIT',
+        'STAGE_NOT_ALLOWED', 'TIMEOUT', 'UNREACHABLE',
       ],
     );
     for (const code of AGENT_ERROR_CODES) expect(defaultAgentMessage(code).length).toBeGreaterThan(5);

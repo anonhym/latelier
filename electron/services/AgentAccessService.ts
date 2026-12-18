@@ -10,6 +10,8 @@ import type {
   AgentClearSessionsInput,
   AgentConnectionRequest,
   AgentClearSessionsResult,
+  AgentQueryRequest,
+  AgentQueryRequestSeed,
   AgentSessionDetail,
   AgentSessionEndReason,
   AgentSessionInfo,
@@ -43,14 +45,16 @@ import type { BridgeHandle } from '../agent/bridgeInstall.ts';
 import { failedVerdict, privilegeVerdict } from '../agent/privilegeVerdict.ts';
 import { assignServerNames, MCP_SERVER_NAME, NEW_AGENT_SLUG, claudeCodeCommandTemplate, configSnippet, snippetLabel, snippetTemplates } from '../agent/snippets.ts';
 import { ConnectionRequests } from '../agent/connectionRequests.ts';
+import { QueryRequests, type QueryRequestPlan } from '../agent/queryRequests.ts';
+import { AgentToolError } from '../agent/errorMap.ts';
 import { LISTEN_ERROR_ANSWERED, listenErrorReason } from '../agent/listenError.ts';
-import { AgentGate, type AgentPool } from '../agent/AgentGate.ts';
+import { AgentGate, type AgentPool, type AgentSessionIdentity } from '../agent/AgentGate.ts';
 import { AgentServer, type AgentSessionEvent } from '../agent/AgentServer.ts';
 import { displayFolder } from '../agent/folderDisplay.ts';
 import { outcomeKind } from '../agent/outcomeClass.ts';
 import { sessionKeyFitsSort, sessionSortKey } from '../agent/callQuery.ts';
 import { AgentToolRunner } from '../agent/AgentToolRunner.ts';
-import { AGENT_TOOLS, type AgentNoteProposals, type AgentNotes, type AgentProposals, type AgentReferenceRules } from '../agent/tools.ts';
+import { AGENT_TOOLS, type AgentNoteProposals, type AgentNotes, type AgentProposals, type AgentReferenceRules, type ShowQueryRequest } from '../agent/tools.ts';
 import { generateToken, hashToken } from '../agent/token.ts';
 import type { AgentTokenRepo, AgentTokenRow } from '../db/repositories/AgentTokenRepo.ts';
 import type { AgentReadLogRepo } from '../db/repositories/AgentReadLogRepo.ts';
@@ -177,6 +181,8 @@ export class AgentAccessService {
   private emitTimer: NodeJS.Timeout | null = null;
   private stopped = false;
   private requests: ConnectionRequests;
+  /** What Agents asked the user to look at (X30 §20), in memory only. */
+  private queryRequests: QueryRequests;
   private requestSweep: NodeJS.Timeout | null = null;
   /** The text main last put on the clipboard, until it is cleared or replaced. */
   private copied: { text: string; timer: NodeJS.Timeout } | null = null;
@@ -187,6 +193,7 @@ export class AgentAccessService {
     this.gate.revokeConnection(connectionId);
     this.privilegeByConnection.delete(connectionId);
     this.requests.endConnection(connectionId);
+    this.queryRequests.endConnection(connectionId);
     // Not `emitState`: a delete announces itself before the row goes, and the coalesced push reads it after.
     this.scheduleEmit();
   };
@@ -202,6 +209,7 @@ export class AgentAccessService {
   constructor(deps: AgentAccessDeps) {
     this.deps = deps;
     this.requests = new ConnectionRequests(() => this.now());
+    this.queryRequests = new QueryRequests(() => this.now(), randomUUID);
     // A session still open in the table was left by a run that crashed or was killed: nothing serves it now.
     const orphans = deps.sessionRepo.closeOrphans(new Date(this.now()).toISOString());
     if (orphans > 0) deps.log.info('agent', 'closed Agent sessions left open by the last run', { count: orphans });
@@ -223,6 +231,7 @@ export class AgentAccessService {
       notes: deps.notes,
       proposals: deps.proposals,
       noteProposals: deps.noteProposals,
+      queryRequests: { plan: (session, input) => this.planQueryRequest(session, input) },
       onRowWritten: (row, call) => this.onRowWritten(row, call.answered),
       openDeclined: (sessionId, connectionId) => this.requests.isOpenDeclined(sessionId, connectionId),
       markOpenDeclined: (sessionId, connectionId) => this.requests.declineInHost(sessionId, connectionId),
@@ -530,6 +539,7 @@ export class AgentAccessService {
     if (!shared) {
       this.gate.revokeConnection(connectionId);
       this.requests.endConnection(connectionId);
+      this.queryRequests.endConnection(connectionId);
     }
   }
 
@@ -538,6 +548,53 @@ export class AgentAccessService {
     // A request that went here leaves the badge and the toasts stale until someone pushes: schedule that push.
     if (this.requests.expire()) this.scheduleEmit();
     return this.requests.list();
+  }
+
+  /** The Query requests open now, for the badge and the notice outside the window. */
+  openQueryRequests(): AgentQueryRequest[] {
+    return this.queryRequests.list();
+  }
+
+  /**
+   * The user opened a Query request (X30 §20): it goes, and the renderer gets
+   * the query to fill the tab with. Throws NotFoundError for one that is no
+   * longer waiting: its session ended or its Connection was unshared.
+   */
+  openQueryRequest(id: string): AgentQueryRequestSeed {
+    const seed = this.queryRequests.open(id);
+    if (!seed) throw new NotFoundError('This query is no longer waiting.');
+    this.emitState();
+    return seed;
+  }
+
+  /** The user declined a Query request: it goes, and its session cannot show the same query again. */
+  declineQueryRequest(id: string): { ok: true } {
+    if (this.queryRequests.decline(id)) this.emitState();
+    return { ok: true };
+  }
+
+  /**
+   * `show_query`'s request, decided for a live session. Filing it pushes the
+   * state, once the runner has written the call's row. A session that ended has
+   * no one left to answer it, so its call is stopped instead.
+   */
+  private planQueryRequest(session: AgentSessionIdentity, input: ShowQueryRequest): QueryRequestPlan {
+    const live = this.server.liveSessions().find((s) => s.id === session.sessionId);
+    if (!live) throw new AgentToolError('CANCELLED');
+    // The tool's gate check passed in this same tick, so the row exists.
+    const connectionName = this.deps.connRepo.findById(input.connectionId)?.name;
+    if (connectionName === undefined) throw new AgentToolError('NOT_SHARED');
+    const author = { sessionId: session.sessionId, tokenName: session.tokenName, clientName: session.clientName, folder: this.displayFolder(live.folder) };
+    const plan = this.queryRequests.plan(author, { ...input, connectionName });
+    const add = plan.add;
+    if (!add) return plan;
+    return {
+      id: plan.id,
+      add: () => {
+        add();
+        this.emitState();
+      },
+    };
   }
 
   /** What the renderer is shown. No token, no hash: only names, times and counts. */
@@ -577,6 +634,7 @@ export class AgentAccessService {
         templates: snippetTemplates(this.deps.bridge.installedPath, this.deps.platform, newServerName),
       },
       connectionRequests: this.requests.list(),
+      queryRequests: this.queryRequests.list(),
       platformCaveat: this.deps.platform === 'win32' ? 'windows-pipe' : null,
       privilege,
     };
@@ -766,7 +824,10 @@ export class AgentAccessService {
     if (!this.deps.tokenRepo.rename(id, name)) throw new NotFoundError(`agent token ${id} not found`);
     this.server.renameToken(id, name);
     for (const session of this.server.liveSessions()) {
-      if (session.tokenId === id) this.requests.renameSession(session.id, name);
+      if (session.tokenId === id) {
+        this.requests.renameSession(session.id, name);
+        this.queryRequests.renameSession(session.id, name);
+      }
     }
     const row = this.deps.tokenRepo.findById(id);
     if (!row) throw new NotFoundError(`agent token ${id} not found`);
@@ -925,6 +986,7 @@ export class AgentAccessService {
     } else {
       this.sessionStats.delete(id);
       this.requests.endSession(id);
+      this.queryRequests.endSession(id);
       const reason = event.session.endReason ?? 'unknown';
       for (const hook of this.sessionEndedHooks) hook(id, reason);
     }

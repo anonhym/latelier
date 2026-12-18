@@ -128,10 +128,10 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       expect(modern.client.getNegotiatedProtocolVersion()).toBe(MODERN);
       expect(legacy.client.getNegotiatedProtocolVersion()).not.toBe(MODERN);
       const modernTools = (await modern.client.listTools()).tools;
-      expect(modernTools).toHaveLength(22);
+      expect(modernTools).toHaveLength(23);
       expect(modernTools).toEqual((await legacy.client.listTools()).tools);
       expect(modern.client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
-      // X28 §4 and X31 §5.4: the two tools that write say so, in both eras; every other one reads only.
+      // X28 §4 and X31 §5.4: the three tools that write say so, in both eras; every other one reads only.
       expect(modernTools.find((t) => t.name === 'propose_reference_rule')!.annotations).toEqual({
         title: 'Propose Reference Rule',
         readOnlyHint: false,
@@ -146,7 +146,15 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
         idempotentHint: true,
         openWorldHint: false,
       });
-      for (const tool of modernTools.filter((t) => t.name !== 'propose_reference_rule' && t.name !== 'submit_notes')) {
+      expect(modernTools.find((t) => t.name === 'show_query')!.annotations).toEqual({
+        title: 'Show Query',
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      });
+      const writers = new Set(['propose_reference_rule', 'submit_notes', 'show_query']);
+      for (const tool of modernTools.filter((t) => !writers.has(t.name))) {
         expect(tool.annotations, tool.name).toEqual({ title: tool.title, readOnlyHint: true, idempotentHint: true, openWorldHint: false });
       }
       // The same title on the tool and in its annotations: a client reads whichever its protocol version has.
@@ -201,7 +209,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       s.write(oversized());
       expect(await ended).toBe('');
       expect(s.destroyed || s.readableEnded).toBe(true);
-      expect((await other.client.listTools()).tools).toHaveLength(22);
+      expect((await other.client.listTools()).tools).toHaveLength(23);
     });
 
     it.each([
@@ -214,7 +222,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       await a.client.listTools();
       a.socket.write(oversized());
       await a.closed;
-      expect((await other.client.listTools()).tools).toHaveLength(22);
+      expect((await other.client.listTools()).tools).toHaveLength(23);
       expect(h.log.warn).toHaveBeenCalledWith('agent', 'Agent session closed: a message exceeded 1 MiB', { session: expect.any(String) });
       expect(h.log.warn).not.toHaveBeenCalledWith('agent', 'session transport error', expect.anything());
     });
@@ -519,6 +527,8 @@ describe('X29 pause on a real Connection', () => {
       ['propose_reference_rule', { connectionId: f.connectionId, sourceDb: f.dbName, sourceCollection: 'orders', sourceField: 'g', targetDb: f.dbName, targetCollection: 'groups', reason: 'g names a group' }],
       // The same token in both eras: the second call replaces the line it filed and answers the same Note Proposal.
       ['submit_notes', { ...on, notes: [{ field: 'g', text: 'The group the order belongs to.' }] }],
+      // Each era is its own session, so each files its own Query request: only the request id differs.
+      ['show_query', { ...on, kind: 'find', filter: { n: 1 } }],
       ['distinct', { ...on, field: 'g' }],
       ['server_info', { connectionId: f.connectionId }],
       ['collection_stats', on],
@@ -526,7 +536,7 @@ describe('X29 pause on a real Connection', () => {
     // The first line carries the duration, the envelope tag is random per call, explain output carries the server's own timings, and storage sizes move as the server checkpoints. None is the era's doing.
     const stable = (result: { content?: unknown; isError?: boolean }) => ({
       isError: result.isError === true,
-      text: textOf(result).split('\n').slice(1).join('\n').replaceAll(/untrusted-data-[0-9a-f]{32}/g, 'untrusted-data-TAG').replace(/"(executionTimeMillis\w*|millis|works|advanced|needTime|saveState|restoreState)":\s*\d+/g, '"$1":0').replace(/"(storageSize|totalIndexSize)":\s*\d+/g, '"$1":0').replace(/"indexSizes":\{[^}]*\}/g, '"indexSizes":{}'),
+      text: textOf(result).split('\n').slice(1).join('\n').replaceAll(/untrusted-data-[0-9a-f]{32}/g, 'untrusted-data-TAG').replace(/"requestId":"[0-9a-f-]{36}"/g, '"requestId":"ID"').replace(/"(executionTimeMillis\w*|millis|works|advanced|needTime|saveState|restoreState)":\s*\d+/g, '"$1":0').replace(/"(storageSize|totalIndexSize)":\s*\d+/g, '"$1":0').replace(/"indexSizes":\{[^}]*\}/g, '"indexSizes":{}'),
     });
     // Other integration files create and drop databases on the same server
     // between the two calls, so for the two tools that list databases keep
@@ -542,7 +552,7 @@ describe('X29 pause on a real Connection', () => {
       return { ...listed, connections: listed.connections.map((c) => ({ ...c, databases: c.databases?.filter((db) => keep.has(db)) ?? null })) };
     };
     try {
-      expect(calls).toHaveLength(20);
+      expect(calls).toHaveLength(21);
       for (const [name, args] of calls) {
         const legacyRaw = await f.call(name, args);
         const currentRaw = await modern.client.callTool({ name, arguments: args });

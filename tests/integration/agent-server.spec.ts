@@ -553,6 +553,7 @@ describe('Agent server', () => {
         'suggest_references',
         'propose_reference_rule',
         'submit_notes',
+        'show_query',
         'distinct',
         'server_info',
         'collection_stats',
@@ -560,8 +561,8 @@ describe('Agent server', () => {
         'list_proposals',
       ]);
       for (const tool of tools) {
-        // X28 §4 and X31 §5.4: filing a Proposal or submitting Notes writes app state, never a database; every other tool reads only.
-        const writes = tool.name === 'propose_reference_rule' || tool.name === 'submit_notes';
+        // X28 §4 and X31 §5.4: filing a Proposal, submitting Notes or showing a query writes app state, never a database; every other tool reads only.
+        const writes = tool.name === 'propose_reference_rule' || tool.name === 'submit_notes' || tool.name === 'show_query';
         expect(tool.annotations).toMatchObject({ readOnlyHint: !writes, idempotentHint: true, openWorldHint: false });
         expect(tool.title, tool.name).toEqual(expect.any(String));
         expect(tool.annotations?.title, tool.name).toBe(tool.title);

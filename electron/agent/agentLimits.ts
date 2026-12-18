@@ -15,3 +15,6 @@ export const MAX_QUEUE_WAIT_MS = 15_000;
 
 /** How long opening a Connection's Agent client may take: server selection and the socket connect. */
 export const AGENT_OPEN_TIMEOUT_MS = 5_000;
+
+/** The most Query requests one session may have open at once (X28 §4.4). */
+export const MAX_OPEN_QUERY_REQUESTS = 5;
