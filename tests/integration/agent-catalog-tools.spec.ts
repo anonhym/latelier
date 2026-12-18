@@ -8,6 +8,8 @@ import { catalogTiming, SEARCH_SCOPE_NOTE } from '../../electron/agent/catalogTo
 
 const NOT_OPEN =
   "NOT_OPEN: This Connection is not open. L'Atelier has asked the user to open it. Call list_connections to see when its state is \"available\", or ask the user to tell you when it is open.";
+/** The asked text ends with the Connection's link (X32 §7). */
+const notOpenFor = (connectionId: string) => `${NOT_OPEN} The user can open it from latelier://connection/${connectionId}.`;
 const CANARY_NOTE = 'CANARY-NOTE-TEXT-keep-inside';
 const CANARY_COLLECTION = 'canary_collection_keep_inside';
 
@@ -596,7 +598,7 @@ describe('Agent Catalog tools (X31 §5.1 to §5.3)', () => {
           ['describe_collection', { connectionId: closed.connectionId, database: closed.dbName, collection: 'orders' }],
           ['search_catalog', { connectionId: closed.connectionId, query: 'orders' }],
         ] as const) {
-          expect(textOf(await closed.call(tool, args)), tool).toBe(NOT_OPEN);
+          expect(textOf(await closed.call(tool, args)), tool).toBe(notOpenFor(closed.connectionId));
         }
       } finally {
         closed.m.pool.off('status', listener);

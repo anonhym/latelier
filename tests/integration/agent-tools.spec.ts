@@ -763,7 +763,7 @@ describe('Agent relation tools (X27 §16.7)', () => {
           ['suggest_references', closed.on('refs_orders')],
         ] as const) {
           expect(textOf(await closed.call(tool, args))).toBe(
-            "NOT_OPEN: This Connection is not open. L'Atelier has asked the user to open it. Call list_connections to see when its state is \"available\", or ask the user to tell you when it is open.",
+            `NOT_OPEN: This Connection is not open. L'Atelier has asked the user to open it. Call list_connections to see when its state is "available", or ask the user to tell you when it is open. The user can open it from latelier://connection/${closed.connectionId}.`,
           );
         }
       } finally {

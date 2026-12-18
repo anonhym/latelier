@@ -17,6 +17,7 @@ import {
   defaultAgentMessage,
   errorText,
   NOT_OPEN_DECLINED_MESSAGE,
+  notOpenAskedMessage,
   RECORD_FAILED_MESSAGE,
   stackFrames,
   toAgentError,
@@ -365,6 +366,13 @@ describe('the default messages', () => {
     expect(defaultAgentMessage('NOT_OPEN')).toBe(
       "This Connection is not open. L'Atelier has asked the user to open it. Call list_connections to see when its state is \"available\", or ask the user to tell you when it is open.",
     );
+  });
+  it('ends the asked text with the Connection link, so the user can be pointed at it', () => {
+    const id = '2b1f6a3e-6f0e-4c1e-9b7a-0d6f7b5e9a11';
+    expect(notOpenAskedMessage(id)).toBe(`${defaultAgentMessage('NOT_OPEN')} The user can open it from latelier://connection/${id}.`);
+  });
+  it('keeps the asked text alone for an id that is not one of the app\'s own', () => {
+    expect(notOpenAskedMessage('conn-1')).toBe(defaultAgentMessage('NOT_OPEN'));
   });
   it('tells the Agent not to retry once the user chose not to open it', () => {
     expect(NOT_OPEN_DECLINED_MESSAGE).toBe(

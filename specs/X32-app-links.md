@@ -98,7 +98,7 @@ The Linux build is an AppImage, which registers its `.desktop` file only once it
 
 The renderer's `AppLinkRoute` (mounted in `RootLayout`) brings the Workspace to the front when a ping arrives on another screen. The Workspace takes the link once its Connections and tabs have loaded, and `landAppLink` (`src/features/appLinks/landAppLink.ts`) lands it:
 
-- **Connection:** Databases mode, the sidebar opened if it was collapsed, and the Connection expanded and revealed in the navigator. It is not connected: a closed Connection stays closed. A Saved Connection (closed, with no tab) has no root in the navigator ([X16](./X16-multi-connection.md) §4.2), so it first gets its server overview tab ([C05](./C05-connection-manager.md) §11.3), which shows it as not connected with its own Connect, and then its root is revealed.
+- **Connection:** Databases mode, the sidebar opened if it was collapsed, and the Connection expanded and revealed in the navigator. It is not connected: a closed Connection stays closed. A Saved Connection (closed, with no tab) has no root in the navigator ([X16](./X16-multi-connection.md) §4.2), so it first gets its server overview tab ([C05](./C05-connection-manager-shell.md) §11.3), which shows it as not connected with its own Connect, and then its root is revealed.
 - **Collection:**
   - On an open Connection: Databases mode and the collection's tab, reused when it has one, as an Agent surface's Open collection does ([X30](./X30-agents-mode.md) §5.2). The tab shows its first page as any opened tab does. The link carries no query, so nothing an Agent wrote runs.
   - On a Connection that is not open: the Connection revealed, as for a Connection link, and the notice "Open the Connection to see {database}.{collection}." Nothing connects.

@@ -3,6 +3,7 @@ import { assertTargetAllowed, cutName } from './namespaceGuard.ts';
 import { DEFAULT_RESPONSE_BYTES, formatBudget, takeWithinBudget, type AppliedLimit } from './resultBudget.ts';
 import { assertProposalFields, type GetProposalInput, type ListProposalsInput, type ProposeInput } from './proposalInput.ts';
 import type { ToolContext, ToolOutcome } from './tools.ts';
+import { buildAppLink } from '../links/appLink.ts';
 
 /** X28 §4: the two Proposal tools. Neither reads a document. */
 
@@ -16,7 +17,8 @@ export const PROPOSED_TEXT = "Proposed. The user will review it in L'Atelier; no
  * Synchronous on purpose: the runner writes the Proposal and its Read Log
  * row in the same tick the checks ran, so no other call can slip between.
  * The answer carries only app-written text and the app's own id: no name the
- * Agent sent comes back, so nothing needs the untrusted-data envelope.
+ * Agent sent comes back, so nothing needs the untrusted-data envelope. The
+ * link holds the same id and nothing else (X32 §7).
  */
 export function runProposeReferenceRule(input: ProposeInput, ctx: ToolContext): ToolOutcome {
   ctx.gate.assertConnection(input.connectionId);
@@ -25,7 +27,9 @@ export function runProposeReferenceRule(input: ProposeInput, ctx: ToolContext): 
   assertProposalFields(input);
   // The write is the runner's to make, with the Read Log row, in one transaction.
   const { id, commit, afterCommit } = ctx.proposals.propose(ctx.session, input);
-  return { text: `${PROPOSED_TEXT}\n${JSON.stringify({ proposalId: id })}`, count: 1, commit, afterCommit };
+  const link = buildAppLink({ kind: 'proposal', proposalId: id });
+  const open = link === null ? '' : `\nOpen in L'Atelier: ${link}`;
+  return { text: `${PROPOSED_TEXT}\n${JSON.stringify({ proposalId: id })}${open}`, count: 1, commit, afterCommit };
 }
 
 /**

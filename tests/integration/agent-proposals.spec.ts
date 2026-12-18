@@ -67,6 +67,9 @@ describe('Agent Proposals (X28)', () => {
   const idOf = (r: ToolResult): string => {
     const text = answerOf(r);
     expect(text.startsWith(`${PROPOSED_TEXT}\n{"proposalId":"`)).toBe(true);
+    // The last line links the Proposal by the same id, so the user can open it in L'Atelier (X32 §7).
+    const id = (JSON.parse(text.split('\n')[1]!) as { proposalId: string }).proposalId;
+    expect(text.split('\n')[2]).toBe(`Open in L'Atelier: latelier://proposal/${id}`);
     return (JSON.parse(text.split('\n')[1]!) as { proposalId: string }).proposalId;
   };
   const codeOf = (r: ToolResult) => textOf(r).split(':')[0];
@@ -217,7 +220,7 @@ describe('Agent Proposals (X28)', () => {
       const first = await propose(a);
       const joined = await propose(b, { reason: 'seen in the invoices too' });
       expect(answerOf(joined)).toBe(answerOf(first));
-      expect(answerOf(first)).toBe(`${PROPOSED_TEXT}\n{"proposalId":"${idOf(first)}"}`);
+      expect(answerOf(first)).toBe(`${PROPOSED_TEXT}\n{"proposalId":"${idOf(first)}"}\nOpen in L'Atelier: latelier://proposal/${idOf(first)}`);
       const [p] = h.proposals.list({ limit: 10 });
       expect(p!.backers.map((x) => [x.tokenName, x.clientName, x.sessionId, x.reason])).toEqual([
         ['laptop-claude', 'claude-code', sessionOf('claude-code'), 'orders.customerId values match customers._id'],

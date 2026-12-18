@@ -11,6 +11,8 @@ import {
   invalidInput,
   NOT_OPEN_DECLINED_MESSAGE,
   NOT_OPEN_OPENING_MESSAGE,
+  defaultAgentMessage,
+  notOpenAskedMessage,
   RECORD_FAILED_MESSAGE,
   stackFrames,
   toAgentError,
@@ -206,6 +208,9 @@ export class AgentToolRunner {
       } else if (declined) {
         // A refusal on a pair the user dismissed must not claim the user was asked again.
         failure = { ...failure, message: NOT_OPEN_DECLINED_MESSAGE };
+      } else if (target.connectionId !== null && failure.message === defaultAgentMessage('NOT_OPEN')) {
+        // The user was asked to open it: the Connection's link shows them where (X32 §7).
+        failure = { ...failure, message: notOpenAskedMessage(target.connectionId) };
       }
     }
     const text = failure ? errorText(failure) : outcome!.text;
