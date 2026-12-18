@@ -1087,6 +1087,7 @@ describe('agentAccess:* channels', () => {
         serverCode: null,
         codeName: null,
         truncated: false,
+        appliedLimits: null,
       };
       // The row a call writes after its session closed: nothing reaches it through the socket.
       (h.svc as unknown as { onRowWritten(r: AgentCallSummary): void }).onRowWritten(row);

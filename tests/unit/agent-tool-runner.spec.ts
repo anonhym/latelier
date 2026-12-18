@@ -181,6 +181,7 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
         serverCode: null,
         codeName: null,
         truncated: false,
+        appliedLimits: null,
       },
       expect.objectContaining({ id: 'row-2', sessionId: 's', outcome: 'NOT_OPEN', bytes: rows[1]!.bytes }),
     ]);
@@ -797,6 +798,25 @@ describe('AgentToolRunner footer count', () => {
     if (reply.kind !== 'result') throw new Error('expected a result');
     expect(reply.result.content[0]!.text).toMatch(/^Returned 7 items\. /);
     expect(rows[0]!.docCount).toBe(7);
+  });
+
+  it.each([
+    [['limit'], 'limit'],
+    [['bytes'], 'bytes'],
+    [['limit', 'bytes'], 'both'],
+  ] as const)('puts the limits a cut result hit (%j) on its row', async (limits) => {
+    const { rows, call } = runWith({ count: 50, truncated: true, appliedLimits: [...limits] });
+    await call();
+    expect(rows[0]).toMatchObject({ truncated: true, appliedLimits: [...limits] });
+  });
+
+  it('writes no reason on a result that was not cut, or whose tool named none', async () => {
+    const whole = runWith({ count: 2, truncated: false, appliedLimits: [] });
+    await whole.call();
+    expect(whole.rows[0]).toMatchObject({ truncated: false, appliedLimits: null });
+    const unsaid = runWith({ count: 2, truncated: true });
+    await unsaid.call();
+    expect(unsaid.rows[0]).toMatchObject({ truncated: true, appliedLimits: null });
   });
 
   it('puts the single Returned line first, then the note, then the envelope with nothing after it', async () => {

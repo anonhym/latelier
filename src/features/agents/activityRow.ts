@@ -10,7 +10,6 @@ import type {
 } from '@shared/types';
 import { ejsonParse, ejsonStringifyReadable, isPlainDocument } from '../../utils/ejson';
 import { prettyPrintJsonKeepingBigInts } from '../../utils/bigIntJson';
-import { humanBytes } from '../../utils/humanBytes';
 import { isWriteStage } from '../../pages/Workspace/Aggregation/pipeline';
 import type { LegacySavedFindPayload } from '../../pages/Workspace/legacyBuilder';
 import { themeVars } from '../../theme/themeVars';
@@ -81,19 +80,56 @@ export function targetText(row: Pick<AgentCallSummary, 'database' | 'collection'
   return connection ?? namespace ?? '';
 }
 
+/** What a tool counts, singular and plural; a tool not listed counts "items". The one place the nouns live. */
+const RESULT_NOUNS: Readonly<Record<string, { one: string; many: string }>> = {
+  find: { one: 'document', many: 'documents' },
+  aggregate: { one: 'document', many: 'documents' },
+  distinct: { one: 'value', many: 'values' },
+  collection_schema: { one: 'field', many: 'fields' },
+  list_connections: { one: 'Connection', many: 'Connections' },
+  list_databases: { one: 'database', many: 'databases' },
+  list_collections: { one: 'collection', many: 'collections' },
+  list_indexes: { one: 'index', many: 'indexes' },
+  list_references: { one: 'rule', many: 'rules' },
+  suggest_references: { one: 'candidate', many: 'candidates' },
+  propose_reference_rule: { one: 'Proposal', many: 'Proposals' },
+};
+const ITEM_NOUN = { one: 'item', many: 'items' } as const;
+
+/** The size cap an answer is cut at unless the Agent raised it with maxKiB (X27 §4). */
+const DEFAULT_CAP_KIB = 64;
+
+/** `64 KiB`: the default cap when the answer fits under it, else the answer's own size rounded up, since a raised cap is not stored. */
+function cutBytesText(bytes: number): string {
+  const kib = bytes <= DEFAULT_CAP_KIB * 1024 ? DEFAULT_CAP_KIB : Math.ceil(bytes / 1024);
+  return kib >= 1024 ? `${kib / 1024} MiB` : `${kib} KiB`;
+}
+
+/** Why an answer was cut, in words: "cut at the limit (50)", "cut at 64 KiB", both, or just "cut" for a row that stored no reason. */
+function cutText(row: Pick<AgentCallSummary, 'docCount' | 'bytes' | 'appliedLimits'>): string {
+  const limits = row.appliedLimits ?? [];
+  const parts: string[] = [];
+  if (limits.includes('limit')) parts.push(`the limit (${row.docCount})`);
+  if (limits.includes('bytes')) parts.push(cutBytesText(row.bytes));
+  return parts.length === 0 ? 'cut' : `cut at ${parts.join(' and ')}`;
+}
+
 /**
- * The result column: `50 docs · 38 ms`, `truncated · 1.0 MB`,
- * `refused · not open`, `failed · timed out`, or `asked you to open Shop` for a paused call's
- * asking round (X29 §5).
+ * The result column: `50 documents · 38 ms`, `50 documents · cut at the limit (50)`,
+ * `12 documents · cut at 64 KiB`, `refused · not open`, `failed · timed out`, or
+ * `asked you to open Shop` for a paused call's asking round (X29 §5). A `count`
+ * is always one count: the number it holds is the answer, not rows read.
  */
 export function resultText(
-  row: Pick<AgentCallSummary, 'outcome' | 'docCount' | 'durationMs' | 'truncated' | 'bytes' | 'connectionName'>,
+  row: Pick<AgentCallSummary, 'outcome' | 'docCount' | 'durationMs' | 'truncated' | 'bytes' | 'connectionName' | 'tool' | 'appliedLimits'>,
 ): string {
   if (row.outcome === 'INPUT_REQUIRED') return `asked you to open ${row.connectionName ?? 'the Connection'}`;
   const kind = outcomeKind(row.outcome);
   if (kind === 'refused' || kind === 'failed') return `${kind} · ${outcomeWords(row.outcome)}`;
-  if (row.truncated) return `truncated · ${humanBytes(row.bytes)}`;
-  return `${row.docCount} ${row.docCount === 1 ? 'doc' : 'docs'} · ${row.durationMs} ms`;
+  const noun = RESULT_NOUNS[row.tool] ?? ITEM_NOUN;
+  const counted = row.tool === 'count' ? '1 count' : `${row.docCount} ${row.docCount === 1 ? noun.one : noun.many}`;
+  if (row.truncated) return `${counted} · ${cutText(row)}`;
+  return `${counted} · ${row.durationMs} ms`;
 }
 
 /** What the detail panel shows of an error row's text (X30 §19.2). */

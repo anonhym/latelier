@@ -36,13 +36,75 @@ const req = (args: Record<string, unknown>) =>
   ejsonStringify({ connectionId: 'c-shop', database: 'shop', collection: 'orders', ...args });
 
 describe('result text', () => {
-  it('reads docs and time for an ok call, one doc singular', () => {
-    expect(resultText(callRow())).toBe('50 docs · 38 ms');
-    expect(resultText(callRow({ docCount: 1, durationMs: 2 }))).toBe('1 doc · 2 ms');
+  it('reads documents and time for an ok call, one document singular', () => {
+    expect(resultText(callRow())).toBe('50 documents · 38 ms');
+    expect(resultText(callRow({ docCount: 1, durationMs: 2 }))).toBe('1 document · 2 ms');
   });
 
-  it('reads a cut result by its bytes', () => {
-    expect(resultText(callRow({ truncated: true, bytes: 1_048_576 }))).toMatch(/^truncated · 1(\.0)? ?MB$/);
+  it.each([
+    ['find', 'documents'],
+    ['aggregate', 'documents'],
+    ['distinct', 'values'],
+    ['collection_schema', 'fields'],
+    ['list_connections', 'Connections'],
+    ['list_databases', 'databases'],
+    ['list_collections', 'collections'],
+    ['list_indexes', 'indexes'],
+    ['list_references', 'rules'],
+    ['suggest_references', 'candidates'],
+    ['propose_reference_rule', 'Proposals'],
+    ['server_info', 'items'],
+  ])('counts what %s returns as %s', (tool, noun) => {
+    expect(resultText(callRow({ tool, docCount: 3 }))).toBe(`3 ${noun} · 38 ms`);
+  });
+
+  it.each([
+    ['find', 'document'],
+    ['distinct', 'value'],
+    ['collection_schema', 'field'],
+    ['list_connections', 'Connection'],
+    ['list_databases', 'database'],
+    ['list_collections', 'collection'],
+    ['list_indexes', 'index'],
+    ['list_references', 'rule'],
+    ['suggest_references', 'candidate'],
+    ['propose_reference_rule', 'Proposal'],
+    ['server_info', 'item'],
+  ])('reads one result of %s as one %s', (tool, noun) => {
+    expect(resultText(callRow({ tool, docCount: 1 }))).toBe(`1 ${noun} · 38 ms`);
+  });
+
+  it('reads a count as one count, whatever number it holds', () => {
+    expect(resultText(callRow({ tool: 'count', docCount: 18_204 }))).toBe('1 count · 38 ms');
+  });
+
+  it('says a result was cut at the limit, with the limit', () => {
+    expect(resultText(callRow({ truncated: true, docCount: 50, appliedLimits: ['limit'] }))).toBe('50 documents · cut at the limit (50)');
+  });
+
+  it('says a result was cut at the default size, whatever size the answer came to', () => {
+    expect(resultText(callRow({ truncated: true, docCount: 12, bytes: 60_000, appliedLimits: ['bytes'] }))).toBe('12 documents · cut at 64 KiB');
+    expect(resultText(callRow({ truncated: true, docCount: 12, bytes: 65_536, appliedLimits: ['bytes'] }))).toBe('12 documents · cut at 64 KiB');
+  });
+
+  it('reads a size an Agent raised from the answer itself, in KiB and then MiB', () => {
+    expect(resultText(callRow({ truncated: true, bytes: 65_537, appliedLimits: ['bytes'] }))).toBe('50 documents · cut at 65 KiB');
+    expect(resultText(callRow({ truncated: true, bytes: 1_048_576, appliedLimits: ['bytes'] }))).toBe('50 documents · cut at 1 MiB');
+  });
+
+  it('names both causes when both hit, limit first', () => {
+    expect(resultText(callRow({ truncated: true, docCount: 200, bytes: 70_000, appliedLimits: ['limit', 'bytes'] }))).toBe(
+      '200 documents · cut at the limit (200) and 69 KiB',
+    );
+  });
+
+  it('says only "cut" for a legacy row that stored no reason, and keeps the count word', () => {
+    expect(resultText(callRow({ truncated: true, docCount: 7, appliedLimits: null }))).toBe('7 documents · cut');
+    expect(resultText(callRow({ truncated: true, tool: 'count', appliedLimits: null }))).toBe('1 count · cut');
+  });
+
+  it('ignores a stored reason on a row that was not cut', () => {
+    expect(resultText(callRow({ truncated: false, appliedLimits: ['limit'] }))).toBe('50 documents · 38 ms');
   });
 
   it('reads a refusal in words', () => {

@@ -1968,6 +1968,11 @@ export interface AgentCallSummary {
   /** The server's validated code name on a `DB_ERROR` row, else null. Untrusted text. */
   codeName: string | null;
   truncated: boolean;
+  /**
+   * Which limits cut the answer: `limit` (the row cap), `bytes` (the size cap) or both. Null when it was not cut,
+   * and on a row written before the reason was stored, where `truncated` alone says it was cut (X27 §11.1).
+   */
+  appliedLimits: Array<'limit' | 'bytes'> | null;
 }
 
 /** A row from `agentAccess:list-calls`: the summary plus the request, decrypted in main for that call only. */
