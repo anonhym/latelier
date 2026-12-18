@@ -60,6 +60,7 @@ describe('result text', () => {
 
   it.each([
     ['find', 'document'],
+    ['aggregate', 'document'],
     ['distinct', 'value'],
     ['collection_schema', 'field'],
     ['list_connections', 'Connection'],

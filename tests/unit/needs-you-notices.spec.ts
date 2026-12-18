@@ -48,6 +48,15 @@ describe('needsYouEntries and needsYouCount', () => {
     expect(entries).toEqual([{ key: 'connection:c1', kind: 'connection', agent: 'new', connectionName: 'Shop (prod)' }]);
   });
 
+  it('keeps the first request met when two share a time', () => {
+    const t = '2026-12-01T10:00:00.000Z';
+    expect(needsYouEntries([req('c1', { tokenName: 'first', lastAt: t }), req('c1', { tokenName: 'second', lastAt: t })], [])[0]!.agent).toBe('first');
+  });
+
+  it('describes a Proposal entry as a proposal with no Connection name', () => {
+    expect(needsYouEntries([], [proposal('p1', 'pending')])).toEqual([{ key: 'proposal:p1', kind: 'proposal', agent: 'laptop-claude', connectionName: '' }]);
+  });
+
   it('names an Agent that has no name "An Agent", for a request and for a Proposal', () => {
     const [connection, filed] = needsYouEntries([req('c1', { tokenName: null })], [proposal('p1', 'pending', null)]);
     expect(connection!.agent).toBe('An Agent');
@@ -110,5 +119,6 @@ describe('notificationText', () => {
 
   it('turns every control character into a space and trims the ends', () => {
     expect(notificationText('\u0000 a\u001fb\u007fc \n')).toBe('a b c');
+    expect(notificationText('a\u0001\u0002\u0003b')).toBe('a b');
   });
 });
