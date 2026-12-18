@@ -2,23 +2,21 @@ import type { ConnectionSummary, WorkspaceTab } from '@shared/types';
 import type { WorkspaceTabsState } from '../../state/workspaceTabs';
 import { isKnownNotConnected } from '../../state/connections';
 import { confirmDestructive } from '../../utils/confirm';
+import { tabBareName, tabDbSuffix } from './tabClash';
 
 // What a tab's own controls do, shared by the tab strip, its keyboard
 // shortcut and the palette's Tab objects so they cannot drift apart.
 
-const bareLabel = (tab: WorkspaceTab): string =>
-  tab.kind === 'script' ? tab.state.title || 'Script' : tab.kind === 'server' ? 'Server' : tab.collection || '(empty)';
-
 /**
- * The tab's name, as its tab strip button shows it. Given the open tabs, a
- * collection tab whose bare name another open tab also shows reads
- * `database.collection` instead: the database is what tells two `orders` apart.
+ * The tab's name, as its tab strip button names it. Given the open tabs, a
+ * collection tab whose bare name another tab of the same Connection also shows
+ * reads `database.collection` instead: the database is what tells two `orders`
+ * apart. The same name under another Connection is not a clash.
  */
 export function tabLabel(tab: WorkspaceTab, allTabs?: readonly WorkspaceTab[]): string {
-  const bare = bareLabel(tab);
-  if (tab.kind !== 'collection' || !allTabs) return bare;
-  const clash = allTabs.some((t) => t.id !== tab.id && bareLabel(t) === bare);
-  return clash ? `${tab.dbName}.${bare}` : bare;
+  const bare = tabBareName(tab);
+  const db = allTabs ? tabDbSuffix(tab, allTabs) : null;
+  return db === null ? bare : `${db}.${bare}`;
 }
 
 const DEFAULT_SCRIPT_TITLE = /^Script (\d+)$/;

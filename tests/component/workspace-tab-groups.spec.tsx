@@ -127,7 +127,7 @@ describe('the tab strip groups tabs by Connection', () => {
     // chip too — two Connections can share a palette family.
     const prod = strip().getByRole('group', { name: 'Prod' });
     expect(within(prod).getByText('Prod')).toBeTruthy();
-    expect(prod.querySelector('[style*="rgb(26, 104, 53)"]')).toBeTruthy();
+    expect(prod.querySelector('[style*="#1A6835"]')).toBeTruthy();
   });
 
   it('marks the read-only Connection and only that one', async () => {
@@ -811,11 +811,16 @@ describe('a Dormant Connection\'s tabs are muted but clickable, and waking one c
     mountWithDormant();
     await waitFor(() => expect(tabOrder()).toHaveLength(2));
 
-    // `sierra` (Staging, Dormant) reads dimmer than `alpha` (Prod, connected
-    // and active) — a lowered opacity on the Dormant tab and not on the
-    // other one is exactly the "muted, not disabled" signal the AC asks for.
-    expect(styleOf(tab('sierra'))).toContain('opacity: 0.6');
-    expect(styleOf(tab('alpha'))).not.toContain('opacity: 0.6');
+    // `sierra` (Staging, Dormant) reads muted next to `alpha` (Prod, connected
+    // and active): the unplugged glyph and a muted colour on the Dormant tab,
+    // neither on the other, is the "muted, not disabled" signal the AC asks
+    // for. Not opacity: faded text fell under 4.5:1.
+    expect(tab('sierra').getAttribute('data-dormant')).toBe('true');
+    expect(within(tab('sierra')).getByTestId('tab-kind-icon')).toBeTruthy();
+    expect(styleOf(tab('sierra'))).not.toContain('opacity: 0.6');
+    expect(styleOf(tab('sierra'))).toContain('var(--atelier-text-ghost)');
+    expect(tab('alpha').getAttribute('data-dormant')).toBeNull();
+    expect(within(tab('alpha')).queryByTestId('tab-kind-icon')).toBeNull();
   });
 
   it('stays clickable: clicking the Dormant tab still activates it', async () => {
@@ -1086,17 +1091,23 @@ describe('the tab context menu closes in bulk and reveals a tab in the sidebar',
     expect(screen.queryByRole('button', { name: 'New collection tab' })).toBeNull();
   });
 
-  it('draws no chip while one Connection has tabs; each tab still carries its colour', async () => {
+  it('draws the Connection header even while one Connection has tabs, and its tabs can be collapsed behind it', async () => {
     mountTabs([
       { id: 'a', connectionId: 'c1', collection: 'alpha', isActive: true },
       { id: 'b', connectionId: 'c1', collection: 'bravo' },
     ]);
     await waitFor(() => expect(tabOrder()).toHaveLength(2));
-    expect(strip().queryByRole('button', { name: 'Prod' })).toBeNull();
-    expect(tab('alpha').style.borderLeft).toContain('3px solid');
+    const header = strip().getByRole('button', { name: 'Prod' });
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+    // The group's colour is one 2px rule under the group, not a stripe on each tab.
+    expect(strip().getByRole('group', { name: 'Prod' }).getAttribute('style')).toContain('border-bottom');
+    expect(tab('alpha').style.borderLeft).toBe('');
+    fireEvent.click(header);
+    await waitFor(() => expect(strip().queryAllByRole('tab')).toHaveLength(0));
+    expect(header.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('closing the second Connection\u2019s last tab removes the chips and expands a collapsed group', async () => {
+  it('keeps a collapsed group behind its header when the other Connection\u2019s last tab closes', async () => {
     mountTabs([
       { id: 'a', connectionId: 'c1', collection: 'alpha' },
       { id: 'b', connectionId: 'c1', collection: 'bravo' },
@@ -1107,8 +1118,12 @@ describe('the tab context menu closes in bulk and reveals a tab in the sidebar',
     await waitFor(() => expect(tabOrder()).toEqual(['xray — Staging']));
 
     fireEvent.click(strip().getByRole('button', { name: 'Close xray' }));
+    // The header is always drawn, so the collapse is never hidden behind a control that is gone.
+    await waitFor(() => expect(strip().queryAllByRole('tab')).toHaveLength(0));
+    const header = strip().getByRole('button', { name: 'Prod' });
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(header);
     await waitFor(() => expect(tabOrder()).toEqual(['alpha — Prod', 'bravo — Prod']));
-    expect(strip().queryByRole('button', { name: 'Prod' })).toBeNull();
   });
 
   it('two open tabs on same-named collections read database.collection; closing one restores the bare name', async () => {

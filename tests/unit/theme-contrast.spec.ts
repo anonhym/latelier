@@ -266,10 +266,9 @@ describe('active-row outline contrast against every plain row surface (WCAG 1.4.
 describe('dark theme pass (X10 amendment)', () => {
   const pct = (block: string, name: string) => Number.parseFloat(readVar(block, name));
 
-  it('holds the dark connection tint floor at 24%, light unchanged', () => {
-    expect(pct(darkBlock, '--atelier-conn-tint')).toBe(24);
-    expect(pct(darkBlock, '--atelier-conn-tint-active')).toBeGreaterThan(pct(darkBlock, '--atelier-conn-tint'));
-    expect(pct(lightBlock, '--atelier-conn-tint')).toBe(14);
+  it('lightens Connection colours in the tab strip in dark only', () => {
+    expect(pct(lightBlock, '--atelier-conn-lift')).toBe(0);
+    expect(pct(darkBlock, '--atelier-conn-lift')).toBeGreaterThan(0);
   });
 
   it('paints the dark page body from the background token', () => {
@@ -277,13 +276,16 @@ describe('dark theme pass (X10 amendment)', () => {
     expect(dark['--mantine-color-body']).toBe('var(--atelier-bg)');
   });
 
-  it('text on a connection-tinted chip clears 4.5:1 at the lit tint', () => {
-    const text = parseColor(readVar(darkBlock, '--atelier-text'));
-    const bg = surfaceRgb(darkBlock, '--atelier-bg');
-    const tint = pct(darkBlock, '--atelier-conn-tint-active') / 100;
-    for (const conn of ['#ef4444', '#22c55e', '#3b82f6', '#a855f7', '#f59e0b']) {
-      const fill = blend({ ...parseColor(conn), a: tint }, bg);
-      expect(contrastRatio(text, fill)).toBeGreaterThanOrEqual(4.5);
+  it('every Connection colour, lightened, reads as a rule on the dark strip (3:1 for a UI component)', () => {
+    const lift = pct(darkBlock, '--atelier-conn-lift') / 100;
+    const white = { r: 255, g: 255, b: 255, a: lift };
+    for (const bgVar of ['--atelier-surface', '--atelier-bg']) {
+      const bg = surfaceRgb(darkBlock, bgVar);
+      // The six swatches of ConnectionForm's COLORS.
+      for (const conn of ['#7c6af7', '#1A5068', '#6B3A8A', '#B84C14', '#7A6820', '#4A4A4A']) {
+        const lifted = blend(white, parseColor(conn));
+        expect(contrastRatio(lifted, bg)).toBeGreaterThanOrEqual(3);
+      }
     }
   });
 

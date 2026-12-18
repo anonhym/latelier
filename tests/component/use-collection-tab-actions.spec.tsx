@@ -115,6 +115,28 @@ function mountActions(
 }
 
 describe('useCollectionTabActions', () => {
+  // The strip's Agent tag stands until the user's first Run, a pipeline's
+  // included; an edit to the pipeline is not a Run.
+  it('a pipeline Run clears an Agent-seeded mark on the tab, and an edit leaves it', () => {
+    const tab = collectionTab({ state: { ...BASE_STATE, agentSeeded: true } });
+    const { result, tabs } = mountActions(tab);
+
+    act(() => result.current.patchAggregation({ dirty: true }));
+    expect(tabs.patchAggregationState).toHaveBeenCalledWith('t1', { dirty: true });
+    expect(tabs.patchCollectionState).not.toHaveBeenCalled();
+
+    const lastRun = { rows: [], durationMs: 1, ranAt: NOW } as never;
+    act(() => result.current.patchAggregation({ lastRun }));
+    expect(tabs.patchAggregationState).toHaveBeenCalledWith('t1', { lastRun });
+    expect(tabs.patchCollectionState).toHaveBeenCalledWith('t1', { agentSeeded: undefined });
+  });
+
+  it('a pipeline Run on a tab no Agent seeded writes nothing else', () => {
+    const { result, tabs } = mountActions(collectionTab());
+    act(() => result.current.patchAggregation({ lastRun: { rows: [], durationMs: 1, ranAt: NOW } as never }));
+    expect(tabs.patchCollectionState).not.toHaveBeenCalled();
+  });
+
   // The required test (ADR-003): two column resizes on different
   // fields fired synchronously must both land. A hook that sources `prev`
   // from `activeCollectionRef.current.state` instead of the functional
