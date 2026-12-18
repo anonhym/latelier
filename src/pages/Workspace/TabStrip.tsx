@@ -12,6 +12,17 @@ import { formatShortcut } from '../../commands/shortcutLabel';
 import { isMacRenderer } from '../../utils/platform';
 import { ShareMarker } from '../../features/agentAccess/ShareMarker';
 import { IconPlugConnected } from '@tabler/icons-react';
+import { AGENTS_TAB_ID, stripOrder } from '../../features/agents/tabOrder';
+import { isTabNavKey, movedTab, tabStopId, type TabNavKey } from './tabStripKeys';
+
+/** The attribute a tab is found by when focus moves to it; the Agents tab's id holds a NUL, which a selector cannot carry. */
+const tabKeyOf = (id: string): string => (id === AGENTS_TAB_ID ? 'agents' : id);
+
+function findTabEl(strip: HTMLElement | null, id: string): HTMLElement | null {
+  const key = tabKeyOf(id);
+  const all = strip?.querySelectorAll<HTMLElement>('[data-tab-key]') ?? [];
+  return Array.from(all).find((el) => el.dataset.tabKey === key) ?? null;
+}
 
 interface TabStripProps {
   tabs: WorkspaceTab[];
@@ -53,8 +64,15 @@ export interface AgentsTabProps {
   onClose: () => void;
 }
 
+interface AgentsStripTabProps extends AgentsTabProps {
+  /** Whether this is the strip's one tab stop (roving tabindex). */
+  tabStop: boolean;
+  onNavKey: (key: TabNavKey) => void;
+  onTabFocus: () => void;
+}
+
 /** The Agents tab: plug icon, its page in the label, a close button; never draggable. */
-function AgentsStripTab({ label, focused, onActivate, onClose }: AgentsTabProps) {
+function AgentsStripTab({ label, focused, onActivate, onClose, tabStop, onNavKey, onTabFocus }: AgentsStripTabProps) {
   const T = themeVars;
   const mac = isMacRenderer();
   return (
@@ -64,13 +82,19 @@ function AgentsStripTab({ label, focused, onActivate, onClose }: AgentsTabProps)
       aria-selected={focused}
       aria-label={label}
       title={label}
-      tabIndex={focused ? 0 : -1}
+      data-tab-key="agents"
+      className="focus-ring"
+      tabIndex={tabStop ? 0 : -1}
       draggable={false}
       onClick={onActivate}
+      onFocus={onTabFocus}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onActivate();
+        } else if (e.target === e.currentTarget && isTabNavKey(e)) {
+          e.preventDefault();
+          onNavKey(e.key);
         }
       }}
       style={{
@@ -171,6 +195,9 @@ export function TabStrip({
   } | null>(null);
   const [collapsedGroups, setCollapsedGroups] = React.useState<Set<string>>(() => new Set());
   const stripRef = React.useRef<HTMLDivElement>(null);
+  // Where keyboard focus last rested, and which Focused Tab it was chosen under:
+  // once the Focused Tab changes the tab stop follows it again.
+  const [rover, setRover] = React.useState<{ id: string; forFocused: string | null } | null>(null);
 
   // The strip never overflows vertically, so a plain vertical wheel/trackpad
   // gesture over it should scroll it sideways like a horizontal-only strip —
@@ -291,6 +318,49 @@ export function TabStrip({
     };
   }, [groups, menuTab, collapsedGroups]);
 
+  // The Focused Tab, Agents tab included (`activeId` is null while it is in front).
+  const focusedKey = agentsTab?.focused ? AGENTS_TAB_ID : activeId;
+
+  // Arriving at a tab in a collapsed group opens the group, or the Focused Tab
+  // would be hidden behind a header. Adjusted during render, like `chipsShown`,
+  // so the scroll effect below finds the tab already drawn.
+  const [expandedFor, setExpandedFor] = React.useState<string | null>(focusedKey);
+  if (expandedFor !== focusedKey) {
+    setExpandedFor(focusedKey);
+    const focusedGroup = activeTab?.connectionId;
+    if (focusedGroup !== undefined && collapsedGroups.has(focusedGroup)) {
+      setCollapsedGroups((prev) => {
+        const next = new Set(prev);
+        next.delete(focusedGroup);
+        return next;
+      });
+    }
+  }
+
+  // The strip's tabs in on-screen order: a collapsed group's tabs are not drawn,
+  // so they are not stops on the way.
+  const order = React.useMemo(
+    () =>
+      stripOrder(
+        groups.filter((g) => !collapsedGroups.has(g.connectionId)).flatMap((g) => g.tabs.map((t) => t.id)),
+        agentsTab !== null,
+      ),
+    [groups, collapsedGroups, agentsTab],
+  );
+  const stopId = tabStopId(order, focusedKey, rover);
+
+  const moveFocus = (fromId: string, key: TabNavKey) => {
+    const to = movedTab(order, fromId, key);
+    if (to !== null) findTabEl(stripRef.current, to)?.focus();
+  };
+
+  // A tab that becomes the Focused Tab (⌘1–9, the palette, a new tab) is
+  // brought into view: the strip scrolls and the tab may be off-screen.
+  React.useEffect(() => {
+    if (focusedKey === null) return;
+    findTabEl(stripRef.current, focusedKey)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [focusedKey]);
+
   return (
     <div
       ref={stripRef}
@@ -410,6 +480,8 @@ export function TabStrip({
                 <div
                   key={tab.id}
                   data-tab-id={tab.id}
+                  data-tab-key={tab.id}
+                  className="focus-ring"
                   data-hint-anchor={active ? 'tabs.pin' : undefined}
                   // e2e-reliable signal for "Dormant" — the inline muted
                   // style alone is too fragile for Playwright to assert on.
@@ -439,10 +511,16 @@ export function TabStrip({
                   }}
                   onClick={() => onActivate(tab.id)}
                   onDoubleClick={() => onKeep(tab.id)}
+                  onFocus={() => setRover({ id: tab.id, forFocused: focusedKey })}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       onActivate(tab.id);
+                    } else if (e.target === e.currentTarget && isTabNavKey(e)) {
+                      // Focus moves; the tab is activated by Enter or Space, so
+                      // arrowing past a Dormant tab does not connect it.
+                      e.preventDefault();
+                      moveFocus(tab.id, e.key);
                     } else if (isContextMenuKey(e)) {
                       // #55 — the tab is already the widget's own focusable
                       // element (unlike the grid/tree surfaces), so it is
@@ -479,7 +557,7 @@ export function TabStrip({
                   // the query would run against.
                   // The italic label is a visual cue only; the name says "preview" too.
                   aria-label={`${label} — ${name}${readOnly ? ' (read-only)' : ''}${preview ? ' (preview)' : ''}`}
-                  tabIndex={active ? 0 : -1}
+                  tabIndex={tab.id === stopId ? 0 : -1}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -552,7 +630,14 @@ export function TabStrip({
           </div>
         );
       })}
-      {agentsTab && <AgentsStripTab {...agentsTab} />}
+      {agentsTab && (
+        <AgentsStripTab
+          {...agentsTab}
+          tabStop={stopId === AGENTS_TAB_ID}
+          onNavKey={(key) => moveFocus(AGENTS_TAB_ID, key)}
+          onTabFocus={() => setRover({ id: AGENTS_TAB_ID, forFocused: focusedKey })}
+        />
+      )}
       <Menu position="bottom-start">
         <Menu.Target>
           <UnstyledButton

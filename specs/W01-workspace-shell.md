@@ -289,6 +289,7 @@ Supersedes §7's "Tab Groups" and "No + button" bullets.
 - **`+ ▾`** at the end of the strip (accessible name `New tab`): `Open collection… ⌘T`, `New script`, `New aggregation on {collection}` (disabled without a collection tab in front). It replaces the `+ Script` text button, which was the strip's only way to make a tab and offered one kind of three.
 - The tab menu gains `Reopen closed tab` (§14.8).
 - The close control has a tooltip, `Close tab ⌘W`.
+- **Keyboard.** The strip is one tab stop (roving `tabindex`): the Focused Tab, or the first tab while none is focused. `←` and `→` move focus to the neighbouring tab and wrap at the ends, `Home` and `End` jump to the first and last, the Agents tab included at the end. Focus moves without activating, so arrowing past a Dormant tab does not connect it; `Enter` or `Space` activates. A modified arrow (⌘⌥←/→) is not the strip's. A tab that becomes the Focused Tab scrolls into view, and when it sits in a collapsed group the group opens. The focused tab has a visible ring.
 
 ### 14.5 View header
 
