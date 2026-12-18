@@ -89,10 +89,13 @@ export function freshUserData(): string {
 
 export async function launchApp(
   userDataDir: string,
-  opts: { nativeCredentialStore?: boolean } = {},
+  // `extraArgs` follow the entry script on the command line, as an OS hands a `latelier://` link to a cold start.
+  opts: { nativeCredentialStore?: boolean; extraArgs?: string[] } = {},
 ): Promise<ElectronApplication> {
+  const launch = opts.nativeCredentialStore ? nativeCredentialStoreLaunch() : { args: [MAIN_JS] };
   const app = await electron.launch({
-    ...(opts.nativeCredentialStore ? nativeCredentialStoreLaunch() : { args: [MAIN_JS] }),
+    ...launch,
+    args: [...launch.args, ...(opts.extraArgs ?? [])],
     env: {
       ...process.env,
       ATELIER_USER_DATA_DIR: userDataDir,
@@ -166,11 +169,12 @@ export async function withApp<T>(
 export async function withAppOnUserData<T>(
   userDataDir: string,
   fn: (app: ElectronApplication) => Promise<T>,
+  opts: { extraArgs?: string[] } = {},
 ): Promise<T> {
   let app: ElectronApplication | null = null;
   let proc: ChildProcess | null = null;
   try {
-    app = await launchApp(userDataDir);
+    app = await launchApp(userDataDir, opts);
     proc = app.process();
     return await fn(app);
   } finally {
