@@ -66,7 +66,7 @@ A new append-only migration (the next free number) adds three tables and one col
 | `connection_id`, `family_id` | the owner; `CHECK ((connection_id IS NULL) <> (family_id IS NULL))`, both `ON DELETE CASCADE` |
 | `db_name` | |
 | `collection`, `field_path` | `TEXT NOT NULL DEFAULT ''`; empty means "not this level". `CHECK (field_path = '' OR collection <> '')` |
-| `body` | `BLOB`, the text sealed by `ColumnCipher` against the row's id; empty when `hidden` |
+| `body` | `BLOB`, the text sealed by `ColumnCipher` against the row's id; `NULL` when `hidden`, and only then (`CHECK ((hidden = 1) = (body IS NULL))`) |
 | `hidden` | `INTEGER`, 1 only on a Connection-owned row that hides a shared Note (§4) |
 | `reviewed` | `INTEGER`; 0 marks an Unreviewed Note |
 | `author_kind` | `TEXT CHECK (author_kind IN ('user','agent'))` |
@@ -90,7 +90,8 @@ One pure module validates Note text for every writer.
 
 - 1 to 500 characters after trimming. Plain text that may span lines.
 - No control, format (bidi or zero-width) or line or paragraph separator character except a line feed and a tab: X28 §4.1's rule for an Agent's reason, through the same helper.
-- **The value scan** reports each of: an email address; a 24-character hexadecimal run (an ObjectId); a UUID; a run of 9 or more digits. Each pattern is linear, with no nested quantifier.
+- **The value scan** reports each of: an email address; a 24-character hexadecimal run (an ObjectId); a UUID; a run of 9 or more digits. Each pattern is linear, with no nested quantifier. An email address is a candidate with one `@`, a dotted domain, and a letter in the domain's last label, so `react@18.2` passes. Candidates are the runs of letters, digits and `. _ % + - @`, so `a@b.com,c@d.com` is two.
+- **The scan's limit**: it looks for 9 or more digits in a row, so a card number or a social security number written with spaces or dashes (`4111 1111 1111 1111`, `123-45-6789`) passes. It is a guard against pasting data by accident, not a detector of every kind of personal data.
 - A database or collection name is as the server gives it. A field path is 1 to 255 characters in dotted segments that are non-empty, do not start with `$` and are not all digits, as X28 §4.1 has it.
 
 What a hit does depends on the writer:
@@ -110,9 +111,13 @@ Every Note read goes through one service method, `NotesService.effective(connect
 3. A Family row whose target matches a Connection row is replaced by it. The Connection row becomes `origin: 'override'` with `sharedNoteId`; the rest are `'shared'` or `'local'`.
 4. An Override with `hidden` removes the shared Note on that Connection and nothing else.
 
+A hidden Override means something only while a shared Note sits under it, so it goes when the shared Note does, in the same transaction: deleting the shared Note (and deleting an Agent's Unreviewed shared Notes), a Connection leaving its Family or moving to another, and deleting the Family. With "keep" the Connection ends up with no Note on that target, as it read before; it does not get a copy that is hidden.
+
 A shared Note matches by Database and Collection **name**. On a member whose server has no `shop.orders`, a shared `shop.orders` Note does nothing.
 
 Joining, leaving and deleting a Family treat Notes exactly as X23 §5 treats Reference Rules: an existing local Note with a shared counterpart becomes an Override; leaving or deleting with "keep" copies each shared Note the Connection has no Override for, as a local Note, keeping `reviewed` and the author.
+
+A Note whose text cannot be opened (its cell fails to decrypt) is skipped by every listing, with a log line that names its id and never its text. It can still be deleted by id, and saving a Note on its target replaces it. Keeping a Family's Notes skips a shared one that cannot be opened, because a sealed blob cannot take a new id without being opened, and a Connection's own row stands in the way of a copy as an Override does.
 
 A Note stays until the user deletes it. Nothing deletes a Note because its target was renamed, dropped or not seen in a sample.
 
@@ -261,7 +266,7 @@ Through the 5-file contract, with a `registerNotesChannels` call in `electron/ma
 - `agentAccess:set-note-trust` `{ tokenId, allow }` (main dialog when `allow` is true)
 - `families:overrides` also returns Notes.
 
-No channel takes a secret, so `scripts/ipc-secret-allowlist.txt` is unchanged. Errors: `VALIDATION` (§3, with the kinds the scan found), `CONFLICT` (a second Note for the same owner and target), `NOT_FOUND`.
+No channel takes a secret, so `scripts/ipc-secret-allowlist.txt` is unchanged. `notes:set` is an upsert: it creates the owner's Note for a target or replaces it, and an edit goes through it too. Errors: `VALIDATION` (§3, with the kinds the scan found), `CONFLICT` (a second row for the same owner and target reaching the repository, which the service's upsert never does), `NOT_FOUND`.
 
 ## 10. Build order
 

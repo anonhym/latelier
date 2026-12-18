@@ -1,403 +1,241 @@
-//! macOS and Linux: a Unix domain socket, two threads.
+//! macOS and Linux: a Unix domain socket, a reader thread and a writer thread per connection.
 //!
-//! A socket is full duplex and `try_clone` hands each thread its own handle,
-//! so one thread copies stdin to the socket while the other copies the socket
-//! to stdout, and neither can stall the other.
+//! A socket is full duplex and `try_clone` hands each thread its own handle, so neither direction can
+//! stall the other. The threads only move bytes between the socket and the driver's channels: reading
+//! lines, tracking requests and answering the client are the driver's and the session's business.
 
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::Duration;
 
-use crate::relay::{copy_flushing, is_closed, HandshakeVerdict, ReplyTap, RunError, SessionEnd};
+use crate::driver::{Event, Link};
+use crate::relay::RunError;
 
-/// After stdin ends, how long the app gets to answer what is in flight before the bridge leaves.
-const DRAIN_GRACE: Duration = Duration::from_secs(2);
-
-/// What `connect` hands to `run`.
+/// What `connect` hands to `open`.
 pub type Stream = UnixStream;
 
-/// Opens the endpoint and writes nothing, so `--doctor` can use it without the token leaving the process.
+/// Opens the endpoint and writes nothing, so a probe can use it without the token leaving the process.
 pub fn connect(endpoint: &str) -> Result<Stream, RunError> {
     UnixStream::connect(endpoint).map_err(|_| RunError::Unreachable)
 }
 
-pub fn run(stream: Stream, handshake: &[u8]) -> Result<SessionEnd, RunError> {
-    let verdict = HandshakeVerdict::default();
-    let result = relay(stream, handshake, io::stdin(), ReplyTap::new(io::stdout(), verdict.clone()));
-    // A refusal wins over whatever the close after it looked like: the app sent its line and hung up.
-    match verdict.get() {
-        Some(refusal) => Err(RunError::Refused(refusal)),
-        None => result,
-    }
-}
-
-enum Finished {
-    /// The input ended or failed; the socket's write side is already shut.
-    Input(io::Result<()>),
-    /// The socket ended or failed.
-    Socket(io::Result<()>),
-}
-
-/// Passes writes through and records that one failed, so a socket-to-stdout copy that ended on a write
-/// error (the client closed its stdout) is told apart from one that ended on the socket.
-struct WriteWatch<W> {
-    inner: W,
-    failed: Arc<AtomicBool>,
-}
-
-impl<W: Write> Write for WriteWatch<W> {
-    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        self.inner.write(data).inspect_err(|_| self.failed.store(true, Ordering::SeqCst))
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush().inspect_err(|_| self.failed.store(true, Ordering::SeqCst))
-    }
-}
-
-/// Who closed, when the socket's end reached the channel before the input's did. The input's end can
-/// trail the app's by a moment even when it came first, since the app answers it, so the flag the
-/// input thread sets before it tells the app decides. A client whose stdout went away has left too,
-/// whatever the socket did.
-fn socket_end(input_done: bool, output_failed: bool) -> SessionEnd {
-    if input_done || output_failed {
-        SessionEnd::ClientClosed
-    } else {
-        SessionEnd::AppClosed
-    }
-}
-
-/// Sends the handshake, then copies both ways until either side closes.
-pub fn relay<R, W>(stream: UnixStream, handshake: &[u8], mut input: R, output: W) -> Result<SessionEnd, RunError>
-where
-    R: Read + Send + 'static,
-    W: Write + Send + 'static,
-{
-    let mut to_app = stream.try_clone().map_err(RunError::Io)?;
+/// Starts moving bytes for one connection: what the app writes arrives as `Event::App` for `conn`,
+/// its end as `Event::AppEnd`, and what is sent on the returned link goes to the app. Dropping the
+/// link's sender (or `close_write`) shuts the socket's write side, which tells the app the client is done.
+pub fn open(stream: Stream, conn: u64, events: Sender<Event>) -> io::Result<Link> {
+    let mut to_app = stream.try_clone()?;
     let mut from_app = stream;
-    to_app.write_all(handshake).map_err(RunError::Io)?;
+    let (send, outgoing) = mpsc::channel::<Vec<u8>>();
 
-    let (tx, rx) = mpsc::channel();
-    let tx_input = tx.clone();
-    // Set before the app is told the client is done, so that the app ending its side in answer is
-    // never taken for the app closing first, whichever event reaches the channel first.
-    let input_done = Arc::new(AtomicBool::new(false));
-    let input_done_by_input = Arc::clone(&input_done);
+    let reader_events = events.clone();
     thread::spawn(move || {
-        let copied = copy_flushing(&mut input, &mut to_app).map(|_| ());
-        if copied.is_ok() {
-            input_done_by_input.store(true, Ordering::SeqCst);
+        let mut buf = [0u8; 16 * 1024];
+        loop {
+            match from_app.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if reader_events.send(Event::App { conn, data: buf[..n].to_vec() }).is_err() {
+                        return;
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                // A reset or any other read failure ends the connection the same way a close does: the
+                // loop's answer is the same, and which one it was is no use to anybody.
+                Err(_) => break,
+            }
         }
-        // Tells the app the Agent client is done, so it can end its side.
-        let _ = to_app.shutdown(Shutdown::Write);
-        let _ = tx_input.send(Finished::Input(copied));
-    });
-    let output_failed = Arc::new(AtomicBool::new(false));
-    let output_failed_by_socket = Arc::clone(&output_failed);
-    thread::spawn(move || {
-        let mut watched = WriteWatch { inner: output, failed: output_failed_by_socket };
-        let copied = copy_flushing(&mut from_app, &mut watched).map(|_| ());
-        let _ = tx.send(Finished::Socket(copied));
+        // The loop may be gone already (the client left), and then nobody is waiting for this.
+        let _ = reader_events.send(Event::AppEnd { conn });
     });
 
-    let settle = |result: io::Result<()>, end: SessionEnd| match result {
-        Err(e) if !is_closed(&e) => Err(RunError::Io(e)),
-        _ => Ok(end),
-    };
-    match rx.recv() {
-        // The socket ended first: the app hung up while the client was still there, unless the client's
-        // input had already ended and the app was only answering that.
-        Ok(Finished::Socket(result)) => settle(result, socket_end(input_done.load(Ordering::SeqCst), output_failed.load(Ordering::SeqCst))),
-        // Stdin is never a socket, so a closed-peer error out of the input copy is a failed write to the
-        // socket: the app hung up while the client was still sending.
-        Ok(Finished::Input(Err(e))) if is_closed(&e) => Ok(SessionEnd::AppClosed),
-        Ok(Finished::Input(Err(e))) => settle(Err(e), SessionEnd::ClientClosed),
-        // The client closed stdin: give the app a moment to finish replying, then go.
-        Ok(Finished::Input(Ok(()))) => match rx.recv_timeout(DRAIN_GRACE) {
-            Ok(Finished::Socket(result)) => settle(result, SessionEnd::ClientClosed),
-            _ => Ok(SessionEnd::ClientClosed),
-        },
-        Err(_) => Ok(SessionEnd::ClientClosed),
+    thread::spawn(move || {
+        let mut failed = false;
+        for chunk in outgoing {
+            if to_app.write_all(&chunk).is_err() {
+                failed = true;
+                break;
+            }
+        }
+        // Tells the app the client is done, so it can end its side.
+        let _ = to_app.shutdown(Shutdown::Write);
+        if failed {
+            // The app hung up while it was being written to: say so, the reader may not have noticed.
+            let _ = events.send(Event::AppEnd { conn });
+        }
+    });
+
+    Ok(Link::new(send))
+}
+
+/// `--doctor`: connects, writes `request` (the handshake and one request), and reads the app's first
+/// line, giving up after `timeout`. The line has no newline.
+pub fn exchange(endpoint: &str, request: &[u8], timeout: Duration) -> Result<Vec<u8>, RunError> {
+    let mut stream = connect(endpoint)?;
+    stream.set_read_timeout(Some(timeout)).map_err(RunError::Io)?;
+    stream.set_write_timeout(Some(timeout)).map_err(RunError::Io)?;
+    stream.write_all(request).map_err(RunError::Io)?;
+    let line = read_first_line(&mut stream).map_err(RunError::Io)?;
+    // Hang up politely: the app sees the client leave, not a reset.
+    let _ = stream.shutdown(Shutdown::Both);
+    Ok(line)
+}
+
+/// Reads until the first newline. A reply the app closes on without a newline is the line; none at all is an error.
+fn read_first_line<R: Read>(reader: &mut R) -> io::Result<Vec<u8>> {
+    let mut line = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            // A read timeout is `WouldBlock` on Unix; say what it was.
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Err(io::Error::from(io::ErrorKind::TimedOut)),
+            Err(e) => return Err(e),
+        };
+        if n == 0 {
+            return if line.is_empty() { Err(io::Error::from(io::ErrorKind::UnexpectedEof)) } else { Ok(line) };
+        }
+        if let Some(end) = buf[..n].iter().position(|&b| b == b'\n') {
+            line.extend_from_slice(&buf[..end]);
+            return Ok(line);
+        }
+        line.extend_from_slice(&buf[..n]);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader, Cursor};
+    use std::io::{BufRead, BufReader};
     use std::os::unix::net::UnixListener;
-    use std::sync::{Arc, Mutex};
+    use std::sync::mpsc::Receiver;
 
-    /// A `Write` that keeps what it is given where the test can read it.
-    #[derive(Clone, Default)]
-    struct Shared(Arc<Mutex<Vec<u8>>>);
+    /// How long a test waits for an event before it fails with what it was waiting for.
+    const PATIENCE: Duration = Duration::from_secs(5);
 
-    impl Write for Shared {
-        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(data);
-            Ok(data.len())
+    fn next(events: &Receiver<Event>) -> Event {
+        events.recv_timeout(PATIENCE).expect("no event arrived in time")
+    }
+
+    /// The bytes of the `App` events up to the first `AppEnd`.
+    fn drain(events: &Receiver<Event>, conn: u64) -> Vec<u8> {
+        let mut data = Vec::new();
+        loop {
+            match next(events) {
+                Event::App { conn: c, data: d } if c == conn => data.extend(d),
+                Event::AppEnd { conn: c } if c == conn => return data,
+                other => panic!("unexpected {other:?}"),
+            }
         }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
     }
-
-    fn socket_pair() -> (UnixStream, UnixStream) {
-        UnixStream::pair().unwrap()
-    }
-
-    /// How long a stand-in app waits on the bridge before the test fails. On macOS a peer blocked in
-    /// `read` is now and then not woken by the bridge's `shutdown(Shutdown::Write)`; without a bound
-    /// that is a test that never finishes, and with one it is a failure that says what was missed.
-    const APP_PATIENCE: Duration = Duration::from_secs(5);
-
-    /// The app's end of a socket pair, set to give up waiting after `APP_PATIENCE`.
-    fn impatient(server: &UnixStream) {
-        server.set_read_timeout(Some(APP_PATIENCE)).unwrap();
-    }
-
-    const MISSED_WAKE_UP: &str = "the app never saw the bridge's shutdown of its write side (a missed wake-up, or the bridge never shut it)";
 
     #[test]
-    fn the_handshake_goes_first_then_input_is_forwarded_and_replies_come_back() {
-        let (client, server) = socket_pair();
-        let server_thread = thread::spawn(move || {
-            impatient(&server);
-            let mut reader = BufReader::new(server.try_clone().unwrap());
+    fn what_the_app_writes_arrives_as_events_for_that_connection_and_the_end_is_one_too() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let (events, received) = mpsc::channel();
+        let _link = open(client, 7, events).unwrap();
+        let mut server = server;
+        server.write_all(b"one\ntwo").unwrap();
+        drop(server);
+        assert_eq!(drain(&received, 7), b"one\ntwo");
+    }
+
+    #[test]
+    fn what_is_sent_on_the_link_reaches_the_app_in_order_and_closing_it_shuts_the_write_side() {
+        let (client, server) = UnixStream::pair().unwrap();
+        server.set_read_timeout(Some(PATIENCE)).unwrap();
+        let (events, _received) = mpsc::channel();
+        let mut link = open(client, 1, events).unwrap();
+        link.send(b"HELLO\n".to_vec());
+        link.send(b"ping\n".to_vec());
+        link.close_write();
+        let mut seen = Vec::new();
+        // Ends only because the bridge shut its write side.
+        BufReader::new(server).read_to_end(&mut seen).expect("the bridge never shut its write side");
+        assert_eq!(seen, b"HELLO\nping\n");
+    }
+
+    #[test]
+    fn a_write_to_an_app_that_hung_up_ends_the_connection_even_if_it_never_wrote_again() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let (events, received) = mpsc::channel();
+        let link = open(client, 3, events).unwrap();
+        drop(server);
+        link.send(b"into the void\n".to_vec());
+        assert_eq!(drain(&received, 3), b"");
+    }
+
+    #[test]
+    fn exchange_sends_the_request_and_returns_the_first_line_without_its_newline() {
+        let dir = std::env::temp_dir().join(format!("lb-ex-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut first = String::new();
             reader.read_line(&mut first).unwrap();
             let mut second = String::new();
             reader.read_line(&mut second).unwrap();
-            // Answers only once the bridge has shut its write side, as the app does: closing earlier
-            // would be the app ending the session before the client had.
-            let mut rest = Vec::new();
-            reader.read_to_end(&mut rest).expect(MISSED_WAKE_UP);
-            let mut writer = server;
-            writer.write_all(format!("echo:{second}").as_bytes()).unwrap();
+            let mut writer = stream;
+            writer.write_all(b"{\"result\":{}}\nmore\n").unwrap();
             (first, second)
         });
-        let out = Shared::default();
-        let end = relay(client, b"HELLO\n", Cursor::new(b"ping\n".to_vec()), out.clone()).unwrap();
-        assert_eq!(end, SessionEnd::ClientClosed);
-        let (first, second) = server_thread.join().unwrap();
-        assert_eq!(first, "HELLO\n");
-        assert_eq!(second, "ping\n");
-        assert_eq!(out.0.lock().unwrap().as_slice(), b"echo:ping\n");
+        let line = exchange(path.to_str().unwrap(), b"HANDSHAKE\nREQUEST\n", PATIENCE).unwrap();
+        assert_eq!(line, b"{\"result\":{}}");
+        assert_eq!(server.join().unwrap(), ("HANDSHAKE\n".to_owned(), "REQUEST\n".to_owned()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn the_app_closing_ends_the_relay_even_while_stdin_stays_open() {
-        struct Blocked(mpsc::Receiver<()>);
-        impl Read for Blocked {
-            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-                // Never yields until the test is over: an open stdin.
-                let _ = self.0.recv();
-                Ok(0)
-            }
-        }
-        let (client, server) = socket_pair();
-        let (keep_open, blocked) = mpsc::channel::<()>();
-        let server_thread = thread::spawn(move || {
-            let mut reader = BufReader::new(server.try_clone().unwrap());
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            let mut writer = server;
-            writer.write_all(b"bye\n").unwrap();
-            // Dropping both halves closes the socket.
-        });
-        let out = Shared::default();
-        let end = relay(client, b"HELLO\n", Blocked(blocked), out.clone()).unwrap();
-        server_thread.join().unwrap();
-        assert_eq!(out.0.lock().unwrap().as_slice(), b"bye\n");
-        // The socket ended first while the input was still open: the app closed the session.
-        assert_eq!(end, SessionEnd::AppClosed);
-        drop(keep_open);
+    fn exchange_with_nothing_listening_is_unreachable() {
+        assert!(matches!(exchange("/nonexistent-dir-for-the-bridge-test/a.sock", b"x\n", PATIENCE), Err(RunError::Unreachable)));
     }
 
     #[test]
-    fn a_socket_that_ends_after_the_input_did_is_the_clients_close() {
-        assert_eq!(socket_end(true, false), SessionEnd::ClientClosed);
-        assert_eq!(socket_end(false, false), SessionEnd::AppClosed);
-        assert_eq!(socket_end(false, true), SessionEnd::ClientClosed);
-    }
-
-    #[test]
-    fn a_write_the_closed_socket_refuses_is_the_apps_close() {
-        // The app reads the handshake, sends a byte and hangs up. Its byte is stuck in a writer that
-        // never returns, so the socket reader raises no event, and the input's failed write to the
-        // closed socket is the only thing that can end the relay.
-        struct Stuck(mpsc::Receiver<()>);
-        impl Write for Stuck {
-            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-                let _ = self.0.recv();
-                Ok(data.len())
-            }
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
-        }
-        struct AfterTheAppLeft(mpsc::Receiver<()>);
-        impl Read for AfterTheAppLeft {
-            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-                let _ = self.0.recv();
-                let request = b"a request";
-                buf[..request.len()].copy_from_slice(request);
-                Ok(request.len())
-            }
-        }
-        let (client, server) = socket_pair();
-        let (left, after_it_left) = mpsc::channel::<()>();
-        let (release, stuck) = mpsc::channel::<()>();
-        let server_thread = thread::spawn(move || {
-            let mut line = String::new();
-            BufReader::new(server.try_clone().unwrap()).read_line(&mut line).unwrap();
-            let mut writer = server;
-            writer.write_all(b"x").unwrap();
-            // Both halves are dropped here, then the input is let go.
-            drop(writer);
-            left.send(()).unwrap();
-        });
-        let end = relay(client, b"HELLO\n", AfterTheAppLeft(after_it_left), Stuck(stuck)).unwrap();
-        server_thread.join().unwrap();
-        assert_eq!(end, SessionEnd::AppClosed);
-        drop(release);
-    }
-
-    #[test]
-    fn a_client_whose_stdout_went_away_is_the_clients_close() {
-        struct Gone;
-        impl Write for Gone {
-            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-                Err(io::Error::from(io::ErrorKind::BrokenPipe))
-            }
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
-        }
-        struct Open(mpsc::Receiver<()>);
-        impl Read for Open {
-            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-                let _ = self.0.recv();
-                Ok(0)
-            }
-        }
-        let (client, server) = socket_pair();
-        let (keep_open, open) = mpsc::channel::<()>();
-        let (done, hold) = mpsc::channel::<()>();
-        let server_thread = thread::spawn(move || {
-            let mut line = String::new();
-            BufReader::new(server.try_clone().unwrap()).read_line(&mut line).unwrap();
-            let mut writer = server;
-            writer.write_all(b"a reply").unwrap();
-            // Stays up: the socket never ends, only the client's stdout fails.
-            let _ = hold.recv();
-        });
-        let end = relay(client, b"HELLO\n", Open(open), Gone).unwrap();
-        assert_eq!(end, SessionEnd::ClientClosed);
-        drop(done);
-        server_thread.join().unwrap();
-        drop(keep_open);
-    }
-
-    #[test]
-    fn a_real_error_on_the_input_is_an_error() {
-        struct Failing;
-        impl Read for Failing {
-            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-                Err(io::Error::from(io::ErrorKind::PermissionDenied))
-            }
-        }
-        let (client, _server) = socket_pair();
-        let err = relay(client, b"HELLO\n", Failing, Shared::default()).unwrap_err();
-        assert!(matches!(err, RunError::Io(e) if e.kind() == io::ErrorKind::PermissionDenied));
-    }
-
-    #[test]
-    fn stdin_ending_shuts_the_write_side_so_the_app_sees_the_end() {
-        let (client, server) = socket_pair();
-        let server_thread = thread::spawn(move || {
-            impatient(&server);
-            let mut all = Vec::new();
-            let mut reader = server.try_clone().unwrap();
-            // read_to_end returns only once the bridge has shut its write side.
-            reader.read_to_end(&mut all).expect(MISSED_WAKE_UP);
-            let mut writer = server;
-            writer.write_all(b"done").unwrap();
-            all
-        });
-        let out = Shared::default();
-        relay(client, b"HELLO\n", Cursor::new(b"abc".to_vec()), out.clone()).unwrap();
-        assert_eq!(server_thread.join().unwrap(), b"HELLO\nabc");
-        assert_eq!(out.0.lock().unwrap().as_slice(), b"done");
-    }
-
-    #[test]
-    fn both_directions_move_a_megabyte_at_once() {
-        let (client, server) = socket_pair();
-        let payload: Vec<u8> = (0..1_048_576u32).map(|i| (i % 251) as u8).collect();
-        let expected = payload.clone();
-        let server_thread = thread::spawn(move || {
-            let mut reader = server.try_clone().unwrap();
-            let mut writer = server;
-            // Echo while still reading: the app writing and reading at the same time.
-            let mut hello = [0u8; 6];
-            impatient(&writer);
-            reader.read_exact(&mut hello).unwrap();
-            let mut buf = [0u8; 8192];
-            loop {
-                let n = reader.read(&mut buf).expect(MISSED_WAKE_UP);
-                if n == 0 {
-                    return;
-                }
-                writer.write_all(&buf[..n]).unwrap();
-            }
-        });
-        let out = Shared::default();
-        relay(client, b"HELLO\n", Cursor::new(payload), out.clone()).unwrap();
-        server_thread.join().unwrap();
-        assert_eq!(*out.0.lock().unwrap(), expected);
-    }
-
-    #[test]
-    fn a_refusal_line_then_a_close_is_a_refusal_and_the_line_is_still_forwarded() {
-        let dir = std::env::temp_dir().join(format!("lb-refuse-{}", std::process::id()));
+    fn exchange_gives_up_on_a_silent_app() {
+        let dir = std::env::temp_dir().join(format!("lb-silent-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("s.sock");
+        let path = dir.join("a.sock");
         let listener = UnixListener::bind(&path).unwrap();
         let server = thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            let mut line = String::new();
-            BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
-            let mut writer = stream;
-            writer
-                .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32001,\"message\":\"Agent token refused\"}}\n")
-                .unwrap();
+            // Held open and silent until the test is done with it.
+            thread::sleep(Duration::from_millis(600));
+            drop(stream);
         });
-        // `run` reads the real stdin, which a test harness gives /dev/null: it ends at once, and the app's line is still waited for.
-        let result = run(connect(path.to_str().unwrap()).unwrap(), b"HELLO\n");
+        let started = std::time::Instant::now();
+        let err = exchange(path.to_str().unwrap(), b"x\n", Duration::from_millis(150)).unwrap_err();
+        assert!(started.elapsed() < Duration::from_millis(550));
+        assert!(matches!(&err, RunError::Io(e) if e.kind() == io::ErrorKind::TimedOut), "{err:?}");
         server.join().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(matches!(result, Err(RunError::Refused(crate::relay::Refusal::Token))), "{result:?}");
     }
 
     #[test]
-    fn a_missing_socket_is_unreachable() {
-        let err = connect("/nonexistent-dir-for-the-bridge-test/agent.sock").unwrap_err();
-        assert!(matches!(err, RunError::Unreachable));
+    fn a_reply_with_no_newline_before_the_close_is_the_line_and_an_empty_close_is_an_error() {
+        assert_eq!(read_first_line(&mut io::Cursor::new(b"abc".to_vec())).unwrap(), b"abc");
+        assert_eq!(read_first_line(&mut io::Cursor::new(b"abc\ndef".to_vec())).unwrap(), b"abc");
+        assert_eq!(read_first_line(&mut io::Cursor::new(Vec::new())).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
     }
 
     #[test]
-    fn a_stale_socket_file_is_unreachable() {
-        let dir = std::env::temp_dir().join(format!("lb-stale-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("s.sock");
-        drop(UnixListener::bind(&path).unwrap());
-        let err = connect(path.to_str().unwrap()).unwrap_err();
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert!(matches!(err, RunError::Unreachable));
+    fn a_line_split_across_reads_is_joined() {
+        struct Chunks(Vec<&'static [u8]>);
+        impl Read for Chunks {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if self.0.is_empty() {
+                    return Ok(0);
+                }
+                let chunk = self.0.remove(0);
+                buf[..chunk.len()].copy_from_slice(chunk);
+                Ok(chunk.len())
+            }
+        }
+        assert_eq!(read_first_line(&mut Chunks(vec![b"ab", b"cd", b"e\nzz"])).unwrap(), b"abcde");
     }
 }

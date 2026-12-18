@@ -73,8 +73,14 @@ const endpoint =
     : join(scratch, 'a.sock');
 
 // Two payloads that differ, so a relay that mixed the directions up fails the digest check.
-const toApp = randomBytes(MEGABYTE);
-const toClient = randomBytes(MEGABYTE);
+// The bridge relays whole lines (MCP over stdio is newline-delimited, and it reads the lines to keep the
+// client's session alive), so the payloads are lines of 4,095 characters, not raw bytes.
+function lineFramed(size) {
+  const text = randomBytes(size / 2).toString('hex');
+  return Buffer.from(`${text.replace(/(.{4095})/g, '$1\n')}\n`);
+}
+const toApp = lineFramed(MEGABYTE);
+const toClient = lineFramed(MEGABYTE);
 
 function spawnBridge(env, label, cwd = undefined) {
   const child = spawn(binary, [], { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'], cwd });
@@ -242,7 +248,7 @@ async function duplex() {
   if (sha(receivedFromBridge) !== sha(toApp)) fail(`duplex: the app received ${receivedFromBridge.length} bytes that differ from what stdin sent`);
   if (sha(stdout()) !== sha(Buffer.concat([PONG, toClient]))) fail(`duplex: stdout carried ${stdout().length} bytes that differ from what the app sent`);
   if (stderr().toString().includes(TOKEN)) fail('duplex: the token reached stderr');
-  console.log(`ok  request first, then ${MEGABYTE} bytes each way at once, the handshake exact, and a clean exit when the app closes`);
+  console.log(`ok  request first, then about ${MEGABYTE} bytes of lines each way at once, the handshake exact, and a clean exit when the app closes`);
 }
 
 try {

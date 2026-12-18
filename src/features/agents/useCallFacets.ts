@@ -4,7 +4,7 @@ import { logFailure } from '../../utils/rendererLog';
 import type { AgentCallFacets } from '@shared/types';
 import { namesUnseenFacet } from './activityFilters';
 
-const NONE: AgentCallFacets = { connections: [], tools: [] };
+const NONE: AgentCallFacets = { connections: [], tools: [], agents: [] };
 
 /** How long calls naming something new wait before the facets are read again: a burst is one read. */
 const REFRESH_MS = 500;

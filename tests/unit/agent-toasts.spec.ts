@@ -1,13 +1,15 @@
 // X30 §10.1: a toast per new Needs you item in Databases mode, updated in
-// place, folded from the fourth request, none in Agents mode.
+// place, folded from the fourth request or Proposal, none in Agents mode.
 import { describe, expect, it } from 'vitest';
 import type { AgentConnectionRequest } from '@shared/types';
 import {
   FOLD_AT,
   INITIAL_TOASTS,
   foldTitle,
+  hideProposalToasts,
   hideRequestToasts,
   hideToast,
+  proposalFoldTitle,
   stepToasts,
   toastCards,
   type ToastState,
@@ -195,6 +197,65 @@ describe('toastCards', () => {
     const all = items(requests, [proposal({ id: 'p', createdAt: at(0) })]);
     s = step(s, all);
     expect(toastCards(s, all, false)).toEqual([expect.objectContaining({ kind: 'proposal' }), { kind: 'fold', key: 'fold', count: 4 }]);
+  });
+
+  describe('Proposal toasts', () => {
+    const proposals = (n: number, agent: (i: number) => string = () => 'laptop-claude') =>
+      Array.from({ length: n }, (_, i) =>
+        proposal({ id: `p${i}`, createdAt: at(30 - i), backers: [{ ...proposal().backers[0]!, tokenName: agent(i) }] }),
+      );
+    const opened = (list: ReturnType<typeof proposal>[], requests: AgentConnectionRequest[] = []) => {
+      const empty = step(INITIAL_TOASTS, [], { proposalsLoaded: true });
+      const all = items(requests, list);
+      return { state: step(empty, all), all };
+    };
+
+    it('folds from the fourth into one card counting them, from one Agent', () => {
+      const three = opened(proposals(3));
+      expect(toastCards(three.state, three.all, false).map((c) => c.kind)).toEqual(['proposal', 'proposal', 'proposal']);
+      const four = opened(proposals(4));
+      expect(toastCards(four.state, four.all, false)).toEqual([{ kind: 'proposal-fold', key: 'proposal-fold', count: 4, agent: 'laptop-claude' }]);
+    });
+
+    it('names no Agent when the burst spans several', () => {
+      const { state, all } = opened(proposals(4, (i) => (i === 0 ? 'ci-bot' : 'laptop-claude')));
+      expect(toastCards(state, all, false)).toEqual([{ kind: 'proposal-fold', key: 'proposal-fold', count: 4, agent: null }]);
+    });
+
+    it('titles the fold by Agent, or by count alone when mixed', () => {
+      expect(proposalFoldTitle(4, 'laptop-claude')).toBe('4 Proposals from laptop-claude');
+      expect(proposalFoldTitle(5, null)).toBe('5 Agent Proposals');
+    });
+
+    it('folds apart from requests: three requests and four Proposals fold only the Proposals', () => {
+      const { state, all } = opened(proposals(4), ['s1', 's2', 's3'].map((id) => request(id)));
+      expect(toastCards(state, all, false).map((c) => c.kind).sort((a, b) => a.localeCompare(b))).toEqual(['proposal-fold', 'request', 'request', 'request']);
+    });
+
+    it('folds each kind at its own threshold when both are over it', () => {
+      const { state, all } = opened(proposals(4), ['s1', 's2', 's3', 's4'].map((id) => request(id)));
+      const kinds = toastCards(state, all, false).map((c) => c.kind);
+      expect(kinds.sort((a, b) => a.localeCompare(b))).toEqual(['fold', 'proposal-fold']);
+    });
+
+    it('puts the fold where the newest Proposal toast stood', () => {
+      let s = step(INITIAL_TOASTS, [], { proposalsLoaded: true });
+      const requests = [request('s1')];
+      const first = items(requests, proposals(4));
+      s = step(s, first);
+      // The Proposals are older than both requests, so the fold sits below them.
+      const later = items([request('s1'), request('s2', { lastAt: at(0) })], proposals(4));
+      s = step(s, later);
+      expect(toastCards(s, later, false).map((c) => c.kind)).toEqual(['request', 'request', 'proposal-fold']);
+    });
+
+    it('hides only the Proposal toasts when the fold is opened or dismissed', () => {
+      const { state, all } = opened(proposals(4), [request('s1')]);
+      const hidden = hideProposalToasts(state, all);
+      expect(hidden.open).toEqual(['s1\u0000c-shop']);
+      expect(hideProposalToasts(hidden, all)).toBe(hidden);
+      expect(hideRequestToasts(state, all).open.every((k) => k.startsWith('proposal:'))).toBe(true);
+    });
   });
 
   it('skips a toast whose item is gone', () => {

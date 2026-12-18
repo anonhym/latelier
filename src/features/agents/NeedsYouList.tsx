@@ -2,6 +2,7 @@ import React from 'react';
 import { Button, UnstyledButton } from '@mantine/core';
 import { IconChevronDown, IconChevronRight, IconLink, IconPlugConnectedX } from '@tabler/icons-react';
 import { themeVars } from '../../theme/themeVars';
+import { DECLINE, MOVE_BACK, NOT_NOW } from './actionWords';
 import { shortId } from './activityRow';
 import { NeedsYouBadge } from './AgentsModeSwitch';
 import { groupNeedsYou, requestLabel, type ConnectionRequestGroup, type ConnectionRequestItem, type NeedsYouItem, type NeedsYouListItem, type ProposalItem } from './needsYou';
@@ -124,12 +125,13 @@ function RequestRow({ item, handlers, first }: { item: ConnectionRequestItem; ha
               variant="subtle"
               color="gray"
               disabled={dismissing}
+              aria-label={`${NOT_NOW}: ${requestLabel(item)}`}
               onClick={() => {
                 setDismissing(true);
                 void handlers.onNotNow([item]).finally(() => setDismissing(false));
               }}
             >
-              Not now
+              {NOT_NOW}
             </Button>
           </>
         }
@@ -171,9 +173,10 @@ function RequestGroupRow({ group, handlers, first }: { group: ConnectionRequestG
               variant="subtle"
               color="gray"
               disabled={dismissing}
+              aria-label={`${NOT_NOW} for all: ${group.connectionName}`}
               onClick={() => dismiss(group.requests)}
             >
-              Not now for all
+              {NOT_NOW} for all
             </Button>
           </>
         }
@@ -198,10 +201,10 @@ function RequestGroupRow({ group, handlers, first }: { group: ConnectionRequestG
               variant="subtle"
               color="gray"
               disabled={dismissing}
-              aria-label={`Not now: ${requestLabel(request)}`}
+              aria-label={`${NOT_NOW}: ${requestLabel(request)}`}
               onClick={() => dismiss([request])}
             >
-              Not now
+              {NOT_NOW}
             </Button>
           </li>
         ))}
@@ -236,12 +239,12 @@ function ProposalRow({
               Review
             </Button>
             {item.status === 'later' ? (
-              <Button size="compact-sm" variant="subtle" color="gray" disabled={actions.busy} onClick={() => void actions.reopen()}>
-                Move back
+              <Button size="compact-sm" variant="subtle" color="gray" disabled={actions.busy} aria-label={`${MOVE_BACK}: ${item.agent} ${item.pair}`} onClick={() => void actions.reopen()}>
+                {MOVE_BACK}
               </Button>
             ) : (
-              <Button size="compact-sm" variant="subtle" color="gray" disabled={actions.busy} onClick={() => void actions.decline()}>
-                Decline
+              <Button size="compact-sm" variant="subtle" color="gray" disabled={actions.busy} aria-label={`${DECLINE}: ${item.agent} ${item.pair}`} onClick={() => void actions.decline()}>
+                {DECLINE}
               </Button>
             )}
           </>
@@ -274,7 +277,7 @@ function ItemRow({ item, handlers, first, reviewing }: { item: NeedsYouListItem;
 /**
  * Needs you (X30 §8): one list model for Home, a session page and the toasts.
  * Connection requests, one entry per Connection (X30 §19.7), and pending
- * Proposals newest first; Later Proposals under a collapsed Later, counted
+ * Proposals newest first; set-aside Proposals under a collapsed Not now, counted
  * apart from the badge. `items` are single requests: the list groups them.
  */
 export function NeedsYouList({
@@ -326,7 +329,7 @@ export function NeedsYouList({
             style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapXs, padding: '8px 16px', fontSize: T.fsSm, color: T.textMuted, width: '100%' }}
           >
             {showLater ? <IconChevronDown size={12} aria-hidden="true" /> : <IconChevronRight size={12} aria-hidden="true" />}
-            Later ({later.length})
+            {NOT_NOW} ({later.length})
           </UnstyledButton>
           {showLater && (
             <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>

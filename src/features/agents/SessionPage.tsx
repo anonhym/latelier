@@ -107,8 +107,16 @@ export function SessionPage({ page, state, openConnection, onOpenQuery, onNaviga
   const now = useNow();
   const live = state.sessions.find((s) => s.id === page.sessionId) ?? null;
   // A session that ends while shown is read again from the stored sessions;
-  // the row read while it was live stays on screen meanwhile.
-  const stored = useStoredSession(page.sessionId, live ? 'live' : 'ended');
+  // the row read while it was live stays on screen meanwhile. So is a session
+  // that starts: Previous and Next are read with it, and a newer session
+  // arriving is what enables Next. The read does not know this page's Agent
+  // before it lands, so any other live session counts; one extra read is cheap.
+  const others = state.sessions
+    .filter((s) => s.id !== page.sessionId)
+    .map((s) => s.id)
+    .sort((x, y) => x.localeCompare(y))
+    .join(',');
+  const stored = useStoredSession(page.sessionId, `${live ? 'live' : 'ended'}|${others}`);
   const known: SessionView | null = live ? { ...live, endedAt: null, endReason: null } : stored.row;
 
   const reachRead = useSessionReached(page.sessionId);

@@ -349,7 +349,7 @@ describe('Agents Home', () => {
       expect(items[1]!.textContent).toContain('claude-code · ~/Projects/shop-api · 9m ago · find on shop.orders');
       fireEvent.click(within(items[1]!).getByRole('button', { name: 'Open Shop (prod)' }));
       expect(openConnection).toHaveBeenCalledWith('c-shop');
-      fireEvent.click(within(items[0]!).getByRole('button', { name: 'Not now' }));
+      fireEvent.click(within(items[0]!).getByRole('button', { name: /^Not now: / }));
       await waitFor(() => expect(dismissRequest).toHaveBeenCalledWith({ sessionId: 's-new', connectionId: 'c-local' }));
     });
 
@@ -373,7 +373,7 @@ describe('Agents Home', () => {
       expect(screen.getAllByTestId('needs-you-request')).toHaveLength(1);
       fireEvent.click(within(group).getByRole('button', { name: 'Open Shop (prod)' }));
       expect(openConnection).toHaveBeenCalledWith('c-shop');
-      fireEvent.click(within(group).getByRole('button', { name: 'Not now for all' }));
+      fireEvent.click(within(group).getByRole('button', { name: /^Not now for all: / }));
       await waitFor(() => expect(dismissRequest).toHaveBeenCalledTimes(3));
       expect(dismissRequest).toHaveBeenCalledWith({ sessionId: 's1', connectionId: 'c-shop' });
       expect(dismissRequest).toHaveBeenCalledWith({ sessionId: 's2', connectionId: 'c-shop' });
@@ -391,7 +391,7 @@ describe('Agents Home', () => {
         }),
         agentAccess: { dismissRequest },
       });
-      const all = within(screen.getByTestId('needs-you-request-group')).getByRole('button', { name: 'Not now for all' }) as HTMLButtonElement;
+      const all = within(screen.getByTestId('needs-you-request-group')).getByRole('button', { name: /^Not now for all: / }) as HTMLButtonElement;
       fireEvent.click(all);
       await waitFor(() => expect(all.disabled).toBe(true));
       await waitFor(() => expect(dismissRequest).toHaveBeenCalledTimes(3));
@@ -405,7 +405,7 @@ describe('Agents Home', () => {
         throw new Error('main said no');
       });
       mount({ state: agentState({ connectionRequests: [request({ sessionId: 's1' })] }), agentAccess: { dismissRequest } });
-      fireEvent.click(within(screen.getByTestId('needs-you-request')).getByRole('button', { name: 'Not now' }));
+      fireEvent.click(within(screen.getByTestId('needs-you-request')).getByRole('button', { name: /^Not now: / }));
       expect(await screen.findByText('main said no')).toBeTruthy();
       expect(screen.getAllByText(/main said no/)).toHaveLength(1);
     });

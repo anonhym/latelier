@@ -6,6 +6,7 @@ import { FamilyRepo } from '../../electron/db/repositories/FamilyRepo';
 import { ReferenceRulesRepo } from '../../electron/db/repositories/ReferenceRulesRepo';
 import { RowSummaryRepo } from '../../electron/db/repositories/RowSummaryRepo';
 import { FamilyService } from '../../electron/services/FamilyService';
+import { createNotes } from '../helpers/notes';
 
 const ID = '507f1f77bcf86cd799439011';
 
@@ -629,7 +630,7 @@ describe('Agent relation tools (X27 §16.7)', () => {
     rule(f.dbName, 'orders', 'job_id', f.dbName, 'system.jobs');
     // A Family's rule reaches its members unless one overrides it.
     const familyRepo = new FamilyRepo(f.h.tmp.db);
-    const families = new FamilyService(familyRepo, new ReferenceRulesRepo(f.h.tmp.db), new RowSummaryRepo(f.h.tmp.db));
+    const families = new FamilyService(familyRepo, new ReferenceRulesRepo(f.h.tmp.db), new RowSummaryRepo(f.h.tmp.db), createNotes(f.h.tmp.db).svc);
     const familyId = families.create({ name: 'Shop', memberIds: [f.connectionId] }).id;
     f.h.refs.create({ owner: { familyId }, sourceDb: f.dbName, sourceCollection: 'orders', sourceField: 'item_id', targetDb: f.dbName, targetCollection: 'items' });
 

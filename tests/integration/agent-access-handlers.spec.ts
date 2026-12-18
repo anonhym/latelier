@@ -344,14 +344,14 @@ describe('agentAccess:* channels', () => {
 
     it('list-call-facets takes no payload, an empty one or null, and answers the Connections and tools of the log', async () => {
       for (const payload of [undefined, null, {}]) {
-        expect(await ok(IPC_CHANNELS.agentAccessListCallFacets, payload)).toEqual({ connections: [], tools: [] });
+        expect(await ok(IPC_CHANNELS.agentAccessListCallFacets, payload)).toEqual({ connections: [], tools: [], agents: [] });
       }
       const socketPath = await turnOn();
       const token = await addTokenAndCopy();
       const agent = await connectAgent(socketPath, token);
       sessions.push(() => agent.close());
       await agent.client.callTool({ name: 'list_connections', arguments: {} });
-      expect(await ok(IPC_CHANNELS.agentAccessListCallFacets, {})).toEqual({ connections: [], tools: ['list_connections'] });
+      expect(await ok(IPC_CHANNELS.agentAccessListCallFacets, {})).toEqual({ connections: [], tools: ['list_connections'], agents: [expect.objectContaining({ revoked: false })] });
     });
 
     it.each([

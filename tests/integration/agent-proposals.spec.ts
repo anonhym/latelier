@@ -9,6 +9,7 @@ import { FamilyService } from '../../electron/services/FamilyService';
 import { NEVER_PAIRS_KEY } from '../../electron/services/AgentProposalService';
 import { PROPOSED_TEXT } from '../../electron/agent/proposalTools';
 import { pairKey } from '../../src/utils/referenceDiscovery';
+import { createNotes } from '../helpers/notes';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -184,7 +185,7 @@ describe('Agent Proposals (X28)', () => {
         expect(text).toBe('ALREADY_CONFIGURED: A Reference Rule already covers this source field.');
         expect(text).not.toContain(rule.id);
         expect(text).not.toContain('people');
-        const families = new FamilyService(new FamilyRepo(h.tmp.db), new ReferenceRulesRepo(h.tmp.db), new RowSummaryRepo(h.tmp.db));
+        const families = new FamilyService(new FamilyRepo(h.tmp.db), new ReferenceRulesRepo(h.tmp.db), new RowSummaryRepo(h.tmp.db), createNotes(h.tmp.db).svc);
         const familyId = families.create({ name: 'Shop', memberIds: [conn] }).id;
         h.refs.create({ owner: { familyId }, sourceDb: 'shop', sourceCollection: 'orders', sourceField: 'sellerId', targetDb: 'shop', targetCollection: 'sellers' });
         expect(codeOf(await propose(a, { sourceField: 'sellerId', targetCollection: 'sellers' }))).toBe('ALREADY_CONFIGURED');
@@ -342,7 +343,7 @@ describe('Agent Proposals (X28)', () => {
       const id = idOf(await propose(a));
       expect(() => h.proposals.accept(id, 'family')).toThrow(expect.objectContaining({ code: 'VALIDATION' }));
       expect(ruleCount()).toBe(0);
-      const families = new FamilyService(new FamilyRepo(h.tmp.db), new ReferenceRulesRepo(h.tmp.db), new RowSummaryRepo(h.tmp.db));
+      const families = new FamilyService(new FamilyRepo(h.tmp.db), new ReferenceRulesRepo(h.tmp.db), new RowSummaryRepo(h.tmp.db), createNotes(h.tmp.db).svc);
       const familyId = families.create({ name: 'Shop', memberIds: [conn] }).id;
       const result = h.proposals.accept(id, 'family');
       expect(h.refs.get(result.ruleId).owner).toEqual({ familyId });

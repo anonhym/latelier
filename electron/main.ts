@@ -71,6 +71,9 @@ import { createUtilityProcessSpawner } from './services/runner/utilityProcessSpa
 import { DiagnosticService } from './services/DiagnosticService.ts';
 import { vaultSafeStorage, selectedBackend } from './secrets/keychainAvailability.ts';
 import { registerRefsChannels } from './ipc/handlers/refs.ts';
+import { registerNotesChannels } from './ipc/handlers/notes.ts';
+import { NotesRepo } from './db/repositories/NotesRepo.ts';
+import { NotesService } from './services/NotesService.ts';
 import { ReferenceRulesRepo } from './db/repositories/ReferenceRulesRepo.ts';
 import { ReferenceRulesService } from './services/ReferenceRulesService.ts';
 import { registerFamiliesChannels } from './ipc/handlers/families.ts';
@@ -872,6 +875,14 @@ app.whenReady().then(() => {
   // Before Agent Access: the relation tools read the same rules the user's editor does (X27 §16.7).
   const refsRepo = new ReferenceRulesRepo(db);
   const refsSvc = new ReferenceRulesService(refsRepo, pool);
+  // Notes (X31): one service every surface reads through, and the Agent tools reuse it. It reads
+  // `connections.family_id` itself, so it needs neither the Family repo (built below) nor the pool.
+  const notesSvc = new NotesService({
+    repo: new NotesRepo(db, cipher, log),
+    emit: (event) => {
+      if (win && !win.isDestroyed()) win.webContents.send(IPC_CHANNELS.notesChangedEvent, event);
+    },
+  });
   // Agent Proposals (X28): the tools file them, the user's click accepts one through `refsSvc`.
   const agentProposalRepo = new AgentProposalRepo(db, cipher, log);
   const agentProposalSvc = new AgentProposalService({
@@ -1049,10 +1060,11 @@ app.whenReady().then(() => {
   registerScriptChannels(router, scriptSvc);
 
   registerRefsChannels(router, refsSvc);
+  registerNotesChannels(router, notesSvc);
 
   const familyRepo = new FamilyRepo(db);
   const rowSummaryRepo = new RowSummaryRepo(db);
-  registerFamiliesChannels(router, new FamilyService(familyRepo, refsRepo, rowSummaryRepo));
+  registerFamiliesChannels(router, new FamilyService(familyRepo, refsRepo, rowSummaryRepo, notesSvc));
   registerFamilyExportChannels(
     router,
     new FamilyExportService({

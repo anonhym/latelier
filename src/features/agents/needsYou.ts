@@ -28,7 +28,7 @@ export interface ConnectionRequestItem {
   meta: string;
 }
 
-/** An open Proposal (X28): `pending` in the list, `later` under Later. */
+/** An open Proposal (X28): `pending` in the list, `later` under Not now. */
 export interface ProposalItem {
   kind: 'proposal';
   /** `proposal:{id}`: never a request's key, whose session id is a UUID. */
@@ -193,7 +193,7 @@ export function groupNeedsYou(items: readonly NeedsYouItem[]): NeedsYouListItem[
   return out;
 }
 
-/** The `later` Proposals, under Later, newest first. */
+/** The `later` Proposals, under Not now, newest first. */
 export function laterItems(proposals: readonly AgentProposal[], now: number, sessions: Sessions): ProposalItem[] {
   return newestFirst(withStatus(proposals, 'later', now, sessions));
 }

@@ -15,7 +15,7 @@ const PROTOCOL_REFUSED: &str = "L'Atelier does not support this bridge's protoco
 #[cfg(unix)]
 const RECORD_FAILED: &str = "L'Atelier could not start this session; see its log\n";
 #[cfg(unix)]
-const SESSION_ENDED: &str = "L'Atelier ended this session (it quit, Agent Access was turned off, the token was revoked, or the user ended the session).\n";
+const SESSION_ENDED: &str = "L'Atelier ended this session (the token was revoked, or the user ended the session).\n";
 const UNKNOWN_ARGUMENT: &str = "Unknown argument. Use --version or --doctor, or no argument to run.\n";
 #[cfg(windows)]
 const MISSING_HOME: &str = "APPDATA";
@@ -177,7 +177,9 @@ fn doctor_reports_each_check_and_exits_3_when_nothing_answers() {
     assert_eq!(out.status.code(), Some(3));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        format!("token: set, well formed\nendpoint: LATELIER_AGENT_SOCKET={MISSING_ENDPOINT}\nconnect: nothing answers\n")
+        format!(
+            "token: set, well formed\nendpoint: LATELIER_AGENT_SOCKET={MISSING_ENDPOINT}\nconnect: nothing answers\ntoken: not checked ({NOT_RUNNING})\n"
+        )
     );
     assert_eq!(stderr(&out), "");
 }
@@ -430,23 +432,26 @@ mod over_a_socket {
     }
 
     #[test]
-    fn the_app_closing_the_socket_ends_the_bridge_with_0_while_stdin_stays_open() {
+    fn an_app_that_closes_the_session_but_still_answers_ends_the_bridge_with_0_while_stdin_stays_open() {
         let dir = TempDir::new("close");
         let sock = dir.path().join("a.sock");
         let listener = UnixListener::bind(&sock).unwrap();
+        let (finished, done) = std::sync::mpsc::channel::<()>();
         let server = thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             let mut line = String::new();
             BufReader::new(stream).read_line(&mut line).unwrap();
-            // Dropped here: the app refused the token and closed.
+            // The session is dropped, as when the user ends it; the listener stays up until the test is over.
+            let _ = done.recv_timeout(std::time::Duration::from_secs(10));
         });
         let mut cmd = bridge();
         cmd.env("LATELIER_AGENT_TOKEN", SECRET).env("LATELIER_AGENT_SOCKET", &sock);
         let mut child = spawn_with(&mut cmd);
         let held_open = child.stdin.take().unwrap();
-        server.join().unwrap();
-        let status = child.wait().unwrap();
+        let status = wait_within(&mut child, 10);
         drop(held_open);
+        finished.send(()).unwrap();
+        server.join().unwrap();
         assert_eq!(status.code(), Some(0));
         let mut err = String::new();
         child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
@@ -470,34 +475,77 @@ mod over_a_socket {
         assert_eq!(stderr(&out), "");
     }
 
-    /// Counts what a listener receives: the handshake would be the first thing, and `--doctor` sends nothing.
-    fn silent_listener(listener: UnixListener) -> thread::JoinHandle<Vec<u8>> {
+    /// An app stand-in for `--doctor`: reads the handshake and one request, answers with `reply`, and
+    /// reports what it was sent.
+    fn doctor_app(listener: UnixListener, reply: &'static str) -> thread::JoinHandle<(String, String)> {
         thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut received = Vec::new();
-            // Returns only when the bridge hangs up.
-            stream.read_to_end(&mut received).unwrap();
-            received
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut handshake = String::new();
+            reader.read_line(&mut handshake).unwrap();
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            let mut writer = stream;
+            writer.write_all(reply.as_bytes()).unwrap();
+            // Waits for the bridge to hang up, as the app sees it.
+            let mut rest = Vec::new();
+            let _ = reader.read_to_end(&mut rest);
+            (handshake, request)
         })
     }
 
+    const DISCOVER_OK: &str = "{\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"]},\"jsonrpc\":\"2.0\",\"id\":1}\n";
+
     #[test]
-    fn doctor_connects_and_hangs_up_without_sending_a_byte() {
+    fn doctor_sends_the_token_to_the_app_only_and_reports_it_accepted() {
         let dir = TempDir::new("doctor");
         let sock = dir.path().join("a.sock");
-        let server = silent_listener(UnixListener::bind(&sock).unwrap());
+        let server = doctor_app(UnixListener::bind(&sock).unwrap(), DISCOVER_OK);
         let mut cmd = bridge();
         cmd.arg("--doctor").env("LATELIER_AGENT_TOKEN", SECRET).env("LATELIER_AGENT_SOCKET", &sock);
         let out = run(cmd);
-        let received = server.join().unwrap();
+        let (handshake, request) = server.join().unwrap();
         assert_eq!(out.status.code(), Some(0));
-        assert_eq!(received, b"", "the bridge wrote to the socket");
+        assert_eq!(handshake, format!("{{\"agentToken\":\"{SECRET}\",\"protocol\":2}}\n"));
+        assert!(request.contains("\"method\":\"server/discover\""), "{request}");
         assert_eq!(
             String::from_utf8_lossy(&out.stdout),
-            format!("token: set, well formed\nendpoint: LATELIER_AGENT_SOCKET={}\nconnect: ok\n", sock.display())
+            format!(
+                "token: set, well formed\nendpoint: LATELIER_AGENT_SOCKET={}\nconnect: ok\ntoken: accepted by L'Atelier (Agent Access is on)\n",
+                sock.display()
+            )
         );
         assert_eq!(stderr(&out), "");
         assert!(!String::from_utf8_lossy(&out.stdout).contains(SECRET));
+    }
+
+    #[test]
+    fn doctor_with_a_revoked_token_says_so_and_exits_4() {
+        let dir = TempDir::new("docrevoked");
+        let sock = dir.path().join("a.sock");
+        let server = doctor_app(UnixListener::bind(&sock).unwrap(), REFUSAL_LINE);
+        let mut cmd = bridge();
+        cmd.arg("--doctor").env("LATELIER_AGENT_TOKEN", SECRET).env("LATELIER_AGENT_SOCKET", &sock);
+        let out = run(cmd);
+        // The app refuses at the handshake and never reads a request, so it may not see the second line.
+        let _ = server.join();
+        assert_eq!(out.status.code(), Some(4));
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(stdout.contains("token: refused by L'Atelier (revoked, regenerated or unknown). Copy the setup again from L'Atelier \u{2192} Agents.\n"), "{stdout}");
+        assert!(!stdout.contains(SECRET) && !stderr(&out).contains(SECRET));
+    }
+
+    #[test]
+    fn doctor_names_a_protocol_the_app_refuses_and_exits_4() {
+        let dir = TempDir::new("docproto");
+        let sock = dir.path().join("a.sock");
+        let server = doctor_app(UnixListener::bind(&sock).unwrap(), UNSUPPORTED_LINE);
+        let mut cmd = bridge();
+        cmd.arg("--doctor").env("LATELIER_AGENT_TOKEN", SECRET).env("LATELIER_AGENT_SOCKET", &sock);
+        let out = run(cmd);
+        let _ = server.join();
+        assert_eq!(out.status.code(), Some(4));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("protocol: L'Atelier does not support this bridge's protocol version"));
     }
 
     #[test]
@@ -511,17 +559,301 @@ mod over_a_socket {
         std::fs::create_dir_all(user_data.join("agent")).unwrap();
         let sock = TempDir::new("docsock");
         let sock_path = sock.path().join("a.sock");
-        let server = silent_listener(UnixListener::bind(&sock_path).unwrap());
+        let server = doctor_app(UnixListener::bind(&sock_path).unwrap(), DISCOVER_OK);
         let file = user_data.join("agent").join("endpoint");
         std::fs::write(&file, format!("{}\n", sock_path.display())).unwrap();
         let mut cmd = bridge();
         cmd.arg("--doctor").env("LATELIER_AGENT_TOKEN", SECRET).env("HOME", home.path());
         let out = run(cmd);
-        assert_eq!(server.join().unwrap(), b"");
+        server.join().unwrap();
         assert_eq!(out.status.code(), Some(0));
         assert_eq!(
             String::from_utf8_lossy(&out.stdout),
-            format!("token: set, well formed\nendpoint: {} (from {})\nconnect: ok\n", sock_path.display(), file.display())
+            format!(
+                "token: set, well formed\nendpoint: {} (from {})\nconnect: ok\ntoken: accepted by L'Atelier (Agent Access is on)\n",
+                sock_path.display(),
+                file.display()
+            )
         );
+    }
+
+    // ---- keeping the client's session alive across the app's absence
+
+    use std::os::unix::net::UnixStream;
+    use std::process::{Child, ChildStdin, ChildStdout, ExitStatus};
+    use std::sync::mpsc::Receiver;
+    use std::time::{Duration, Instant};
+
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    fn wait_within(child: &mut Child, secs: u64) -> ExitStatus {
+        let deadline = Instant::now() + Duration::from_secs(secs);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                return status;
+            }
+            if Instant::now() > deadline {
+                child.kill().unwrap();
+                panic!("the bridge did not exit within {secs} seconds");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The bridge's stdout, one line at a time, with a bound on every wait.
+    struct Lines(Receiver<String>);
+
+    impl Lines {
+        fn new(stdout: ChildStdout) -> Lines {
+            let (tx, rx) = std::sync::mpsc::channel();
+            thread::spawn(move || {
+                for line in BufReader::new(stdout).lines() {
+                    if tx.send(line.unwrap()).is_err() {
+                        return;
+                    }
+                }
+            });
+            Lines(rx)
+        }
+
+        fn next(&self) -> String {
+            self.next_within(PATIENCE)
+        }
+
+        fn next_within(&self, patience: Duration) -> String {
+            self.0.recv_timeout(patience).expect("the bridge wrote nothing in time")
+        }
+    }
+
+    fn send(stdin: &mut ChildStdin, line: &str) {
+        writeln!(stdin, "{line}").unwrap();
+        stdin.flush().unwrap();
+    }
+
+    /// The app's side of one connection.
+    struct AppConn {
+        reader: BufReader<UnixStream>,
+        writer: UnixStream,
+    }
+
+    impl AppConn {
+        fn line(&mut self) -> String {
+            let mut line = String::new();
+            self.reader.read_line(&mut line).expect("the bridge sent nothing in time");
+            line
+        }
+
+        fn say(&mut self, line: &str) {
+            self.writer.write_all(line.as_bytes()).unwrap();
+        }
+    }
+
+    fn accept_within(listener: &UnixListener) -> AppConn {
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    stream.set_read_timeout(Some(PATIENCE)).unwrap();
+                    return AppConn { reader: BufReader::new(stream.try_clone().unwrap()), writer: stream };
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+                Err(e) => panic!("the bridge never connected: {e}"),
+            }
+        }
+    }
+
+    const INITIALIZE: &str = "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}";
+    const INITIALIZED: &str = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}";
+    const REPLAY_ANSWER: &str = "{\"result\":{\"protocolVersion\":\"2025-06-18\"},\"jsonrpc\":\"2.0\",\"id\":\"latelier-bridge-replay-1\"}\n";
+    const LIST_CHANGED: &str = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}";
+
+    fn call(id: u32) -> String {
+        format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/call\",\"params\":{{\"name\":\"list_connections\",\"arguments\":{{}}}}}}")
+    }
+
+    fn answer(id: u32) -> String {
+        format!("{{\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"answer {id}\"}}]}},\"jsonrpc\":\"2.0\",\"id\":{id}}}\n")
+    }
+
+    /// Starts the bridge with a socket path and a held-open stdin; returns the child's pieces.
+    fn start(sock: &std::path::Path) -> (Child, ChildStdin, Lines) {
+        let mut cmd = bridge();
+        cmd.env("LATELIER_AGENT_TOKEN", SECRET).env("LATELIER_AGENT_SOCKET", sock);
+        let mut child = spawn_with(&mut cmd);
+        let stdin = child.stdin.take().unwrap();
+        let lines = Lines::new(child.stdout.take().unwrap());
+        (child, stdin, lines)
+    }
+
+    /// The connection's opening: handshake with the token, the replayed initialize, its answer, `initialized`.
+    fn serve_replay(app: &mut AppConn) {
+        let handshake = app.line();
+        assert!(handshake.contains(SECRET) && handshake.contains("\"protocol\":2"), "{handshake}");
+        let replay = app.line();
+        assert!(replay.contains("\"id\":\"latelier-bridge-replay-1\"") && replay.contains("\"method\":\"initialize\""), "{replay}");
+        assert!(replay.contains("\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}"), "{replay}");
+        app.say(REPLAY_ANSWER);
+        assert!(app.line().contains("notifications/initialized"));
+    }
+
+    #[test]
+    fn a_bridge_started_before_the_app_answers_for_it_and_connects_when_it_appears() {
+        let dir = TempDir::new("late");
+        let sock = dir.path().join("a.sock");
+        let (mut child, mut stdin, lines) = start(&sock);
+
+        send(&mut stdin, INITIALIZE);
+        let init = lines.next();
+        assert!(init.contains("\"id\":0,") && init.contains("\"protocolVersion\":\"2025-06-18\"") && init.contains("L'Atelier is not running or Agent Access is off"), "{init}");
+        send(&mut stdin, INITIALIZED);
+        send(&mut stdin, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}");
+        assert!(lines.next().contains("\"id\":1,\"result\":{\"tools\":[]"));
+        send(&mut stdin, &call(2));
+        let unreachable = lines.next();
+        assert!(unreachable.contains("\"id\":2,") && unreachable.contains("\"isError\":true") && unreachable.contains("UNREACHABLE: L'Atelier is not running or Agent Access is off. Ask the user to open L'Atelier and check Agent Access."), "{unreachable}");
+
+        // The app starts. The bridge finds it on its own and brings the new socket to the client's state.
+        let listener = UnixListener::bind(&sock).unwrap();
+        let mut app = accept_within(&listener);
+        serve_replay(&mut app);
+        assert_eq!(lines.next(), LIST_CHANGED);
+
+        send(&mut stdin, &call(3));
+        assert!(app.line().contains("\"id\":3"));
+        app.say(&answer(3));
+        assert!(lines.next().contains("answer 3"));
+
+        drop(stdin);
+        // The app ends its side once the client has gone, as it does.
+        let mut rest = String::new();
+        app.reader.read_to_string(&mut rest).unwrap();
+        drop(app);
+        assert_eq!(wait_within(&mut child, 10).code(), Some(0));
+    }
+
+    #[test]
+    fn a_new_socket_that_never_answers_the_replay_is_let_go_and_the_next_one_is_used() {
+        let dir = TempDir::new("wedged");
+        let sock = dir.path().join("a.sock");
+        let (mut child, mut stdin, lines) = start(&sock);
+        send(&mut stdin, INITIALIZE);
+        assert!(lines.next().contains("\"id\":0,"));
+        send(&mut stdin, INITIALIZED);
+
+        // An app that takes the connection and the replay and says nothing.
+        let listener = UnixListener::bind(&sock).unwrap();
+        let mut wedged = accept_within(&listener);
+        assert!(wedged.line().contains(SECRET));
+        assert!(wedged.line().contains("\"method\":\"initialize\""));
+        send(&mut stdin, &call(2));
+        // The call waits behind the replay for ten seconds, then is answered by the bridge.
+        let gave_up = lines.next_within(Duration::from_secs(20));
+        assert!(gave_up.contains("\"id\":2,") && gave_up.contains("UNREACHABLE"), "{gave_up}");
+        // The bridge let go of that socket: its write side is shut, so the app reads the end of the stream.
+        assert_eq!(wedged.line(), "");
+
+        // It looks again, and a socket that does answer is used, as a second replay.
+        let mut healthy = accept_within(&listener);
+        assert!(healthy.line().contains(SECRET));
+        assert!(healthy.line().contains("\"id\":\"latelier-bridge-replay-2\""));
+        healthy.say(&REPLAY_ANSWER.replace("replay-1", "replay-2"));
+        assert!(healthy.line().contains("notifications/initialized"));
+        assert_eq!(lines.next(), LIST_CHANGED);
+        send(&mut stdin, &call(3));
+        assert!(healthy.line().contains("\"id\":3"));
+        healthy.say(&answer(3));
+        assert!(lines.next().contains("answer 3"));
+
+        drop(stdin);
+        let mut rest = String::new();
+        healthy.reader.read_to_string(&mut rest).unwrap();
+        drop(healthy);
+        assert_eq!(wait_within(&mut child, 10).code(), Some(0));
+    }
+
+    #[test]
+    fn an_app_that_quits_mid_session_answers_what_was_in_flight_and_the_next_call_works_after_it_reopens() {
+        let dir = TempDir::new("quit");
+        let sock = dir.path().join("a.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let (mut child, mut stdin, lines) = start(&sock);
+
+        let mut app = accept_within(&listener);
+        assert!(app.line().contains(SECRET));
+        send(&mut stdin, INITIALIZE);
+        assert!(app.line().contains("\"method\":\"initialize\""));
+        app.say("{\"result\":{\"protocolVersion\":\"2025-06-18\"},\"jsonrpc\":\"2.0\",\"id\":0}\n");
+        assert!(lines.next().contains("\"id\":0"));
+        send(&mut stdin, INITIALIZED);
+        assert!(app.line().contains("notifications/initialized"));
+        send(&mut stdin, &call(2));
+        send(&mut stdin, &call(3));
+        assert!(app.line().contains("\"id\":2"));
+        assert!(app.line().contains("\"id\":3"));
+        app.say(&answer(2));
+        assert!(lines.next().contains("answer 2"));
+
+        // The app quits with call 3 unanswered: its listener goes, then the sessions.
+        drop(listener);
+        std::fs::remove_file(&sock).unwrap();
+        drop(app);
+        let lost = lines.next();
+        assert!(lost.contains("\"id\":3,") && lost.contains("\"isError\":true") && lost.contains("UNREACHABLE"), "{lost}");
+
+        // While it is gone the bridge answers, and the host never sees the server fail.
+        send(&mut stdin, &call(4));
+        assert!(lines.next().contains("UNREACHABLE"));
+
+        // Opened again a moment later. The bridge was not told: it looks for it.
+        thread::sleep(Duration::from_millis(700));
+        let listener = UnixListener::bind(&sock).unwrap();
+        let mut app = accept_within(&listener);
+        serve_replay(&mut app);
+        // This client started with the app open, and the app's initialize did not say tools may change,
+        // so no notification comes: the next line is the answer to the next call.
+        send(&mut stdin, &call(5));
+        assert!(app.line().contains("\"id\":5"));
+        app.say(&answer(5));
+        assert!(lines.next().contains("answer 5"));
+
+        drop(stdin);
+        let mut rest = String::new();
+        app.reader.read_to_string(&mut rest).unwrap();
+        drop(app);
+        assert_eq!(wait_within(&mut child, 10).code(), Some(0));
+    }
+
+    #[test]
+    fn a_token_revoked_while_the_app_was_away_is_refused_on_reconnect_and_the_bridge_exits_4() {
+        let dir = TempDir::new("revoked");
+        let sock = dir.path().join("a.sock");
+        let (mut child, mut stdin, lines) = start(&sock);
+        send(&mut stdin, INITIALIZE);
+        lines.next();
+
+        let listener = UnixListener::bind(&sock).unwrap();
+        let mut app = accept_within(&listener);
+        app.line();
+        app.say(REFUSAL_LINE);
+        drop(app);
+        assert_eq!(wait_within(&mut child, 10).code(), Some(4));
+        assert_eq!(lines.next(), REFUSAL_LINE.trim_end());
+        let mut err = String::new();
+        child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+        assert_eq!(err, format!("{NOT_RUNNING} (nothing answers at LATELIER_AGENT_SOCKET={}; unset it to use L'Atelier's default)\n{TOKEN_REFUSED}", sock.display()));
+        drop(stdin);
+    }
+
+    #[test]
+    fn closing_stdin_with_the_app_never_reached_exits_3_after_the_bridge_answered_for_it() {
+        let dir = TempDir::new("never");
+        let sock = dir.path().join("a.sock");
+        let (mut child, mut stdin, lines) = start(&sock);
+        send(&mut stdin, INITIALIZE);
+        assert!(lines.next().contains("L'Atelier is not running"));
+        drop(stdin);
+        assert_eq!(wait_within(&mut child, 10).code(), Some(3));
     }
 }

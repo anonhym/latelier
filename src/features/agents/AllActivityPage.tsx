@@ -1,7 +1,7 @@
 import { CloseButton, NativeSelect, SegmentedControl } from '@mantine/core';
 import { themeVars } from '../../theme/themeVars';
 import type { AgentAccessState, AgentCallOutcomeFilter, AgentCallRow, ConnectionSummary } from '@shared/types';
-import { connectionOptions, toolOptions } from './activityFilters';
+import { agentOptions, connectionOptions, toolOptions } from './activityFilters';
 import { shortId, type QuerySeed } from './activityRow';
 import { ActivityTable } from './ActivityTable';
 import type { AgentsPage } from './agentsPage';
@@ -40,8 +40,8 @@ export function AllActivityPage({
   const outcome = page.outcome ?? 'all';
   // The filters live in the page, so the tab keeps them for the run.
   const set = (patch: Partial<ActivityPage>) => onNavigate({ ...page, ...patch });
-  const tokens = [...state.tokens].sort((a, b) => a.name.localeCompare(b.name));
   const facets = useCallFacets();
+  const agentChoices = agentOptions(facets.agents, state.tokens, page.tokenId);
   const connectionChoices = connectionOptions(facets.connections, connections, page.connectionId);
   const toolChoices = toolOptions(facets.tools, page.tool);
   const openSession = (row: AgentCallRow) => {
@@ -57,7 +57,7 @@ export function AllActivityPage({
           size="xs"
           label="Agent"
           value={page.tokenId ?? ''}
-          data={[{ value: '', label: 'Every Agent' }, ...tokens.map((t) => ({ value: t.id, label: t.name }))]}
+          data={[{ value: '', label: 'Every Agent' }, ...agentChoices]}
           onChange={(e) => set({ tokenId: e.currentTarget.value || undefined })}
         />
         <NativeSelect
