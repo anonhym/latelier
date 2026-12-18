@@ -4,9 +4,12 @@ import type { AgentReadLogEntry } from '../db/repositories/AgentReadLogRepo.ts';
 import type { Logger } from '../log.ts';
 import { z } from 'zod';
 import {
+  ACCESS_OFF_SWITCHED_OFF_MESSAGE,
+  ACCESS_OFF_TOKEN_REVOKED_MESSAGE,
   AgentToolError,
   errorText,
   NOT_OPEN_DECLINED_MESSAGE,
+  NOT_OPEN_OPENING_MESSAGE,
   RECORD_FAILED_MESSAGE,
   stackFrames,
   toAgentError,
@@ -45,6 +48,10 @@ export interface AgentToolRunnerDeps {
   onRowWritten?: (row: AgentCallSummary, call: { answered: boolean }) => void;
   /** Whether the user dismissed this session's Connection request for the Connection (X27 §16.6). */
   openDeclined?: (sessionId: string, connectionId: string) => boolean;
+  /** Records that the user declined or cancelled the question for this pair, so later calls do not ask again this session. */
+  markOpenDeclined?: (sessionId: string, connectionId: string) => void;
+  /** Whether Agent Access is on: tells a revoked token from the switch being off. */
+  accessOn?: () => boolean;
   now?: () => number;
 }
 
@@ -78,7 +85,7 @@ function inputKeys(schema: z.ZodType): string[] {
 }
 
 /** Every tool but `list_connections` names a Connection; only those can be refused NOT_OPEN. */
-function takesConnection(input: unknown): boolean {
+function takesConnection(input: unknown): input is { connectionId: string } {
   return typeof input === 'object' && input !== null && typeof (input as { connectionId?: unknown }).connectionId === 'string';
 }
 
@@ -131,7 +138,12 @@ export class AgentToolRunner {
         // The token was revoked or regenerated, or Agent Access went off: the
         // session ends once this answer has been sent.
         closeSession = true;
-        throw new AgentToolError('ACCESS_OFF');
+        // Only when the runner can tell which: any other reason keeps the generic text.
+        const switchedOff = this.deps.accessOn === undefined ? null : !this.deps.accessOn();
+        throw new AgentToolError(
+          'ACCESS_OFF',
+          switchedOff === null ? undefined : switchedOff ? ACCESS_OFF_SWITCHED_OFF_MESSAGE : ACCESS_OFF_TOKEN_REVOKED_MESSAGE,
+        );
       }
       this.deps.tokens.touchLastUsed(session.tokenId, new Date(now()).toISOString());
       const tool = this.byName.get(name);
@@ -139,7 +151,11 @@ export class AgentToolRunner {
       zodContext = { input: rawArgs ?? {}, allowedKeys: inputKeys(tool.inputSchema) };
       const input = tool.inputSchema.parse(rawArgs ?? {});
       // Declined, cancelled or garbled: the user did not open it, so the gate is not run again.
-      if (ask.answer === 'refused' && takesConnection(input)) throw new AgentToolError('NOT_OPEN', NOT_OPEN_DECLINED_MESSAGE);
+      if (ask.answer === 'refused' && takesConnection(input)) {
+        // The user said no in the Agent's host: remember it, so the next call does not ask again.
+        this.deps.markOpenDeclined?.(session.sessionId, input.connectionId);
+        throw new AgentToolError('NOT_OPEN', NOT_OPEN_DECLINED_MESSAGE);
+      }
       const ran = tool.run(input, { gate: this.deps.gate, session, signal, log: this.deps.log, refs: this.deps.refs, proposals: this.deps.proposals });
       // A synchronous tool is not awaited: from its checks to its row nothing else runs, so a write it plans cannot be raced.
       outcome = ran instanceof Promise ? await ran : ran;
@@ -163,15 +179,17 @@ export class AgentToolRunner {
 
     const durationMs = Math.max(0, Math.round(now() - t0));
     const target = this.target(rawArgs);
-    const question = failure?.code === 'NOT_OPEN' ? this.question(ask, target.connectionName) : null;
-    // A refusal on a pair the user dismissed must not claim the user was asked again.
-    if (
-      failure?.code === 'NOT_OPEN' &&
-      question === null &&
-      target.connectionId !== null &&
-      this.deps.openDeclined?.(session.sessionId, target.connectionId) === true
-    ) {
-      failure = { ...failure, message: NOT_OPEN_DECLINED_MESSAGE };
+    const declined =
+      failure?.code === 'NOT_OPEN' && target.connectionId !== null && this.deps.openDeclined?.(session.sessionId, target.connectionId) === true;
+    const question = failure?.code === 'NOT_OPEN' ? this.question(ask, target.connectionName, declined) : null;
+    if (failure?.code === 'NOT_OPEN' && question === null) {
+      if (ask.answer === 'accept' && target.connectionId !== null && this.deps.gate.isOpening(target.connectionId)) {
+        // The user did open it: the pool has not finished, so "asked the user" would be wrong.
+        failure = { ...failure, message: NOT_OPEN_OPENING_MESSAGE };
+      } else if (declined) {
+        // A refusal on a pair the user dismissed must not claim the user was asked again.
+        failure = { ...failure, message: NOT_OPEN_DECLINED_MESSAGE };
+      }
     }
     const text = failure ? errorText(failure) : outcome!.text;
     let rowOutcome: AgentOutcome = 'ok';
@@ -230,7 +248,7 @@ export class AgentToolRunner {
     }
     // No `structuredContent` and no `outputSchema`: a client that has one shows the model only that and drops the text holding the data.
     const meta = metaLine({
-      count: outcome!.count,
+      count: outcome!.returned ?? outcome!.count,
       truncated: outcome!.truncated === true,
       appliedLimits: outcome!.appliedLimits ?? [],
       durationMs,
@@ -252,10 +270,11 @@ export class AgentToolRunner {
    * The question for a call the gate refused with NOT_OPEN, or null when this
    * call may not ask: the client cannot show a form, or it already answered.
    * A Connection whose name cannot be read is not asked about: the gate passed
-   * it as shared, so a missing row means it went away in between.
+   * it as shared, so a missing row means it went away in between. One the user
+   * dismissed is not asked about either: they already said no.
    */
-  private question(ask: AgentAskState, connectionName: string | null): string | null {
-    if (!ask.canAsk || ask.answer !== 'none' || connectionName === null) return null;
+  private question(ask: AgentAskState, connectionName: string | null, declined: boolean): string | null {
+    if (!ask.canAsk || ask.answer !== 'none' || connectionName === null || declined) return null;
     return openConnectionMessage(connectionName);
   }
 

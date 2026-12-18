@@ -312,6 +312,46 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       expect(rows().map((r) => r.outcome)).toEqual(['INPUT_REQUIRED', 'NOT_OPEN']);
     });
 
+    it.each(['decline', 'cancel'] as const)('does not ask again in the session after the host answered %s', async (action) => {
+      const { socketPath, token } = await start();
+      h.addConnection(CLOSED_ID, 'prod', { shared: true });
+      const { asked, onElicit } = answering(action);
+      const modern = await agentFor(socketPath, token, { modern: true, capabilities: FORM, onElicit });
+      await modern.client.callTool(findOn(CLOSED_ID));
+      const second = await modern.client.callTool(findOn(CLOSED_ID));
+      expect(textOf(second)).toBe(`NOT_OPEN: ${NOT_OPEN_DECLINED_MESSAGE}`);
+      expect(asked).toHaveLength(1);
+      expect(rows().map((r) => r.outcome)).toEqual(['INPUT_REQUIRED', 'NOT_OPEN', 'NOT_OPEN']);
+      // The request stays on screen and keeps counting: the user answered the Agent, not the app.
+      expect(h.svc.getState().connectionRequests).toEqual([
+        expect.objectContaining({ connectionId: CLOSED_ID, lastOutcome: 'refused', count: 2 }),
+      ]);
+    });
+
+    it('does not ask about a pair the user dismissed in the app, and tells the Agent not to retry', async () => {
+      const { socketPath, token } = await start();
+      h.addConnection(CLOSED_ID, 'prod', { shared: true });
+      const { asked, onElicit } = answering('accept');
+      const modern = await agentFor(socketPath, token, { modern: true, capabilities: FORM, onElicit });
+      await modern.client.callTool(findOn(CLOSED_ID));
+      const [request] = h.svc.getState().connectionRequests;
+      h.svc.dismissRequest(request!.sessionId, CLOSED_ID);
+      const second = await modern.client.callTool(findOn(CLOSED_ID));
+      expect(textOf(second)).toBe(`NOT_OPEN: ${NOT_OPEN_DECLINED_MESSAGE}`);
+      expect(asked).toHaveLength(1);
+      expect(rows().map((r) => r.outcome)).toEqual(['INPUT_REQUIRED', 'NOT_OPEN', 'NOT_OPEN']);
+    });
+
+    it('tells an accepted retry the Connection is still opening while its status is connecting', async () => {
+      const { socketPath, token } = await start();
+      h.addConnection(CLOSED_ID, 'prod', { shared: true });
+      const { onElicit } = answering('accept', () => void h.statuses.set(CLOSED_ID, 'connecting'));
+      const modern = await agentFor(socketPath, token, { modern: true, capabilities: FORM, onElicit });
+      const result = await modern.client.callTool(findOn(CLOSED_ID));
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toBe('NOT_OPEN: This Connection is still opening. Call the tool again in a few seconds.');
+    });
+
     it('asks a client that declares a bare elicitation capability', async () => {
       const { socketPath, token } = await start();
       h.addConnection(CLOSED_ID, 'prod', { shared: true });

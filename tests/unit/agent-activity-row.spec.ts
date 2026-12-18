@@ -185,7 +185,44 @@ describe('querySeed', () => {
       queryRaw: '{"status":"shipped"}',
       sort: '{"at":-1}',
       projectionRaw: '{"_id":0}',
+      limit: '5',
     });
+  });
+
+  it('carries the limit the Agent sent, and none when it sent none or something that is not a positive integer', () => {
+    const limitOf = (limit: unknown) => (querySeed(callRow({ request: req(limit === undefined ? {} : { limit }) })) as { limit: string }).limit;
+    expect(limitOf(200)).toBe('200');
+    expect(limitOf(undefined)).toBe('');
+    expect(limitOf(0)).toBe('');
+    expect(limitOf(2.5)).toBe('');
+    expect(limitOf('7')).toBe('');
+  });
+
+  it('reads a limit however the request wrote the number', () => {
+    const limitOf = (token: string) =>
+      (querySeed(callRow({ request: `{"connectionId":"c-shop","database":"shop","collection":"orders","limit":${token}}` })) as { limit: string }).limit;
+    expect(limitOf('1')).toBe('1');
+    expect(limitOf('{"$numberInt":"1"}')).toBe('1');
+    expect(limitOf('{"$numberLong":"7"}')).toBe('7');
+    expect(limitOf('{"$numberDouble":"7.0"}')).toBe('7');
+    expect(limitOf('{"$numberDouble":"2.5"}')).toBe('');
+    expect(limitOf('{"$numberInt":"0"}')).toBe('');
+    expect(limitOf('{"$oid":"507f1f77bcf86cd799439011"}')).toBe('');
+    expect(limitOf('null')).toBe('');
+    expect(limitOf('2.5')).toBe('');
+    expect(limitOf('0')).toBe('');
+    expect(limitOf('-3')).toBe('');
+  });
+
+  it('reads a limit sent as plain JSON too', () => {
+    const plain = JSON.stringify({ connectionId: 'c-shop', database: 'shop', collection: 'orders', limit: 9 });
+    expect(querySeed(callRow({ request: plain }))).toMatchObject({ limit: '9' });
+  });
+
+  it('gives a count no limit, and drops a skip the tab has no field for', () => {
+    const seed = querySeed(callRow({ tool: 'count', request: req({ filter: { a: 1 }, limit: 9, skip: 30 }) }));
+    expect(seed).toMatchObject({ kind: 'find', limit: '' });
+    expect(seed).not.toHaveProperty('skip');
   });
 
   it('seeds an empty filter and blank sort and projection when the Agent sent none', () => {
@@ -283,9 +320,16 @@ describe('the seed loads into the tab the runner then sends unchanged', () => {
     const compiled = compileFindOptions(patch.builder);
     expect(wire(compiled.sort!)).toBe(ejsonStringify(sort));
     expect(wire(compiled.projection!)).toBe(ejsonStringify(projection));
-    // Nothing else of the tab's query is kept: the Agent sent nothing else.
+    // The Agent sent no limit, and nothing else of the tab's query is kept.
     expect(compiled.limit).toBeNull();
     expect(compiled.collation).toBeUndefined();
+  });
+
+  it('runs a find with the limit the Agent sent', () => {
+    const seed = querySeed(callRow({ request: req({ filter: { a: 1 }, limit: 5 }) }));
+    if (seed?.kind !== 'find') throw new Error('expected a find seed');
+    const patch = hydrateFindPayload(findSeedPayload(seed), { ...emptyBuilder(), limit: '20' });
+    expect(compileFindOptions(patch.builder).limit).toBe(5);
   });
 
   it('compiles a count’s seed to no sort and no projection', () => {
@@ -300,11 +344,11 @@ describe('the seed loads into the tab the runner then sends unchanged', () => {
 
   it('writes the payload as a saved find with a blank builder around the seed', () => {
     expect(
-      findSeedPayload({ kind: 'find', connectionId: 'c', database: 'd', collection: 'e', queryRaw: '{"a":1}', sort: '{"b":1}', projectionRaw: '{"c":1}' }),
+      findSeedPayload({ kind: 'find', connectionId: 'c', database: 'd', collection: 'e', queryRaw: '{"a":1}', sort: '{"b":1}', projectionRaw: '{"c":1}', limit: '7' }),
     ).toEqual({
       kind: 'find',
       queryRaw: '{"a":1}',
-      builder: { conditions: [], logic: 'AND', sort: '{"b":1}', limit: '', projection: [], projectionRaw: '{"c":1}' },
+      builder: { conditions: [], logic: 'AND', sort: '{"b":1}', limit: '7', projection: [], projectionRaw: '{"c":1}' },
     });
   });
 });

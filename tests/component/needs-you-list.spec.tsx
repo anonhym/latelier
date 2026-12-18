@@ -226,6 +226,19 @@ describe('Needs you, grouped by Connection', () => {
     expect(h.onNotNow).toHaveBeenCalledWith([expect.objectContaining({ sessionId: 's1' })]);
   });
 
+  it('keeps a single request\'s Not now off while its dismissal runs, and on again once it settled', async () => {
+    const h = mountRequests([asked('s1')]);
+    let settle: () => void = () => {};
+    vi.mocked(h.onNotNow).mockImplementationOnce(() => new Promise<void>((resolve) => (settle = resolve)));
+    const notNow = within(screen.getByTestId('needs-you-request')).getByRole('button', { name: 'Not now' }) as HTMLButtonElement;
+    fireEvent.click(notNow);
+    await waitFor(() => expect(notNow.disabled).toBe(true));
+    fireEvent.click(notNow);
+    expect(h.onNotNow).toHaveBeenCalledTimes(1);
+    await act(async () => settle());
+    expect(notNow.disabled).toBe(false);
+  });
+
   it('keeps separate Connections apart, each its own item', () => {
     mountRequests([asked('s1'), asked('s2'), asked('s3', { connectionId: 'c-logs', connectionName: 'Logs' })]);
     expect(screen.getAllByTestId('needs-you-request-group')).toHaveLength(1);

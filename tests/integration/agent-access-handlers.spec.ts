@@ -961,7 +961,7 @@ describe('agentAccess:* channels', () => {
       const { agent, connectionId, sessionId } = await agentOnClosedShare();
       const before = h.states.length;
       const result = await agent.client.callTool(find(connectionId));
-      expect(textOf(result)).toBe("NOT_OPEN: This Connection is not open. L'Atelier has asked the user to open it; try again after they do.");
+      expect(textOf(result)).toBe("NOT_OPEN: This Connection is not open. L'Atelier has asked the user to open it. Call list_connections to see when its state is \"available\", or ask the user to tell you when it is open.");
       // Not the coalesced push: a new request goes out with the row.
       expect(h.states.slice(before).some((s) => s.connectionRequests.length === 1)).toBe(true);
       expect(await requests()).toEqual([

@@ -203,7 +203,9 @@ export class AgentAccessService {
       refs: deps.refs,
       proposals: deps.proposals,
       onRowWritten: (row, call) => this.onRowWritten(row, call.answered),
-      openDeclined: (sessionId, connectionId) => this.requests.isDismissed(sessionId, connectionId),
+      openDeclined: (sessionId, connectionId) => this.requests.isOpenDeclined(sessionId, connectionId),
+      markOpenDeclined: (sessionId, connectionId) => this.requests.declineInHost(sessionId, connectionId),
+      accessOn: () => this.isEnabled(),
     });
     this.server = new AgentServer({
       userData: deps.userData,

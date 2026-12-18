@@ -71,7 +71,7 @@ import { useAgentAccessState } from '../features/agentAccess/useAgentAccessState
 import { useSidebarMode, type SidebarMode } from '../features/agents/useSidebarMode';
 import { useAgentsTab } from '../features/agents/useAgentsTab';
 import { useNow } from '../features/agents/useNow';
-import { agentsBreadcrumb, agentsTabLabel, HOME_PAGE, type AgentsPage } from '../features/agents/agentsPage';
+import { agentsBreadcrumb, agentsTabLabel, HOME_PAGE, needsYouOnScreen, type AgentsPage } from '../features/agents/agentsPage';
 import { AGENTS_TAB_ID, nthTab, steppedTab, stripOrder } from '../features/agents/tabOrder';
 import { needsYouCount } from '../features/agents/needsYou';
 import { onAgentsPageRequest, takeAgentsPageRequest } from '../features/agents/agentsNav';
@@ -1614,6 +1614,30 @@ function WorkspaceInner() {
     void api.mongo.connect(id).catch((err) => logFailure('connect', err));
   }, []);
 
+  // The same action from an Agents surface (toast, Needs you, Home): the
+  // Connection pane that would show a failed connect is not on screen there, so
+  // the failure is said in a notification as well. A failed connect resolves
+  // with an `error` status (main swallows it); only an IPC failure rejects.
+  const openConnectionFromAgents = React.useCallback(
+    (id: string) => {
+      const fail = (reason: string) => {
+        const name = connectionsRef.current.find((c) => c.id === id)?.name ?? 'the connection';
+        notify.error(`Could not open ${name}. ${reason}`);
+      };
+      void api.conn.touchUsed(id).catch((err) => logFailure('marking the connection used', err));
+      void api.mongo.connect(id).then(
+        (runtime) => {
+          if (runtime.status === 'error') fail(runtime.errorMessage ?? 'The connection failed.');
+        },
+        (err) => {
+          logFailure('connect', err);
+          fail(getErrorMessage(err, 'The connection failed.'));
+        },
+      );
+    },
+    [connectionsRef],
+  );
+
   // Only the Focused Tab's own Connection auto-connects on launch; every
   // other Connection with tabs stays Dormant, keeping launch fast. Fires at
   // most once, guarded on isConnectionActive so an already-connecting/-connected one isn't re-kicked.
@@ -2003,7 +2027,7 @@ function WorkspaceInner() {
       state={agentAccess}
       connections={connections}
       onNavigate={agentsTab.show}
-      openConnection={openConnection}
+      openConnection={openConnectionFromAgents}
       connectDrafts={agentsTab.connectDrafts}
       onConnectAction={agentsTab.connectAction}
       activity={connectionActivity}
@@ -2124,9 +2148,9 @@ function WorkspaceInner() {
         state={agentAccess}
         proposals={openProposals.list}
         proposalsLoaded={openProposals.loaded}
-        agentsMode={sidebarMode === 'agents'}
+        needsYouVisible={needsYouOnScreen(agentsFocused, agentsTab.page)}
         handlers={{
-          onOpenConnection: openConnection,
+          onOpenConnection: openConnectionFromAgents,
           onViewSession: (item) =>
             showAgentsPage({ kind: 'session', sessionId: item.sessionId, agentName: item.agent }),
           onReview: (item) =>

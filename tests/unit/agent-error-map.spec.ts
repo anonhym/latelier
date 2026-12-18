@@ -302,9 +302,9 @@ describe('stackFrames', () => {
 });
 
 describe('the default messages', () => {
-  it('tells the Agent the user was asked to open it, and to try again after they do', () => {
+  it('tells the Agent the user was asked to open it, and how to find out when it is open', () => {
     expect(defaultAgentMessage('NOT_OPEN')).toBe(
-      "This Connection is not open. L'Atelier has asked the user to open it; try again after they do.",
+      "This Connection is not open. L'Atelier has asked the user to open it. Call list_connections to see when its state is \"available\", or ask the user to tell you when it is open.",
     );
   });
   it('tells the Agent not to retry once the user chose not to open it', () => {

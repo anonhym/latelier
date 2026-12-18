@@ -11,7 +11,7 @@ import { useProposalActions } from './useProposalActions';
 const T = themeVars;
 const MONO = 'var(--atelier-font-mono, "JetBrains Mono", monospace)';
 
-export const NEEDS_YOU_EMPTY = 'Nothing needs you. Agents never write; when one needs something, it shows here.';
+export const NEEDS_YOU_EMPTY = 'Nothing needs you. Agents never change your data; when one needs something, it shows here.';
 
 export interface NeedsYouHandlers {
   /** The user's ordinary connect action. */
@@ -105,6 +105,8 @@ function Row({
 }
 
 function RequestRow({ item, handlers, first }: { item: ConnectionRequestItem; handlers: NeedsYouHandlers; first: boolean }) {
+  // The button waits for the dismissal, so a second click cannot send it again.
+  const [dismissing, setDismissing] = React.useState(false);
   return (
     <li data-testid="needs-you-request">
       <Row
@@ -117,7 +119,16 @@ function RequestRow({ item, handlers, first }: { item: ConnectionRequestItem; ha
             <Button size="compact-sm" onClick={() => handlers.onOpenConnection(item.connectionId)}>
               Open {item.connectionName}
             </Button>
-            <Button size="compact-sm" variant="subtle" color="gray" onClick={() => void handlers.onNotNow([item])}>
+            <Button
+              size="compact-sm"
+              variant="subtle"
+              color="gray"
+              disabled={dismissing}
+              onClick={() => {
+                setDismissing(true);
+                void handlers.onNotNow([item]).finally(() => setDismissing(false));
+              }}
+            >
               Not now
             </Button>
           </>

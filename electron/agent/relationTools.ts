@@ -145,6 +145,7 @@ export function runSuggestReferences(input: SuggestReferencesInput, ctx: ToolCon
       text: wrap(result.json, { truncationNote: note }),
       // What was read from the database, which is what the Agent Read Log counts.
       count: docs.length,
+      returned: result.count,
       truncated: applied.length > 0,
       appliedLimits: applied,
     };

@@ -38,7 +38,7 @@ interface Props {
   state: AgentAccessState;
   proposals?: AgentProposal[];
   proposalsLoaded?: boolean;
-  agentsMode?: boolean;
+  needsYouVisible?: boolean;
 }
 
 function mount(initial: Props, opts: { later?: () => Promise<{ ok: true }> } = {}) {
@@ -57,7 +57,7 @@ function mount(initial: Props, opts: { later?: () => Promise<{ ok: true }> } = {
         state={p.state}
         proposals={p.proposals ?? []}
         proposalsLoaded={p.proposalsLoaded ?? true}
-        agentsMode={p.agentsMode ?? false}
+        needsYouVisible={p.needsYouVisible ?? false}
         handlers={handlers}
       />
     </div>
@@ -126,18 +126,18 @@ describe('Agent toasts', () => {
     expect(screen.queryByTestId('agent-toast-fold')).toBeNull();
   });
 
-  it('shows nothing in Agents mode, and an item seen there does not toast on the way back', () => {
-    const m = mount({ state: agentState({ connectionRequests: [request()] }), agentsMode: true });
+  it('shows nothing while the Needs you list is on screen, and an item seen there does not toast later', () => {
+    const m = mount({ state: agentState({ connectionRequests: [request()] }), needsYouVisible: true });
     expect(screen.getByRole('region', { name: 'Agent requests' }).children).toHaveLength(0);
-    m.update({ state: agentState({ connectionRequests: [request()] }), agentsMode: false });
+    m.update({ state: agentState({ connectionRequests: [request()] }), needsYouVisible: false });
     expect(requestCards()).toHaveLength(0);
   });
 
-  it('hides a toast already showing once Agents mode opens, where the item shows in the list', () => {
+  it('hides a toast already showing once the Needs you list is on screen', () => {
     const state = agentState({ connectionRequests: [request()] });
     const m = mount({ state });
     expect(requestCards()).toHaveLength(1);
-    m.update({ state, agentsMode: true });
+    m.update({ state, needsYouVisible: true });
     expect(screen.getByRole('region', { name: 'Agent requests' }).children).toHaveLength(0);
   });
 

@@ -121,22 +121,22 @@ export function AgentToastStack({
   state,
   proposals,
   proposalsLoaded,
-  agentsMode,
+  needsYouVisible,
   handlers,
 }: {
   state: AgentAccessState | null;
   proposals: readonly AgentProposal[];
   proposalsLoaded: boolean;
-  agentsMode: boolean;
+  needsYouVisible: boolean;
   handlers: AgentToastHandlers;
 }) {
   const now = useNow();
   const items = needsYouItems(state, now, proposals, state?.sessions ?? []);
   const [toasts, setToasts] = React.useState<ToastState>(INITIAL_TOASTS);
   // Stepped while rendering: the step returns the same state when nothing changed, so this settles.
-  const next = stepToasts(toasts, { items, agentsMode, proposalsLoaded });
+  const next = stepToasts(toasts, { items, needsYouVisible, proposalsLoaded });
   if (next !== toasts) setToasts(next);
-  const cards = toastCards(next, items, agentsMode);
+  const cards = toastCards(next, items, needsYouVisible);
   const hide = (key: string) => setToasts((s) => hideToast(s, key));
 
   return (

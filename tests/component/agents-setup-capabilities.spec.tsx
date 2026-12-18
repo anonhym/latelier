@@ -62,6 +62,8 @@ describe('Setup & capabilities', () => {
       expect(screen.getByRole('heading', { level: 3, name: group })).toBeTruthy();
     }
     expect(screen.getByText('propose_reference_rule')).toBeTruthy();
+    expect(screen.getByText('get_proposal')).toBeTruthy();
+    expect(screen.getByText('Read the status of a Proposal it filed.')).toBeTruthy();
     // X30 §7: collection stats and server info under Explore, distinct values under Read.
     for (const tool of ['collection_stats', 'server_info', 'distinct']) expect(screen.getByText(tool)).toBeTruthy();
     expect(screen.getByText(/^Collection stats: /)).toBeTruthy();

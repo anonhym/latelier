@@ -49,8 +49,10 @@ import { runGetProposal, runProposeReferenceRule } from './proposalTools.ts';
 export interface ToolOutcome {
   /** Already wrapped in the untrusted-data envelope where it holds anything from the database. */
   text: string;
-  /** Documents or items returned. */
+  /** Documents or items the tool counted: what the Agent Read Log stores. For a tool that reads documents to build its answer, this is the documents read. */
   count: number;
+  /** Items in the answer itself, when that differs from `count`. The result's footer shows this one. */
+  returned?: number;
   truncated?: boolean;
   appliedLimits?: Array<'limit' | 'bytes'>;
   /** Set by `count` when it answered from collection metadata. */
@@ -135,6 +137,9 @@ function defineTool<S extends z.ZodType>(def: {
   };
 }
 
+/** The app's word to an Agent that sees no Connection: who can change that, and where. */
+export const NO_SHARED_CONNECTIONS_NOTE = "No Connection is shared with Agents yet. Ask the user to share one in L'Atelier (Agents page).";
+
 const listConnections = defineTool({
   name: 'list_connections',
   description:
@@ -174,7 +179,11 @@ const listConnections = defineTool({
     return {
       text: wrap(`{"connections":${result.json}}`, {
         truncationNote:
-          appliedLimits.length === 0 ? undefined : listConnectionsNote(result.count, rows.length, appliedLimits),
+          appliedLimits.length === 0
+            ? rows.length === 0
+              ? NO_SHARED_CONNECTIONS_NOTE
+              : undefined
+            : listConnectionsNote(result.count, rows.length, appliedLimits),
       }),
       count: result.count,
       truncated: appliedLimits.length > 0,

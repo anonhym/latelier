@@ -39,6 +39,7 @@ export const TOOL_GROUPS: ReadonlyArray<{ title: string; tools: ReadonlyArray<{ 
         names: ['propose_reference_rule'],
         desc: 'Creates a Proposal for you to review — never a rule. Nothing changes until you accept it.',
       },
+      { names: ['get_proposal'], desc: 'Read the status of a Proposal it filed.' },
     ],
   },
 ];
