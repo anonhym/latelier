@@ -32,6 +32,22 @@ describe('a failed listen is reported in the Agents state', () => {
   });
 
   it.each([
+    ['EACCES', 0o000, 'permission was denied on the socket folder'],
+  ])('reports a probe that fails with %s by its code, not as another listener', async (_code, mode, reason) => {
+    h = createAgentHarness();
+    const path = await h.enable();
+    await h.disable();
+    const other = net.createServer();
+    others.push(other);
+    await new Promise<void>((resolve) => other.listen(path, resolve));
+    fs.chmodSync(path, mode);
+    h.appState.set('agentAccess.enabled', true);
+    await h.svc.settled();
+    expect(h.svc.getState().listenError).toBe(reason);
+    expect(h.log.error).toHaveBeenCalledWith('agent', 'Agent server could not listen', { errCode: 'EACCES', errName: 'Error' });
+  });
+
+  it.each([
     ['EADDRINUSE', 'the socket path is in use'],
     ['EACCES', 'permission was denied on the socket folder'],
     ['EPERM', 'permission was denied on the socket folder'],
@@ -41,7 +57,7 @@ describe('a failed listen is reported in the Agents state', () => {
     const start = vi.spyOn(AgentServer.prototype, 'start').mockRejectedValueOnce(Object.assign(new Error('listen failed /secret/path'), { code }));
     await h.enable().catch(() => undefined);
     expect(h.svc.getState()).toMatchObject({ enabled: true, listenError: reason });
-    expect(h.log.error).toHaveBeenCalledWith('agent', 'Agent server could not listen', { errCode: code });
+    expect(h.log.error).toHaveBeenCalledWith('agent', 'Agent server could not listen', { errCode: code, errName: 'Error' });
     expect(JSON.stringify(vi.mocked(h.log.error).mock.calls)).not.toContain('/secret/path');
 
     await h.disable();

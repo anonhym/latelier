@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type net from 'node:net';
+import net from 'node:net';
 import { createReadFixture, type ReadFixture } from '../helpers/agentFixture';
 import { AgentSession } from '../../electron/agent/AgentSession';
 import { CLOSE_GRACE_MS } from '../../electron/agent/AgentServer';
@@ -48,6 +48,7 @@ describe('switching Agent Access off with a call in flight', () => {
   let f: ReadFixture;
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     f?.m.hold.release();
     await f?.cleanup();
   });
@@ -59,10 +60,14 @@ describe('switching Agent Access off with a call in flight', () => {
       f.m.hold.arm('after');
       const seen = await observedCall(f.socketPath, f.token, { name: 'find', arguments: { ...f.on('orders'), limit: 1 } });
       await f.m.hold.waitEntered(1);
-      // Not awaited: stopping waits for the held call, which waits for the release below.
-      const off = f.h.svc.disable();
-      f.m.hold.release();
-      await off;
+      // Released from inside the drain, so the call is certainly still in flight when it starts.
+      const drain = AgentSession.prototype.drain;
+      vi.spyOn(AgentSession.prototype, 'drain').mockImplementation(function (this: AgentSession, ...args) {
+        f.m.hold.release();
+        return drain.apply(this, args);
+      });
+      await f.h.svc.disable();
+      vi.restoreAllMocks();
       await seen.closed;
       expect(seen.replyText(), `round ${round}`).toMatch(/^ACCESS_OFF: /);
       expect(seen.order, `round ${round}`).toEqual(['reply', 'end', 'close']);
@@ -70,24 +75,78 @@ describe('switching Agent Access off with a call in flight', () => {
     }
   }, 60_000);
 
-  it('turns off within the grace period when a client never lets its socket close, destroying what is left', async () => {
+  /** Server-side sockets never finish their graceful end, as for a peer that stopped reading. */
+  function stickServerSockets() {
+    const end = net.Socket.prototype.end;
+    vi.spyOn(net.Socket.prototype, 'end').mockImplementation(function (this: net.Socket, ...args: unknown[]) {
+      if ((this as net.Socket & { server?: unknown }).server) return this;
+      return (end as (...a: unknown[]) => net.Socket).apply(this, args);
+    } as never);
+  }
+
+  it('turns off within the grace period when a running call\'s socket never finishes closing, and the answer was sent first', async () => {
     f = await createReadFixture();
     await f.db.collection('orders').insertMany([{ _id: 1 }] as never);
-    // A close that never completes, as for a peer that stopped reading: the graceful end is not enough.
-    vi.spyOn(AgentSession.prototype, 'close').mockImplementation(() => undefined);
+    stickServerSockets();
     f.m.hold.arm('after');
     const seen = await observedCall(f.socketPath, f.token, { name: 'find', arguments: { ...f.on('orders'), limit: 1 } });
     await f.m.hold.waitEntered(1);
+    const drain = AgentSession.prototype.drain;
+    vi.spyOn(AgentSession.prototype, 'drain').mockImplementation(function (this: AgentSession, ...args) {
+      f.m.hold.release();
+      return drain.apply(this, args);
+    });
     const startedAt = Date.now();
-    const off = f.h.svc.disable();
-    f.m.hold.release();
-    await off;
+    await f.h.svc.disable();
     expect(Date.now() - startedAt).toBeLessThan(CLOSE_GRACE_MS + 1_500);
     await seen.closed;
-    expect(seen.socket.destroyed).toBe(true);
-    // The answer was queued before the sockets were cut.
     expect(seen.replyText()).toMatch(/^ACCESS_OFF: /);
     expect(seen.order[0]).toBe('reply');
     expect(f.h.svc.socketPath).toBeNull();
+  }, 15_000);
+
+  it('turns off within the grace period when a session closed earlier left its socket open', async () => {
+    f = await createReadFixture();
+    stickServerSockets();
+    const seen = await observedCall(f.socketPath, f.token, { name: 'list_connections', arguments: {} });
+    await vi.waitFor(() => expect(seen.replyText()).not.toBeNull());
+    // The session is closed (and no longer tracked) but its socket never finishes ending.
+    f.h.svc.revokeToken(f.tokenId);
+    await vi.waitFor(() => expect(f.h.svc.sessionCount).toBe(0));
+    const startedAt = Date.now();
+    await f.h.svc.disable();
+    expect(Date.now() - startedAt).toBeLessThan(CLOSE_GRACE_MS + 1_500);
+    await seen.closed;
+    expect(seen.socket.destroyed).toBe(true);
+  }, 15_000);
+
+  it('refuses a call that arrives during the drain at quit, and runs no read for it', async () => {
+    f = await createReadFixture();
+    await f.db.collection('orders').insertMany([{ _id: 1 }] as never);
+    f.m.hold.arm('after');
+    const first = await observedCall(f.socketPath, f.token, { name: 'find', arguments: { ...f.on('orders'), limit: 1 } });
+    await f.m.hold.waitEntered(1);
+    const drain = AgentSession.prototype.drain;
+    let draining!: () => void;
+    const started = new Promise<void>((resolve) => (draining = resolve));
+    vi.spyOn(AgentSession.prototype, 'drain').mockImplementation(function (this: AgentSession, ...args) {
+      draining();
+      return drain.apply(this, args);
+    });
+    const stopping = f.h.svc.stop();
+    await started;
+    // The same session sends a second call while the first is still running.
+    const replies: string[] = [];
+    first.socket.on('data', (c: Buffer) => replies.push(c.toString('utf8')));
+    const envelope = { _meta: { 'io.modelcontextprotocol/protocolVersion': MODERN, 'io.modelcontextprotocol/clientCapabilities': {} } };
+    first.socket.write(
+      `${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'find', arguments: { ...f.on('orders'), limit: 1 }, ...envelope } })}\n`,
+    );
+    await vi.waitFor(() => expect(replies.join('')).toContain('"id":2'));
+    expect(replies.join('')).toContain("CANCELLED: L'Atelier is closing, so this call was stopped.");
+    f.m.hold.release();
+    await stopping;
+    expect(f.m.hold.entered).toBe(1);
+    expect(f.rows().filter((r) => r.tool === 'find')).toHaveLength(1);
   }, 15_000);
 });

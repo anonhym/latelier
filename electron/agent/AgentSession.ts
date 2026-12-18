@@ -13,6 +13,7 @@ import type { AgentSessionRepo } from '../db/repositories/AgentSessionRepo.ts';
 import type { Logger } from '../log.ts';
 import type { AgentSessionIdentity } from './AgentGate.ts';
 import type { AgentAskState, AgentToolRunner } from './AgentToolRunner.ts';
+import { APP_STOPPED_MESSAGE } from './errorMap.ts';
 import { sessionRecordFailedLine } from './handshake.ts';
 import {
   OPEN_CONNECTION_KEY,
@@ -111,6 +112,8 @@ export class AgentSession {
   /** `tools/call` handlers that have not yet returned their answer to the SDK. */
   private inFlight = 0;
   private idleWaiters: Array<() => void> = [];
+  /** Set by a drain at quit: a call that arrives now is refused unread, so nothing starts after the user quit. */
+  private refusingNew = false;
 
   constructor(deps: AgentSessionDeps) {
     this.deps = deps;
@@ -197,7 +200,8 @@ export class AgentSession {
    * `budgetMs`, whichever is first. Closing after this ends the socket with
    * the answers already queued ahead of the FIN.
    */
-  async drain(budgetMs: number): Promise<void> {
+  async drain(budgetMs: number, refuseNew = false): Promise<void> {
+    if (refuseNew) this.refusingNew = true;
     if (this.inFlight > 0) {
       let timer: NodeJS.Timeout | undefined;
       const idle = new Promise<void>((resolve) => this.idleWaiters.push(resolve));
@@ -241,6 +245,9 @@ export class AgentSession {
     const entries = toolListEntries(this.deps.tools);
     server.setRequestHandler('tools/list', () => ({ tools: entries }));
     server.setRequestHandler('tools/call', async (request, ctx) => {
+      if (this.refusingNew) {
+        return { isError: true, content: [{ type: 'text' as const, text: `CANCELLED: ${APP_STOPPED_MESSAGE}` }] };
+      }
       const modern = era === 'modern';
       const { envelope, inputResponses, droppedInputResponseKeys } = ctx.mcpReq;
       // Per call: in the modern era nothing ties one request's client info to the next, and calls can overlap.

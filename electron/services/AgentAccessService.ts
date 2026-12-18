@@ -909,7 +909,7 @@ export class AgentAccessService {
       // Caught here, not by `enqueue`, so the state can say why nothing is listening.
       const errCode = (err as NodeJS.ErrnoException | undefined)?.code;
       this.listenError = listenErrorReason(errCode);
-      this.deps.log.error('agent', 'Agent server could not listen', { errCode });
+      this.deps.log.error('agent', 'Agent server could not listen', { errCode, errName: err instanceof Error ? err.name : typeof err });
     }
     this.installBridge();
   }
