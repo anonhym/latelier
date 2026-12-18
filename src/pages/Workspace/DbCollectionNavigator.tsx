@@ -9,7 +9,7 @@ import {
   type RowComponentProps,
 } from 'react-window';
 import type { CollectionInfo, DbInfo } from '@shared/ipc';
-import type { ConnectionSummary, ProbeErrorCode } from '@shared/types';
+import type { ConnectionSummary, EffectiveNote, ProbeErrorCode } from '@shared/types';
 import { api } from '../../api/atelier';
 import { logFailure } from '../../utils/rendererLog';
 import { copyToClipboard } from '../../utils/clipboard';
@@ -28,6 +28,9 @@ import {
 } from '../../components/ContextMenu';
 import { CreateCollectionDrawer } from './CreateCollectionDrawer';
 import { RenameCollectionModal } from './RenameCollectionModal';
+import { NoteEditDialog } from '../../features/notes/NoteEditDialog';
+import { noteFor } from '../../features/notes/noteLookup';
+import { useConnectionNotes } from '../../features/notes/notesStore';
 import { ModifyViewModal } from './ModifyViewModal';
 import { SaveAsViewModal } from './Aggregation/SaveAsViewModal';
 import { ImportDialog } from './ImportDialog';
@@ -373,6 +376,9 @@ export function DbCollectionNavigator({
       : emptyCache();
   // Gate is the pool's live-client flag, never `cache` (which outlives a drop within a session).
   const isConnected = expandedConn?.status === 'connected';
+  // Only the expanded, connected Connection is listed: the tree shows one Connection's databases at a time, and Notes of a disconnected one are not worth a list per row.
+  const { notes: connectionNotes } = useConnectionNotes(isConnected ? connectionId : null);
+  const [noteTarget, setNoteTarget] = React.useState<{ connectionId: string; dbName: string; collection?: string } | null>(null);
   const dbExpanded = React.useMemo(
     () => (connectionId ? ownGet(expanded, connectionId) ?? {} : {}),
     [expanded, connectionId],
@@ -1130,6 +1136,12 @@ export function DbCollectionNavigator({
     { kind: 'sep' },
     { kind: 'item', label: 'Copy name', icon: I.copy, onClick: () => void copyToClipboard(row.coll.name, 'Collection name copied to the clipboard.') },
     { kind: 'item', label: 'Copy namespace', icon: I.copy, onClick: () => void copyToClipboard(`${row.dbName}.${row.coll.name}`, 'Namespace copied to the clipboard.') },
+    {
+      kind: 'item',
+      label: 'Edit note…',
+      icon: I.edit,
+      onClick: () => setNoteTarget({ connectionId: row.connectionId, dbName: row.dbName, collection: row.coll.name }),
+    },
     { kind: 'sep' },
     {
       kind: 'item',
@@ -1197,7 +1209,7 @@ export function DbCollectionNavigator({
         }),
       destructive: true,
     },
-  ], [openFromRow, setRenameTarget, setModifyViewTarget, openDuplicateView, setDropCollTarget, setImportTarget, onOpenReferences]);
+  ], [openFromRow, setRenameTarget, setModifyViewTarget, openDuplicateView, setDropCollTarget, setImportTarget, setNoteTarget, onOpenReferences]);
 
   const buildDbMenu = React.useCallback((row: Extract<TreeRow, { kind: 'db' }>): MenuItem[] => [
     {
@@ -1213,6 +1225,12 @@ export function DbCollectionNavigator({
       onClick: () => refreshDb(row.connectionId, row.db.name),
     },
     { kind: 'item', label: 'Copy DB name', icon: I.copy, onClick: () => void copyToClipboard(row.db.name, 'Database name copied to the clipboard.') },
+    {
+      kind: 'item',
+      label: 'Edit note…',
+      icon: I.edit,
+      onClick: () => setNoteTarget({ connectionId: row.connectionId, dbName: row.db.name }),
+    },
     { kind: 'sep' },
     {
       kind: 'item',
@@ -1221,7 +1239,7 @@ export function DbCollectionNavigator({
       onClick: () => setDropDbTarget({ connectionId: row.connectionId, dbName: row.db.name }),
       destructive: true,
     },
-  ], [refreshDb, setCreateCollDb, setDropDbTarget]);
+  ], [refreshDb, setCreateCollDb, setDropDbTarget, setNoteTarget]);
 
   const buildConnectionMenu = React.useCallback((
     row: Extract<TreeRow, { kind: 'connection' }>,
@@ -1388,6 +1406,8 @@ export function DbCollectionNavigator({
       onCreateCollection,
       handleCollClick,
       onRowContextMenu,
+      notes: connectionNotes,
+      notesConnectionId: isConnected ? connectionId : null,
     }),
     [
       displayedRows,
@@ -1410,6 +1430,8 @@ export function DbCollectionNavigator({
       onCreateCollection,
       handleCollClick,
       onRowContextMenu,
+      connectionNotes,
+      connectionId,
     ],
   );
 
@@ -1583,6 +1605,16 @@ export function DbCollectionNavigator({
         />
       )}
 
+      {noteTarget && (
+        <NoteEditDialog
+          connectionId={noteTarget.connectionId}
+          dbName={noteTarget.dbName}
+          collection={noteTarget.collection}
+          returnFocusTo={menuTrigger}
+          onClose={() => setNoteTarget(null)}
+        />
+      )}
+
       {modifyViewTarget && (
         <ModifyViewModal
           connectionId={modifyViewTarget.connectionId}
@@ -1673,6 +1705,10 @@ interface NavRowProps {
   onCreateCollection: (connectionId: string, dbName: string) => void;
   handleCollClick: (e: React.MouseEvent, row: Extract<TreeRow, { kind: 'coll' }>) => void;
   onRowContextMenu: (e: React.MouseEvent, row: TreeRow) => void;
+  /** The expanded Connection's effective Notes, read through the shared store. */
+  notes: readonly EffectiveNote[];
+  /** The Connection those Notes belong to; a row of any other Connection shows none. */
+  notesConnectionId: string | null;
 }
 
 function NavRowImpl({
@@ -1699,6 +1735,8 @@ function NavRowImpl({
   onCreateCollection,
   handleCollClick,
   onRowContextMenu,
+  notes,
+  notesConnectionId,
 }: RowComponentProps<NavRowProps>) {
   const row = rows[index]!;
   // #66 — guarded by `isNavigableRow` too: only these three kinds carry the
@@ -1758,6 +1796,7 @@ function NavRowImpl({
         onContextMenu={(e) => onRowContextMenu(e, row)}
         onRefresh={() => refreshDb(row.connectionId, row.db.name)}
         onCreateCollection={() => onCreateCollection(row.connectionId, row.db.name)}
+        note={row.connectionId === notesConnectionId ? noteFor(notes, row.db.name)?.text : undefined}
       />
     );
   } else if (row.kind === 'skeleton') {
@@ -1801,6 +1840,7 @@ function NavRowImpl({
         dimmed={!isConnected}
         onClick={(e) => handleCollClick(e, row)}
         onContextMenu={(e) => onRowContextMenu(e, row)}
+        note={row.connectionId === notesConnectionId ? noteFor(notes, row.dbName, row.coll.name)?.text : undefined}
       />
     );
   }
@@ -2169,9 +2209,12 @@ function DbRow({
   onContextMenu,
   onRefresh,
   onCreateCollection,
+  note,
 }: {
   T: Theme;
   row: Extract<TreeRow, { kind: 'db' }>;
+  /** The Database's Note, shown as the row's tooltip. */
+  note?: string;
   isActiveDb: boolean;
   isFocused: boolean;
   dimmed: boolean;
@@ -2189,6 +2232,7 @@ function DbRow({
       aria-level={2}
       aria-expanded={row.isExpanded}
       data-testid={`nav-db-${row.db.name}`}
+      title={note}
       // #58 — see ConnectionRow's comment: no `tabIndex`, real focus stays
       // on the container, this row is only named via `aria-activedescendant`.
       onClick={onClick}
@@ -2319,6 +2363,20 @@ function HoverBarButton({
   );
 }
 
+/** The kind of Collection, when it is not a plain one, then its Note. */
+function collTitle(coll: CollectionInfo, note: string | undefined): string | undefined {
+  const kind =
+    coll.type === 'view'
+      ? 'View'
+      : coll.type === 'timeseries'
+        ? 'Time-series'
+        : coll.capped
+          ? 'Capped collection'
+          : undefined;
+  if (kind && note) return `${kind}\n${note}`;
+  return kind ?? note;
+}
+
 function CollRow({
   T,
   row,
@@ -2326,9 +2384,12 @@ function CollRow({
   dimmed,
   onClick,
   onContextMenu,
+  note,
 }: {
   T: Theme;
   row: Extract<TreeRow, { kind: 'coll' }>;
+  /** The Collection's Note, appended to the row's tooltip. */
+  note?: string;
   isFocused: boolean;
   dimmed: boolean;
   onClick: (e: React.MouseEvent) => void;
@@ -2352,15 +2413,7 @@ function CollRow({
       // on the container, this row is only named via `aria-activedescendant`.
       onClick={onClick}
       onContextMenu={onContextMenu}
-      title={
-        coll.type === 'view'
-          ? 'View'
-          : coll.type === 'timeseries'
-            ? 'Time-series'
-            : coll.capped
-              ? 'Capped collection'
-              : undefined
-      }
+      title={collTitle(coll, note)}
       style={{
         display: 'flex',
         alignItems: 'center',

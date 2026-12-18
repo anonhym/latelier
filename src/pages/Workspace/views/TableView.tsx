@@ -40,6 +40,8 @@ import { useCopiedFlash } from './useCopiedFlash';
 import { useResultCopyOrigin } from './useResultCopyOrigin';
 import { useCopyFormat } from './useCopyFormat';
 import { copyDocument, copyShortcutOf } from './copyShortcut';
+import { useConnectionNotes } from '../../../features/notes/notesStore';
+import { noteFor } from '../../../features/notes/noteLookup';
 import { useDeepPaths } from './useDeepPaths';
 import { useDocMenu } from './useDocMenu';
 import { useScrollMemory } from './useScrollMemory';
@@ -1141,6 +1143,8 @@ export function TableView({
   onRefOpen,
 }: TableViewProps) {
   const { state, actions, meta } = useCollectionWorkspace();
+  // The header tooltip shows a field's Note; the store is the same copy every other surface reads.
+  const { notes } = useConnectionNotes(meta.connectionId || null);
   const onEditDoc = actions.openEdit;
   const onDeleteDoc = actions.openDelete;
   const canDelete = !meta.isView && !meta.isReadOnly;
@@ -1852,6 +1856,12 @@ export function TableView({
             : col.kind === 'computed'
               ? label
               : undefined;
+          const noteText = col.kind === 'field' ? noteFor(notes, meta.dbName, meta.collection, col.field)?.text : undefined;
+          const headerTitleWithNote = noteText
+            ? headerTitle
+              ? `${headerTitle}\n\nNote: ${noteText}`
+              : `Note: ${noteText}`
+            : headerTitle;
           const labelContent = (
             <>
               <span
@@ -1879,7 +1889,7 @@ export function TableView({
               key={col.field}
               role="columnheader"
               aria-sort={ariaSortFor(sortable, dir)}
-              title={headerTitle}
+              title={headerTitleWithNote}
               data-testid={`table-header-${col.field}`}
               onContextMenu={
                 col.kind === 'field'

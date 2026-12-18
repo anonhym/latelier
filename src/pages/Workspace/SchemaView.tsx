@@ -349,6 +349,9 @@ function SchemaRow({
     <tr
       style={{ borderBottom: `1px solid ${T.border}` }}
       onContextMenu={(e) => {
+        // A right-click inside a Note's textarea (or any text field) keeps the native cut/copy/paste menu.
+        const t = e.target;
+        if (t instanceof HTMLElement && t.closest('input, textarea, [contenteditable=""], [contenteditable="true"]')) return;
         e.preventDefault();
         onMenu(entry.path, e.clientX, e.clientY, null);
       }}
