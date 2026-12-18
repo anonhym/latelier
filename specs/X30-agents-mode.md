@@ -6,7 +6,7 @@
 
 ## Purpose
 
-[X27](./X27-agent-access.md) let Agents read shared Connections, but in the app they were scattered over seven places: a Settings section, a status-bar control, four Share menus and a token window. None of them answered what a user asks: which Connections can an Agent reach, which Agent is this, what did it do, and does it want something from me. X30 gives Agents one place. The sidebar switches between **Databases**, today's navigator, and **Agents**, which lists only Agents and their sessions. Each item opens in one Agents tab: Home, an Agent, a session. In Databases mode, requests that need the user still arrive as toasts, and a badge on the switch keeps the count.
+[X27](./X27-agent-access.md) let Agents read shared Connections, but in the app they were scattered over seven places: a Settings section, a status-bar control, four Share menus and a token window. None of them answered what a user asks: which Connections can an Agent reach, which Agent is this, what did it do, and does it want something from me. X30 gives Agents one place. The sidebar switches between **Databases**, today's navigator, and **Agents**, which lists only Agents and their sessions. Each item opens in one Agents tab: Home, an Agent, a session. Requests that need the user arrive as toasts wherever the Needs you list is not on screen, and a badge on the switch keeps the count.
 
 ## Scope
 
@@ -18,7 +18,7 @@
 - **Agent page**: the token's sessions, copying its setup again, renaming and revoking it.
 - **Connect an Agent**: the guided copy-paste-connect panel on X27 §16.8.
 - **Setup & capabilities**: the Agent Access switch, the bridge, troubleshooting, and what Agents can and cannot do.
-- Toasts and the badge in Databases mode.
+- Toasts and the badge outside the Needs you list (§10.1).
 - Agent calls in a collection's History popover.
 - Settings → Agent Access reduced to a pointer.
 - The command palette entries and the `agents.share` hint.
@@ -195,7 +195,7 @@ Agent calls on a collection appear in its Saved | History popover ([W10 §6](./W
   - Proposal: **Review** (switches to Agents mode on it), **Later** (hides the toast; the item stays in Needs you).
 - A request toast **stays until acted on or dismissed** (✕). Dismissing hides the toast only; the badge keeps the item.
 - From the fourth open request toast, they fold into one: "{n} Agent requests" with **Open Agents**.
-- No toast is shown while the Needs you list is on screen: the Agents tab in front, on Home. The item appears in the list in place. Agents mode alone does not suppress it: with a collection tab in front, or on another Agents page, the toast shows as in Databases mode.
+- No toast is shown while the Needs you list is on screen: the Agents tab in front, on Home. The item appears in the list in place. Agents mode alone does not suppress it: with a collection tab in front, or on another Agents page, the toast shows as in Databases mode. That includes a session page, although it lists that session's own requests (§5.2): the toast is for requests from any session, and a second sign of one that is on screen costs less than missing one that is not.
 - **Open {Connection}** on a toast, in Needs you or on Home is the user's ordinary connect action. If it fails, a notification says "Could not open {Connection}. {reason}", since the Connection pane that would show the error is not on screen.
 - The region is `role="region"` with `aria-label="Agent requests"`; each toast is `role="status"` and never takes focus.
 
@@ -271,7 +271,9 @@ Settled for §19 on 2026-12-10, inside the approved layout, with no new canvas r
 **Unit**
 
 - `needs-you.spec.ts`: merging Connection requests and Proposals, the badge count (Later excluded), ordering.
-- `agent-toasts.spec.ts`: one toast per new item, updates in place, the fold from the fourth, none in Agents mode.
+- `agent-toasts.spec.ts`: one toast per new item, updates in place, the fold from the fourth, none while the Needs you list is on screen.
+- `agents-open-connection.spec.tsx`: a toast with a collection tab in front in Agents mode and on another Agents page, none on Home; a connect that resolves with status `error`, and one that rejects, each show "Could not open {Connection}. {reason}"; a connect that succeeds shows nothing.
+- `agent-activity-row.spec.ts`: the seed carries a find's limit, as a plain number or a BSON number, and none for a count, a missing limit or a value that is not a positive integer.
 - `prefKeys.spec.ts` (extend): `sidebar.mode` accepts the two values only.
 
 **Component** (mocked `window.atelier`)
@@ -287,7 +289,7 @@ Settled for §19 on 2026-12-10, inside the approved layout, with no new canvas r
 **E2E**
 
 - Turn on, share, connect through the panel with a stubbed confirm, start the built bridge with the copied setup's token, and see the session appear in the sidebar, its calls in Activity, and the checklist complete.
-- With a shared Connection closed, an Agent's call raises a toast in Databases mode; Open connects it; the request leaves Needs you.
+- With a shared Connection closed, an Agent's call raises a toast in Databases mode (and in Agents mode off Home, which the component tests cover); Open connects it; the request leaves Needs you.
 
 ## 18. Definition of done
 
