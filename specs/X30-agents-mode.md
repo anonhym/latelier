@@ -44,7 +44,7 @@
 
 - **Agents mode**: the sidebar showing Agents instead of databases.
 - **Agents tab**: the one workspace tab that shows Agents pages.
-- **Needs you**: the list of open requests from Agents: Connection requests (X27 §16.6) and `pending` Proposals (X28). A `later` Proposal is listed apart, under Later, and is not counted.
+- **Needs you**: the list of open requests from Agents: Connection requests (X27 §16.6) and `pending` Proposals (X28). A `later` Proposal is listed apart, under Not now, and is not counted.
 - **Session**: one Agent client connection (X27 §16.2), live or ended.
 
 X27 §1's terms are kept in every string. "MCP" appears only where the user must match a client's own wording ("Add L'Atelier to Claude Code (MCP)").
@@ -97,7 +97,7 @@ From top to bottom:
 
 - **Header**: "Agents", one status line ("Agent Access is on · 3 live sessions from 2 Agents", "Agent Access is off", "Bridge not installed"), and **All activity** and **+ Connect an Agent**.
 - **Setup.** While Agent Access is off, or no Connection is shared, or no session has ever been recorded, a checklist comes first: **Turn on Agent Access** (X27 §3.1's main dialog), **Share a Connection** (scrolls to the table below), **Connect an Agent** (§6). Each step is ticked from real state; the last ticks when the first session is recorded. It shows whenever one of the three is not true, so turning Agent Access off later brings it back with the other steps already ticked.
-- **Needs you** (§8): every open request from every session, newest first, with Later collapsed below.
+- **Needs you** (§8): every open request from every session, newest first, with Not now collapsed below.
 - **Connections Agents can reach**: every saved Connection, shared ones first, then by name with `localeCompare`. Columns:
   - the Connection, with its status dot and the last privilege result as a pill: read-only, can write or cannot verify (X27 §3.3);
   - **Shared**, a switch. Turning it on calls `agentAccess:set-shared`, so main's dialog and privilege check run as today. Turning it off is immediate;
@@ -107,7 +107,7 @@ From top to bottom:
   - an action: **Open** on a shared Connection that is not open.
 
   A row with an open Connection request is tinted with the warning colour and names the Agent that asked. Under the table: "An Agent sees a Connection only while it is shared and open."
-- **All activity**: the whole Agent Read Log in this tab, as the session page's Activity (§5.2) with filters for Agent, Connection and outcome.
+- **All activity**: the whole Agent Read Log in this tab, as the session page's Activity (§5.2) with filters for Agent (revoked ones included, §19.6), Connection and outcome.
 
 ### 5.2 Session page
 
@@ -174,9 +174,19 @@ One list model, used on Home, on a session page and by the toasts:
 | Kind | Sentence | Actions |
 | --- | --- | --- |
 | Connection request | "**{Agent}** asked for **{Connection}**. It is shared, but not open, so the call was refused", or "… so the call is waiting for you" when the client paused it ([X29 §4](./X29-agent-access-mcp-2026.md)); then accept in {client} to continue. Meta: client · folder · time · `{tool} on {db.collection}` | **Open {Connection}** (the user's ordinary connect action) · **Not now** (`agentAccess:dismiss-request`) |
-| Proposal (`pending`) | "**{Agent}** proposes a Reference Rule `{source} → {target}`" Meta: client · folder · time | **Review** (opens it in the session page, with X28 §5's reason and check) · **Decline** (X28's Never for this pair, after an app confirm) |
+| Proposal (`pending`) | "**{Agent}** proposes a Reference Rule `{source} → {target}`" Meta: client · folder · time | **Review** (opens it in the session page, with X28 §5's reason and check) · **Decline** (X28's decline, after an app confirm) |
 
-- Newest first. Later Proposals sit under a collapsed **Later ({n})**, each with **Review** and **Move back**.
+- Newest first. Proposals set aside sit under a collapsed **Not now ({n})**, each with **Review** and **Move back**.
+- **One word per action**, on the toasts, in Needs you and on the Proposal card and strip, kept in one module (`actionWords.ts`) that a new kind of item reuses:
+
+| Action | Word |
+| --- | --- |
+| Set an item aside; it can come back | **Not now** |
+| Bring a set-aside item back | **Move back** |
+| Refuse this item; for a Proposal this also stops the Agent proposing the pair again, so it asks an app confirm ("Decline this Proposal?") | **Decline** |
+| Open a Proposal for a decision | **Review** |
+
+  "Later" and "Never for this pair" are retired words in Agents mode. X26's discovery strip is not an Agent surface and keeps its own wording.
 - The badge counts Connection requests and `pending` Proposals only.
 - An empty list says "Nothing needs you. Agents never change your data; when one needs something, it shows here."
 
@@ -197,12 +207,14 @@ Agent calls on a collection appear in its Saved | History popover ([W10 §6](./W
 - A toast for each **new** Needs you item: one per Connection request (a later refusal of the same pair updates it, never adds one) and one per new `pending` Proposal. Ordinary Agent calls never toast.
 - Newest on top, bottom right, above the status bar. Each shows the sentence of §8 and two actions:
   - Connection request: **Open {Connection}**, **View session**;
-  - Proposal: **Review** (switches to Agents mode on it), **Later** (hides the toast; the item stays in Needs you).
+  - Proposal: **Review** (switches to Agents mode on it), **Not now** (hides the toast and sets the Proposal aside; it waits under Not now in Needs you).
 - A request toast **stays until acted on or dismissed** (✕). Dismissing hides the toast only; the badge keeps the item.
 - From the fourth open request toast, they fold into one: "{n} Agent requests" with **Open Agents**.
+- Proposal toasts fold on their own count, from the fourth: "{n} Proposals from {Agent}" when they all come from one Agent, else "{n} Agent Proposals", with **Open**, which shows the Proposals in Needs you and hides the toasts. The fold stands where the newest of them stood. A new kind of Needs you item folds by the same rule.
 - No toast is shown while the Needs you list is on screen: the Agents tab in front, on Home. The item appears in the list in place. Agents mode alone does not suppress it: with a collection tab in front, or on another Agents page, the toast shows as in Databases mode. That includes a session page, although it lists that session's own requests (§5.2): the toast is for requests from any session, and a second sign of one that is on screen costs less than missing one that is not.
 - **Open {Connection}** on a toast, in Needs you or on Home is the user's ordinary connect action. If it fails, a notification says "Could not open {Connection}. {reason}", since the Connection pane that would show the error is not on screen.
-- The region is `role="region"` with `aria-label="Agent requests"`; each toast is `role="status"` and never takes focus.
+- The region is `role="region"` with `aria-label="Agent requests"` and is one polite live region (`aria-live="polite"`, `aria-relevant="additions"`), so a new toast is announced and none takes focus. A toast carries no role of its own, so nothing nests.
+- Each ✕ is named for what it closes: "Dismiss request for {Connection}", "Dismiss Proposal from {Agent}", "Dismiss {n} Agent requests", "Dismiss {n} Proposals from {Agent}". A Needs you button that acts on one session names it too ("Not now: {request}").
 
 ### 10.2 What moves out of Databases mode
 
@@ -278,7 +290,7 @@ Settled for §19 on 2026-12-10, inside the approved layout, with no new canvas r
 
 **Unit**
 
-- `needs-you.spec.ts`: merging Connection requests and Proposals, the badge count (Later excluded), ordering.
+- `needs-you.spec.ts`: merging Connection requests and Proposals, the badge count (Not now excluded), ordering.
 - `agent-toasts.spec.ts`: one toast per new item, updates in place, the fold from the fourth, none while the Needs you list is on screen.
 - `agents-open-connection.spec.tsx`: a toast with a collection tab in front in Agents mode and on another Agents page, none on Home; a connect that resolves with status `error`, and one that rejects, each show "Could not open {Connection}. {reason}"; a connect that succeeds shows nothing.
 - `agent-activity-row.spec.ts`: the seed carries a find's limit, as a plain number or a BSON number, and none for a count, a missing limit or a value that is not a positive integer.
@@ -342,13 +354,13 @@ A real profile had 61 sessions, 59 of them with no call. The Agent page blanked 
 - The tab label and the last crumb read "{folder or client} · {start}", the start as "today 09:12" or a local date, so sessions in one folder differ.
 - The page reads its session with `agentAccess:get-session`, and the Reached pills from `agentAccess:session-reached`; it no longer pages through every session or every call.
 - Each **Reached** pill opens All activity filtered to this session and that Connection.
-- **Previous session** and **Next session** buttons move through the same Agent's sessions by start time, skipping ended ones with no call. Each is disabled at the end of the list.
+- **Previous session** and **Next session** buttons move through the same Agent's sessions by start time, skipping ended ones with no call. Each is disabled at the end of the list. Both are read again when another session starts, so **Next session** enables on the newest session's page when a newer one starts.
 - A read that fails says "Could not load this session." with **Retry**. "Not in the Agent Read Log any more" is kept for a session that is truly gone.
 
 ### 19.6 All activity
 
 - **Columns**: Time, **Agent** (the Agent's name and the client, opening the session; only on tables that span sessions), Tool, **Target** (the Connection, then `db.collection`; the Connection is always shown), Result.
-- **Filters**: Agent, Connection, Tool, Outcome (All · OK · Refused · Failed), **Time** (Any time, Last hour, Last 24 hours, Last 7 days, Last 30 days), and a **Session** chip when the page was opened for one session, removable like the namespace chip. The Connection and Tool options come from `agentAccess:list-call-facets`, so a Connection deleted since still filters by its last name.
+- **Filters**: Agent, Connection, Tool, Outcome (All · OK · Refused · Failed), **Time** (Any time, Last hour, Last 24 hours, Last 7 days, Last 30 days), and a **Session** chip when the page was opened for one session, removable like the namespace chip. The Connection and Tool options come from `agentAccess:list-call-facets`, so a Connection deleted since still filters by its last name. The Agent options come from the same read (every Agent with a call in the log, merged with the Agents that exist now); one whose token was revoked reads "{name} (revoked)", so its calls can still be isolated.
 - The detail panel gains **View session** when the row has one.
 - The table fills the page and is virtualized with `react-window`. It is a `role="grid"` with a header row screen readers read and `aria-rowcount`. Arrow keys move between rows, Enter or Space opens a row's detail, and older rows load as the end comes into view. When an older read fails, the rows already shown stay, and "Could not load older calls." appears beside a **Retry** button that reads the same page again; a failure is never taken for the end of the log.
 - The time cell's tooltip is the local date and time, never the stored UTC text.

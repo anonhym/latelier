@@ -2,6 +2,7 @@ import { Button, Loader } from '@mantine/core';
 import { IconLink } from '@tabler/icons-react';
 import { themeVars } from '../../theme/themeVars';
 import type { AgentProposal, AgentProposalCheck } from '@shared/types';
+import { DECLINE, MOVE_BACK, NOT_NOW } from './actionWords';
 import { ago } from './agentsTime';
 import { addLabel, backerLine, checkSegments, checkTone, proposalPairText, proposalWho, reasonLabel } from './proposalView';
 import { useFamilyOf, useProposalCheck, type ProposalActions } from './useProposalActions';
@@ -96,7 +97,7 @@ export function ProposalReasons({ proposal, withBackers }: { proposal: AgentProp
   );
 }
 
-/** Add Reference Rule (or Add anyway), Save for the Family, Not now or Move back, Never for this pair. */
+/** Add Reference Rule (or Add anyway), Save for the Family, Not now or Move back, Decline. */
 export function ProposalDecisions({
   proposal,
   actions,
@@ -107,7 +108,7 @@ export function ProposalDecisions({
   /** The surface's one set of actions, so a decision in flight holds every other way out. */
   actions: ProposalActions;
   check: AgentProposalCheck | null;
-  /** The strip reads right to left (Never, Not now, Add); a card left to right. */
+  /** The strip reads right to left (Decline, Not now, Add); a card left to right. */
   order: 'card' | 'strip';
 }) {
   const family = useFamilyOf(proposal.connectionId);
@@ -124,16 +125,16 @@ export function ProposalDecisions({
   const notNow =
     proposal.status === 'later' ? (
       <Button key="back" size="compact-sm" variant="default" disabled={actions.busy} onClick={() => void actions.reopen()}>
-        Move back
+        {MOVE_BACK}
       </Button>
     ) : (
       <Button key="later" size="compact-sm" variant="default" disabled={actions.busy} onClick={() => void actions.later()}>
-        Not now
+        {NOT_NOW}
       </Button>
     );
   const never = (
     <Button key="never" size="compact-sm" variant="subtle" color="gray" disabled={actions.busy} onClick={() => void actions.decline()}>
-      Never for this pair
+      {DECLINE}
     </Button>
   );
   const buttons = order === 'card' ? [add, forFamily, notNow, never] : [never, notNow, forFamily, add];

@@ -44,7 +44,7 @@ function mount(
   } = {},
 ) {
   const rows = opts.rows ?? [];
-  let facets = opts.facets ?? { connections: [], tools: [] };
+  let facets = opts.facets ?? { connections: [], tools: [], agents: [] };
   const queries: AgentCallsQuery[] = [];
   const listeners = new Set<(c: AgentCallSummary) => void>();
   const listCalls = vi.fn(async (q: AgentCallsQuery) => {
@@ -168,7 +168,7 @@ describe('All activity: the filters', () => {
   it('offers the Connections and tools of the log, a Connection deleted since by its last name', async () => {
     mount({
       connections: [SHOP],
-      facets: { connections: [{ id: 'c-shop', name: 'Shop (old name)' }, { id: 'c-gone', name: 'Legacy' }, { id: 'c-nameless', name: null }], tools: ['find', 'aggregate'] },
+      facets: { connections: [{ id: 'c-shop', name: 'Shop (old name)' }, { id: 'c-gone', name: 'Legacy' }, { id: 'c-nameless', name: null }], tools: ['find', 'aggregate'], agents: [] },
     });
     await waitFor(() => expect((screen.getByLabelText('Tool') as HTMLSelectElement).options.length).toBe(3));
     const labels = (name: string) => [...(screen.getByLabelText(name) as HTMLSelectElement).options].map((o) => o.textContent);
@@ -190,8 +190,17 @@ describe('All activity: the filters', () => {
     expect(select.selectedOptions[0]!.textContent).toBe('(deleted Connection c-elsewh)');
   });
 
+  it('offers an Agent the log holds and the app no longer does, marked revoked, and filters on it', async () => {
+    const m = mount({ facets: { connections: [], tools: [], agents: [{ id: 't-gone', name: 'ci-bot', revoked: true }] } });
+    await waitFor(() => expect((screen.getByLabelText('Agent') as HTMLSelectElement).options.length).toBeGreaterThan(1));
+    const agentSelect = screen.getByLabelText('Agent') as HTMLSelectElement;
+    expect([...agentSelect.options].map((o) => o.textContent)).toContain('ci-bot (revoked)');
+    fireEvent.change(agentSelect, { target: { value: 't-gone' } });
+    expect(m.onNavigate).toHaveBeenLastCalledWith({ kind: 'activity', tokenId: 't-gone' });
+  });
+
   it('puts the tool, the session and the time into the page, and each is read through the log', async () => {
-    const m = mount({ facets: { connections: [], tools: ['count', 'find'] } });
+    const m = mount({ facets: { connections: [], tools: ['count', 'find'], agents: [] } });
     await waitFor(() => expect((screen.getByLabelText('Tool') as HTMLSelectElement).options.length).toBe(3));
     fireEvent.change(screen.getByLabelText('Tool'), { target: { value: 'count' } });
     expect(m.onNavigate).toHaveBeenLastCalledWith({ kind: 'activity', tool: 'count' });
@@ -302,7 +311,7 @@ describe('All activity: the Time window moves with the clock', () => {
 });
 
 describe('All activity: facets that move', () => {
-  const FACETS = { connections: [{ id: 'c-shop', name: 'Shop' }], tools: ['find'] };
+  const FACETS = { connections: [{ id: 'c-shop', name: 'Shop' }], tools: ['find'], agents: [{ id: 't1', name: 'laptop-claude', revoked: false }] };
   const toolLabels = () => [...(screen.getByLabelText('Tool') as HTMLSelectElement).options].map((o) => o.textContent);
 
   async function mountWithClock() {
@@ -328,11 +337,20 @@ describe('All activity: facets that move', () => {
 
   it('reads them again for a Connection the options lack, and offers it', async () => {
     const m = await mountWithClock();
-    m.setFacets({ connections: [...FACETS.connections, { id: 'c-new', name: 'Brand new' }], tools: ['find'] });
+    m.setFacets({ connections: [...FACETS.connections, { id: 'c-new', name: 'Brand new' }], tools: ['find'], agents: FACETS.agents });
     m.push(callRow({ id: 'n1', connectionId: 'c-new', connectionName: 'Brand new' }));
     await advance(600);
     expect(m.listCallFacets).toHaveBeenCalledTimes(2);
     await waitFor(() => expect([...(screen.getByLabelText('Connection') as HTMLSelectElement).options].map((o) => o.textContent)).toContain('Brand new (deleted)'));
+  });
+
+  it('reads them again for an Agent the options lack, and offers it', async () => {
+    const m = await mountWithClock();
+    m.setFacets({ ...FACETS, agents: [...FACETS.agents, { id: 't-new', name: 'fresh-agent', revoked: false }] });
+    m.push(callRow({ id: 'n1', tokenId: 't-new', tokenName: 'fresh-agent' }));
+    await advance(600);
+    expect(m.listCallFacets).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect([...(screen.getByLabelText('Agent') as HTMLSelectElement).options].map((o) => o.textContent)).toContain('fresh-agent'));
   });
 
   it('does not read again for a call that names a tool and a Connection it already lists, or no Connection', async () => {

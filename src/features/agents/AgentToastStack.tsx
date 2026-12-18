@@ -3,7 +3,8 @@ import { Button, CloseButton } from '@mantine/core';
 import { IconLink, IconPlugConnectedX } from '@tabler/icons-react';
 import { themeVars } from '../../theme/themeVars';
 import type { AgentAccessState, AgentProposal } from '@shared/types';
-import { INITIAL_TOASTS, foldTitle, hideRequestToasts, hideToast, stepToasts, toastCards, type ToastState } from './agentToasts';
+import { NOT_NOW, OPEN, REVIEW } from './actionWords';
+import { INITIAL_TOASTS, foldTitle, hideProposalToasts, hideRequestToasts, hideToast, proposalFoldTitle, stepToasts, toastCards, type ToastState } from './agentToasts';
 import { needsYouItems, type ConnectionRequestItem, type ProposalItem } from './needsYou';
 import { ProposalSentence, RequestSentence } from './NeedsYouList';
 import { useProposalActions } from './useProposalActions';
@@ -26,6 +27,7 @@ function Card({
   title,
   sub,
   onDismiss,
+  dismissLabel,
   children,
   testId,
 }: {
@@ -34,12 +36,13 @@ function Card({
   title: React.ReactNode;
   sub: React.ReactNode;
   onDismiss: () => void;
+  /** Names what the ✕ closes, so a screen reader hears which toast it is. */
+  dismissLabel: string;
   children: React.ReactNode;
   testId: string;
 }) {
   return (
     <div
-      role="status"
       data-testid={testId}
       style={{
         pointerEvents: 'auto',
@@ -73,7 +76,7 @@ function Card({
           <div style={{ fontSize: T.fsMd, overflowWrap: 'anywhere' }}>{title}</div>
           <div style={{ fontSize: T.fsSm, color: T.textMuted, marginTop: 2, overflowWrap: 'anywhere' }}>{sub}</div>
         </div>
-        <CloseButton size="sm" aria-label="Dismiss" onClick={onDismiss} />
+        <CloseButton size="sm" aria-label={dismissLabel} onClick={onDismiss} />
       </div>
       <div style={{ display: 'flex', gap: themeVars.gapXs, paddingLeft: 32, flexWrap: 'wrap' }}>{children}</div>
     </div>
@@ -83,7 +86,11 @@ function Card({
 function ProposalToast({ item, hide, onReview }: { item: ProposalItem; hide: () => void; onReview: (item: ProposalItem) => void }) {
   const actions = useProposalActions(item.proposal);
   return (
-    <Card tone="accent" icon={<IconLink size={13} />} title={<ProposalSentence item={item} />} sub={item.meta} onDismiss={hide} testId="agent-toast-proposal">
+    <Card tone="accent" icon={<IconLink size={13} />} title={<ProposalSentence item={item} />} sub={item.meta}
+      onDismiss={hide}
+      dismissLabel={`Dismiss Proposal from ${item.agent}`}
+      testId="agent-toast-proposal"
+    >
       <Button
         size="compact-sm"
         onClick={() => {
@@ -91,9 +98,9 @@ function ProposalToast({ item, hide, onReview }: { item: ProposalItem; hide: () 
           onReview(item);
         }}
       >
-        Review
+        {REVIEW}
       </Button>
-      {/* Later: the toast goes at once, like Review and the ✕; the Proposal then waits under Later in Needs you. A failure says so in an error toast. */}
+      {/* Not now: the toast goes at once, like Review and the ✕; the Proposal then waits under Not now in Needs you. A failure says so in an error toast. */}
       <Button
         size="compact-sm"
         variant="subtle"
@@ -104,7 +111,7 @@ function ProposalToast({ item, hide, onReview }: { item: ProposalItem; hide: () 
           void actions.later();
         }}
       >
-        Later
+        {NOT_NOW}
       </Button>
     </Card>
   );
@@ -114,8 +121,9 @@ function ProposalToast({ item, hide, onReview }: { item: ProposalItem; hide: () 
  * Agent toasts in Databases mode (X30 §10.1): one per new Needs you item,
  * newest on top, bottom right above the status bar. A request toast stays
  * until it is acted on or dismissed; dismissing hides it only, the badge
- * keeps it. From the fourth request they fold into one. Nothing shows in
- * Agents mode. Each toast is a status line and never takes the focus.
+ * keeps it. From the fourth toast of a kind they fold into one. Nothing
+ * shows in Agents mode. The stack is one polite live region, so a new toast
+ * is announced, and no toast takes the focus.
  */
 export function AgentToastStack({
   state,
@@ -143,6 +151,8 @@ export function AgentToastStack({
     <div
       role="region"
       aria-label="Agent requests"
+      aria-live="polite"
+      aria-relevant="additions"
       data-testid="agent-toasts"
       style={{
         position: 'fixed',
@@ -167,6 +177,7 @@ export function AgentToastStack({
               title={<b>{foldTitle(card.count)}</b>}
               sub="Agents asked for Connections that are shared but not open."
               onDismiss={() => setToasts((s) => hideRequestToasts(s, items))}
+              dismissLabel={`Dismiss ${card.count} Agent requests`}
               testId="agent-toast-fold"
             >
               <Button
@@ -177,6 +188,31 @@ export function AgentToastStack({
                 }}
               >
                 Open Agents
+              </Button>
+            </Card>
+          );
+        }
+        if (card.kind === 'proposal-fold') {
+          const title = proposalFoldTitle(card.count, card.agent);
+          return (
+            <Card
+              key={card.key}
+              tone="accent"
+              icon={<IconLink size={13} />}
+              title={<b>{title}</b>}
+              sub="Reference Rules waiting for your decision."
+              onDismiss={() => setToasts((s) => hideProposalToasts(s, items))}
+              dismissLabel={`Dismiss ${title}`}
+              testId="agent-toast-proposal-fold"
+            >
+              <Button
+                size="compact-sm"
+                onClick={() => {
+                  setToasts((s) => hideProposalToasts(s, items));
+                  handlers.onOpenAgents();
+                }}
+              >
+                {OPEN}
               </Button>
             </Card>
           );
@@ -193,6 +229,7 @@ export function AgentToastStack({
             title={<RequestSentence item={item} />}
             sub={item.meta}
             onDismiss={() => hide(card.key)}
+            dismissLabel={`Dismiss request for ${item.connectionName}`}
             testId="agent-toast-request"
           >
             <Button

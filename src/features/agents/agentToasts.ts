@@ -21,7 +21,7 @@ export interface ToastState {
 
 export const INITIAL_TOASTS: ToastState = { seen: new Set(), open: [], proposalsBaselined: false };
 
-/** From the fourth open request toast, the request toasts fold into one. */
+/** From the fourth open toast of a kind, that kind's toasts fold into one. */
 export const FOLD_AT = 4;
 
 export interface ToastInput {
@@ -78,22 +78,61 @@ export function hideToast(prev: ToastState, key: string): ToastState {
   return { ...prev, open: prev.open.filter((k) => k !== key) };
 }
 
+/** Hides every open toast of one kind at once: what Open on a folded toast acts on. */
+function hideKind(prev: ToastState, items: readonly NeedsYouItem[], kind: NeedsYouItem['kind']): ToastState {
+  const keys = new Set(items.filter((i) => i.kind === kind).map((i) => i.key));
+  const open = prev.open.filter((k) => !keys.has(k));
+  return open.length === prev.open.length ? prev : { ...prev, open };
+}
+
 /** Hides every request toast at once: what Open Agents on the folded toast acts on. */
 export function hideRequestToasts(prev: ToastState, items: readonly NeedsYouItem[]): ToastState {
-  const requests = new Set(items.filter((i) => i.kind === 'connection-request').map((i) => i.key));
-  const open = prev.open.filter((k) => !requests.has(k));
-  return open.length === prev.open.length ? prev : { ...prev, open };
+  return hideKind(prev, items, 'connection-request');
+}
+
+/** Hides every Proposal toast at once: what Open on the folded Proposal toast acts on. */
+export function hideProposalToasts(prev: ToastState, items: readonly NeedsYouItem[]): ToastState {
+  return hideKind(prev, items, 'proposal');
 }
 
 export type ToastCard =
   | { kind: 'request'; key: string; item: ConnectionRequestItem }
   | { kind: 'proposal'; key: string; item: ProposalItem }
-  | { kind: 'fold'; key: 'fold'; count: number };
+  | { kind: 'fold'; key: 'fold'; count: number }
+  /** `agent` is the one Agent every folded Proposal came from, else null. */
+  | { kind: 'proposal-fold'; key: 'proposal-fold'; count: number; agent: string | null };
+
+type SingleCard = Extract<ToastCard, { kind: 'request' | 'proposal' }>;
+
+/**
+ * Folds one kind of card into one from the fourth, where the newest of them
+ * stood. Each kind folds on its own, so a burst of one never hides the other.
+ * A new Needs you kind adds a call here.
+ */
+function foldKind<K extends SingleCard['kind']>(
+  cards: ToastCard[],
+  kind: K,
+  make: (singles: Array<Extract<SingleCard, { kind: K }>>) => ToastCard,
+): ToastCard[] {
+  const singles = cards.filter((c): c is Extract<SingleCard, { kind: K }> => c.kind === kind);
+  if (singles.length < FOLD_AT) return cards;
+  const folded: ToastCard[] = [];
+  let placed = false;
+  for (const card of cards) {
+    if (card.kind !== kind) folded.push(card);
+    else if (!placed) {
+      folded.push(make(singles));
+      placed = true;
+    }
+  }
+  return folded;
+}
 
 /**
  * The cards to draw, newest on top, each from the item as it is now. None while
  * the Needs you list is on screen. From the fourth request toast the request toasts are one
- * "{n} Agent requests" card, where the newest of them stood.
+ * "{n} Agent requests" card; from the fourth Proposal toast the Proposal toasts are one
+ * "{n} Proposals from {Agent}" card, each where the newest of them stood.
  */
 export function toastCards(state: ToastState, items: readonly NeedsYouItem[], needsYouVisible: boolean): ToastCard[] {
   if (needsYouVisible) return [];
@@ -104,17 +143,20 @@ export function toastCards(state: ToastState, items: readonly NeedsYouItem[], ne
     if (!item) continue;
     cards.push(item.kind === 'proposal' ? { kind: 'proposal', key, item } : { kind: 'request', key, item });
   }
-  const requests = cards.filter((c) => c.kind === 'request').length;
-  if (requests < FOLD_AT) return cards;
-  const folded: ToastCard[] = [];
-  for (const card of cards) {
-    if (card.kind !== 'request') folded.push(card);
-    else if (!folded.some((c) => c.kind === 'fold')) folded.push({ kind: 'fold', key: 'fold', count: requests });
-  }
-  return folded;
+  const requestsFolded = foldKind(cards, 'request', (singles) => ({ kind: 'fold', key: 'fold', count: singles.length }));
+  return foldKind(requestsFolded, 'proposal', (singles) => {
+    const agents = new Set(singles.map((c) => c.item.agent));
+    const [only] = [...agents];
+    return { kind: 'proposal-fold', key: 'proposal-fold', count: singles.length, agent: agents.size === 1 ? only : null };
+  });
 }
 
-/** The folded card's title. */
+/** The folded request card's title. */
 export function foldTitle(count: number): string {
   return `${count} Agent requests`;
+}
+
+/** The folded Proposal card's title: "{n} Proposals from {Agent}", or "{n} Agent Proposals" when they come from several. */
+export function proposalFoldTitle(count: number, agent: string | null): string {
+  return agent === null ? `${count} Agent Proposals` : `${count} Proposals from ${agent}`;
 }
