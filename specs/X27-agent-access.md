@@ -146,6 +146,7 @@ There is no HTTP server and no TCP port. Every Agent client in scope supports st
 ### 4.4 Lifecycle
 
 - **Starts** when Agent Access is on, after the pool and services are built in `app.whenReady()`.
+- **A failed start is recorded.** When the switch is on and the server cannot listen, `AgentAccessState.listenError` carries a short reason and the app logs the error code only: another program answering on the socket ("another copy of L'Atelier or another program is already listening on the Agent socket"), `EADDRINUSE` ("the socket path is in use"), `EACCES` or `EPERM` ("permission was denied on the socket folder"), anything else ("an unexpected error (see the log)"). It clears on a successful start and when the switch goes off.
 - **Stops** when Agent Access is turned off: the listener closes, every live session closes, and in-flight work is cancelled (§10).
 - **At quit**, "stop agent server" is the **first** step of the teardown sequence in `beginShutdown`, before the pool disconnects. Agent work does not count in `runningWork()` and never triggers the quit prompt.
 - **Test instances** (`ATELIER_USER_DATA_DIR` set) put the socket under their throwaway `userData`, so parallel or leftover instances never collide.
@@ -332,7 +333,7 @@ Each of these cancels every Agent operation in flight on the affected Connection
 
 The driver (7.7) accepts no abort signal on `listIndexes` or `estimatedDocumentCount`. Those two run to their end after a token revoke or an MCP cancel; revoking or closing the Connection, or turning Agent Access off, still stops them because the agent client is closed. Their result is discarded either way. An edit that changes which server or user a Connection points at (the fields the app already treats as identity) clears its Shared with Agents flag and cancels its in-flight work; the user shares it again through the dialog.
 
-Closing is orderly: the server stops listening, waits for each running `tools/call` to send its answer (up to 3 seconds, 0.5 at quit), then ends each socket with a graceful FIN. A call that Agent Access going off cut short therefore reaches the client as its `ACCESS_OFF` answer before the socket closes, not as a dropped connection.
+Closing is orderly: the server stops listening, waits for each running `tools/call` to send its answer (up to 3 seconds, 0.5 at quit), then ends each socket with a graceful FIN. A call that Agent Access going off cut short therefore reaches the client as its `ACCESS_OFF` answer before the socket closes, not as a dropped connection. A client that never lets its socket close cannot hold this up: after 2 seconds the server destroys every session and pending socket still open, and the stop completes.
 
 A request the bridge had relayed and the app had not answered when the socket closed (Agent Access turned off, token revoked, app quit) is answered by the bridge with `UNREACHABLE` (§17.15), so the Agent gets an answer where it used to get silence.
 

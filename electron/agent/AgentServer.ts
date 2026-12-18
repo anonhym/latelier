@@ -43,6 +43,9 @@ export const ACCESS_OFF_DRAIN_MS = 3_000;
 /** The same at quit, where the app is waiting to exit. */
 export const APP_QUIT_DRAIN_MS = 500;
 
+/** How long a stop waits for sockets to finish closing before it destroys what is left: a client that never reads must not keep Agent Access from turning off. */
+export const CLOSE_GRACE_MS = 2_000;
+
 /** A counted session opened, or a counted session closed (its `endReason` is set). */
 export interface AgentSessionEvent {
   kind: 'opened' | 'closed';
@@ -180,7 +183,21 @@ export class AgentServer {
     const budget = reason === 'app-quit' ? APP_QUIT_DRAIN_MS : ACCESS_OFF_DRAIN_MS;
     await Promise.all(sessions.map((session) => session.drain(budget)));
     for (const session of sessions) session.close(reason);
-    if (listenerClosed) await listenerClosed;
+    if (listenerClosed) {
+      let timer: NodeJS.Timeout | undefined;
+      const expired = new Promise<'expired'>((resolve) => {
+        timer = setTimeout(() => resolve('expired'), CLOSE_GRACE_MS);
+        timer.unref();
+      });
+      const outcome = await Promise.race([listenerClosed.then(() => 'closed' as const), expired]);
+      clearTimeout(timer);
+      if (outcome === 'expired') {
+        this.deps.log.warn('agent', 'Agent sockets did not close in time; destroyed');
+        for (const session of sessions) session.destroy(reason);
+        for (const socket of this.pending) socket.destroy();
+        await listenerClosed;
+      }
+    }
     if (endpoint?.kind === 'unix') fs.rmSync(endpoint.path, { force: true });
     fs.rmSync(endpointFile(this.deps.userData), { force: true });
   }
