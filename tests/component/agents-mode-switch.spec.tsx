@@ -44,6 +44,15 @@ describe('the sidebar mode switch', () => {
     expect(within(await switcher()).getByRole('tab', { name: 'Agents' })).toBe(await agentsSegment());
   });
 
+  it('is a compact pair of icon tabs named by hidden text, with the badge on the Agents tab only', async () => {
+    mountAgentsWorkspace({ state: agentState({ connectionRequests: [request('s1')] }) });
+    const tabs = within(await switcher()).getAllByRole('tab');
+    expect(tabs.map((t) => t.getAttribute('id'))).toEqual(['sidebar-mode-databases', 'sidebar-mode-agents']);
+    await waitFor(async () => expect(within(await agentsSegment()).getByTestId('needs-you-badge').textContent).toBe('1'));
+    expect(within(await databasesSegment()).queryByTestId('needs-you-badge')).toBeNull();
+    expect((await databasesSegment()).textContent).toBe('Databases');
+  });
+
   it('is shown while Agent Access is off, starting on Databases', async () => {
     mountAgentsWorkspace({ state: agentState({ enabled: false }) });
     expect((await databasesSegment()).getAttribute('aria-selected')).toBe('true');

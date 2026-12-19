@@ -54,7 +54,7 @@ X27 §1's terms are kept in every string. "MCP" appears only where the user must
 
 ## 2. The mode switch
 
-- A two-segment control at the top of the sidebar, above the navigator's filter: **Databases** | **Agents**, `role="tablist"` with arrow keys and one tab stop. The Agents segment carries the plug icon and a badge with the Needs you count, hidden at zero. The badge's accessible text is "{n} Agent requests".
+- A compact pair of 24px icon tabs (a database, a plug) at the right of a 36px row above the navigator's filter: **Databases** | **Agents**, `role="tablist"` with arrow keys and one tab stop. The names are visually hidden text, so each tab's accessible name is still "Databases" or "Agents"; the tooltip shows the name and ⌘⇧A. The selected tab draws the shared accent underline. The Agents tab carries a badge with the Needs you count over its corner, hidden at zero. The badge's accessible text is "{n} Agent requests".
 - It is always shown, whether Agent Access is on or not. It replaces the status bar's "Agents off" as the way into the feature: on first run, Home is the setup.
 - The mode is stored in `app_state` under `sidebar.mode` (`'databases' | 'agents'`), added to the renderer's `prefs` allowlist (`electron/ipc/prefKeys.ts`) with that enum schema. It survives relaunch.
 - **⌘⇧A** switches modes and moves focus into the sidebar. It is not bound anywhere today (checked on 2026-11-27). Like W01 §14.11's keys, it does not fire under an open dialog, and it is listed in the cheat sheet and the switch's tooltip.

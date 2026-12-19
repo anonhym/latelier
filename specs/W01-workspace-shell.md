@@ -471,3 +471,7 @@ Supersedes the breadcrumb bullets of §14.2 and §10, and the breadcrumb criteri
 - **Unit**: `mostRecentlyConnected` (the canvas's subject).
 - **Component**: the trigger's name and its popover; ↵ connects and reveals the root; Escape returns focus; the status bar's Connection and Read-only badge; no `Location` navigation in the banner; the Agents crumbs in the page.
 - **E2E**: the keyboard contract of the Switcher from the new trigger; focus return after the Connections table closes; the status dot read from Agents mode and from a collapsed sidebar.
+
+### 16.6 The mode switch is compact
+
+The Databases | Agents switch of [X30 §2](./X30-agents-mode.md) is two 24px icon tabs, right-aligned in a 36px row at the top of the sidebar, with the shared accent underline on the selected one and the Needs you badge over the Agents icon. Its roles, names, keys and tooltip are unchanged. The component assumes no placement; the layout slice moves the row into the navigator's 44px top row.

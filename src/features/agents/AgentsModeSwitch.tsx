@@ -1,7 +1,8 @@
 import React from 'react';
 import { Tooltip, VisuallyHidden } from '@mantine/core';
-import { IconPlugConnected } from '@tabler/icons-react';
+import { IconDatabase, IconPlugConnected } from '@tabler/icons-react';
 import { themeVars } from '../../theme/themeVars';
+import { ACTIVE_TAB_SHADOW } from '../../pages/Workspace/activeTabStyle';
 import { formatShortcut } from '../../commands/shortcutLabel';
 import { isMacRenderer } from '../../utils/platform';
 import { needsYouLabel } from './needsYou';
@@ -40,9 +41,10 @@ export function NeedsYouBadge({ count, tone = 'accent' }: { count: number; tone?
 const MODES: ReadonlyArray<SidebarMode> = ['databases', 'agents'];
 
 /**
- * The two-segment switch at the top of the sidebar (X30 §2): a tablist with
- * one tab stop, arrow keys moving and choosing. The Agents segment carries
- * the plug and the Needs you count.
+ * The compact mode switch (X30 §2): a right-aligned pair of 24px icon tabs, a
+ * tablist with one tab stop, arrow keys moving and choosing. Each tab's name is
+ * visually hidden text; the Agents tab carries the Needs you count as a badge
+ * over its corner. It sizes itself and assumes no placement.
  */
 export function AgentsModeSwitch({
   mode,
@@ -72,6 +74,7 @@ export function AgentsModeSwitch({
 
   const segment = (m: SidebarMode, label: string) => {
     const selected = m === mode;
+    const Icon = m === 'agents' ? IconPlugConnected : IconDatabase;
     return (
       <Tooltip label={`${label} · ${shortcut} switches`} withArrow openDelay={400}>
         <button
@@ -88,25 +91,29 @@ export function AgentsModeSwitch({
             if (!selected) onChange(m);
           }}
           style={{
-            flex: 1,
-            minWidth: 0,
+            position: 'relative',
+            width: 24,
+            height: 24,
+            padding: 0,
+            flexShrink: 0,
             border: 0,
             borderRadius: T.rx,
-            background: selected ? T.surface : 'transparent',
+            background: 'transparent',
             color: selected ? T.text : T.textMuted,
-            fontWeight: selected ? 600 : 400,
-            fontSize: T.fsSm,
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: themeVars.gapXs,
             cursor: 'pointer',
-            boxShadow: selected ? '0 1px 2px rgba(0,0,0,.08)' : undefined,
+            boxShadow: selected ? ACTIVE_TAB_SHADOW : undefined,
           }}
         >
-          {m === 'agents' && <IconPlugConnected size={13} stroke={1.5} aria-hidden="true" />}
-          <span>{label}</span>
-          {m === 'agents' && <NeedsYouBadge count={needsYou} />}
+          <Icon size={16} stroke={selected ? 2 : 1.5} aria-hidden="true" />
+          <VisuallyHidden>{label}</VisuallyHidden>
+          {m === 'agents' && needsYou > 0 && (
+            <span style={{ position: 'absolute', top: -6, right: -8, lineHeight: 0 }}>
+              <NeedsYouBadge count={needsYou} />
+            </span>
+          )}
         </button>
       </Tooltip>
     );
@@ -121,14 +128,13 @@ export function AgentsModeSwitch({
       tabIndex={-1}
       onKeyDown={onKeyDown}
       style={{
-        margin: '8px 10px 8px',
-        height: 30,
+        height: 36,
         flexShrink: 0,
-        borderRadius: T.rs,
-        background: T.surfaceRaised,
         display: 'flex',
-        padding: 2,
-        gap: themeVars.gapXs,
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+        gap: T.gapMd,
+        padding: '0 14px',
         boxSizing: 'border-box',
       }}
     >
