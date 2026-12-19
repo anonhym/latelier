@@ -445,6 +445,9 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 600,
     titleBarStyle: 'hiddenInset',
+    // Centres the traffic lights in the 44px top row (W01 §16.7). macOS only:
+    // what hiddenInset draws elsewhere is unconfirmed, so those options stay as they were.
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 15 } } : {}),
     backgroundColor: backgroundForTheme(),
     icon: APP_ICON_AVAILABLE ? APP_ICON_PATH : undefined,
     show: false,

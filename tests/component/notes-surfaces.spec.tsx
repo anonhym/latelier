@@ -51,7 +51,6 @@ describe('Notes on the navigator', () => {
     });
     render(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Prod', color: '#1A6835' })]}
         focusedConnectionId="c1"
         activeDbName="shop"
@@ -101,7 +100,6 @@ describe('Notes on the navigator', () => {
     });
     render(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Prod', color: '#1A6835' })]}
         focusedConnectionId="c1"
         activeDbName="shop"

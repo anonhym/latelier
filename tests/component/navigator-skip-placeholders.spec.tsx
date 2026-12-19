@@ -23,7 +23,6 @@ import type { CollectionInfo } from '../../shared/ipc';
 
 function mount(props: Partial<DbCollectionNavigatorProps> = {}) {
   const baseProps: DbCollectionNavigatorProps = {
-    connectionsWithTabs: new Set(),
     connections: [connectionFixture()],
     focusedConnectionId: null,
     activeDbName: null,

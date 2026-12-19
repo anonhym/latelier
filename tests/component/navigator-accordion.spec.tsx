@@ -42,7 +42,6 @@ function mockTree() {
 
 function mount(props: Partial<DbCollectionNavigatorProps> = {}) {
   const baseProps: DbCollectionNavigatorProps = {
-    connectionsWithTabs: new Set(),
     connections: [PROD, STAGING, ARCHIVE],
     focusedConnectionId: null,
     activeDbName: null,
@@ -144,7 +143,6 @@ describe('DbCollectionNavigator — an accordion of Connection roots', () => {
     mockTree();
     mount({
       // Dormant, not Saved — no live client, but a tab keeps its root.
-      connectionsWithTabs: new Set(['c2']),
       connections: [PROD, { ...STAGING, status: 'unknown' }],
       focusedConnectionId: 'c1',
     });
@@ -175,7 +173,6 @@ describe('DbCollectionNavigator — an accordion of Connection roots', () => {
   it('says a root is not connected in words, not only by its rail', () => {
     mockTree();
     mount({
-      connectionsWithTabs: new Set(['c2']),
       connections: [PROD, { ...STAGING, status: 'unknown' }],
     });
 
@@ -193,7 +190,6 @@ describe('DbCollectionNavigator — an accordion of Connection roots', () => {
     mockTree();
     const connected: ConnectionSummary[] = [PROD, STAGING];
     const { rerender } = mount({
-      connectionsWithTabs: new Set(['c2']),
       connections: connected,
       focusedConnectionId: 'c2',
     });
@@ -208,7 +204,6 @@ describe('DbCollectionNavigator — an accordion of Connection roots', () => {
     // It drops. Nothing else changes — the cache still holds shop/orders.
     rerender(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set(['c2'])}
         connections={[PROD, { ...STAGING, status: 'unknown' }]}
         focusedConnectionId="c2"
         activeDbName={null}
@@ -231,7 +226,6 @@ describe('DbCollectionNavigator — an accordion of Connection roots', () => {
       meta: { listDatabases: listDatabases as never, listCollections: async () => colls('orders') },
     });
     mount({
-      connectionsWithTabs: new Set(['c1']),
       connections: [{ ...PROD, status: 'unknown' }],
       focusedConnectionId: 'c1',
     });
@@ -629,7 +623,6 @@ describe('DbCollectionNavigator — a Saved Connection has a dimmed root', () =>
   it('Saved has a dimmed root below the open ones', () => {
     mockTree();
     mount({
-      connectionsWithTabs: new Set(),
       connections: [{ ...STAGING, status: 'unknown' }, PROD],
     });
 
@@ -640,7 +633,7 @@ describe('DbCollectionNavigator — a Saved Connection has a dimmed root', () =>
 
   it('keeps the root for an Open Connection', () => {
     mockTree();
-    mount({ connectionsWithTabs: new Set(), connections: [PROD, STAGING] });
+    mount({ connections: [PROD, STAGING] });
 
     expect(hasRoot('Prod')).toBe(true);
     expect(hasRoot('Staging')).toBe(true);
@@ -650,7 +643,7 @@ describe('DbCollectionNavigator — a Saved Connection has a dimmed root', () =>
   // the same filter as Saved if it keyed on the client alone.
   it.each(['connecting', 'error'] as const)('keeps the root for a %s Connection', (status) => {
     mockTree();
-    mount({ connectionsWithTabs: new Set(), connections: [PROD, { ...STAGING, status }] });
+    mount({ connections: [PROD, { ...STAGING, status }] });
 
     expect(hasRoot('Staging')).toBe(true);
   });
@@ -658,7 +651,6 @@ describe('DbCollectionNavigator — a Saved Connection has a dimmed root', () =>
   it('keeps the greyed, data-less root of a Dormant Connection — no client, but a tab', async () => {
     mockTree();
     mount({
-      connectionsWithTabs: new Set(['c2']),
       connections: [PROD, { ...STAGING, status: 'unknown' }],
       focusedConnectionId: 'c2',
     });
@@ -677,7 +669,6 @@ describe('DbCollectionNavigator — a Saved Connection has a dimmed root', () =>
   it('keeps a dimmed root when Disconnect leaves a Connection with no client and no tabs', async () => {
     mockTree();
     const { rerender } = mount({
-      connectionsWithTabs: new Set(['c2']),
       connections: [PROD, STAGING],
       focusedConnectionId: 'c2',
     });
@@ -687,7 +678,6 @@ describe('DbCollectionNavigator — a Saved Connection has a dimmed root', () =>
     // Disconnect: the pool drops the client and the caller closes the tabs.
     rerender(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[PROD, { ...STAGING, status: 'unknown' }]}
         focusedConnectionId={null}
         activeDbName={null}
@@ -711,14 +701,12 @@ describe('DbCollectionNavigator — a Saved Connection has a dimmed root', () =>
     mockTree();
     const dormant: ConnectionSummary[] = [PROD, { ...STAGING, status: 'unknown' }];
     const { rerender } = mount({
-      connectionsWithTabs: new Set(['c2']),
       connections: dormant,
     });
     expect(hasRoot('Staging')).toBe(true);
 
     rerender(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={dormant}
         focusedConnectionId={null}
         activeDbName={null}

@@ -80,8 +80,6 @@ export interface NavigatorRevealInput {
 export interface DbCollectionNavigatorProps {
   /** One root per Connection: open ones first, then the not-open ones (Dormant and Saved) dimmed. */
   connections: ConnectionSummary[];
-  /** Accepted for callers that still pass it: Dormant and Saved now share one section, so no row depends on it. */
-  connectionsWithTabs?: ReadonlySet<string>;
   /** The Focused Tab's Connection — the root that opens by default. `null` when no tab is open. */
   focusedConnectionId: string | null;
   activeDbName: string | null;

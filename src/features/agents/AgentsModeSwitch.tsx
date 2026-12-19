@@ -44,16 +44,20 @@ const MODES: ReadonlyArray<SidebarMode> = ['databases', 'agents'];
  * The compact mode switch (X30 §2): a right-aligned pair of 24px icon tabs, a
  * tablist with one tab stop, arrow keys moving and choosing. Each tab's name is
  * visually hidden text; the Agents tab carries the Needs you count as a badge
- * over its corner. It sizes itself and assumes no placement.
+ * over its corner. It sizes itself and assumes no placement; `compact` trims its
+ * spacing for the navigator's top row.
  */
 export function AgentsModeSwitch({
   mode,
   onChange,
   needsYou,
+  compact = false,
 }: {
   mode: SidebarMode;
   onChange: (mode: SidebarMode) => void;
   needsYou: number;
+  /** Tight spacing (4px gap, 8px right pad) for a row that must fit a 160px navigator beside the inset and toggle. */
+  compact?: boolean;
 }) {
   const T = themeVars;
   const refs = React.useRef<Record<SidebarMode, HTMLButtonElement | null>>({ databases: null, agents: null });
@@ -133,8 +137,8 @@ export function AgentsModeSwitch({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'flex-end',
-        gap: T.gapMd,
-        padding: '0 14px',
+        gap: compact ? 4 : T.gapMd,
+        padding: compact ? '0 8px 0 0' : '0 14px',
         boxSizing: 'border-box',
       }}
     >

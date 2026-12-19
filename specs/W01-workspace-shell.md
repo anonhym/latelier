@@ -1,6 +1,6 @@
 # W01 — Workspace shell + tab management
 
-> **Status: Implemented.** §1–§13 shipped, with Aggregation as a sub-view of the collection tab (§5), not the separate tab kind §2 lists. §14, the One Spine shell, shipped; where §14 names a part of §7, §10 or §11, §14 is what ships. §15, Agents mode, shipped with X30. §16, the B3 top chrome, is accepted and partly built.
+> **Status: Implemented.** §1–§13 shipped, with Aggregation as a sub-view of the collection tab (§5), not the separate tab kind §2 lists. §14, the One Spine shell, shipped; where §14 names a part of §7, §10 or §11, §14 is what ships. §15, Agents mode, shipped with X30. §16, the B3 top chrome, shipped (2026-12-18); where it names a part of §14.1–§14.4, §16 is what ships.
 
 ## Purpose
 
@@ -415,7 +415,7 @@ A fourth tab kind, `server`, hosts a Connection's Overview, Monitor, Collections
 
 ## 16. Amendment — B3 top chrome
 
-> **Accepted, built.** This section records the B3 top-chrome redesign: the tab strip, the navigator, the title bar with its breadcrumb gone, and (§16.7) the title bar itself gone, the navigator running the window's full height. Where it names a part of §14.1–§14.4, it is what ships.
+> **Implemented.** Every subsection below, §16.1 to §16.7, is built. This section records the B3 top-chrome redesign: the tab strip, the navigator, the title bar with its breadcrumb gone, and (§16.7) the title bar itself gone, the navigator running the window's full height. Where it names a part of §14.1–§14.4, it is what ships.
 
 ### 16.1 Why
 
@@ -502,7 +502,9 @@ Supersedes §14.1's band table, §14.2's control placement and §14.3's width, a
 - **Window dragging.** The navigator's top row, the tab strip and the welcome bar each drag the window. Every control in them opts out, and so does the tablist as a whole: nothing inside it drags, so a tab drag reorders tabs and the wheel scrolls them. A flexible box is never marked no-drag; the spacers stay draggable.
 - **Order.** The navigator comes first in the document, then the strip, then the page, so Tab walks them in that order.
 - **The welcome canvas** keeps its 40px bar: the inset, a drag spacer, the 320px search field and Settings.
-- The traffic lights are drawn at their current position on every platform for now; placing them to suit the 44px row, and what other platforms draw, is the next slice's.
+- **The traffic lights.** On macOS the window sets `trafficLightPosition: { x: 16, y: 15 }`, which centres the lights in the 44px row, and every top row (the navigator's, the strip's collapsed lead, the welcome bar) leaves the 70px inset for them. Off macOS no inset is drawn: the row starts after a 10px pad. The platform comes from the preload's `__atelierEnv__`, as for the shortcut labels.
+- **Windows and Linux.** The window-control overlay on Windows and Linux is unchanged and unverified: `titleBarStyle: 'hiddenInset'` is passed there as before, and what it draws, and whether it clears the top row's controls, has not been checked.
+- **The narrowest row.** At the 900px minimum window width the navigator's width floor is 160px. On macOS the row is the 70px inset, the 28px toggle and the compact mode switch (two 24px tabs, a 4px gap, an 8px right pad: 60px), 158px in all, so the switch is not clipped and nothing wraps. Off macOS, with the 10px pad, it is 98px.
 
 #### Acceptance criteria
 

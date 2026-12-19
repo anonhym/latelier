@@ -6,7 +6,7 @@ import { formatShortcut } from '../../commands/shortcutLabel';
 import { isMacRenderer } from '../../utils/platform';
 import { AgentsModeSwitch } from '../../features/agents/AgentsModeSwitch';
 import type { SidebarMode } from '../../features/agents/useSidebarMode';
-import { DRAG, NO_DRAG, TOP_ROW_HEIGHT, TRAFFIC_LIGHT_INSET } from './appRegion';
+import { DRAG, LEADING_PAD, NO_DRAG, TOP_ROW_HEIGHT, TRAFFIC_LIGHT_INSET } from './appRegion';
 
 export interface SidebarToggleProps {
   sidebarCollapsed: boolean;
@@ -39,9 +39,13 @@ export const SidebarToggle = React.forwardRef<HTMLButtonElement, SidebarTogglePr
   );
 });
 
-/** The traffic-light inset: empty, and part of the drag area. */
+/**
+ * The row's leading edge: the 70px traffic-light inset on macOS, a 10px pad
+ * elsewhere. Empty, and part of the drag area.
+ */
 export function TrafficLightInset() {
-  return <div data-testid="traffic-light-inset" style={{ width: TRAFFIC_LIGHT_INSET, flexShrink: 0, alignSelf: 'stretch', ...DRAG }} />;
+  const width = isMacRenderer() ? TRAFFIC_LIGHT_INSET : LEADING_PAD;
+  return <div data-testid="traffic-light-inset" style={{ width, flexShrink: 0, alignSelf: 'stretch', ...DRAG }} />;
 }
 
 /**
@@ -80,7 +84,7 @@ export function NavTopRow({
       {toggle}
       <div data-testid="nav-drag-spacer" style={{ flex: 1, minWidth: 0, alignSelf: 'stretch', ...DRAG }} />
       <div style={{ display: 'flex', flexShrink: 0, ...NO_DRAG }}>
-        <AgentsModeSwitch mode={mode} onChange={onMode} needsYou={needsYou} />
+        <AgentsModeSwitch mode={mode} onChange={onMode} needsYou={needsYou} compact />
       </div>
     </div>
   );

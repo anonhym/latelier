@@ -54,7 +54,6 @@ function mountConnected(listCollections: (args: { connectionId: string; dbName: 
   });
   return render(
     <DbCollectionNavigator
-      connectionsWithTabs={new Set()}
       connections={[connectionFixture({ id: 'c1', name: 'Test' })]}
       focusedConnectionId="c1"
       activeDbName={null}
@@ -85,7 +84,6 @@ describe('DbCollectionNavigator — AC#4 fresh-load skeleton', () => {
     });
     render(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Test' })]}
         focusedConnectionId="c1"
         activeDbName={null}
@@ -227,7 +225,6 @@ describe('DbCollectionNavigator — cached re-expand + background refresh', () =
     });
     render(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Test' })]}
         focusedConnectionId="c1"
         activeDbName={null}
@@ -464,7 +461,6 @@ describe('DbCollectionNavigator — AC#5 reconnect refetch', () => {
     });
     render(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Test' })]}
         focusedConnectionId="c1"
         activeDbName={null}
@@ -526,7 +522,6 @@ describe('DbCollectionNavigator — AC#5 reconnect refetch', () => {
     });
     render(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Test' })]}
         focusedConnectionId="c1"
         activeDbName={null}
@@ -576,7 +571,6 @@ describe('DbCollectionNavigator — AC#6 whole-connection refresh repopulates ex
     });
     render(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Test' })]}
         focusedConnectionId="c1"
         activeDbName={DB_A}
@@ -633,7 +627,6 @@ describe('DbCollectionNavigator — AC#6 whole-connection refresh repopulates ex
     });
     render(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Test' })]}
         focusedConnectionId="c1"
         activeDbName={DB_A}
@@ -670,7 +663,6 @@ describe('DbCollectionNavigator — AC#6 whole-connection refresh repopulates ex
     });
     render(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Test' })]}
         focusedConnectionId="c1"
         activeDbName={DB_A}
@@ -730,7 +722,6 @@ describe('DbCollectionNavigator — AC#6 whole-connection refresh repopulates ex
     });
     render(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Test' })]}
         focusedConnectionId="c1"
         activeDbName={DB_A}
@@ -803,7 +794,6 @@ describe('DbCollectionNavigator — AC#6 whole-connection refresh repopulates ex
     });
     render(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Test' })]}
         focusedConnectionId="c1"
         activeDbName={DB_A}
@@ -883,7 +873,6 @@ describe('DbCollectionNavigator — AC#6 whole-connection refresh repopulates ex
     });
     const { rerender } = render(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Test' })]}
         focusedConnectionId="c1"
         activeDbName={DB_A}
@@ -911,7 +900,6 @@ describe('DbCollectionNavigator — AC#6 whole-connection refresh repopulates ex
     // The user switches the Focused Tab to DB_B while the refresh is in flight.
     rerender(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Test' })]}
         focusedConnectionId="c1"
         activeDbName={DB_B}
@@ -968,7 +956,6 @@ describe('DbCollectionNavigator — AC#6 whole-connection refresh repopulates ex
     });
     const { rerender } = render(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[
           connectionFixture({ id: 'cA', name: 'Conn A' }),
           connectionFixture({ id: 'cB', name: 'Conn B' }),
@@ -995,7 +982,6 @@ describe('DbCollectionNavigator — AC#6 whole-connection refresh repopulates ex
     // flight. B mounts and loads its DB list once.
     rerender(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[
           connectionFixture({ id: 'cA', name: 'Conn A' }),
           connectionFixture({ id: 'cB', name: 'Conn B' }),
@@ -1039,7 +1025,6 @@ describe('DbCollectionNavigator empty-result retry', () => {
 
     render(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Test' })]}
         focusedConnectionId="c1"
         activeDbName={null}
@@ -1065,7 +1050,6 @@ describe('DbCollectionNavigator empty-result retry', () => {
 
     render(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Test' })]}
         focusedConnectionId="c1"
         activeDbName={null}
@@ -1098,7 +1082,6 @@ describe('DbCollectionNavigator empty-result retry', () => {
 
     const { unmount } = render(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Test' })]}
         focusedConnectionId="c1"
         activeDbName={null}

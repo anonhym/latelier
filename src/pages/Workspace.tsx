@@ -2069,7 +2069,6 @@ function WorkspaceInner() {
   // Shared by both ConnectionSwitcher instances so they can't drift apart.
   const switcherProps = {
     connections,
-    focusedConnectionId,
     onSwitch: openConnection,
     onManage: openConnectionScreen,
     onDisconnect: requestDisconnect,
@@ -2165,7 +2164,6 @@ function WorkspaceInner() {
         tabs={tabs}
         connections={connections}
         connectionsLoading={connectionsLoading}
-        connectionsWithTabs={connectionsWithTabs}
         active={active}
         scratchConnectionId={scratchConnectionId}
         onOpenCollectionPicker={() => setNewTabOpen(true)}

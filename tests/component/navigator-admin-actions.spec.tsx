@@ -16,7 +16,6 @@ import { onCollectionChanged } from '../../src/state/collectionChanges';
 
 function mountNavigator(props: Partial<DbCollectionNavigatorProps> = {}) {
   const baseProps: DbCollectionNavigatorProps = {
-    connectionsWithTabs: new Set(),
     connections: [connectionFixture({ id: 'c1', name: 'Prod', color: '#1A6835' })],
     focusedConnectionId: 'c1',
     activeDbName: 'shop',
@@ -273,7 +272,6 @@ describe('DbCollectionNavigator — an admin action runs against the row’s own
   /** Expand Archive (`c3`) and its `shop` DB while the Focused Tab is on `c2`. */
   async function mountOnArchive(props: Partial<DbCollectionNavigatorProps> = {}) {
     const rendered = mountNavigator({
-      connectionsWithTabs: new Set(),
       connections: THREE,
       focusedConnectionId: 'c2',
       activeDbName: null,
@@ -433,7 +431,6 @@ describe('DbCollectionNavigator — an admin action runs against the row’s own
     // The Focused Tab moves to Prod, so Prod's root opens and Archive's closes.
     rerender(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={THREE}
         focusedConnectionId="c1"
         activeDbName={null}
@@ -475,7 +472,6 @@ describe('DbCollectionNavigator — an admin action runs against the row’s own
       },
     });
     await mountOnArchive({
-      connectionsWithTabs: new Set(),
       connections: [
         connectionFixture({ id: 'c1', name: 'Prod' }),
         connectionFixture({ id: 'c2', name: 'Staging' }),

@@ -101,3 +101,50 @@ test('the navigator spans the window and the strip and status bar sit beside it,
     expect(await boxesPast(win, '.mantine-AppShell-main', status.y)).toEqual([]);
   });
 });
+
+test('at the narrowest window the top row fits the inset, the toggle and the mode switch', async () => {
+  const mongo = await startMemoryServer();
+  await withApp(async (app) => {
+    const win = await app.firstWindow();
+    await win.waitForLoadState('domcontentloaded');
+    await win.evaluate(
+      async ({ input }) => {
+        const api = (window as unknown as { atelier: { conn: { create: (i: unknown) => Promise<unknown> } } }).atelier;
+        await api.conn.create(input);
+      },
+      { input: baseConnInput(mongo.host, mongo.port) },
+    );
+    // The window's 900px floor and the navigator's 160px floor.
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0].setSize(900, 700);
+    });
+    await win.evaluate(async () => {
+      const api = (window as unknown as { atelier: { prefs: { set: (k: string, v: unknown) => Promise<unknown> } } }).atelier;
+      await api.prefs.set('ui.workspace.leftWidth', 160);
+    });
+    await win.reload();
+
+    const row = win.getByTestId('nav-top-row');
+    await expect(row).toBeVisible();
+    const rowBox = await box(win, '[data-testid="nav-top-row"]');
+    expect(Math.round(rowBox.width)).toBeLessThanOrEqual(160);
+    const children = await win.evaluate(() =>
+      Array.from(document.querySelector('[data-testid="nav-top-row"]')!.children).map((c) => {
+        const b = c.getBoundingClientRect();
+        return { left: b.left, right: b.right, top: b.top, bottom: b.bottom };
+      }),
+    );
+    const rowRight = rowBox.x + rowBox.width;
+    for (const c of children) {
+      // Nothing runs past the row's right edge or out of its 44px height: no wrapping, no clipping.
+      expect(c.right).toBeLessThanOrEqual(rowRight + 0.5);
+      expect(c.top).toBeGreaterThanOrEqual(rowBox.y - 0.5);
+      expect(c.bottom).toBeLessThanOrEqual(rowBox.y + rowBox.height + 0.5);
+    }
+    // The toggle and the switch share one line.
+    const toggle = await box(win, '[data-testid="nav-top-row"] [aria-label="Toggle sidebar"]');
+    const modes = await box(win, '[data-testid="sidebar-mode-switch"]');
+    expect(modes.x).toBeGreaterThanOrEqual(toggle.x + toggle.width - 0.5);
+    expect(Math.abs(modes.y + modes.height / 2 - (toggle.y + toggle.height / 2))).toBeLessThan(2);
+  });
+});

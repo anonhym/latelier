@@ -36,7 +36,6 @@ function installTree() {
 
 function mount(props: Partial<DbCollectionNavigatorProps> = {}) {
   const baseProps: DbCollectionNavigatorProps = {
-    connectionsWithTabs: new Set(),
     connections: [connectionFixture({ id: 'c1', name: 'Prod' })],
     focusedConnectionId: 'c1',
     activeDbName: 'shop',
@@ -98,7 +97,6 @@ describe('Navigator: one selection style (W02 §16.2)', () => {
     act(() => tree().blur());
     view.rerender(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Prod' })]}
         focusedConnectionId="c1"
         activeDbName=""

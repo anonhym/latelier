@@ -30,7 +30,6 @@ const colls = (...names: string[]): CollectionInfo[] =>
 
 function mount(props: Partial<DbCollectionNavigatorProps> = {}) {
   const baseProps: DbCollectionNavigatorProps = {
-    connectionsWithTabs: new Set(['c4']),
     connections: [SAVED_A, PROD, DORMANT, SAVED_B],
     focusedConnectionId: null,
     activeDbName: null,
@@ -86,7 +85,7 @@ describe('DbCollectionNavigator — roots for closed Connections', () => {
     const { unmount } = mount({ connections: [PROD] });
     expect(screen.queryByTestId('nav-section-divider')).toBeNull();
     unmount();
-    mount({ connections: [SAVED_A, SAVED_B], connectionsWithTabs: new Set() });
+    mount({ connections: [SAVED_A, SAVED_B] });
     expect(screen.queryByTestId('nav-section-divider')).toBeNull();
     expect(names()).toEqual(['c2', 'c3']);
   });
@@ -167,7 +166,7 @@ describe('DbCollectionNavigator — roots for closed Connections', () => {
 
   it('arrow keys step from the last open root to the first closed one, skipping the rule', async () => {
     install();
-    mount({ connections: [PROD, SAVED_A], connectionsWithTabs: new Set() });
+    mount({ connections: [PROD, SAVED_A] });
     const tree = screen.getByRole('tree');
 
     await userEvent.setup().click(tree);

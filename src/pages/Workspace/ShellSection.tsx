@@ -42,7 +42,6 @@ export interface ShellSectionProps {
   connections: ConnectionSummary[];
   /** True until the first Connections list arrives: an empty list then is not "none saved". */
   connectionsLoading: boolean;
-  connectionsWithTabs: Set<string>;
   active: WorkspaceTab | null;
   scratchConnectionId: string | null;
   /** The §8 "Open collection" picker, from the strip's `+ ▾`. */
@@ -89,7 +88,6 @@ export function ShellSection({
   tabs,
   connections,
   connectionsLoading,
-  connectionsWithTabs,
   active,
   scratchConnectionId,
   onOpenCollectionPicker,
@@ -244,7 +242,6 @@ export function ShellSection({
               <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
               <DbCollectionNavigator
                 connections={connections}
-                connectionsWithTabs={connectionsWithTabs}
                 focusedConnectionId={focusedConnection?.id ?? null}
                 activeDbName={active?.dbName ?? null}
                 activeCollection={active?.collection ?? null}

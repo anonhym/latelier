@@ -7,13 +7,22 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen, within } from '../helpers/render';
 import { TitleBar } from '../../src/pages/Workspace/TitleBar';
-import { NavTopRow, SidebarToggle } from '../../src/pages/Workspace/NavTopRow';
+import { NavTopRow, SidebarToggle, TrafficLightInset } from '../../src/pages/Workspace/NavTopRow';
 import { StripHeader, type StripControlsProps } from '../../src/pages/Workspace/StripControls';
 import { TabStrip } from '../../src/pages/Workspace/TabStrip';
 import { collectionTabFixture, connectionFixture } from '../helpers/atelierMock';
 import type { WorkspaceTab } from '@shared/types';
 
-afterEach(() => vi.restoreAllMocks());
+const setPlatform = (platform: string | null) => {
+  const w = window as unknown as { __atelierEnv__?: unknown };
+  if (platform === null) delete w.__atelierEnv__;
+  else w.__atelierEnv__ = { platform };
+};
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  setPlatform(null);
+});
 
 const ownRegion = (el: HTMLElement) => (el.style as unknown as Record<string, string>).WebkitAppRegion || null;
 /** The region Electron applies to `el`: the nearest one set on it or an ancestor. */
@@ -189,6 +198,43 @@ describe('the strip header', () => {
     render(<Header />);
     expect(screen.queryByRole('navigation', { name: 'Location' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Switch to (dark|light) theme/ })).toBeNull();
+  });
+});
+
+describe('the traffic-light inset', () => {
+  const insetWidth = () => screen.getByTestId('traffic-light-inset').style.width;
+
+  it('is 70px on macOS in the navigator row, the strip lead and the welcome bar', () => {
+    setPlatform('darwin');
+    const { unmount } = render(
+      <NavTopRow toggle={<SidebarToggle sidebarCollapsed={false} onToggle={() => {}} />} mode="databases" onMode={() => {}} needsYou={0} />,
+    );
+    expect(insetWidth()).toBe('70px');
+    unmount();
+    const strip = render(<Header lead={<TrafficLightInset />} />);
+    expect(insetWidth()).toBe('70px');
+    strip.unmount();
+    render(<TitleBar onOpenSettings={() => {}} onOpenPalette={() => {}} />);
+    expect(insetWidth()).toBe('70px');
+  });
+
+  it('is a 10px pad off macOS', () => {
+    setPlatform('win32');
+    const { unmount } = render(
+      <NavTopRow toggle={<SidebarToggle sidebarCollapsed={false} onToggle={() => {}} />} mode="databases" onMode={() => {}} needsYou={0} />,
+    );
+    expect(insetWidth()).toBe('10px');
+    unmount();
+    const strip = render(<Header lead={<TrafficLightInset />} />);
+    expect(insetWidth()).toBe('10px');
+    strip.unmount();
+    render(<TitleBar onOpenSettings={() => {}} onOpenPalette={() => {}} />);
+    expect(insetWidth()).toBe('10px');
+  });
+
+  it('is a 10px pad when the platform is unknown', () => {
+    render(<TitleBar onOpenSettings={() => {}} onOpenPalette={() => {}} />);
+    expect(insetWidth()).toBe('10px');
   });
 });
 

@@ -1,6 +1,6 @@
 # X16 — Multi-connection Data View
 
-> **Status: Implemented.** §1–§13 shipped, §13 being the Connection header (always drawn since 2026-12-17; first the conditional group chip), the breadcrumb as the Switcher's trigger, the Switcher and Connections table rows; where it names a part of §4.4 or §4.6, §13 is what ships.
+> **Status: Implemented.** §1–§13 shipped, §13 being the Connection header (always drawn from 2026-12-17, first the conditional group chip, and gone again on 2026-12-18: [W01 §16](./W01-workspace-shell.md)), the breadcrumb as the Switcher's trigger, the Switcher and Connections table rows; where it names a part of §4.4 or §4.6, §13 is what ships.
 
 ## Purpose
 

@@ -36,7 +36,6 @@ import {
 
 function navProps(props: Partial<DbCollectionNavigatorProps> = {}): DbCollectionNavigatorProps {
   return {
-    connectionsWithTabs: new Set(),
     connections: [connectionFixture({ id: 'c1', name: 'Prod' })],
     focusedConnectionId: 'c1',
     activeDbName: 'shop',

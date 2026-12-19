@@ -39,7 +39,6 @@ function mount(
 ) {
   const { wrap = (n) => n, ...navProps } = props;
   const baseProps: DbCollectionNavigatorProps = {
-    connectionsWithTabs: new Set(),
     connections: [PROD, STAGING],
     focusedConnectionId: null,
     activeDbName: null,
@@ -155,7 +154,6 @@ describe('DbCollectionNavigator — Cancel a hung connect (X16 §4.3)', () => {
   it('a root that is connecting says so, and its subtree stops contradicting it', async () => {
     installAtelierMock();
     mount({
-      connectionsWithTabs: new Set(),
       connections: [PROD, { ...STAGING, status: 'connecting' }],
       focusedConnectionId: 'c2',
     });

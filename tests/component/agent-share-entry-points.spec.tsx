@@ -58,7 +58,6 @@ describe('the navigator root menu (X27 §12.3, kept by X30 §10.2)', () => {
     render(
       <DbCollectionNavigator
         // A tab open on it is what gives a not-open Connection a root at all.
-        connectionsWithTabs={new Set([conn.id])}
         connections={[conn]}
         focusedConnectionId={null}
         activeDbName={null}

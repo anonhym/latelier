@@ -31,7 +31,6 @@ function setup() {
   const onOpenCollection = vi.fn();
   const onOpenAggregation = vi.fn();
   const props: DbCollectionNavigatorProps = {
-    connectionsWithTabs: new Set(),
     connections: [connectionFixture({ id: 'c1', name: 'Prod', color: '#1A6835' })],
     focusedConnectionId: 'c1',
     activeDbName: 'app',
