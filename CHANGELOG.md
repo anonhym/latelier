@@ -22,6 +22,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] — 2026-12-19
+
+### Added
+
+- **Notes on your data.** Write a Note on a Database, a Collection or a
+  field. Notes show in Structure, in column header tooltips, in field
+  suggestions and in the navigator, and renaming a Collection offers to copy
+  its Notes to the new name. Like Reference Rules, a Note belongs to its
+  Connection or to its Family, where a member can override it, hide it or
+  reset it to the shared one. Family Export carries Notes. Notes describe
+  data and should not hold it: a Note that looks like it contains an email
+  address, an id or a long number asks before it is saved.
+- **Agents can read the Catalog.** `describe_database`, `describe_collection`
+  and `search_catalog` tell an Agent what a shared Connection holds, with
+  your Notes, so it starts from what you wrote instead of guessing.
+- **Agents can suggest Notes.** `submit_notes` files a Note Proposal that you
+  review line by line in Needs you. For an Agent you trust, turn on Save Notes
+  without asking: its Notes are saved marked Unreviewed, never over one you
+  reviewed, and its page lets you keep, edit or delete them, or delete all of
+  its unreviewed Notes at once.
+- **An Agent can show you a query.** `show_query` asks to open a find or an
+  aggregation in a tab for you to look at. The tab opens filled and never
+  runs until you press Run.
+- **Links into the app.** An Agent can give you a `latelier://` link to a
+  Connection, a collection, a Proposal, a session or a call. A link only
+  takes you there: it never opens a closed Connection, never runs a query and
+  never changes a setting.
+- **Agents can look up their Proposals.** `list_proposals` lists the
+  Proposals an Agent filed and what you decided, so it does not propose the
+  same pair again.
+
+### Changed
+
+- **A clearer tab bar.** Each Connection's tabs sit behind a header with its
+  name and colour, even with one Connection open. The active tab stands out,
+  a dot marks a pipeline with unsaved changes, an Agent tag marks a query
+  from an Agent until your first Run, long names are cut in the middle, and
+  the Agents tab has a neutral look of its own.
+- **Agent results fit the Agent.** An answer is 64 KiB by default, and an
+  Agent can ask for up to 1 MiB. What was returned and what was cut come
+  first, before the data.
+- **Parallel Agent calls wait their turn.** A Connection runs 2 Agent calls
+  and queues 16 more for up to 15 seconds, instead of refusing them as busy.
+- **The Agent Bridge reconnects.** It waits for L'Atelier to start, and picks
+  the session back up after the app quits and opens again, so the Agent's
+  host no longer marks it failed. `--doctor` also checks the token.
+- **Agent setup that tells you what is wrong.** Connect an Agent says why it
+  cannot start while Agent Access is off or the Agent Bridge is missing,
+  Setup no longer says Agent Access is on when it could not start, and Copy
+  setup again goes through the same guided steps as a first connect.
+- **Agents pages remember where you were.** Sort, filters, the open row and
+  the scroll come back when you return to the Agents tab.
+- **Agent mode polish.** A Connection you declined is not asked about again
+  in that session, errors tell the Agent what to do next (a misspelt operator
+  is named), Proposal toasts fold from the fourth, actions use one verb
+  everywhere, and Agent requests are announced to screen readers.
+
+### Fixed
+
+- **An Agent's query is not counted before you run it.** The filter drawer's
+  live match count waited for your first Run in a tab an Agent filled, as the
+  rest of the tab already did.
+- **A failed read on an Agents page shows as a failure**, not as an empty
+  page, and Next session turns on when a newer session starts.
+- **A revoked Agent can still be picked** in All activity's Agent filter.
+
+### Upgrade note
+
+- A profile from 0.25 is migrated on first launch to store Notes and Note
+  Proposals and to speed up the Agent Read Log.
+
 ## [0.25.0] — 2026-12-17
 
 ### Added
