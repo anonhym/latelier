@@ -220,6 +220,11 @@ export function agentsTabLabel(page: AgentsPage, names: AgentsPageNames): string
   return ['Agents', ...agentsPageCrumbs(page, names).map((c) => c.label)].join(' · ');
 }
 
+/** The tab strip's short label: "Agents · Home", "Agents · laptop-claude"; a session names only its Agent. */
+export function agentsTabShortLabel(page: AgentsPage, names: AgentsPageNames): string {
+  return `Agents · ${agentsPageCrumbs(page, names)[0]!.label}`;
+}
+
 /** The title bar's breadcrumb: `Agents › {page}` or `Agents › {Agent} › {session}`; each crumb but the last opens its page. */
 export function agentsBreadcrumb(page: AgentsPage, names: AgentsPageNames): AgentsCrumb[] {
   return [{ label: 'Agents', page: HOME_PAGE }, ...agentsPageCrumbs(page, names)];

@@ -8,6 +8,7 @@ import {
   agentsBreadcrumb,
   agentsPageCrumbs,
   agentsTabLabel,
+  agentsTabShortLabel,
   folderLastSegment,
   needsYouOnScreen,
   sessionWhere,
@@ -223,5 +224,24 @@ describe('withView', () => {
     const next = withView(views, 'activity', { openRowId: undefined });
     expect(next.get('activity')).toStrictEqual({ scrollTop: 9 });
     expect(withView(next, 'activity', { openRowId: undefined })).toBe(next);
+  });
+});
+
+describe('agentsTabShortLabel', () => {
+  it('names the fixed pages like the full label', () => {
+    expect(agentsTabShortLabel(HOME_PAGE, names)).toBe('Agents · Home');
+    expect(agentsTabShortLabel({ kind: 'connect' }, names)).toBe('Agents · Connect an Agent');
+    expect(agentsTabShortLabel({ kind: 'setup' }, names)).toBe('Agents · Setup & capabilities');
+    expect(agentsTabShortLabel({ kind: 'activity' }, names)).toBe('Agents · All activity');
+  });
+
+  it('names an Agent page by the Agent, or Agent when not known', () => {
+    expect(agentsTabShortLabel({ kind: 'agent', tokenId: 't2' }, names)).toBe('Agents · cursor-work');
+    expect(agentsTabShortLabel({ kind: 'agent', tokenId: 'gone' }, names)).toBe('Agents · Agent');
+  });
+
+  it('names a session by its Agent only, where the full label adds the folder and time', () => {
+    expect(agentsTabShortLabel({ kind: 'session', sessionId: 's1' }, names)).toBe('Agents · laptop-claude');
+    expect(agentsTabLabel({ kind: 'session', sessionId: 's1' }, names)).toBe('Agents · laptop-claude · shop-api · today 09:12');
   });
 });
