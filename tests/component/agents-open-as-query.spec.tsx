@@ -10,7 +10,15 @@ import { callRow } from '../helpers/agentProposalFixture';
 import { requestAgentsPage } from '../../src/features/agents/agentsNav';
 import { resetProposalStore } from '../../src/features/agents/proposalStore';
 import { DEFAULT_AGGREGATION_TAB_STATE } from '@shared/defaults';
+import { LIVE_COUNT_DEBOUNCE_MS } from '../../src/pages/Workspace/useLiveMatchCount';
 import type { AgentCallRow, AgentQueryRequest, AggregationTabState, CollectionTab, CollectionTabState, ConnectionRuntime } from '@shared/types';
+
+/**
+ * Waits past the filter drawer's live-count debounce, so a "runs nothing"
+ * check also catches a count of the Agent's filter, which comes half a
+ * second after the tab fills, not at once.
+ */
+const pastLiveCount = () => act(async () => new Promise((r) => setTimeout(r, LIVE_COUNT_DEBOUNCE_MS + 150)));
 
 afterEach(() => {
   uninstallAtelierMock();
@@ -68,7 +76,7 @@ describe('Open as query', () => {
     // The strip tags it as an Agent's until the user's first Run.
     expect(within(screen.getByRole('tab', { name: /orders/ })).getByTestId('tab-agent-tag')).toBeTruthy();
     // Long enough for an auto-run to have fired.
-    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    await pastLiveCount();
     expect(server.calls.filter((c) => c.startsWith('query.'))).toEqual([]);
   });
 
@@ -115,7 +123,7 @@ describe('Open as query', () => {
     );
     await waitFor(() => expect(screen.getByRole('tab', { name: /orders/, selected: true })).toBeTruthy());
     expect((document.getElementById('query-bar-filter') as HTMLTextAreaElement | null)?.value).toBe('{}');
-    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    await pastLiveCount();
     expect(server.calls.filter((c) => c.startsWith('query.'))).toEqual([]);
   });
 });
@@ -160,7 +168,7 @@ describe('Open as query into the launch-restored tab', () => {
       for (const cb of status) cb({ id: 'c1', status: 'connected' } as ConnectionRuntime);
     });
     await waitFor(() => expect((document.getElementById('query-bar-filter') as HTMLTextAreaElement | null)?.value).toBe('{"status":"shipped"}'));
-    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    await pastLiveCount();
     expect(server.calls.filter((c) => c.startsWith('query.'))).toEqual([]);
   });
 });
@@ -202,7 +210,7 @@ describe('an Agent-seeded tab across a relaunch', () => {
     const stored = { state: SEEDED };
     let server = launch(stored);
     await waitFor(() => expect((document.getElementById('query-bar-filter') as HTMLTextAreaElement | null)?.value).toBe('{"status":"shipped"}'));
-    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    await pastLiveCount();
     expect(server.calls.filter((c) => c.startsWith('query.'))).toEqual([]);
 
     // The user's Run: it runs, and the mark is gone from the stored state.
@@ -279,7 +287,7 @@ describe('Open on a Query request (X30 §20)', () => {
     await waitFor(() => expect(m.openQueryRequest).toHaveBeenNthCalledWith(2, { id: 'q1' }));
     await waitFor(() => expect((document.getElementById('query-bar-filter') as HTMLTextAreaElement | null)?.value).toBe('{"status":"open"}'));
     expect(within(screen.getByRole('tab', { name: /orders/ })).getByTestId('tab-agent-tag')).toBeTruthy();
-    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    await pastLiveCount();
     expect(server.calls.filter((c) => c.startsWith('query.') || c.startsWith('aggregate.'))).toEqual([]);
   });
 
@@ -294,7 +302,7 @@ describe('Open on a Query request (X30 §20)', () => {
     await waitFor(() => expect(m.openAggregation).toHaveBeenCalledWith(expect.objectContaining({ dbName: 'shop', collection: 'orders' })));
     expect(m.openCollection).not.toHaveBeenCalled();
     await waitFor(() => expect(within(screen.getByRole('tab', { name: /orders/ })).getByTestId('tab-agent-tag')).toBeTruthy());
-    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    await pastLiveCount();
     expect(server.calls.filter((c) => c.startsWith('query.') || c.startsWith('aggregate.'))).toEqual([]);
   });
 

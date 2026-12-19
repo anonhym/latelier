@@ -34,8 +34,9 @@ const timedOutCollections = new Set<string>();
 
 /**
  * A debounced `api.query.count` of the committed filter, so the drawer can
- * show "≈1,240 match" before Run. Nothing is asked for an empty filter or
- * while `paused`. After a count times out, that collection stays unavailable
+ * show "≈1,240 match" before Run. Nothing is asked for an empty filter,
+ * while `paused`, or while the tab holds an Agent's query the user has not
+ * run yet (`agentSeeded`). After a count times out, that collection stays unavailable
  * for the rest of the session: a collection that is too big to count in the
  * probe budget should not be asked again on every keystroke or remount. Any
  * other failure (a regex the server rejects, say) belongs to that filter text
@@ -55,7 +56,8 @@ export function useLiveMatchCount({
   // drawer edits them; outside a provider the count has none. An option that
   // cannot run (a half-typed collation) idles the count like `paused`: asked,
   // it would come back refused for a filter that is fine.
-  const builder = React.use(CollectionWorkspaceContext)?.state.builder;
+  const tabState = React.use(CollectionWorkspaceContext)?.state;
+  const builder = tabState?.builder;
   const { collation, hint, readPreference } = builder ? compileFindOptions(builder) : {};
   const collectionKey = `${connectionId}\0${dbName}\0${collection}`;
   const key = JSON.stringify([collectionKey, queryRaw, collation, hint, readPreference]);
@@ -64,8 +66,11 @@ export function useLiveMatchCount({
   // Mirrors the module set for this collection, so a timeout re-renders.
   const [, setTimeouts] = React.useState(0);
   const timedOut = timedOutCollections.has(collectionKey);
+  // An Agent's filter (X30 §5.2) is never sent to the server before the
+  // user's first Run in the tab, and a count would send it.
   const idle =
     paused ||
+    tabState?.agentSeeded === true ||
     queryRaw.trim() === '{}' ||
     !connectionId ||
     !collection ||
