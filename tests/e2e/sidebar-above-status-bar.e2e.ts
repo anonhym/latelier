@@ -114,20 +114,20 @@ test('at the narrowest window the top row fits the inset, the toggle and the mod
       },
       { input: baseConnInput(mongo.host, mongo.port) },
     );
-    // The window's 900px floor and the navigator's 160px floor.
+    // The window's 900px floor and the navigator's 184px floor.
     await app.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows()[0].setSize(900, 700);
     });
     await win.evaluate(async () => {
       const api = (window as unknown as { atelier: { prefs: { set: (k: string, v: unknown) => Promise<unknown> } } }).atelier;
-      await api.prefs.set('ui.workspace.leftWidth', 160);
+      await api.prefs.set('ui.workspace.leftWidth', 184);
     });
     await win.reload();
 
     const row = win.getByTestId('nav-top-row');
     await expect(row).toBeVisible();
     const rowBox = await box(win, '[data-testid="nav-top-row"]');
-    expect(Math.round(rowBox.width)).toBeLessThanOrEqual(160);
+    expect(Math.round(rowBox.width)).toBeLessThanOrEqual(184);
     const children = await win.evaluate(() =>
       Array.from(document.querySelector('[data-testid="nav-top-row"]')!.children).map((c) => {
         const b = c.getBoundingClientRect();

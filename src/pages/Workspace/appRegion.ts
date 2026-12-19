@@ -9,8 +9,8 @@ import type React from 'react';
 export const DRAG = { WebkitAppRegion: 'drag' } as React.CSSProperties;
 export const NO_DRAG = { WebkitAppRegion: 'no-drag' } as React.CSSProperties;
 
-/** The room macOS draws its traffic lights in, at the window's top-left. */
-export const TRAFFIC_LIGHT_INSET = 70;
+/** The room macOS draws its traffic lights in, at the window's top-left: the lights end near x=68, so this leaves a 16px gap before the first control. */
+export const TRAFFIC_LIGHT_INSET = 84;
 
 /** The leading pad of a top row off macOS, where no traffic lights are drawn. */
 export const LEADING_PAD = 10;

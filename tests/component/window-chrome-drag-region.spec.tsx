@@ -204,18 +204,18 @@ describe('the strip header', () => {
 describe('the traffic-light inset', () => {
   const insetWidth = () => screen.getByTestId('traffic-light-inset').style.width;
 
-  it('is 70px on macOS in the navigator row, the strip lead and the welcome bar', () => {
+  it('is 84px on macOS in the navigator row, the strip lead and the welcome bar', () => {
     setPlatform('darwin');
     const { unmount } = render(
       <NavTopRow toggle={<SidebarToggle sidebarCollapsed={false} onToggle={() => {}} />} mode="databases" onMode={() => {}} needsYou={0} />,
     );
-    expect(insetWidth()).toBe('70px');
+    expect(insetWidth()).toBe('84px');
     unmount();
     const strip = render(<Header lead={<TrafficLightInset />} />);
-    expect(insetWidth()).toBe('70px');
+    expect(insetWidth()).toBe('84px');
     strip.unmount();
     render(<TitleBar onOpenSettings={() => {}} onOpenPalette={() => {}} />);
-    expect(insetWidth()).toBe('70px');
+    expect(insetWidth()).toBe('84px');
   });
 
   it('is a 10px pad off macOS', () => {

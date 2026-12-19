@@ -298,7 +298,7 @@ export function ShellSection({
                 <ResizeHandle
                   edge="left"
                   value={leftWidth}
-                  min={160}
+                  min={184}
                   max={560}
                   onChange={setLeftWidth}
                   onCommit={commitLeftWidth}
