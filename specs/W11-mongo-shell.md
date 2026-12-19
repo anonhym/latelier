@@ -383,7 +383,9 @@ The app had two JavaScript surfaces, a title-bar button called **Shell** and tab
 
 ### 8.3 Acceptance criteria
 
-- The title-bar button and the palette toggle read "Console".
+- The strip's button and the palette toggle read "Console".
+
+> **Placement.** The button sits in the tab strip's right-hand controls, between the search field and Settings ([W01 §16.7](./W01-workspace-shell.md)); the title bar it was drawn in is gone. Its name, tooltip and behaviour are unchanged.
 - Opening the pane puts focus in its input once the prompt appears; Escape hands it back.
 - `Ctrl+L` and Clear empty the output and leave ↑ history working.
 - An echoed command shows a single prompt.
@@ -391,4 +393,4 @@ The app had two JavaScript surfaces, a title-bar button called **Shell** and tab
 ### 8.4 Test cases
 
 - **Component** (`mongo-shell-pane`): focus on ready after a button open; Escape returning focus; `Ctrl+L` and Clear; the echo format.
-- **E2E** (`x01-mongo-shell-ui`): open the Console from the title bar, run a command, read the single-prompt echo.
+- **E2E** (`x01-mongo-shell-ui`): open the Console from the tab strip, run a command, read the single-prompt echo.

@@ -2128,13 +2128,17 @@ function WorkspaceInner() {
   return (
     <AppShell
       mode="static"
-      // Nothing saved is the welcome canvas: a title bar, and no tab strip, navigator or status bar.
-      header={{ height: welcome ? 40 : 72 }}
+      // The navigator runs the window's full height, title-bar row included;
+      // the header (the tab strip) and the footer (the status bar) take only
+      // the main column (W01 §16.7).
+      layout="alt"
+      // Nothing saved is the welcome canvas: its 40px bar, and no tab strip, navigator or status bar.
+      header={{ height: welcome ? 40 : 44 }}
       // The status bar (W01 §14.6), drawn after PanelBody under the same condition.
       footer={connections.length > 0 ? { height: 24 } : undefined}
       navbar={{
-        // Manual width, not Mantine's `collapsed` flag: the title bar's
-        // sidebar toggle is the expand affordance, so collapsed is no width.
+        // Manual width, not Mantine's `collapsed` flag: the strip's sidebar
+        // toggle is the expand affordance, so collapsed is no width.
         width: welcome || sidebarCollapsed ? 0 : leftWidth,
         // Must be truthy or Mantine's static-mode navbar CSS vars never emit,
         // pushing the navbar below Main in grid auto-placement.

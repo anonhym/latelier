@@ -52,11 +52,8 @@ function Strip(o: Overrides) {
       onActivate={o.onActivate ?? (() => {})}
       onClose={o.onClose ?? (() => {})}
       onReorder={() => {}}
-      onOpenNewScript={() => {}}
       canReopen={false}
       onReopen={() => {}}
-      onOpenCollectionPicker={() => {}}
-      onNewAggregation={() => {}}
       onTogglePin={() => {}}
       onCloseMany={() => {}}
       onReveal={() => {}}
@@ -163,18 +160,18 @@ describe('TabStrip keyboard', () => {
 });
 
 describe('TabStrip follows the Focused Tab', () => {
-  it('scrolls a tab clear of the pinned right edge, by its measured width', () => {
+  it('scrolls a tab fully inside the tablist\u2019s own visible width', () => {
     const { rerender } = mount();
     const strip = screen.getByRole('tablist', { name: 'Open tabs' });
     let scrollLeft = 200;
     Object.defineProperty(strip, 'scrollLeft', { configurable: true, get: () => scrollLeft, set: (v: number) => { scrollLeft = v; } });
     const rect = (left: number, right: number) => () =>
       ({ left, right, top: 0, bottom: 0, width: right - left, height: 0, x: left, y: 0, toJSON: () => ({}) }) as DOMRect;
+    // The box runs to 500, but only 410px of it is the tablist's own visible width.
     strip.getBoundingClientRect = rect(0, 500);
-    const edge = strip.querySelector<HTMLElement>('[data-strip-edge="right"]')!;
-    Object.defineProperty(edge, 'offsetWidth', { configurable: true, value: 90 });
+    Object.defineProperty(strip, 'clientWidth', { configurable: true, value: 410 });
 
-    // Under the pinned right edge: right at 480 against a 410 limit.
+    // Past the visible width: right at 480 against a 410 limit.
     tabByKey('x').getBoundingClientRect = rect(300, 480);
     rerender(<Strip activeId="x" />);
     expect(scrollLeft).toBe(270);
@@ -448,40 +445,21 @@ describe('TabStrip Agents tab', () => {
   });
 });
 
-describe('TabStrip tab list', () => {
-  const openList = () => fireEvent.click(screen.getByRole('button', { name: /open the tab list/ }));
-
-  it('names the count and lists every tab grouped by Connection, the Agents tab last', async () => {
+describe('TabStrip holds tabs only', () => {
+  it('draws neither `+ \u25be` nor the tab list inside the tablist: they sit in the strip\u2019s controls', () => {
     mount({ agentsTab: agents });
-    expect(screen.getByRole('button', { name: '4 tabs, open the tab list' })).toBeTruthy();
-    openList();
-    const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent);
-    expect(items).toEqual(['alpha', 'bravo', 'xray', 'Agents · Home']);
-    expect((await screen.findAllByText(/^(Prod|Staging|Agents)$/)).map((n) => n.textContent)).toEqual(
-      expect.arrayContaining(['Prod', 'Staging', 'Agents']),
+    const strip = screen.getByRole('tablist', { name: 'Open tabs' });
+    expect(within(strip).queryByRole('button', { name: 'New tab' })).toBeNull();
+    expect(within(strip).queryByRole('button', { name: /open the tab list/ })).toBeNull();
+  });
+
+  it('opts the tablist out of the window drag, and puts no drag region inside it', () => {
+    mount({ agentsTab: agents });
+    const strip = screen.getByRole('tablist', { name: 'Open tabs' });
+    expect((strip.style as unknown as Record<string, string>).WebkitAppRegion).toBe('no-drag');
+    const dragging = Array.from(strip.querySelectorAll<HTMLElement>('*')).filter(
+      (el) => (el.style as unknown as Record<string, string>).WebkitAppRegion === 'drag',
     );
-  });
-
-  it('lists a tab of another Connection, and choosing it makes it the Focused Tab', async () => {
-    const onActivate = vi.fn();
-    mount({ onActivate });
-    openList();
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'xray' }));
-    expect(onActivate).toHaveBeenCalledWith('x');
-  });
-
-  it('marks the Focused Tab in the list and picks the Agents tab by its own callback', async () => {
-    const onActivate = vi.fn();
-    mount({ agentsTab: { ...agents, onActivate } });
-    openList();
-    expect((await screen.findByRole('menuitem', { name: 'alpha' })).getAttribute('aria-current')).toBe('true');
-    expect(screen.getByRole('menuitem', { name: 'bravo' }).getAttribute('aria-current')).toBeNull();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Agents · Home' }));
-    expect(onActivate).toHaveBeenCalledTimes(1);
-  });
-
-  it('is not drawn with nothing to list', () => {
-    mount({ tabs: [] });
-    expect(screen.queryByRole('button', { name: /open the tab list/ })).toBeNull();
+    expect(dragging).toEqual([]);
   });
 });

@@ -245,6 +245,8 @@ Format: `{connection.name} / {dbName} / {collection}  [· kind]` where kind is r
 
 ### 14.1 Why, and the bands
 
+> The band table is superseded by [§16.7](#167-the-window-chrome-the-navigator-runs-full-height): the location bar is gone and the tab strip is the window's top row.
+
 A review of the shipped shell found the location stated in six places (Switcher pill, group chip, tab, navigator root, navigator row, sub-tab breadcrumb) while the database, the one thing that tells two `orders` tabs apart, showed once in small muted text. Six stacked bands took about 220px above the first document. The shell is rebuilt around one rule: one place per job, read top to bottom.
 
 | Band | Height | Holds |
@@ -260,7 +262,7 @@ The navigator's default width is 240px. Above the first row that is 180px instea
 
 ### 14.2 Location bar
 
-> Its breadcrumb is superseded by [§16.5](#165-the-title-bar-and-the-switchers-one-trigger): the title bar draws none.
+> Its control placement is superseded by [§16.7](#167-the-window-chrome-the-navigator-runs-full-height): the sidebar toggle sits in the navigator's top row, the rest at the tab strip's right. Its breadcrumb is superseded by [§16.5](#165-the-title-bar-and-the-switchers-one-trigger): the title bar draws none.
 
 Supersedes §10.
 
@@ -277,6 +279,8 @@ Supersedes §10.
 - The `{db} / {collection}` text beside the view tabs is removed. Its figures move to the view header (§14.5).
 
 ### 14.3 Search field
+
+> Its width is superseded by [§16.7](#167-the-window-chrome-the-navigator-runs-full-height): 200px in the tab strip, folding to an icon on a narrow window; 320px stays on the welcome canvas's bar.
 
 A 320×26 button drawn as an input: a magnifier, the placeholder `Search collections and actions`, a `⌘K` key cap at the right. Its accessible name is the placeholder. A click or ⌘K opens the palette, centred over the window ([X07 §14.1](./X07-command-palette.md)). It replaces the two-glyph `⌘ K` button, which advertised the app's fastest path with the least text, and keeps that button's `palette.discover` hint anchor.
 
@@ -411,7 +415,7 @@ A fourth tab kind, `server`, hosts a Connection's Overview, Monitor, Collections
 
 ## 16. Amendment — B3 top chrome
 
-> **Accepted, built.** This section records the B3 top-chrome redesign: the tab strip, the navigator, and the title bar with its breadcrumb gone. Where it names a part of §14.2 or §14.4, it is what ships.
+> **Accepted, built.** This section records the B3 top-chrome redesign: the tab strip, the navigator, the title bar with its breadcrumb gone, and (§16.7) the title bar itself gone, the navigator running the window's full height. Where it names a part of §14.1–§14.4, it is what ships.
 
 ### 16.1 Why
 
@@ -475,3 +479,42 @@ Supersedes the breadcrumb bullets of §14.2 and §10, and the breadcrumb criteri
 ### 16.6 The mode switch is compact
 
 The Databases | Agents switch of [X30 §2](./X30-agents-mode.md) is two 24px icon tabs, right-aligned in a 36px row at the top of the sidebar, with the shared accent underline on the selected one and the Needs you badge over the Agents icon. Its roles, names, keys and tooltip are unchanged. The component assumes no placement; the layout slice moves the row into the navigator's 44px top row.
+
+### 16.7 The window chrome: the navigator runs full height
+
+Supersedes §14.1's band table, §14.2's control placement and §14.3's width, and the "title bar" of §16.5. The location bar is gone. Like the Claude desktop app, the navigator takes the window's full height, title-bar row included, and the tab strip is the top of everything to its right.
+
+| Band | Height | Holds |
+| --- | --- | --- |
+| Navigator top row | 44 | traffic-light inset, sidebar toggle, Databases \| Agents switch |
+| Tab strip | 44 | tabs, then at the right `+ ▾`, the tab list, search, Console, Settings, Query Builder toggle |
+| View header | 36 | §14.5 |
+| Filter Bar row | 44 | [W05 §9](./W05-query-bar.md) |
+| Canvas header | 28 | [W06 §8](./W06-result-views.md) |
+| Status bar | 24 | §14.6, under the main column only |
+
+- **The navigator.** It spans the window from top to bottom. Its top row, level with the tab strip, is the 70px traffic-light inset, the sidebar toggle, a drag spacer, and the compact mode switch (§16.6) at the right. Below it come `+ Open connection` (§16.5) and the navigator tree, or the Agents sidebar in Agents mode. The trigger row takes its own height and the tree the rest, so nothing in the navigator runs past its bottom.
+- **The tab strip.** The window's top header to the right of the navigator, 44px. The tablist comes first, as wide as its tabs and no wider than the row leaves it; its tabs are the row's full height, the selected one with the accent underline at the bottom edge. The rest of the row up to the controls is a drag spacer. The controls, left to right: `+ ▾` (`New tab`, §14.4), the tab list (§14.4), the search field (§14.3), **Console** ([W11 §8](./W11-mongo-shell.md)), Settings, and the Query Builder toggle at the window's right edge (§14.2). `+ ▾` and the tab list sit beside the tablist, not inside it, so a tab scrolled into view only has to clear the tablist's own edge.
+- **The search field** is 200px. When the tablist would have less than 240px, it folds to a 28px magnifier with the same name, `Search collections and actions`, and the same `palette.discover` hint anchor; its tooltip carries `⌘K`. The room is counted with the field at full size, so folding it cannot unfold it again.
+- **The status bar** runs under the main column only, from the navigator's right edge.
+- **A collapsed sidebar.** The navigator is gone, and the tab strip starts at the window's left edge. Its lead is the traffic-light inset and the sidebar toggle. The mode switch is not drawn; `⌘⇧A` opens the sidebar on the mode it asks for.
+- **One sidebar toggle.** Exactly one `Toggle sidebar` button exists at a time: in the navigator's top row, or in the strip's lead while collapsed. Its accessible name is `Toggle sidebar`, its tooltip `Toggle sidebar ⌘B`, and it is `aria-pressed` while the sidebar is open. When the toggle that was pressed held focus, focus moves to the one that replaces it; `⌘B` leaves focus where it was.
+- **Window dragging.** The navigator's top row, the tab strip and the welcome bar each drag the window. Every control in them opts out, and so does the tablist as a whole: nothing inside it drags, so a tab drag reorders tabs and the wheel scrolls them. A flexible box is never marked no-drag; the spacers stay draggable.
+- **Order.** The navigator comes first in the document, then the strip, then the page, so Tab walks them in that order.
+- **The welcome canvas** keeps its 40px bar: the inset, a drag spacer, the 320px search field and Settings.
+- The traffic lights are drawn at their current position on every platform for now; placing them to suit the 44px row, and what other platforms draw, is the next slice's.
+
+#### Acceptance criteria
+
+- The navigator's top edge is the window's, and it runs the window's height; the strip header and the status bar start at its right edge.
+- With the sidebar collapsed, the strip header and the status bar start at the window's left edge.
+- No box inside the navigator ends below the navigator, and none in the main column ends below the status bar's top.
+- One `Toggle sidebar` exists, expanded or collapsed; pressing it from the keyboard leaves focus on the toggle that replaces it.
+- `+ ▾` and the tab list are not inside the tablist.
+- Below 240px of room for the tablist the search field is an icon named `Search collections and actions`.
+- The rows drag; every button, the tablist and the right-hand cluster do not; nothing inside the tablist drags.
+
+#### Test cases
+
+- **Component** (`window-chrome-drag-region`, `strip-controls`, `workspace-panel-prefs`): the drag regions of the navigator top row, the strip header and the welcome bar; the tab list and `+ ▾` in the controls; the search field folding under a narrow row; one sidebar toggle, and focus following it.
+- **E2E** (`sidebar-above-status-bar`, `results-toolbar-no-clip`): the geometry above, in Databases mode, Agents mode and collapsed; focus staying on the toggle as it moves. Native window dragging is not observable from Playwright.

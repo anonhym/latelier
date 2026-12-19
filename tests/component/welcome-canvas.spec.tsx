@@ -117,7 +117,9 @@ describe('Welcome canvas (C03 §13.1)', () => {
 
     await screen.findByRole('textbox', { name: 'Filter collections' });
     expect(screen.queryByRole('heading', { name: 'Connect to MongoDB' })).toBeNull();
-    expect(welcomeBar().getByRole('button', { name: 'Toggle sidebar' })).toBeTruthy();
+    // The welcome bar is gone: the navigator's top row holds the sidebar toggle, the strip the rest.
+    expect(screen.getByTestId('nav-top-row').querySelector('[aria-label="Toggle sidebar"]')).toBeTruthy();
+    expect(within(screen.getByRole('banner')).getByRole('tablist', { name: 'Open tabs' })).toBeTruthy();
     expect(screen.getByLabelText('Status bar')).toBeTruthy();
   });
 

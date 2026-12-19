@@ -1,5 +1,5 @@
 import React from 'react';
-import { ActionIcon, Menu, Tooltip, UnstyledButton, VisuallyHidden } from '@mantine/core';
+import { ActionIcon, Tooltip, VisuallyHidden } from '@mantine/core';
 import { themeVars } from '../../theme/themeVars';
 import { I } from '../../icons';
 import { ContextMenu } from '../../components/ContextMenu';
@@ -12,30 +12,29 @@ import { formatShortcut } from '../../commands/shortcutLabel';
 import { isMacRenderer } from '../../utils/platform';
 import { IconPinFilled, IconPlug, IconPlugOff } from '@tabler/icons-react';
 import { needsYouLabel } from '../../features/agents/needsYou';
-import { TabListMenu } from './TabListMenu';
-import { overflowGroups } from './tabOverflowList';
 import { TAB_LABEL_MAX_CHARS, middleEllipsis } from './tabEllipsis';
 import { tabBareName, tabConnSuffix, tabDbSuffix } from './tabClash';
 import { ACTIVE_TAB_SHADOW, DROP_BAR_SHADOW, liftedColor } from './activeTabStyle';
 import { tabAgentSeeded, tabUnsaved } from './tabMarks';
 import { AGENTS_TAB_ID, stripOrder } from '../../features/agents/tabOrder';
 import { isTabNavKey, movedTab, scrollCorrection, tabStopId, type TabNavKey } from './tabStripKeys';
+import { NO_DRAG } from './appRegion';
 
 /**
- * Scrolls `tab` into view, then clear of what is pinned over the strip's right
- * edge (`+ ▾` and the tab list). Its width is measured, so the margin follows it.
+ * Scrolls `tab` into view, then fully inside the tablist's own visible width
+ * (its `clientWidth`). Nothing is pinned over the tablist: `+ ▾` and the tab
+ * list sit beside it in the strip's controls.
  */
 function revealTab(strip: HTMLElement | null, tab: HTMLElement | null): void {
   if (!strip || !tab) return;
   tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  const edge = strip.querySelector<HTMLElement>('[data-strip-edge="right"]');
-  const view = strip.getBoundingClientRect();
+  const left = strip.getBoundingClientRect().left;
   const at = tab.getBoundingClientRect();
   strip.scrollLeft += scrollCorrection(
     { left: at.left, right: at.right },
-    { left: view.left, right: view.right },
+    { left, right: left + strip.clientWidth },
     0,
-    edge?.offsetWidth ?? 0,
+    0,
   );
 }
 
@@ -60,14 +59,9 @@ interface TabStripProps {
   onActivate: (id: string) => void;
   onClose: (id: string) => void;
   onReorder: (orderedIds: string[]) => void;
-  onOpenNewScript: () => void;
   /** W01 §14.8: whether a closed tab can be brought back, and bringing it back. */
   canReopen: boolean;
   onReopen: () => void;
-  /** `+ ▾` → Open collection…: the §8 picker. */
-  onOpenCollectionPicker: () => void;
-  /** `+ ▾` → New aggregation on the Focused Tab's collection. */
-  onNewAggregation: (tabId: string) => void;
   onTogglePin: (id: string) => void;
   /** Close `ids` as one action (Close others / Close to the right); `keepId` is the tab the menu was opened on. */
   onCloseMany: (ids: string[], keepId: string) => void;
@@ -290,11 +284,8 @@ export function TabStrip({
   onActivate,
   onClose,
   onReorder,
-  onOpenNewScript,
   canReopen,
   onReopen,
-  onOpenCollectionPicker,
-  onNewAggregation,
   onTogglePin,
   onCloseMany,
   onReveal,
@@ -387,8 +378,6 @@ export function TabStrip({
   };
 
   const menuTab = menu ? tabs.find((t) => t.id === menu.tabId) : null;
-  const activeTab = tabs.find((t) => t.id === activeId);
-  const activeCollectionTab = activeTab?.kind === 'collection' ? activeTab : null;
   const mac = isMacRenderer();
 
   const groups = React.useMemo(
@@ -412,11 +401,6 @@ export function TabStrip({
       right: onScreen.slice(at + 1).filter(closable).map((t) => t.id),
     };
   }, [groups, menuTab]);
-
-  const listGroups = React.useMemo(
-    () => overflowGroups(groups, (t) => tabLabel(t, tabs)),
-    [groups, tabs],
-  );
 
   // The Focused Tab, Agents tab included (`activeId` is null while it is in front).
   const focusedKey = agentsTab?.focused ? AGENTS_TAB_ID : activeId;
@@ -453,14 +437,16 @@ export function TabStrip({
       // itself a roving-tabindex stop — the tabs are.
       tabIndex={-1}
       style={{
-        height: 32,
+        // As wide as its tabs, and no wider than the strip leaves it: the
+        // strip's drag spacer takes the rest. Never a drag region itself, so a
+        // tab drag reorders and the wheel scrolls.
+        flex: '0 1 auto',
+        minWidth: 0,
         display: 'flex',
         alignItems: 'stretch',
-        borderBottom: `1px solid ${T.border}`,
-        background: T.surface,
-        flexShrink: 0,
         paddingLeft: 8,
         overflowX: 'auto',
+        ...NO_DRAG,
       }}
     >
       {groups.map(({ connectionId, connection, tabs: groupTabs }, groupIndex) => {
@@ -696,66 +682,6 @@ export function TabStrip({
           onTabFocus={() => setRover({ id: AGENTS_TAB_ID, forFocused: focusedKey })}
         />
       )}
-      {/* The strip's right edge: `+ ▾` and the tab list. Pinned there while the tabs scroll. */}
-      <div
-        data-strip-edge="right"
-        style={{
-          marginLeft: 'auto',
-          position: 'sticky',
-          right: 0,
-          zIndex: 2,
-          display: 'flex',
-          alignItems: 'center',
-          gap: themeVars.gapXs,
-          paddingLeft: 10,
-          paddingRight: 8,
-          flexShrink: 0,
-          background: T.surface,
-        }}
-      >
-      <Menu position="bottom-start">
-        <Menu.Target>
-          <UnstyledButton
-            aria-label="New tab"
-            className="focus-ring"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: themeVars.gapXs,
-              padding: '0 6px',
-              color: T.textMuted,
-              fontSize: T.fsSm,
-              flexShrink: 0,
-            }}
-          >
-            <span aria-hidden style={{ display: 'flex' }}>{I.plus}</span>
-            <span aria-hidden style={{ display: 'flex' }}>{I.chevD}</span>
-          </UnstyledButton>
-        </Menu.Target>
-        <Menu.Dropdown>
-          <Menu.Item
-            onClick={onOpenCollectionPicker}
-            rightSection={<span style={{ color: T.textMuted }}>{formatShortcut('⌘T', mac)}</span>}
-          >
-            Open collection…
-          </Menu.Item>
-          <Menu.Item onClick={onOpenNewScript}>New script</Menu.Item>
-          <Menu.Item
-            disabled={!activeCollectionTab}
-            onClick={() => activeCollectionTab && onNewAggregation(activeCollectionTab.id)}
-          >
-            {activeCollectionTab ? `New aggregation on ${activeCollectionTab.collection}` : 'New aggregation'}
-          </Menu.Item>
-        </Menu.Dropdown>
-      </Menu>
-      <TabListMenu
-        groups={listGroups}
-        focusedId={focusedKey}
-        agents={agentsTab ? { label: agentsTab.label, focused: agentsTab.focused, onActivate: agentsTab.onActivate } : null}
-        onActivate={onActivate}
-      />
-      </div>
-
       {menu && menuTab && (
         <ContextMenu
           menu={{
