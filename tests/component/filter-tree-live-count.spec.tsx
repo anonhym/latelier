@@ -21,9 +21,11 @@ function makeTab(
   queryRaw: string,
   collection = 'users',
   filterDraft?: CollectionTabState['filterDraft'],
+  agentSeeded?: true,
 ): WorkspaceTab {
   const state: CollectionTabState = {
     filterDraft,
+    ...(agentSeeded ? { agentSeeded } : {}),
     view: 'Tree',
     builder: { projection: [], sort: '', limit: '' },
     queryRaw,
@@ -64,9 +66,10 @@ function mountWith(
   count: CountFn,
   collection?: string,
   filterDraft?: CollectionTabState['filterDraft'],
+  agentSeeded?: true,
 ) {
   const countSpy = vi.fn<CountFn>(count);
-  const tab = makeTab(queryRaw, collection, filterDraft);
+  const tab = makeTab(queryRaw, collection, filterDraft, agentSeeded);
   installAtelierMock({
     tabs: {
       list: async () => [tab],
@@ -147,6 +150,23 @@ describe('Filter drawer — live match count (W15 §14.5)', () => {
     expect(count).not.toHaveBeenCalled();
     expect(screen.queryByText(/match$/)).toBeNull();
     expect(screen.queryByText('Counting…')).toBeNull();
+  });
+
+  it("asks nothing for an Agent's filter until the user runs it (X30 §5.2), then counts as usual", async () => {
+    const count = mountWith('{"a":{"$eq":1}}', async () => ({ count: 4 }), 'agent-seeded', undefined, true);
+    await screen.findByPlaceholderText('field');
+
+    await advance(2000);
+
+    expect(count).not.toHaveBeenCalled();
+    expect(screen.queryByText('Counting…')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('query-run-btn'));
+    await advance(500);
+
+    // The Run's own count and the drawer's, both of the filter the user ran.
+    expect(await screen.findByText('≈4 match')).toBeTruthy();
+    expect(count.mock.calls.map((c) => c[0].filter)).toEqual(['{"a":{"$eq":1}}', '{"a":{"$eq":1}}']);
   });
 
   it('counts once, for the last value, when edits arrive faster than the debounce', async () => {

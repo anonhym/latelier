@@ -64,7 +64,13 @@ export async function createReadFixture(options: FixtureOptions = {}): Promise<R
   const connectionId = randomUUID();
   h.addConnection(connectionId, 'prod', { shared: options.shared ?? true, hostPort: uriToHostPort(mongoUri) });
   if (options.connect ?? true) await m.pool.connect(connectionId);
-  const dbName = `agent_s2_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+  // Letters only: submit_notes scans the database name for values (X31 §3), and
+  // 12 hex characters from a UUID hold a run of 9 or more digits about 3% of
+  // the time, which it refuses as a long number.
+  const dbName = `agent_s2_${randomUUID()
+    .replaceAll('-', '')
+    .slice(0, 12)
+    .replace(/\d/g, (d) => 'ghijklmnop'[Number(d)])}`;
   const seed = new MongoClient(mongoUri);
   await seed.connect();
   const added = h.svc.addToken('Claude Code');

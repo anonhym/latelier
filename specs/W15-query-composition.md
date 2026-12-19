@@ -933,7 +933,9 @@ would show "≈1,240 match" as the user builds.
 > or "Match count unavailable". It counts the committed filter text — the one
 > Run would send — half a second after the last edit, so a row the printer
 > refused is never counted. It asks nothing for an empty filter, while a
-> "not applied" banner or the invalid-text banner shows. After a count times
+> "not applied" banner or the invalid-text banner shows, or while the tab holds
+> an Agent's query the user has not run yet ([X30 §5.2](./X30-agents-mode.md)):
+> a count would send the Agent's filter to the server before the user's Run. After a count times
 > out, that collection is not counted again for the rest of the session, on
 > any filter, across tab switches, Reset and Saved or Recent loads; any other
 > failure is unavailable for that filter text only, and the next edit asks
