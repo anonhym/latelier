@@ -16,7 +16,7 @@ import { TabListMenu } from './TabListMenu';
 import { overflowGroups } from './tabOverflowList';
 import { TAB_LABEL_MAX_CHARS, middleEllipsis } from './tabEllipsis';
 import { tabBareName, tabConnSuffix, tabDbSuffix } from './tabClash';
-import { ACTIVE_TAB_SHADOW, DROP_BAR_SHADOW } from './activeTabStyle';
+import { ACTIVE_TAB_SHADOW, DROP_BAR_SHADOW, liftedColor } from './activeTabStyle';
 import { tabAgentSeeded, tabUnsaved } from './tabMarks';
 import { AGENTS_TAB_ID, stripOrder } from '../../features/agents/tabOrder';
 import { isTabNavKey, movedTab, scrollCorrection, tabStopId, type TabNavKey } from './tabStripKeys';
@@ -198,15 +198,6 @@ function AgentsStripTab({ label, shortLabel, needsYou = 0, focused, onActivate, 
       </Tooltip>
     </div>
   );
-}
-
-/**
- * A Connection's colour as the strip draws it. In the dark theme the strip
- * lightens it (`--atelier-conn-lift`, index.css) so a deep colour still reads
- * on the dark surface; in the light theme the lift is 0% and this is the colour.
- */
-function liftedColor(color: string): string {
-  return `color-mix(in srgb, ${color}, white var(--atelier-conn-lift))`;
 }
 
 /** The marker on a tab whose query an Agent seeded, until the user's first Run. */

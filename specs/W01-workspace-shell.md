@@ -407,7 +407,7 @@ A fourth tab kind, `server`, hosts a Connection's Overview, Monitor, Collections
 
 ## 16. Amendment — B3 top chrome
 
-> **Accepted, partly built.** This section records the tab-strip part of the B3 top-chrome redesign; the title bar and navigator parts follow in later slices. Where it names a part of §14.4, it is what ships.
+> **Accepted, partly built.** This section records the tab-strip and navigator parts of the B3 top-chrome redesign; the title bar follows in a later slice. Where it names a part of §14.4, it is what ships.
 
 ### 16.1 Why
 
@@ -422,11 +422,24 @@ The strip spent a header button on every Connection group, a colour rule under i
 - **Tooltip.** A tab's tooltip reads `{Connection} ({Family}) · {database.collection}`; the Family moves here from the header. The share marker no longer sits in the strip; it stays on the navigator root and the Switcher rows.
 - **Agents tab.** It shows a short label, `Agents · {page}` (a session shows only its Agent), and a tooltip carries the full label. Its accessible name stays the full label, of which the visible text is a prefix. The tab list keeps the full label. The tab stays neutral: no dot, the plug icon, last.
 
-### 16.3 Acceptance criteria
+### 16.3 The navigator, this slice
+
+- **A root for every saved Connection.** A Saved Connection (no client, no tab) is no longer left out; the navigator is the one list of every Connection. This supersedes the "no root for Saved" rule of [X16 §2 and §4.2](./X16-multi-connection.md).
+- **Two sections.** Open roots (connected, connecting, failed) come first in today's order. Below them, Dormant and Saved roots, pinned ones first (the Switcher's pins) and then today's order. When both sections have a root, a 1px rule separates them; it is inert, hidden from assistive technology and skipped by the arrow keys and `aria-activedescendant`. There is no cap: the tree is virtualized.
+- **Dimmed, not faded.** A closed root's text is the muted text colour, never reduced opacity, so it keeps its 4.5:1 contrast. Its status word and muted spine stay.
+- **Dot and Family.** An 8px dot in the Connection's colour (lightened in the dark theme as on the tabs) comes before the name; a closed root shows a hollow ghost ring instead. The Family name follows the name, muted.
+- **One click opens it.** Clicking a closed root connects it and expands it, and stamps its last-used time as the Switcher does.
+- **Filtering hides them.** While the collection Filter has text, the closed roots and the rule are hidden: a filter searches collections, and a closed root has none to match.
+
+### 16.4 Acceptance criteria
 
 - No button in the strip carries a Connection's name; each Connection's tabs are one named group.
 - Every tab has a dot in its Connection's colour, or the border colour while unresolved.
 - Only the selected tab, and no other, draws the accent underline; a drag-over tab draws a left bar instead.
 - `accounts` open on two Connections reads `accounts · {name}` on each, and the suffix is gone once one closes.
 - The Agents tab's visible text is a prefix of its accessible name.
+- A Saved Connection has a dimmed root below every open root, with one rule between the sections when both exist.
+- Pinned closed roots sort ahead of the other closed roots; Dormant roots sit in the same section.
+- One click on a closed root connects it, expands it and updates its last-used time.
+- The arrow keys never land on the rule, and typing in the collection Filter hides every closed root.
 

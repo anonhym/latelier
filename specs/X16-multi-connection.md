@@ -28,7 +28,7 @@ branch `prototype/multi-connection`; variant BS won.
 - One shared tab strip, tabs grouped by Connection behind a named header; drag is constrained
   inside a group.
 - Dormant Connections: restored tabs and a greyed root with no data.
-- Disconnect confirms, closes that Connection's tabs, removes its root.
+- Disconnect confirms, closes that Connection's tabs, and leaves its root dimmed in the closed section.
 - Read-only marker on the tab and on the root.
 - A failed connect surfaces on the root, with Retry, and closes nothing.
 - Retire `ui.workspace.activeConnectionId`.
@@ -81,9 +81,9 @@ A Connection is in exactly one of four states.
 
 | State | Live client | Navigator root | Tabs |
 |---|---|---|---|
-| Saved | no | none | none |
+| Saved | no | dimmed, below the open roots | none |
 | Open | yes | expandable, browsable | live |
-| Dormant | no | collapsed, greyed, **no data** | present, click to wake |
+| Dormant | no | collapsed, dimmed, **no data**, below the open roots | present, click to wake |
 | Connecting / Failed | pending / no | root present, shows progress or the error | unchanged |
 
 Transitions:
@@ -91,7 +91,7 @@ Transitions:
 - Switcher click, tab click on a Dormant tab, or expanding a Dormant root → **connects**.
 - Connect succeeds → Open. Connect fails → the root shows the error with Retry; nothing closes.
 - Connect hangs → Cancel calls `disconnect(id)`.
-- Disconnect (the button) → confirm → tabs close, root removed → Saved.
+- Disconnect (the button) → confirm → tabs close, root stays dimmed in the closed section → Saved.
 - Drops on its own (network loss, server restart) → **Dormant**. Tabs survive.
 - Launch → the Focused Tab's Connection connects; every other Connection with tabs → Dormant.
 
@@ -167,8 +167,13 @@ makes them the live Cancel path.
 
 ### 4.2 The navigator
 
-One root per Connection, as an accordion: at most one root expanded, and expanding a Dormant root
-connects it first.
+One root per saved Connection, as an accordion: at most one root expanded, and expanding a closed
+(Dormant or Saved) root connects it first.
+
+- **Two sections.** Open roots (connected, connecting, failed) come first; Dormant and Saved roots
+  follow, dimmed with the muted text colour (never opacity), pinned ones first, with an inert 1px rule
+  between the sections. While the collection Filter has text the closed roots are hidden. See
+  [W01 §16.3](./W01-workspace-shell.md).
 
 - The Connection's colour is a spine on the left edge of its whole section — header row and
   expanded subtree alike. Dormant and failed Connections get a muted rail, not their colour, so
@@ -222,8 +227,8 @@ That row is the Focused Tab, and its `connectionId` is the answer to "where am I
 ### 4.6 Disconnect, delete, and the Switcher
 
 - **Disconnect** confirms first, naming the Connection and counting its tabs
-  ("this closes 3 open tabs and removes it from the navigator"), then closes that Connection's
-  tabs and removes its root.
+  ("this closes 3 open tabs and removes it from the navigator's open roots"), then closes that Connection's
+  tabs; its root stays, dimmed, in the closed section.
 - **Delete** keeps its single existing confirmation, with the tab count added to the body. Two
   dialogs for one action is the thing people click through without reading.
 - **A Switcher row click connects only.** It adds an expanded navigator root and opens no tab —
@@ -355,7 +360,7 @@ rewritten, not extended. Prior art: `conn-connect-disconnect.e2e.ts`, `connect-r
   a stale grid.
 - The read-only marker appears on the tab and on the root, and on neither is it the guard.
 - Disconnect confirms, naming the Connection and its tab count, then closes only that
-  Connection's tabs and removes its root.
+  Connection's tabs; its root stays, dimmed, in the closed section.
 - A Connection that drops on its own becomes Dormant and keeps its tabs.
 - Deleting a Connection with open tabs shows exactly one confirmation, with the tab count.
 - A Switcher row click connects and opens no tab.

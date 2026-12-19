@@ -19,6 +19,9 @@ import { AGENT_ACCESS_COPY } from '../../features/agentAccess/agentAccessCopy';
 import { shareWithAgents, stopSharingWithAgents } from '../../features/agentAccess/useShareWithAgents';
 import { copyConnectionString } from '../../features/connections/connectionRowMenu';
 import { isKnownNotConnected } from '../../state/connections';
+import { sortPinnedFirst } from '../../state/connectionPins';
+import { usePinnedConnections } from '../../state/usePinnedConnections';
+import { liftedColor } from './activeTabStyle';
 import { I } from '../../icons';
 import { themeVars } from '../../theme/themeVars';
 import type { ThemeVars as Theme } from '../../theme/themeVars';
@@ -75,10 +78,10 @@ export interface NavigatorRevealInput {
 }
 
 export interface DbCollectionNavigatorProps {
-  /** One root per Connection; a Saved one (no live client, no tabs) has no root here. */
+  /** One root per Connection: open ones first, then the not-open ones (Dormant and Saved) dimmed. */
   connections: ConnectionSummary[];
-  /** Connections with an open workspace tab — the half of Saved-vs-Dormant `status` can't carry. */
-  connectionsWithTabs: ReadonlySet<string>;
+  /** Accepted for callers that still pass it: Dormant and Saved now share one section, so no row depends on it. */
+  connectionsWithTabs?: ReadonlySet<string>;
   /** The Focused Tab's Connection — the root that opens by default. `null` when no tab is open. */
   focusedConnectionId: string | null;
   activeDbName: string | null;
@@ -185,6 +188,8 @@ type TreeRow =
       /** Open in a tab that is not the Focused Tab: a dot. */
       hasOpenTab: boolean;
     }
+  // A 1px rule between the open roots and the not-open ones: inert, never focusable.
+  | { kind: 'section-divider'; id: string }
   | { kind: 'skeleton'; id: string; dbName: string }
   | { kind: 'coll-empty'; id: string; dbName: string }
   | { kind: 'db-skeleton'; id: string; index: number }
@@ -287,7 +292,6 @@ const SPINE_WIDTH = 3;
 
 export function DbCollectionNavigator({
   connections,
-  connectionsWithTabs,
   focusedConnectionId,
   activeDbName,
   activeCollection,
@@ -520,6 +524,7 @@ export function DbCollectionNavigator({
 
   const filterLower = filter.trim().toLowerCase();
   const filterActive = filterLower.length > 0;
+  const { pinnedIds } = usePinnedConnections(connections);
 
   React.useEffect(() => {
     if (!filterActive || !connectionId || !cache.dbs) return;
@@ -560,6 +565,8 @@ export function DbCollectionNavigator({
       void api.prefs.set(expandedKey, next === id).catch((err) => logFailure(`saving preference ${expandedKey}`, err));
       if (next === id && isKnownNotConnected(connections.find((c) => c.id === id))) {
         void api.mongo.connect(id).catch((err) => logFailure('connect', err));
+        // The same "last used" stamp the Connection picker records on open.
+        void api.conn.touchUsed(id).catch((err) => logFailure('marking the connection used', err));
       }
       dispatch({ type: 'expandedConnSet', id: next });
     },
@@ -700,15 +707,19 @@ export function DbCollectionNavigator({
     const matches = (name: string) =>
       !filterActive || name.toLowerCase().includes(filterLower);
     const out: TreeRow[] = [];
-    for (const conn of connections) {
-      // Open/Connecting/Failed always root; Dormant (has tabs, no client) roots
-      // greyed; Saved (no client, no tabs) has no root at all.
-      const hasRoot =
-        conn.status === 'connected' ||
-        conn.status === 'connecting' ||
-        conn.status === 'error' ||
-        connectionsWithTabs.has(conn.id);
-      if (!hasRoot) continue;
+    // Open (connected/connecting/failed) first in today's order, then the
+    // not-open roots (Dormant and Saved), pinned first. A filter hides the
+    // latter: it searches collections, and a closed root has none to show.
+    const isOpen = (c: ConnectionSummary) =>
+      c.status === 'connected' || c.status === 'connecting' || c.status === 'error';
+    const openConns = connections.filter(isOpen);
+    const closedConns = filterActive
+      ? []
+      : sortPinnedFirst(connections.filter((c) => !isOpen(c)), pinnedIds);
+    for (const conn of [...openConns, ...closedConns]) {
+      if (openConns.length > 0 && closedConns.length > 0 && conn.id === closedConns[0].id) {
+        out.push({ kind: 'section-divider', id: 'section-divider' });
+      }
       const isExpanded = conn.id === connectionId;
       // #66 — computed up front so the row below can carry it: `cache` is
       // only ever this connection's own cache when `isExpanded` (it's a
@@ -823,7 +834,7 @@ export function DbCollectionNavigator({
     return out;
   }, [
     connections,
-    connectionsWithTabs,
+    pinnedIds,
     connectErrors,
     connectionId,
     isConnected,
@@ -1799,6 +1810,8 @@ function NavRowImpl({
         note={row.connectionId === notesConnectionId ? noteFor(notes, row.db.name)?.text : undefined}
       />
     );
+  } else if (row.kind === 'section-divider') {
+    content = <div aria-hidden data-testid="nav-section-divider" style={{ height: 1, margin: '4px 10px', background: T.border }} />;
   } else if (row.kind === 'skeleton') {
     content = <SkeletonRow T={T} />;
   } else if (row.kind === 'db-skeleton') {
@@ -2029,6 +2042,8 @@ function ConnectionRow({
 }) {
   const [hovered, setHovered] = React.useState(false);
   const barVisible = hovered || isFocused;
+  // Open means a live client or one on its way; Dormant and Saved read dimmed.
+  const isOpen = isConnected || conn.status === 'connecting' || conn.status === 'error';
   // Status is spoken in words, never colour alone (a11y).
   const statusWord = isConnected
     ? 'Connected'
@@ -2074,7 +2089,7 @@ function ConnectionRow({
         minHeight: ROW_HEIGHT,
         boxSizing: 'border-box',
         padding: '4px 10px',
-        color: isConnected ? T.text : T.textMuted,
+        color: isOpen ? T.text : T.textMuted,
         fontWeight: 600,
         outline: isFocused ? `1px solid ${T.accentBorder}` : 'none',
         outlineOffset: -1,
@@ -2093,6 +2108,20 @@ function ConnectionRow({
       </span>
       {/* Before the name, so the row's hover buttons never cover it (X30 §10.2). */}
       <ShareMarker connection={conn} />
+      {/* The Connection's colour as its tab dots draw it; a hollow ring when not open. */}
+      <span
+        aria-hidden
+        data-testid="nav-connection-dot"
+        style={{
+          flexShrink: 0,
+          width: 8,
+          height: 8,
+          borderRadius: '50%',
+          boxSizing: 'border-box',
+          background: isOpen ? liftedColor(conn.color ?? T.border) : 'transparent',
+          border: isOpen ? 'none' : `1px solid ${T.textGhost}`,
+        }}
+      />
       <span
         style={{
           flex: 1,
@@ -2102,6 +2131,11 @@ function ConnectionRow({
         }}
       >
         {conn.name}
+        {conn.familyName && (
+          <span data-testid="nav-connection-family" style={{ marginLeft: 6, fontWeight: 400, color: T.textMuted }}>
+            {conn.familyName}
+          </span>
+        )}
       </span>
       {conn.readOnly && (
         <span

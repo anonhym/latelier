@@ -616,26 +616,26 @@ describe('DbCollectionNavigator — an accordion of Connection roots', () => {
   });
 });
 
-// X16 §2 — a Connection is Saved when it has no live client *and* no
-// open tab. Saved is the one state with no navigator root at all: it lives in
-// the Connection Switcher until someone opens it. Every other state keeps its
-// root, which is what these cases pin down separately, so a filter that is too
-// eager is as red as one that never fires.
-describe('DbCollectionNavigator — a Saved Connection has no root', () => {
+// X16 §4.2 — every saved Connection has a root. Open ones (connected,
+// connecting, failed) come first; Dormant and Saved ones follow, dimmed. These
+// cases pin each state down separately, so a section rule that is too eager is
+// as red as one that never fires.
+describe('DbCollectionNavigator — a Saved Connection has a dimmed root', () => {
   /** The names on the roots currently rendered, in order. */
   const rootNames = () =>
     screen.queryAllByTestId('nav-connection').map((r) => r.textContent ?? '');
   const hasRoot = (name: string) => rootNames().some((t) => t.includes(name));
 
-  it('renders no root for a Saved Connection — no live client, no tabs', () => {
+  it('Saved has a dimmed root below the open ones', () => {
     mockTree();
     mount({
       connectionsWithTabs: new Set(),
-      connections: [PROD, { ...STAGING, status: 'unknown' }],
+      connections: [{ ...STAGING, status: 'unknown' }, PROD],
     });
 
-    expect(hasRoot('Prod')).toBe(true);
-    expect(hasRoot('Staging')).toBe(false);
+    expect(rootNames().map((t) => (t.includes('Prod') ? 'Prod' : 'Staging'))).toEqual(['Prod', 'Staging']);
+    expect(root('Staging').style.color).toBe('var(--atelier-text-muted)');
+    expect(root('Prod').style.color).toBe('var(--atelier-text)');
   });
 
   it('keeps the root for an Open Connection', () => {
@@ -674,7 +674,7 @@ describe('DbCollectionNavigator — a Saved Connection has no root', () => {
   // Deliberately a rerender of a live tree rather than a fresh mount: the row
   // list is memoized, and only an in-place prop change can catch a stale
   // dependency list. A remount rebuilds the memo and would pass either way.
-  it('drops the root when Disconnect leaves a Connection with no client and no tabs', async () => {
+  it('keeps a dimmed root when Disconnect leaves a Connection with no client and no tabs', async () => {
     mockTree();
     const { rerender } = mount({
       connectionsWithTabs: new Set(['c2']),
@@ -697,7 +697,8 @@ describe('DbCollectionNavigator — a Saved Connection has no root', () => {
       />,
     );
 
-    expect(hasRoot('Staging')).toBe(false);
+    expect(hasRoot('Staging')).toBe(true);
+    expect(root('Staging').style.color).toBe('var(--atelier-text-muted)');
     expect(hasRoot('Prod')).toBe(true);
   });
 
@@ -706,7 +707,7 @@ describe('DbCollectionNavigator — a Saved Connection has no root', () => {
   // a client. The same array instance goes into both renders on purpose: it
   // makes the tab set the single moving part, which is what a row memo that
   // forgot to depend on it would sleep through.
-  it('drops the root when the last tab on a Dormant Connection closes', () => {
+  it('keeps the root when the last tab on a Dormant Connection closes', () => {
     mockTree();
     const dormant: ConnectionSummary[] = [PROD, { ...STAGING, status: 'unknown' }];
     const { rerender } = mount({
@@ -727,6 +728,6 @@ describe('DbCollectionNavigator — a Saved Connection has no root', () => {
       />,
     );
 
-    expect(hasRoot('Staging')).toBe(false);
+    expect(hasRoot('Staging')).toBe(true);
   });
 });
