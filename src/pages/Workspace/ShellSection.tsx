@@ -226,7 +226,18 @@ export function ShellSection({
               // navbar's bottom.
               <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
               {/* The one trigger of the Switcher in the chrome (W01 §16.5): above the tree, Databases mode only. */}
-              <div style={{ padding: '6px 8px', flexShrink: 0 }}>
+              {/* 34px with a rule under it: the same row height and line as the collection's sub-tab strip beside it. */}
+              <div
+                style={{
+                  height: 34,
+                  boxSizing: 'border-box',
+                  padding: '0 8px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  borderBottom: `1px solid ${themeVars.border}`,
+                  flexShrink: 0,
+                }}
+              >
                 <ConnectionSwitcher
                   {...switcherProps}
                   variant="nav"

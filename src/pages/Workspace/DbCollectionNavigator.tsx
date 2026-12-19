@@ -1463,7 +1463,10 @@ export function DbCollectionNavigator({
       {/* Filter + refresh row */}
       <div
         style={{
-          padding: '8px 10px',
+          // 44px like the Aggregation toolbar beside it, so the two rules line up.
+          height: 44,
+          boxSizing: 'border-box',
+          padding: '0 10px',
           borderBottom: `1px solid ${T.border}`,
           display: 'flex',
           gap: themeVars.gapXs,
