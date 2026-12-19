@@ -10,11 +10,10 @@ import { WorkspacePage } from './pages';
 test.afterAll(stopAllMemoryServers);
 
 /**
- * X16 §13.1 / §13.7 — every group of tabs has its Connection header, with one
- * Connection or two: closing one Connection's last tab removes that group's
- * header and leaves the other's.
+ * The strip has no Connection header: a collection open on two Connections
+ * names the Connection after its label, and drops it once one of them closes.
  */
-test('the Connection header stays for the one Connection left with tabs', async () => {
+test('a collection open on two Connections names each Connection, until one tab closes', async () => {
   const { host, port } = await startMemoryServer();
 
   await withApp(async (app) => {
@@ -37,25 +36,23 @@ test('the Connection header stays for the one Connection left with tabs', async 
           };
         };
       }).atelier;
-      const a = await api.conn.create({ ...(input as object), name: 'Chip Alpha' });
-      const b = await api.conn.create({ ...(input as object), name: 'Chip Beta' });
-      await api.tabs.openCollection({ connectionId: a.id, dbName: 'db', collection: 'coll-a' });
-      await api.tabs.openCollection({ connectionId: b.id, dbName: 'db', collection: 'coll-b' });
+      const a = await api.conn.create({ ...(input as object), name: 'Suffix Alpha' });
+      const b = await api.conn.create({ ...(input as object), name: 'Suffix Beta' });
+      await api.tabs.openCollection({ connectionId: a.id, dbName: 'db', collection: 'accounts' });
+      await api.tabs.openCollection({ connectionId: b.id, dbName: 'db', collection: 'accounts' });
     }, baseConnInput(host, port));
     await win.reload();
     await win.waitForLoadState('domcontentloaded');
 
     const strip = win.getByRole('tablist', { name: 'Open tabs' });
-    const header = (name: string) => ws.connectionHeader(name);
-    await expect(win.getByRole('tab', { name: /coll-b/ })).toBeVisible({ timeout: 10_000 });
-    await expect(strip.getByRole('tab')).toHaveCount(2);
-    await expect(header('Chip Alpha')).toBeVisible();
-    await expect(header('Chip Beta')).toBeVisible();
+    await expect(strip.getByRole('tab')).toHaveCount(2, { timeout: 10_000 });
+    await expect(strip.getByRole('tab', { name: /Suffix Alpha/ })).toContainText('accounts · Suffix Alpha');
+    await expect(strip.getByRole('tab', { name: /Suffix Beta/ })).toContainText('accounts · Suffix Beta');
+    await expect(strip.getByRole('button', { name: 'Suffix Alpha' })).toHaveCount(0);
 
-    await ws.closeTab('coll-a');
+    await strip.getByRole('tab', { name: /Suffix Alpha/ }).getByRole('button', { name: /^Close/ }).click();
 
     await expect(strip.getByRole('tab')).toHaveCount(1);
-    await expect(header('Chip Beta')).toBeVisible();
-    await expect(header('Chip Alpha')).toHaveCount(0);
+    await expect(strip.getByTestId('tab-conn-suffix')).toHaveCount(0);
   });
 });

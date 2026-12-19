@@ -2,6 +2,7 @@ import React from 'react';
 import { AppShell, Button, Tabs, Tooltip } from '@mantine/core';
 import { formatShortcut } from '../../commands/shortcutLabel';
 import { isMacRenderer } from '../../utils/platform';
+import { ACTIVE_TAB_SHADOW } from './activeTabStyle';
 import {
   Group as PanelGroup,
   Panel,
@@ -121,8 +122,8 @@ function SubTabStrip({ active }: { active: CollectionView }) {
               background: 'transparent',
               color: selected ? T.text : T.textMuted,
               border: 'none',
-              // Neutral: violet stays for the actions and the open tab group.
-              borderBottom: selected ? `2px solid ${T.text}` : '2px solid transparent',
+              borderBottom: 'none',
+              boxShadow: selected ? ACTIVE_TAB_SHADOW : undefined,
               borderRadius: 0,
             }}
           >

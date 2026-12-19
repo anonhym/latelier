@@ -109,6 +109,10 @@ describe('the Agents tab', () => {
     await screen.findByTestId('agents-page-session');
     const crumbs = screen.getByTestId('agents-breadcrumb');
     expect(within(crumbs).getAllByRole('button').map((b) => b.textContent)).toEqual(['Agents', 'laptop-claude']);
+    // The strip names only the Agent; the full label is the accessible name.
+    const tab = screen.getByTestId('agents-tab');
+    expect(tab.textContent).toBe('Agents · laptop-claude');
+    expect(tab.getAttribute('aria-label')!.startsWith('Agents · laptop-claude · ')).toBe(true);
     fireEvent.click(within(crumbs).getByRole('button', { name: 'laptop-claude' }));
     await screen.findByTestId('agents-page-agent');
     expect(screen.getByTestId('agents-breadcrumb').textContent).toBe('Agents›laptop-claude');

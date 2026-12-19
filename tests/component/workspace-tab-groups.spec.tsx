@@ -89,7 +89,7 @@ function strip() {
   return within(screen.getByRole('tablist', { name: 'Open tabs' }));
 }
 
-/** The group chips, left to right — the Connections as a person reads them. */
+/** The groups, left to right, by their accessible names — the Connections as a person reads them. */
 function chipOrder() {
   return strip()
     .getAllByRole('group')
@@ -123,33 +123,25 @@ describe('the tab strip groups tabs by Connection', () => {
       'yankee — Staging (read-only)',
     ]);
 
-    // The name is the identity; the colour is the second cue, so it is on the
-    // chip too — two Connections can share a palette family.
+    // No header names the Connection: each tab carries its colour dot instead.
     const prod = strip().getByRole('group', { name: 'Prod' });
-    expect(within(prod).getByText('Prod')).toBeTruthy();
-    expect(prod.querySelector('[style*="#1A6835"]')).toBeTruthy();
+    expect(within(prod).queryByText('Prod')).toBeNull();
+    expect(within(tab('alpha')).getByTestId('tab-conn-dot').getAttribute('style')).toContain('#1A6835');
   });
 
   it('marks the read-only Connection and only that one', async () => {
     mountTwoConnections();
 
     const staging = await screen.findByRole('group', { name: 'Staging (read-only)' });
-    // Scoped to the chip itself, not the whole group: the group also holds the
-    // tabs, and each of those carries its own marker now. The chip is
-    // the element the Connection's name sits in.
-    const chip = within(staging).getByText('Staging').parentElement!;
-    // Visible text, not colour alone, and labelled for a screen reader.
-    expect(within(chip).getByText('RO')).toBeTruthy();
-    expect(within(chip).getByLabelText('Read-only')).toBeTruthy();
+    expect(within(staging).getAllByLabelText('Read-only')).toHaveLength(2);
 
     const prod = strip().getByRole('group', { name: 'Prod' });
     expect(within(prod).queryByText('RO')).toBeNull();
   });
 
-  // X16 §4.4 — the chip alone is not enough. The strip scrolls, and a
-  // person reads the tab they clicked, not the chip that may be off-screen; so
-  // the marker is on each tab as well, in the chip's own visual language.
-  it('marks every tab of a read-only Connection, not only the group chip', async () => {
+  // X16 §4.4 — the marker is on every tab: the strip scrolls, and a person
+  // reads the tab they clicked.
+  it('marks every tab of a read-only Connection', async () => {
     mountTwoConnections();
     await waitFor(() => expect(tabOrder()).toHaveLength(4));
 
@@ -752,9 +744,8 @@ describe('an unresolved Connection is labelled as a state, not a name', () => {
     await waitFor(() =>
       expect(chipOrder()).toEqual(['Prod', 'Staging', '(unresolved connection)']),
     );
-    // The chip is the visible text too, not just the accessible name.
     const ghost = strip().getByRole('group', { name: '(unresolved connection)' });
-    expect(within(ghost).getByText('(unresolved connection)')).toBeTruthy();
+    expect(within(ghost).getAllByRole('tab')).toHaveLength(1);
     // Nothing anywhere in the strip reads as a Connection called "Connection".
     expect(strip().queryByRole('group', { name: 'Connection' })).toBeNull();
     expect(strip().queryByText('Connection')).toBeNull();
@@ -1075,57 +1066,6 @@ describe('the tab context menu closes in bulk and reveals a tab in the sidebar',
     expect(isDisabled('Close to the right')).toBe(false);
   });
 
-  it('clicking the Connection name toggles the Tab Group; there is no "+" tab', async () => {
-    mountTabs([
-      { id: 'a', connectionId: 'c1', collection: 'alpha', isActive: true },
-      { id: 'x', connectionId: 'c2', collection: 'xray' },
-    ]);
-    await waitFor(() => expect(tabOrder()).toHaveLength(2));
-    const staging = strip().getByRole('group', { name: 'Staging' });
-    const header = within(staging).getByRole('button', { name: 'Staging' });
-    expect(header.getAttribute('aria-expanded')).toBe('true');
-
-    fireEvent.click(within(staging).getByText('Staging'));
-    await waitFor(() => expect(tabOrder()).toHaveLength(1));
-    expect(header.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByRole('button', { name: 'New collection tab' })).toBeNull();
-  });
-
-  it('draws the Connection header even while one Connection has tabs, and its tabs can be collapsed behind it', async () => {
-    mountTabs([
-      { id: 'a', connectionId: 'c1', collection: 'alpha', isActive: true },
-      { id: 'b', connectionId: 'c1', collection: 'bravo' },
-    ]);
-    await waitFor(() => expect(tabOrder()).toHaveLength(2));
-    const header = strip().getByRole('button', { name: 'Prod' });
-    expect(header.getAttribute('aria-expanded')).toBe('true');
-    // The group's colour is one 2px rule under the group, not a stripe on each tab.
-    expect(strip().getByRole('group', { name: 'Prod' }).getAttribute('style')).toContain('border-bottom');
-    expect(tab('alpha').style.borderLeft).toBe('');
-    fireEvent.click(header);
-    await waitFor(() => expect(strip().queryAllByRole('tab')).toHaveLength(0));
-    expect(header.getAttribute('aria-expanded')).toBe('false');
-  });
-
-  it('keeps a collapsed group behind its header when the other Connection\u2019s last tab closes', async () => {
-    mountTabs([
-      { id: 'a', connectionId: 'c1', collection: 'alpha' },
-      { id: 'b', connectionId: 'c1', collection: 'bravo' },
-      { id: 'x', connectionId: 'c2', collection: 'xray', isActive: true },
-    ]);
-    await waitFor(() => expect(tabOrder()).toHaveLength(3));
-    fireEvent.click(strip().getByRole('button', { name: 'Prod' }));
-    await waitFor(() => expect(tabOrder()).toEqual(['xray — Staging']));
-
-    fireEvent.click(strip().getByRole('button', { name: 'Close xray' }));
-    // The header is always drawn, so the collapse is never hidden behind a control that is gone.
-    await waitFor(() => expect(strip().queryAllByRole('tab')).toHaveLength(0));
-    const header = strip().getByRole('button', { name: 'Prod' });
-    expect(header.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(header);
-    await waitFor(() => expect(tabOrder()).toEqual(['alpha — Prod', 'bravo — Prod']));
-  });
-
   it('two open tabs on same-named collections read database.collection; closing one restores the bare name', async () => {
     mountTabs([
       { id: 'a', connectionId: 'c1', dbName: 'shop', collection: 'orders', isActive: true },
@@ -1137,33 +1077,15 @@ describe('the tab context menu closes in bulk and reveals a tab in the sidebar',
     expect(strip().getByRole('button', { name: 'Close orders' })).toBeTruthy();
   });
 
-  it('leaves the tabs of a collapsed group alone: they are not on screen', async () => {
-    const { close } = mountTabs([
+  it('draws no collapsible Connection header, and no "+" tab', async () => {
+    mountTabs([
       { id: 'a', connectionId: 'c1', collection: 'alpha', isActive: true },
-      { id: 'b', connectionId: 'c1', collection: 'bravo' },
       { id: 'x', connectionId: 'c2', collection: 'xray' },
     ]);
-    await waitFor(() => expect(tabOrder()).toHaveLength(3));
-    const staging = strip().getByRole('group', { name: 'Staging' });
-    fireEvent.click(within(staging).getByRole('button', { name: 'Staging' }));
     await waitFor(() => expect(tabOrder()).toHaveLength(2));
-
-    fireEvent.contextMenu(tab('alpha'));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Close to the right' }));
-    await waitFor(() => expect(tabOrder()).toHaveLength(1));
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
-    expect(closedIds(close)).toEqual(['b']);
-
-    fireEvent.contextMenu(tab('alpha'));
-    await screen.findByRole('menuitem', { name: 'Close others' });
-    expect(isDisabled('Close others')).toBe(true);
-    expect(isDisabled('Close to the right')).toBe(true);
-    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
-
-    fireEvent.click(within(staging).getByRole('button', { name: 'Staging' }));
-    expect(await strip().findByRole('tab', { name: /^xray / })).toBeTruthy();
+    expect(strip().queryByRole('button', { name: 'Staging' })).toBeNull();
+    expect(strip().queryByRole('button', { name: 'Prod' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New collection tab' })).toBeNull();
   });
 
   it('Close others on a background tab hands the focus to that tab, not a closed one', async () => {
@@ -1489,8 +1411,8 @@ describe('the tab context menu closes in bulk and reveals a tab in the sidebar',
   });
 });
 
-describe('the shared marker on a group header (X30 §10.2)', () => {
-  it('sits before the Connection name, on the shared Connection only', async () => {
+describe('the shared marker (X30 §10.2)', () => {
+  it('is not drawn on the tab strip, which has no Connection header', async () => {
     const mock = multiConnectionMock({
       connections: [
         { id: 'c1', name: 'Prod', shareWithAgents: true },
@@ -1507,9 +1429,9 @@ describe('the shared marker on a group header (X30 §10.2)', () => {
         <Workspace />
       </MemoryRouter>,
     );
-    const prod = await screen.findByRole('group', { name: 'Prod' });
-    const marker = await within(prod).findByTestId('share-marker');
-    expect(marker.compareDocumentPosition(within(prod).getByText('Prod')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(screen.getByRole('group', { name: 'Staging' })).queryByTestId('share-marker')).toBeNull();
+    await screen.findByRole('group', { name: 'Prod' });
+    // The shared Connection's marker sits on the navigator root, not in the strip.
+    expect(await screen.findAllByTestId('share-marker')).not.toHaveLength(0);
+    expect(strip().queryByTestId('share-marker')).toBeNull();
   });
 });

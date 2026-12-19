@@ -72,7 +72,7 @@ import { useSidebarMode, type SidebarMode } from '../features/agents/useSidebarM
 import type { CollectionTarget } from '../features/agents/collectionLinks';
 import { useAgentsTab } from '../features/agents/useAgentsTab';
 import { useNow } from '../features/agents/useNow';
-import { agentsBreadcrumb, agentsTabLabel, HOME_PAGE, needsYouOnScreen, type AgentsPage } from '../features/agents/agentsPage';
+import { agentsBreadcrumb, agentsTabLabel, agentsTabShortLabel, HOME_PAGE, needsYouOnScreen, type AgentsPage } from '../features/agents/agentsPage';
 import { AGENTS_TAB_ID, nthTab, steppedTab, stripOrder } from '../features/agents/tabOrder';
 import { needsYouCount } from '../features/agents/needsYou';
 import { onAgentsPageRequest, takeAgentsPageRequest } from '../features/agents/agentsNav';
@@ -2092,6 +2092,7 @@ function WorkspaceInner() {
     tab: agentsTab.open
       ? {
           label: agentsTabLabel(agentsTab.page, agentsNames),
+          shortLabel: agentsTabShortLabel(agentsTab.page, agentsNames),
           focused: agentsTab.focused,
           onActivate: () => agentsTab.show(),
           onClose: agentsTab.close,

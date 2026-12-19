@@ -38,11 +38,6 @@ export class WorkspacePage {
     await this.win.getByRole('menuitem', { name: 'New script', exact: true }).click();
   }
 
-  /** The Connection header that opens a group of tabs in the tab strip: one per group, even with one Connection. */
-  connectionHeader(name: string) {
-    return this.win.getByRole('group', { name }).getByRole('button', { name, exact: true });
-  }
-
   /** Closes the tab strip's tab with this label (the label its × names). */
   async closeTab(label: string) {
     await this.win.getByRole('button', { name: `Close ${label}`, exact: true }).click();

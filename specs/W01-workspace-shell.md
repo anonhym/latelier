@@ -1,6 +1,6 @@
 # W01 — Workspace shell + tab management
 
-> **Status: Implemented.** §1–§13 shipped, with Aggregation as a sub-view of the collection tab (§5), not the separate tab kind §2 lists. §14, the One Spine shell, shipped; where §14 names a part of §7, §10 or §11, §14 is what ships. §15, Agents mode, shipped with X30.
+> **Status: Implemented.** §1–§13 shipped, with Aggregation as a sub-view of the collection tab (§5), not the separate tab kind §2 lists. §14, the One Spine shell, shipped; where §14 names a part of §7, §10 or §11, §14 is what ships. §15, Agents mode, shipped with X30. §16, the B3 top chrome, is accepted and partly built.
 
 ## Purpose
 
@@ -404,4 +404,29 @@ A fourth tab kind, `server`, hosts a Connection's Overview, Monitor, Collections
 - **Tab strip.** A new tab kind, the **Agents tab**: at most one, renderer-only, never stored in `workspace_tabs` ([X30 §4](./X30-agents-mode.md)). Its breadcrumb reads `Agents › {page}`.
 - **Keyboard.** `⌘⇧A` toggles the Agents sidebar and is added to §14.11's table.
 - **Status bar.** §14.6 stands, with one addition: a button saying how many Agents are connected, and whether one is reading ([X30 §10.3](./X30-agents-mode.md)). The X27 status-bar Agents control is removed ([X30 §10.2](./X30-agents-mode.md)).
+
+## 16. Amendment — B3 top chrome
+
+> **Accepted, partly built.** This section records the tab-strip part of the B3 top-chrome redesign; the title bar and navigator parts follow in later slices. Where it names a part of §14.4, it is what ships.
+
+### 16.1 Why
+
+The strip spent a header button on every Connection group, a colour rule under it, and a different "active" cue on each surface (a top line on a tab, a heavy bottom line on the view tabs, a fill on the Agents tab). Three signals said the same thing and two cues said different things. The Connection is now a dot on each tab, and one cue says "selected" everywhere.
+
+### 16.2 The tab strip, this slice
+
+- **No Connection header.** The header button of §14.4, its collapse, its sticky position and the group colour rule are removed. A group keeps its `role="group"` wrapper named for the Connection (with "(read-only)" when it is), so tabs stay gathered by Connection, group order is unchanged and a drag reorders only inside a group. Groups are 6px apart. This supersedes the header and the group rule of §14.4, and the 2026-12-17 decision of [X16 §13.1](./X16-multi-connection.md) that the header is always drawn: the dot on every tab and the navigator replace it.
+- **A dot on every tab.** An 8px dot in the Connection's colour (lightened in the dark theme as before) comes before the kind icon; a tab whose Connection has not resolved wears the border colour. The pin marker is a 12px pin icon, so it is never read as the dot.
+- **One active style.** The selected tab, the Agents tab and the collection view tabs draw an inset 2px accent underline, weight 600, with no fill. The drag-over cue is a 2px accent-border bar at the tab's left edge, so it cannot be read as the underline.
+- **Naming a clash.** After the database suffix, a tab whose label equals another Connection's tab label names its Connection as ` · {name}`, muted and hidden from assistive technology (the accessible name already carries the Connection). It goes away when the clash does.
+- **Tooltip.** A tab's tooltip reads `{Connection} ({Family}) · {database.collection}`; the Family moves here from the header. The share marker no longer sits in the strip; it stays on the navigator root and the Switcher rows.
+- **Agents tab.** It shows a short label, `Agents · {page}` (a session shows only its Agent), and a tooltip carries the full label. Its accessible name stays the full label, of which the visible text is a prefix. The tab list keeps the full label. The tab stays neutral: no dot, the plug icon, last.
+
+### 16.3 Acceptance criteria
+
+- No button in the strip carries a Connection's name; each Connection's tabs are one named group.
+- Every tab has a dot in its Connection's colour, or the border colour while unresolved.
+- Only the selected tab, and no other, draws the accent underline; a drag-over tab draws a left bar instead.
+- `accounts` open on two Connections reads `accounts · {name}` on each, and the suffix is gone once one closes.
+- The Agents tab's visible text is a prefix of its accessible name.
 

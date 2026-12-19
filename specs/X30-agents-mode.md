@@ -81,6 +81,8 @@ From top to bottom:
 
 ## 4. The Agents tab
 
+> Amended on 2026-12-18 by [W01 §16](./W01-workspace-shell.md): the strip shows the short label `Agents · {page}` (a session shows only its Agent), with the full label in the tooltip and the accessible name; there is no Connection header left in the strip for the tab to differ from.
+
 > Amended on 2026-12-10 by §19.5 and §19.8: a session's label carries its start time, and the breadcrumb's crumbs open their pages.
 
 - One tab, labelled "Agents · {page}" (Home, the Agent's name, or "{Agent} · {folder or client}" for a session), with the plug as its kind icon and the Needs you count (§8) after the label, nothing at zero. It is neutral: a grey rule in place of a Connection colour, and no Connection header, so it cannot be taken for a Connection's group. The breadcrumb ([W01 §14.2](./W01-workspace-shell.md)) reads `Agents › {page}`, or `Agents › {Agent} › {session}`.
@@ -247,6 +249,8 @@ Agent calls on a collection appear in its Saved | History popover ([W10 §6](./W
 - Each ✕ is named for what it closes: "Dismiss request for {Connection}", "Dismiss Proposal from {Agent}", "Dismiss {n} Agent requests", "Dismiss {n} Proposals from {Agent}". A Needs you button that acts on one session names it too ("Not now: {request}").
 
 ### 10.2 What moves out of Databases mode
+
+> Amended on 2026-12-18 by [W01 §16](./W01-workspace-shell.md): the tab strip has no group header, so the shared marker sits on the navigator root and the Switcher rows only.
 
 - **The status-bar Agents control** (X27 §12.2) is removed, and its Share and Agent Access switch with it. The status bar holds the Connection, and one read-only line about Agents (§10.3). The switch's badge replaces its count.
 - **Share actions**: the navigator root's context menu keeps **Share with Agents…** and **Stop sharing with Agents**, the one in-context place. The Switcher, Connections table and Server Tab entries are removed. Home's table is where sharing is managed.

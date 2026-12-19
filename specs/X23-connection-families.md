@@ -161,6 +161,7 @@ Chosen from the Tree view: a **Row summary…** item in the view's menu opens a 
   - **Export…** ([X24](./X24-family-export.md)), **Apply a family export…** ([X24](./X24-family-export.md)) and **Delete family…**.
 - **Reference Rules editor**: each rule shows a badge, **Shared**, **Overridden here** or **Local**. An Overridden rule has **Reset to shared**, which deletes the Override through `refs:resetToShared` without a confirm, since the shared rule takes over again at once.
 - **Connection Switcher** rows and **Tab Group** headers show the Family name in a muted style after the Connection name. It is read-only, and clicking it does nothing beyond what the row or header already does.
+  - Amended on 2026-12-18 by [W01 §16](./W01-workspace-shell.md): the tab strip has no header, so a tab's Family name is in its tooltip and, in a later slice, on the navigator root.
 - Every new control is a native button or menu item, reachable by keyboard (X19).
 
 ## 7. Error handling

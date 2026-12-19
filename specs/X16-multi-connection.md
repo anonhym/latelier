@@ -192,6 +192,8 @@ No new IPC channel.
 
 ### 4.4 The tab strip
 
+> Amended on 2026-12-18 by [W01 §16](./W01-workspace-shell.md): the group header and its colour rule are gone; a dot on each tab names the Connection.
+
 One strip. Tabs are grouped by Connection, each group behind a header carrying the Connection's
 name, its colour and its read-only marker if set, and a colour rule under the group
 ([W01 §14.4](./W01-workspace-shell.md)). The header is drawn for every group, one Connection
@@ -441,6 +443,8 @@ teardown.
 > **Accepted, not built.** It supersedes the parts of §4.4 and §4.6 it names. The decision is recorded in the 2026-11-13 amendments to [ADR 0006](../docs/adr/0006-multi-connection-data-view.md) and [ADR 0001](../docs/adr/0001-data-view-home-connection-switcher.md).
 
 ### 13.1 The Connection header is always drawn
+
+> Reversed on 2026-12-18 by [W01 §16](./W01-workspace-shell.md): the strip draws no header; a dot on every tab and the navigator replace it.
 
 > Amended on 2026-12-17: the header was conditional on two Connections; it is now always drawn.
 

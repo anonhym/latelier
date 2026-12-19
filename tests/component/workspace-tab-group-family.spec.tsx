@@ -6,8 +6,8 @@ import { installAtelierMock, multiConnectionMock, uninstallAtelierMock } from '.
 
 afterEach(() => uninstallAtelierMock());
 
-describe('Tab Group headers — the Family name', () => {
-  it('shows a member\'s Family after its name, read-only, and nothing for a Connection with none', async () => {
+describe('Tab tooltip — the Family name', () => {
+  it('names a member\'s Family in its tab tooltip, and nothing for a Connection with none', async () => {
     installAtelierMock({
       ...multiConnectionMock({
         connections: [
@@ -28,14 +28,10 @@ describe('Tab Group headers — the Family name', () => {
 
     const strip = within(await screen.findByRole('tablist', { name: 'Open tabs' }));
     await waitFor(() => expect(strip.getAllByRole('group')).toHaveLength(2));
-    const prod = strip.getByRole('group', { name: 'Prod' });
-    const header = within(prod).getByRole('button', { name: 'Prod (Acme)' });
-    expect(within(header).getByText('Acme')).toBeTruthy();
-    // The same single button as before: the Family adds no control of its own.
-    expect(within(prod).getAllByRole('button').filter((b) => b.getAttribute('aria-expanded') !== null)).toHaveLength(1);
-
-    const staging = strip.getByRole('group', { name: 'Staging' });
-    expect(within(staging).getByRole('button', { name: 'Staging' })).toBeTruthy();
-    expect(within(staging).queryByText('Acme')).toBeNull();
+    const alpha = strip.getByRole('tab', { name: 'alpha — Prod' });
+    expect(alpha.title).toMatch(/^Prod \(Acme\) · /);
+    expect(strip.getByRole('tab', { name: 'xray — Staging' }).title).toMatch(/^Staging · /);
+    // The strip carries no header and so no visible Family text.
+    expect(strip.queryByText('Acme')).toBeNull();
   });
 });

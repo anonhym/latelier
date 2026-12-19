@@ -71,7 +71,7 @@ function mount(o: Overrides = {}) {
 }
 
 const tabByKey = (key: string) => document.querySelector<HTMLElement>(`[data-tab-key="${key}"]`)!;
-const agents = { label: 'Agents · Home', focused: false, onActivate: () => {}, onClose: () => {} };
+const agents = { label: 'Agents · Home', shortLabel: 'Agents · Home', focused: false, onActivate: () => {}, onClose: () => {} };
 
 describe('TabStrip keyboard', () => {
   it('keeps the tabs\u2019 close buttons out of the tab order, so the strip is one stop', () => {
@@ -163,7 +163,7 @@ describe('TabStrip keyboard', () => {
 });
 
 describe('TabStrip follows the Focused Tab', () => {
-  it('scrolls a tab clear of its group\u2019s pinned header and of the pinned right edge, by their measured widths', () => {
+  it('scrolls a tab clear of the pinned right edge, by its measured width', () => {
     const { rerender } = mount();
     const strip = screen.getByRole('tablist', { name: 'Open tabs' });
     let scrollLeft = 200;
@@ -173,29 +173,18 @@ describe('TabStrip follows the Focused Tab', () => {
     strip.getBoundingClientRect = rect(0, 500);
     const edge = strip.querySelector<HTMLElement>('[data-strip-edge="right"]')!;
     Object.defineProperty(edge, 'offsetWidth', { configurable: true, value: 90 });
-    const header = screen.getByRole('button', { name: 'Staging' });
-    const setHeaderWidth = (w: number) => Object.defineProperty(header, 'offsetWidth', { configurable: true, value: w });
-
-    // Under a 140px header: 60 -> scroll left by 80.
-    tabByKey('x').getBoundingClientRect = rect(60, 160);
-    setHeaderWidth(140);
-    rerender(<Strip activeId="x" />);
-    expect(scrollLeft).toBe(120);
-
-    // A longer Connection name moves the margin with it.
-    setHeaderWidth(260);
-    rerender(<Strip activeId="a" />);
-    scrollLeft = 200;
-    rerender(<Strip activeId="x" />);
-    expect(scrollLeft).toBe(0);
 
     // Under the pinned right edge: right at 480 against a 410 limit.
     tabByKey('x').getBoundingClientRect = rect(300, 480);
-    setHeaderWidth(100);
-    rerender(<Strip activeId="a" />);
-    scrollLeft = 200;
     rerender(<Strip activeId="x" />);
     expect(scrollLeft).toBe(270);
+
+    // Clear of it, and left of the strip's edge: scrolls back by the overhang.
+    rerender(<Strip activeId="a" />);
+    scrollLeft = 200;
+    tabByKey('x').getBoundingClientRect = rect(-40, 60);
+    rerender(<Strip activeId="x" />);
+    expect(scrollLeft).toBe(160);
   });
 
   it('scrolls a newly Focused Tab into view', () => {
@@ -208,63 +197,94 @@ describe('TabStrip follows the Focused Tab', () => {
     expect(scroll).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
   });
 
-  it('opens a collapsed group when the Focused Tab lands in it', () => {
-    const { rerender } = mount();
-    fireEvent.click(screen.getByRole('button', { name: 'Staging' }));
-    expect(document.querySelector('[data-tab-key="x"]')).toBeNull();
-    rerender(<Strip activeId="x" />);
-    expect(tabByKey('x')).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Staging' }).getAttribute('aria-expanded')).toBe('true');
-  });
-
-  it('does not reopen a group the user collapses while it holds the Focused Tab', () => {
-    mount();
-    fireEvent.click(screen.getByRole('button', { name: 'Prod' }));
-    expect(document.querySelector('[data-tab-key="a"]')).toBeNull();
-  });
 });
 
-describe('TabStrip Connection header', () => {
-  it('is drawn for a lone Connection too, with its colour dot, and collapses its tabs', () => {
-    mount({ tabs: [coll('a', 'c1', 'alpha', 0), coll('b', 'c1', 'bravo', 1)] });
-    const group = screen.getByRole('group', { name: 'Prod' });
-    const header = within(group).getByRole('button', { name: 'Prod' });
-    expect(header.getAttribute('aria-expanded')).toBe('true');
-    expect(header.innerHTML).toContain('#7c6af7');
-    fireEvent.click(header);
-    expect(screen.queryAllByRole('tab')).toHaveLength(0);
-    expect(header.getAttribute('aria-expanded')).toBe('false');
-  });
+describe('TabStrip Connection identity', () => {
+  const dotOf = (key: string) => within(tabByKey(key)).getByTestId('tab-conn-dot');
 
-  it('pins the header at the left of its group while the tabs scroll', () => {
+  it('draws no Connection header and no group rule, but keeps one named group per Connection', () => {
     mount();
-    expect(screen.getByRole('button', { name: 'Prod' }).style.position).toBe('sticky');
-  });
-
-  it('draws one rule per group in the Connection colour, and no stripe on a tab', () => {
-    mount();
+    expect(screen.queryByRole('button', { name: 'Prod' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Staging' })).toBeNull();
     const prod = screen.getByRole('group', { name: 'Prod' });
-    expect(prod.style.borderBottom).toContain('2px solid');
-    expect(prod.getAttribute('style')).toContain('#7c6af7');
-    expect(screen.getByRole('group', { name: 'Staging' }).getAttribute('style')).toContain('#1A5068');
-    expect(tabByKey('a').style.borderLeft).toBe('');
+    expect(prod.style.borderBottom).toBe('');
+    expect(within(prod).getAllByRole('tab')).toHaveLength(2);
+    expect(within(screen.getByRole('group', { name: 'Staging' })).getAllByRole('tab')).toHaveLength(1);
   });
 
-  it('draws the active tab\u2019s top line in its Connection colour, and only on it', () => {
+  it('puts an 8px dot in the Connection colour on every tab, lightened through the theme token', () => {
     mount();
-    expect(tabByKey('a').getAttribute('style')).toContain('inset 0 2px 0 color-mix(in srgb, #7c6af7');
-    expect(tabByKey('b').getAttribute('style')).not.toContain('inset 0 2px 0');
+    for (const [key, colour] of [['a', '#7c6af7'], ['b', '#7c6af7'], ['x', '#1A5068']] as const) {
+      const dot = dotOf(key);
+      expect(dot.style.width).toBe('8px');
+      expect(dot.style.height).toBe('8px');
+      expect(dot.getAttribute('aria-hidden')).toBe('true');
+      expect(dot.getAttribute('style')).toContain(colour);
+      expect(dot.getAttribute('style')).toContain('var(--atelier-conn-lift)');
+    }
   });
 
-  it('lightens the colour through the theme token, which is zero in light', () => {
+  it('falls back to the border colour for a tab whose Connection has not resolved', () => {
+    mount({ connections: [] });
+    const dot = dotOf('a');
+    expect(dot.getAttribute('style')).toContain('var(--atelier-border)');
+    expect(dot.getAttribute('style')).not.toContain('#7c6af7');
+    expect(screen.getAllByRole('group', { name: '(unresolved connection)' }).length).toBeGreaterThan(0);
+  });
+
+  it('marks a pinned tab with a pin icon that is not the dot', () => {
+    mount({ tabs: [coll('a', 'c1', 'alpha', 0, { pinned: true }), coll('b', 'c1', 'bravo', 1)] });
+    const pinned = within(tabByKey('a')).getByLabelText('Pinned');
+    expect(pinned.querySelector('svg')).not.toBeNull();
+    expect(pinned.textContent).toBe('');
+    expect(within(tabByKey('b')).queryByLabelText('Pinned')).toBeNull();
+  });
+
+  it('names the Connection after the label only for a clash across Connections, and drops it when one tab closes', () => {
+    const clash = [coll('a', 'c1', 'accounts', 0), coll('x', 'c2', 'accounts', 1)];
+    const { rerender } = mount({ tabs: clash });
+    expect(within(tabByKey('a')).getByTestId('tab-conn-suffix').textContent).toBe(' · Prod');
+    expect(within(tabByKey('x')).getByTestId('tab-conn-suffix').textContent).toBe(' · Staging');
+    expect(within(tabByKey('a')).getByTestId('tab-conn-suffix').getAttribute('aria-hidden')).toBe('true');
+    rerender(<Strip tabs={[clash[0]!]} />);
+    expect(within(tabByKey('a')).queryByTestId('tab-conn-suffix')).toBeNull();
+  });
+
+  it('draws no Connection suffix while names are unique across Connections', () => {
     mount();
-    expect(screen.getByRole('group', { name: 'Prod' }).getAttribute('style')).toContain('var(--atelier-conn-lift)');
+    expect(screen.queryByTestId('tab-conn-suffix')).toBeNull();
   });
 
-  it('names the Connection\u2019s family and read-only state on the header', () => {
-    mount({ connections: [connectionFixture({ id: 'c1', name: 'Prod', familyName: 'Atlas', readOnly: true })], tabs: [coll('a', 'c1', 'alpha', 0)] });
-    expect(screen.getByRole('button', { name: 'Prod (Atlas)' })).toBeTruthy();
+  it('carries the Connection, its Family and the namespace in the tab tooltip', () => {
+    mount({
+      connections: [connectionFixture({ id: 'c1', name: 'Prod', familyName: 'Atlas' }), connections[1]!],
+      tabs: [coll('a', 'c1', 'alpha', 0, { dbName: 'shop' } as never), coll('x', 'c2', 'xray', 1, { dbName: 'ops' } as never)],
+    });
+    expect(tabByKey('a').title).toBe('Prod (Atlas) · shop.alpha');
+    expect(tabByKey('x').title).toBe('Staging · ops.xray');
+  });
+
+  it('names the Connection\u2019s read-only state on the group and on each tab', () => {
+    mount({ connections: [connectionFixture({ id: 'c1', name: 'Prod', readOnly: true })], tabs: [coll('a', 'c1', 'alpha', 0)] });
     expect(within(screen.getByRole('group', { name: 'Prod (read-only)' })).getAllByLabelText('Read-only').length).toBeGreaterThan(0);
+  });
+
+  it('draws the active cue as an accent underline on the active tab only, with no fill', () => {
+    mount();
+    expect(tabByKey('a').style.boxShadow).toBe('inset 0 -2px 0 var(--atelier-accent)');
+    expect(tabByKey('a').style.background).toBe('');
+    expect(tabByKey('b').style.boxShadow).toBe('');
+  });
+
+  it('draws the drag-over cue as a left insertion bar that differs from the active underline', () => {
+    const dt = { setData: () => {}, effectAllowed: '' };
+    mount();
+    fireEvent.dragStart(tabByKey('a'), { dataTransfer: dt });
+    fireEvent.dragOver(tabByKey('b'), { dataTransfer: dt });
+    const over = tabByKey('b').style.boxShadow;
+    expect(over).toBe('inset 2px 0 0 var(--atelier-accent-border)');
+    expect(over).not.toBe(tabByKey('a').style.boxShadow);
+    expect(tabByKey('a').style.boxShadow).toBe('inset 0 -2px 0 var(--atelier-accent)');
   });
 });
 
@@ -382,14 +402,33 @@ describe('TabStrip tab content', () => {
 });
 
 describe('TabStrip Agents tab', () => {
-  it('is the last tab, neutral: a grey rule, the plug, no Connection colour, no group', () => {
+  it('is the last tab, neutral: the plug, no Connection dot or colour, no group', () => {
     mount({ agentsTab: { ...agents, needsYou: 2 } });
     const tab = tabByKey('agents');
     expect(screen.getAllByRole('tab').at(-1)).toBe(tab);
     expect(tab.closest('[role="group"]')).toBeNull();
-    expect(tab.style.borderBottom).toContain('var(--atelier-border-med)');
+    expect(within(tab).queryByTestId('tab-conn-dot')).toBeNull();
     expect(tab.getAttribute('style')).not.toContain('color-mix');
     expect(tab.style.borderLeft).toBe('');
+    expect(tab.style.borderBottom).toBe('');
+  });
+
+  it('wears the same accent underline as any tab while it is the Focused Tab', () => {
+    const { rerender } = mount({ agentsTab: { ...agents, focused: true } });
+    expect(tabByKey('agents').style.boxShadow).toBe('inset 0 -2px 0 var(--atelier-accent)');
+    expect(tabByKey('agents').style.background).toBe('');
+    rerender(<Strip agentsTab={{ ...agents, focused: false }} />);
+    expect(tabByKey('agents').style.boxShadow).toBe('');
+  });
+
+  it('shows the short label and keeps the full one as its accessible name', () => {
+    mount({ agentsTab: { ...agents, label: 'Agents · laptop-claude · shop-api', shortLabel: 'Agents · laptop-claude' } });
+    const tab = tabByKey('agents');
+    expect(within(tab).getByText('Agents · laptop-claude')).toBeTruthy();
+    expect(tab.textContent).not.toContain('shop-api');
+    expect(tab.getAttribute('aria-label')).toBe('Agents · laptop-claude · shop-api');
+    expect(tab.getAttribute('aria-label')!.startsWith(tab.textContent!)).toBe(true);
+    expect(tab.hasAttribute('title')).toBe(false);
   });
 
   it('shows the Needs you count, named for a screen reader, and nothing at zero', () => {
@@ -423,11 +462,9 @@ describe('TabStrip tab list', () => {
     );
   });
 
-  it('lists the tabs of a collapsed group, and choosing one makes it the Focused Tab', async () => {
+  it('lists a tab of another Connection, and choosing it makes it the Focused Tab', async () => {
     const onActivate = vi.fn();
     mount({ onActivate });
-    fireEvent.click(screen.getByRole('button', { name: 'Staging' }));
-    expect(document.querySelector('[data-tab-key="x"]')).toBeNull();
     openList();
     fireEvent.click(await screen.findByRole('menuitem', { name: 'xray' }));
     expect(onActivate).toHaveBeenCalledWith('x');
