@@ -8,9 +8,9 @@ export function tabBareName(tab: WorkspaceTab): string {
 
 /**
  * The database a collection tab names to tell itself apart, or null while its
- * name is unique. Only a clash *inside one Connection* counts: the Connection
- * header already says which of two Connections a tab belongs to, so the same
- * name across Connections is not ambiguous.
+ * name is unique. Only a clash *inside one Connection* counts here: the same
+ * name across Connections is told apart by the Connection name (`tabConnSuffix`)
+ * and the Connection's dot.
  */
 export function tabDbSuffix(tab: WorkspaceTab, allTabs: readonly WorkspaceTab[]): string | null {
   if (tab.kind !== 'collection') return null;
