@@ -74,7 +74,7 @@ It also records why the two other 2026-07-28 features, Skills over MCP and Tasks
 All of these hold:
 
 - The connection is in the modern era.
-- The request's client capabilities (from the envelope) declare form-mode elicitation: `elicitation.form`, or a bare `elicitation: {}` that names neither `form` nor `url`. That is the SDK's own rule (a bare declaration keeps its pre-mode meaning of form support). SDK 2.4.0 does not export its check, so `electron/agent/openConnectionPause.ts` mirrors it and unit tests pin it. The two must agree: the SDK refuses an `input_required` answer the request's capabilities do not cover, and by then the asking round's Read Log row is written.
+- The request's client capabilities (from the envelope) declare form-mode elicitation or URL-mode elicitation. Form mode is `elicitation.form`, or a bare `elicitation: {}` that names neither `form` nor `url`: that is the SDK's own rule (a bare declaration keeps its pre-mode meaning of form support). URL mode is `elicitation.url`. SDK 2.4.0 does not export its check, so `electron/agent/openConnectionPause.ts` mirrors it and unit tests pin it. The two must agree: the SDK refuses an `input_required` answer the request's capabilities do not cover, and by then the asking round's Read Log row is written.
 - The tool takes a `connectionId`: every tool except `list_connections`.
 - The call would end in `NOT_OPEN` from the gate (X27 §6.1): Agent Access is on, the Connection is shared, and it is not connected. That is the admission check, which runs before the call takes a concurrency slot, so the asking round holds none. A Connection that closes while a call waits for a slot or runs ends that call with `CANCELLED`, as X27 §6.1 says, and is not asked about.
 - The request carries no answer to this question yet.
@@ -83,7 +83,7 @@ Otherwise the call fails with `NOT_OPEN`, as today. `ACCESS_OFF` and `NOT_SHARED
 
 ### 4.2 The asking round
 
-The call answers `input_required` with one embedded request, keyed `openConnection`:
+The call answers `input_required` with one embedded request, keyed `openConnection`. A request that declares URL mode gets it as a URL-mode elicitation, whether or not it also declares form: `mode: "url"`, a `message` worded for following the link (`The Connection "<name>" is closed. Follow the link to see it in L'Atelier, open it there, then accept to continue.`), and `url: latelier://connection/<connectionId>`, the Connection's app link ([X32](./X32-app-links.md) §8), which only shows the Connection. A URL-only request about an id that makes no link is not asked. Otherwise it is a form:
 
 - `method: "elicitation/create"`, `mode: "form"`.
 - `message`, written by the app: `The Connection "<name>" is closed. Open it in L'Atelier, then accept to continue.` `<name>` is the Connection name the user chose, cut to 256 characters. Nothing from the database goes into the message.
@@ -97,7 +97,7 @@ The asking round holds no concurrency slot (X27 §6.4), opens no agent client an
 The client retries the same `tools/call` with `inputResponses.openConnection`:
 
 - **`accept`:** the gate runs again. If the Connection is now connected, the call proceeds as any other call does, with the same token check, limits and Read Log row. If it is still not connected, the call fails with `NOT_OPEN` and asks no second time, so one call never asks more than once. When the Connection's status is `connecting`, the `NOT_OPEN` says it is still opening and to call again in a few seconds, not that the user was asked; the call never waits.
-- **`decline` or `cancel`:** the call fails with `NOT_OPEN` immediately, without running the gate again. The pair is remembered for the session as turned down: later calls on it do not ask again and fail with the "do not retry" `NOT_OPEN` (X27 §16.6). A pair the user dismissed in the app is not asked about either.
+- **`decline` or `cancel`:** the call fails with `NOT_OPEN` immediately, without running the gate again. The pair is remembered for the session as turned down: later calls on it do not ask again and fail with the "do not retry" `NOT_OPEN` (X27 §16.6). A pair the user dismissed in the app is not asked about either. Both marks end once the Connection has been open: a declined or dismissed pair is asked again after that, the next time its Connection is closed and called on.
 - **Anything else under `openConnection`** (a malformed answer, or one the SDK dropped as malformed and listed in `droppedInputResponseKeys`) counts as answered and not accepted: `NOT_OPEN`, never a second question.
 - An answer under any other key is ignored, and so is an `openConnection` answer on `list_connections`, which names no Connection.
 - The token check still comes first on the retry, so a revoked token gets `ACCESS_OFF` and the session ends, whatever the answer.
@@ -117,9 +117,9 @@ The SDK client's default is to fulfil and retry automatically, so to the Agent t
 
 ## 6. Agent Bridge
 
-> Amended on 2026-12-10 by [X27 §17.8](./X27-agent-access.md): the bridge's stderr lines name their cause and fix, and it gains `--version` and `--doctor`. It still relays bytes and speaks no MCP.
+> Amended on 2026-12-10 by [X27 §17.8](./X27-agent-access.md): the bridge's stderr lines name their cause and fix, and it gains `--version` and `--doctor`. Amended on 2026-12-17 by [X27 §17.15](./X27-agent-access.md): the bridge answers for the app while it is away.
 
-- No behaviour change. The bridge relays bytes and reads only the app's first line, to spot the token refusal (X27 §4.2).
+- While the app is there the bridge relays lines and reads the app's first line to spot the token refusal (X27 §4.2). While the app is away it answers the client itself (X27 §17.15), and this is where the eras meet: a `server/discover` probe gets JSON-RPC `-32601` (method not found), which an SDK client in automatic negotiation takes as a server of the 2025 era and falls back to `initialize`, which the bridge answers. A client already on the 2026-07-28 era gets results carrying `resultType: "complete"` and, for `tools/list`, `ttlMs` and `cacheScope`; the 2025 era ignores those fields. When the app comes back the bridge replays the client's `initialize` only if it saw one; a modern client sends its envelope with every request and needs no replay. The bridge's own `initialize` answer names the client's protocol version only if the app's server supports it (the 2026-07-28 era does not use `initialize`, so asking for it there gets `2025-11-25`), and its instructions carry the app's untrusted-data rule word for word (X27 §17.15).
 - In the modern era the app's first line is the reply to `server/discover`, or to whichever request the client sends first, instead of the reply to `initialize`. A result line carries no `"error"`, so it is never mistaken for a refusal. A database value inside a result is JSON-escaped (`\"code\":-32001`), so it cannot match the refusal pattern either.
 - The refusal codes `-32001` and `-32002` sit in the range 2026-07-28 leaves to implementations (`-32000` to `-32019`), so they stay as they are.
 - `relay.rs`'s comment on `classify_first_line`, which names only `initialize`, is updated to say "the reply to the client's first request", and a unit test adds a `server/discover` reply as a non-refusal first line.
@@ -137,7 +137,7 @@ None block implementation.
 
 ## Acceptance criteria
 
-- A client pinned to 2026-07-28 can discover the server, list every tool with its annotations, and call each one through the bridge, with results identical to the legacy era's.
+- A client pinned to 2026-07-28 can discover the server, list every tool with its title and annotations, and call each one through the bridge, with results identical to the legacy era's.
 - A 2025-era client (opening with `initialize`) is served exactly as before X29.
 - The server instructions reach a modern client through `server/discover`.
 - Agent Read Log rows carry the client's name and version in both eras, cut to 128 characters, and `null` when the client sends none.
@@ -154,11 +154,11 @@ None block implementation.
 ## Test cases
 
 - `tests/integration/agent-mcp-2026.spec.ts`, over the real socket:
-  - Era negotiation: `server/discover` returns the instructions and `supportedVersions` containing `2026-07-28`; a client pinned to `2026-07-28` lists the same tools, annotations included, as a 2025-era client, gets the instructions, and gets the same `list_connections` result. The existing suites keep exercising the 2025 era: the default test client opens with `initialize`.
+  - Era negotiation: `server/discover` returns the instructions and `supportedVersions` containing `2026-07-28`; a client pinned to `2026-07-28` lists the same tools, titles and annotations (`readOnlyHint`, `idempotentHint`, `openWorldHint`, and `propose_reference_rule`'s own, [X27 §8](./X27-agent-access.md)) included, as a 2025-era client, gets the instructions, and gets the same `list_connections` result. The existing suites keep exercising the 2025 era: the default test client opens with `initialize`.
   - A session that sends only `server/discover` and closes writes no Read Log row, logs nothing at info or above and never shows in presence; a modern session shows once it sends anything else.
   - An oversized first message, before any era is chosen, and an oversized message after each era is pinned, each end that socket while another session keeps working.
   - Client info: from the envelope in the modern era, cut to 128 characters; from `initialize` in the legacy era; `null` when a modern request carries none; a malformed envelope is refused by the SDK before any row.
-  - The pause matrix: modern + form elicitation + `NOT_OPEN` asks once; `decline`, `cancel`, and `accept` while still closed each end in `NOT_OPEN` with no second question; a bare `elicitation: {}` is asked; no elicitation, URL-only elicitation, a legacy client declaring form elicitation, `NOT_SHARED` and `list_connections` are never asked. Two Read Log rows per paused call, the first `INPUT_REQUIRED` with no data, and one read in the session count. No agent client is opened for an asking round. A token revoked between rounds is refused on the retry. The question names only the Connection, cut to 256 characters.
+  - The pause matrix: modern + form elicitation + `NOT_OPEN` asks once; `decline`, `cancel`, and `accept` while still closed each end in `NOT_OPEN` with no second question; a bare `elicitation: {}` is asked; URL-only and both-mode elicitation are asked by URL with the Connection's link, form-only by form; no elicitation, a legacy client declaring form elicitation, `NOT_SHARED` and `list_connections` are never asked. Two Read Log rows per paused call, the first `INPUT_REQUIRED` with no data, and one read in the session count. No agent client is opened for an asking round. A token revoked between rounds is refused on the retry. The question names only the Connection, cut to 256 characters.
   - On a real Connection over the memory server: `accept` after the Connection is opened between rounds returns the documents, with rows `INPUT_REQUIRED` then `ok`.
 - `tests/unit/agent-tool-runner.spec.ts`: the runner asks only on `NOT_OPEN` with `canAsk` and no answer; a refused answer fails `NOT_OPEN` without running the gate and marks the pair declined; a declined or dismissed pair is not asked about; an accepted answer on a Connection that is still connecting gets the "still opening" text; the token check comes before the answer; a Connection whose row is gone is not asked about; an asking row that cannot be written fails closed with `INTERNAL` ([X27 §11.2](./X27-agent-access.md)) and asks nothing.
 - `tests/unit/agent-open-connection-pause.spec.ts`: the capability rule, the answer reading (malformed and SDK-dropped answers count as refused), the message and its 256-character cut, and client info cut to 128 characters or `null`.

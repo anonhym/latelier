@@ -1,7 +1,8 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
-import { notifyReferenceRulesChanged, useReferenceRules } from '../../src/features/references/useReferenceRules';
+import { useReferenceRules } from '../../src/features/references/useReferenceRules';
+import { notifyReferenceRulesChanged } from '../../src/features/connections/familyChanged';
 import type { IpcApi } from '@shared/ipc';
 
 afterEach(() => uninstallAtelierMock());

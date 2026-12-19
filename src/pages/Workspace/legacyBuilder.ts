@@ -254,7 +254,7 @@ export function hydrateFindPayload(
   // so the query it saved never had any.
   const options = (payload.builder ?? {}) as Pick<
     BuilderState,
-    'collation' | 'hint' | 'maxTimeMS' | 'readPreference'
+    'collation' | 'hint' | 'maxTimeMS' | 'readPreference' | 'skip'
   >;
   return {
     builder: {
@@ -266,6 +266,7 @@ export function hydrateFindPayload(
       hint: options.hint,
       maxTimeMS: options.maxTimeMS,
       readPreference: options.readPreference,
+      skip: options.skip,
     },
     queryRaw: payload.queryRaw ?? legacyCompileFilter(legacyBuilder),
   };

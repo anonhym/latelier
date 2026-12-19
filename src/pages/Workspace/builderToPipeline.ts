@@ -58,8 +58,8 @@ const matchForbidden = (k: string): string | null => (MATCH_FORBIDDEN.has(k) ? k
 export type StagesResult = { ok: true; stages: Stage[] } | { ok: false; problem: string };
 
 /**
- * The builder's query as aggregation stages: `$match`, `$sort`, `$limit`,
- * `$project`, in the order the find applies them. Refused through the same
+ * The builder's query as aggregation stages: `$match`, `$sort`, `$skip`,
+ * `$limit`, `$project`, in the order the find applies them. Refused through the same
  * `findProblem` gate as Run and Copy code.
  *
  * Bodies are the builder's own text, never re-serialized, so a Long or an
@@ -102,6 +102,8 @@ export function builderToStages(state: CollectionTabState): StagesResult {
   const bodies: [string, string][] = [];
   if (filter !== '{}') bodies.push(['$match', filter]);
   if (opts.sort && !isEmptyDoc(opts.sort)) bodies.push(['$sort', stageSort(opts.sort)]);
+  // A find applies skip after sort and before limit; dropping it would return other documents.
+  if (opts.skip > 0) bodies.push(['$skip', String(opts.skip)]);
   if (opts.limit !== null) bodies.push(['$limit', String(opts.limit)]);
   if (opts.projection && !isEmptyDoc(opts.projection)) bodies.push(['$project', opts.projection]);
   return {

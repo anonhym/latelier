@@ -8,7 +8,7 @@ import {
   type ApplyDecision,
   type ApplyItems,
 } from '../../electron/services/familyApplyPlan';
-import type { FamilyExportRowSummary, FamilyExportRule } from '../../electron/services/familyExportFormat';
+import type { FamilyExportNote, FamilyExportRowSummary, FamilyExportRule } from '../../electron/services/familyExportFormat';
 
 const name = fc.constantFrom('a', 'b', 'a,b', 'a|b', 'é', '__proto__');
 
@@ -33,10 +33,21 @@ const summaryArb = fc
   })
   .map((s): FamilyExportRowSummary => s);
 
+const noteArb = fc
+  .record({
+    dbName: fc.constantFrom('shop', 'crm'),
+    collection: fc.option(name, { nil: undefined }),
+    field: fc.option(name, { nil: undefined }),
+    text: fc.constantFrom('one', 'two', 'é'),
+  })
+  .map((n): FamilyExportNote => n);
+const noteId = (n: FamilyExportNote) => JSON.stringify([n.dbName, n.collection ?? '', n.field ?? '']);
+
 const dedupe = <T>(rows: T[], key: (r: T) => string): T[] => [...new Map(rows.map((r) => [key(r), r])).values()];
 const items = fc.record({
   rules: fc.array(ruleArb, { maxLength: 7 }).map((rs) => dedupe(rs, ruleKey)),
   rowSummaries: fc.array(summaryArb, { maxLength: 7 }).map((ss) => dedupe(ss, rowSummaryKey)),
+  notes: fc.array(noteArb, { maxLength: 7 }).map((ns) => dedupe(ns, noteId)),
 });
 
 /** The target once a decision is applied: what the database ends up holding. */
@@ -45,7 +56,9 @@ function after(target: ApplyItems, d: ApplyDecision): ApplyItems {
   for (const r of [...d.addRules, ...d.replaceRules]) rules.set(ruleKey(r), r);
   const sums = new Map(target.rowSummaries.map((s) => [rowSummaryKey(s), s]));
   for (const s of [...d.addRowSummaries, ...d.replaceRowSummaries]) sums.set(rowSummaryKey(s), s);
-  return { rules: [...rules.values()], rowSummaries: [...sums.values()] };
+  const notes = new Map(target.notes.map((n) => [noteId(n), n]));
+  for (const n of [...d.addNotes, ...d.replaceNotes]) notes.set(noteId(n), n);
+  return { rules: [...rules.values()], rowSummaries: [...sums.values()], notes: [...notes.values()] };
 }
 
 const resolve = (file: ApplyItems, target: ApplyItems, pick: (i: number) => FamilyApplyChoice) =>
@@ -60,6 +73,8 @@ describe('Family Export apply', () => {
         for (const r of file.rules) expect(rules.get(ruleKey(r))).toEqual(r);
         const sums = new Map(result.rowSummaries.map((s) => [rowSummaryKey(s), s]));
         for (const s of file.rowSummaries) expect(sums.get(rowSummaryKey(s))).toEqual(s);
+        const notes = new Map(result.notes.map((n) => [noteId(n), n]));
+        for (const n of file.notes) expect(notes.get(noteId(n))).toEqual(n);
       }),
     );
   });
@@ -73,6 +88,8 @@ describe('Family Export apply', () => {
         );
         const ruleKeys = new Set(result.rules.map(ruleKey));
         for (const r of target.rules) expect(ruleKeys.has(ruleKey(r))).toBe(true);
+        const noteKeys = new Set(result.notes.map(noteId));
+        for (const n of target.notes) expect(noteKeys.has(noteId(n))).toBe(true);
         const sumKeys = new Set(result.rowSummaries.map(rowSummaryKey));
         for (const s of target.rowSummaries) expect(sumKeys.has(rowSummaryKey(s))).toBe(true);
       }),
@@ -101,7 +118,7 @@ describe('Family Export apply', () => {
         const plan = planApply(file, all);
         expect(plan.added).toEqual([]);
         expect(plan.conflicts).toEqual([]);
-        expect(plan.unchanged).toHaveLength(file.rules.length + file.rowSummaries.length);
+        expect(plan.unchanged).toHaveLength(file.rules.length + file.rowSummaries.length + file.notes.length);
         // And the first (mixed) apply never leaves an item the file lacks.
         expect(planApply(file, first).added).toEqual([]);
       }),
@@ -116,7 +133,7 @@ describe('Family Export apply', () => {
           target,
           resolve(file, target, (i) => (picks[i % Math.max(picks.length, 1)] ? 'take' : 'keep')),
         );
-        expect(d.added + d.replaced + d.kept + d.unchanged).toBe(file.rules.length + file.rowSummaries.length);
+        expect(d.added + d.replaced + d.kept + d.unchanged).toBe(file.rules.length + file.rowSummaries.length + file.notes.length);
         const plan = planApply(file, target);
         expect(plan.added.length).toBe(d.added);
         expect(plan.unchanged.length).toBe(d.unchanged);
@@ -125,13 +142,13 @@ describe('Family Export apply', () => {
     );
   });
 
-  it('item keys of a plan are unique across rules and Row Summaries', () => {
+  it('item keys of a plan are unique across rules, Row Summaries and Notes', () => {
     fc.assert(
       fc.property(items, items, (file, target) => {
         const plan = planApply(file, target);
         const keys = [...plan.added, ...plan.unchanged, ...plan.conflicts].map((i) => i.key);
         expect(new Set(keys).size).toBe(keys.length);
-        expect(keys.length).toBe(file.rules.length + file.rowSummaries.length);
+        expect(keys.length).toBe(file.rules.length + file.rowSummaries.length + file.notes.length);
       }),
     );
   });

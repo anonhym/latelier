@@ -108,14 +108,15 @@ export function optionPills(state: Pick<CollectionTabState, 'builder' | 'page' |
   const { builder } = state;
   const compiled = compileFindOptions(builder);
   const optionProblems = findOptionProblems(builder);
-  const skip = state.page * state.pageSize;
+  // Where the results the page shows start: the Skip option, then the pager's pages.
+  const skip = compiled.skip + state.page * state.pageSize;
 
   // `undefined` is unset, `null` cannot run, a string is the value shown.
   const values: Record<OptionKey, string | null | undefined> = {
     sort: undefined,
     project: undefined,
     limit: undefined,
-    skip: skip > 0 ? String(skip) : undefined,
+    skip: optionProblems.skip ? null : skip > 0 ? String(skip) : undefined,
     collation: undefined,
     hint: undefined,
     maxTimeMS: undefined,
@@ -192,7 +193,7 @@ export function runProblem(state: QueryText): RunProblem | null {
   const projection = projectionProblem(builder);
   if (projection !== null) return { clause: 'project', message: projection };
   const options = findOptionProblems(builder);
-  for (const key of ['collation', 'hint', 'maxTimeMS', 'readPreference'] as const) {
+  for (const key of ['skip', 'collation', 'hint', 'maxTimeMS', 'readPreference'] as const) {
     const message = options[key];
     if (message !== undefined) return { clause: key, message };
   }
@@ -221,6 +222,7 @@ export function runProblemKey(state: QueryText): string {
     b.projection,
     b.projectionRaw,
     b.limit,
+    b.skip,
     b.collation,
     b.hint,
     b.maxTimeMS,

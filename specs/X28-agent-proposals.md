@@ -1,6 +1,6 @@
 # X28 — Agent Proposals: an Agent suggests a Reference Rule, the user decides
 
-> **Status: Implemented.**
+> **Status: Implemented**, except §4.4 (`show_query`), which is built and tested but still Draft until the maintainer accepts it.
 
 ## Purpose
 
@@ -96,7 +96,7 @@ pending ──Add Reference Rule──▶ accepted
  Not now  (reopened by the user)
    ▼  │
  later
-pending / later ──Never for this pair──▶ declined
+pending / later ──Decline──▶ declined
 pending / later ──30 days after created──▶ expired
 pending / later ──the source field gains an effective rule──▶ obsolete
 ```
@@ -109,7 +109,7 @@ pending / later ──the source field gains an effective rule──▶ obsolete
 
 ## 4. Tools
 
-X27 §8 says every tool is `readOnlyHint: true`. `propose_reference_rule` is the exception, and the only one: it writes a row to app state, never to a database.
+X27 §8 says every tool is `readOnlyHint: true`. `propose_reference_rule` is an exception: it writes a row to app state, never to a database. `submit_notes` ([X31](./X31-catalog.md) §5.4) and `show_query` (§4.4) are the others, and they too write app state only.
 
 ### 4.1 `propose_reference_rule`
 
@@ -125,7 +125,7 @@ X27 §8 says every tool is `readOnlyHint: true`. `propose_reference_rule` is the
   7. The token already backs 20 open Proposals: the new code `PROPOSAL_LIMIT`. The cap applies only to creating a Proposal or joining one.
   8. An open Proposal for the same pair exists: the token is added as a backer, with its own reason, session and client, and the call returns that Proposal's id.
 - **Effect**: a `pending` Proposal with this token as its first backer, this token added to an open one (step 8), or nothing for a repeat (step 6).
-- **Returns**: the app-written text "Proposed. The user will review it in L'Atelier; nothing changes until they accept it." and the Proposal id. The response is the same whether the Proposal is new or the token joined an existing one, so an Agent cannot learn that another Agent proposed the pair. Names stay inside the X27 §9.3 envelope.
+- **Returns**: the app-written text "Proposed. The user will review it in L'Atelier; nothing changes until they accept it.", the Proposal id, and the line "Open in L'Atelier: latelier://proposal/<id>", the Proposal's app link ([X32](./X32-app-links.md) §7), which holds the same id and nothing the Agent sent. The response is the same whether the Proposal is new or the token joined an existing one, so an Agent cannot learn that another Agent proposed the pair. Names stay inside the X27 §9.3 envelope.
 - The tool reads no documents. It does not check whether the relation holds: the user's check does that, on the user's side (§5).
 
 ### 4.2 `get_proposal`
@@ -134,7 +134,39 @@ X27 §8 says every tool is `readOnlyHint: true`. `propose_reference_rule` is the
 - **Returns** the status and, once accepted, whether the rule was saved for the Connection or its Family. Nothing else: not the rule's id, and not what other Agents proposed.
 - Any backer may read it. For a token that does not back the Proposal it reads as unknown (`INVALID_INPUT`), so an Agent cannot find out what exists. A token that joined an existing Proposal backs it, so the id it was given always works for it.
 
-Both calls write an Agent Read Log row like any tool call, with the arguments, the reason included, in the sealed `request_json`. The server's `instructions` describe both tools and say that a Proposal is a suggestion the user may decline.
+> Amended by [X31](./X31-catalog.md) §5.4: `get_proposal` also answers for a Note Proposal filed by `submit_notes`, with `kind: "notes"`, its status and each line's field path and status, only to the token that filed it. Its `proposalId` description and its refusal name both tools.
+
+### 4.3 `list_proposals`
+
+- **Input**: `connectionId?`, `status?` (`pending`, `later`, `accepted`, `declined`, `expired` or `obsolete`) and `limit?` (default 50, at most 200). Read-only, with the same annotation as every read tool.
+- **Returns** the Reference Rule Proposals this token backs, newest first on filing time: per row `proposalId`, `connectionId`, the pair (`sourceDb`, `sourceCollection`, `sourceField`, `targetDb`, `targetCollection`, `targetField`), `status`, `decidedAt` (null while open) and `savedFor` (null unless accepted). Nothing else: no reason, no other backer, no rule id. An Agent that lost a `proposalId` in a new conversation reads it here, and sees which pairs the user accepted or declined, so it does not propose them again.
+- **Only this token's rows.** The query joins on the backers table, so a Proposal another Agent filed never appears, even on a pair this token proposed and did not back. A token that joined an existing Proposal backs it and sees it. Note Proposals (X31 §5.4) are not listed.
+- Like `get_proposal` it names no Connection to the gates and reads no database, so it works with the Connection closed, and a Proposal on a Connection since unshared or deleted is still listed. Before listing, main applies expiry and the obsolete rule (§3), so a status is never stale.
+- Names are the Agent's own and the database's, so the rows sit inside X27 §9.3's envelope, each name cut to 256 characters as §9.3 cuts every name. The answer keeps 64 KiB and the `limit`; a cut is stated in the note ("Showing the newest {n} Proposals; more exist. Narrow with status or connectionId.") with `truncated` and `appliedLimits`.
+
+### 4.4 `show_query`
+
+> **Draft**, added 2026-12-18. The maintainer accepts it; until then it is built to this text. It was written without a Claude Design pass, by the maintainer's waiver for that run: every default below is open to review. The user-facing half is [X30 §20](./X30-agents-mode.md).
+
+Not a Proposal: nothing is configured when the user says yes. It follows the Proposal pattern all the same (the user decides in the app, a limit per session, a declined one is not filed again), so it is described here, beside the Proposal tools.
+
+- **Input** (strict schema): `connectionId`, `database`, `collection`, `kind` (`find` or `aggregate`), then for `find` `filter?`, `projection?`, `sort?`, `limit?` (1 to 200) and `skip?` (0 to 10,000), for `aggregate` `pipeline` (at most 30 stages), and `reason?` (1 to 500 characters). `limit` and `skip` have no default: the tab shows only what the Agent sent, as Open as query does (X30 §5.2). One flat object rather than one schema per kind, so `tools/list` keeps a top-level `type: "object"` and an unknown field is named.
+- **Annotations**: `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`. It writes a request to app memory, never a database, and showing the same query again returns the same request.
+- **Checks, in order**, each refusing with an X27 §9.4 code:
+  1. Agent Access and the share flag (X27 §2): `ACCESS_OFF`, `NOT_SHARED`. **A closed Connection is not refused**: nothing runs, and the tab opens when the user says yes. So the call never pauses to ask the user to open it ([X29 §4](./X29-agent-access-mcp-2026.md)) and never makes a Connection request.
+  2. The fields fit the kind: a `pipeline` with `find`, a `filter`, `projection`, `sort`, `limit` or `skip` with `aggregate`, or `aggregate` without a `pipeline`: `INVALID_INPUT`, naming the field.
+  3. The namespace and the query's shape, with the guards `find` and `aggregate` use: `NAMESPACE_DENIED`, `JS_NOT_ALLOWED`, `STAGE_NOT_ALLOWED`, `INVALID_INPUT` (sizes, depth, a stage that is not one operator), then the same Extended JSON conversion `find` and `aggregate` run on the filter, projection, sort and every stage, and the same plain-document check on each: a malformed sentinel (`{"$oid": "zz"}`, `{"n": {"$numberLong": "abc"}}`) or a bare sentinel as the filter is `INVALID_INPUT`, so nothing is filed that Open as query could not read. A request carries only what Open as query accepts.
+  4. A database or collection name, or the reason, holding a control, format (bidi or zero-width) or line or paragraph separator character: `INVALID_INPUT`, since each is shown to the user. The reason may hold line feeds and tabs, as a Proposal's does.
+  5. This session's user declined the same query: the new code `QUERY_DECLINED`, "The user declined to look at this query. Do not show it again unless asked."
+  6. The same query is already open in this session: nothing is filed, and the call returns that request's id. This comes before the cap, so a retry whose first answer was lost always recovers its id.
+  7. The session already has 5 open requests: the new code `QUERY_LIMIT`, "This session already has 5 queries waiting for the user. Wait until the user opens or declines some of them."
+- **The same query** is the same Connection, database, collection and kind, and the same `filter`, `projection`, `sort`, `limit` and `skip`, or the same `pipeline`, as sent, key order included (a sort's order matters). The reason is not part of it: a repeat with another reason keeps the first.
+- **Effect**: an open Query request in main's memory, for this session. It is never stored, so a restart forgets it; it needs no migration. It goes when the user opens or declines it, when its session ends, and when its Connection is unshared, edited to point elsewhere or deleted. Opening it is not remembered, so the same query shown again after an Open is a new request.
+- **Returns** the app-written note "Filed: the user sees a request to look at this {find|aggregation} on the collection below in L'Atelier. Nothing ran.", the line "Open the session in L'Atelier: latelier://session/<sessionId>", the app link to the calling session's page, which lists the request ([X32](./X32-app-links.md) §7), then, inside X27 §9.3's envelope, `{ requestId, kind, database, collection }`, each name cut to 256 characters as §9.3 cuts every name. The metadata line counts one item. The Agent is not told whether the user opened it.
+- The server's `instructions` say: to have the user look at a query rather than paste it in chat, call `show_query`; it runs nothing, the user decides whether to open it, and a declined query is not shown again unless the user asks.
+- The tool reads no documents and runs nothing: it never reaches the gate's client or its slots. Its Agent Read Log row has `doc_count` 0 and the arguments, reason included, in the sealed `request_json`.
+
+Both Proposal tools and `list_proposals` write an Agent Read Log row like any tool call, with the arguments, the reason included, in the sealed `request_json`. The server's `instructions` describe the tools, say that a Proposal is a suggestion the user may decline, and tell the Agent to call `list_proposals` before it proposes, to see what it already proposed and what the user decided, and not to propose a declined pair again.
 
 ## 5. Showing a Proposal
 
@@ -148,12 +180,13 @@ Every surface that shows a Proposal shows the same parts:
 
 ## 6. Deciding
 
+- **Open source collection** and **Open target collection**, links on the opened card (Needs you), open each side of the pair's collection tab without running anything. While the Connection is not open they stay in place with the title "Open the Connection first" and do nothing (X30 §5.2).
 - **Add Reference Rule** (`agentProposals:accept` `{ id, savedFor }`). Main loads the stored Proposal, checks again that it is open, that the Connection exists, and that the source field still has no effective rule, then calls `ReferenceRulesService.create` with the stored pair and default projection and template. The renderer chooses only `savedFor`; it cannot change the pair.
   - **"Save for" defaults to this Connection only.** This differs on purpose from X26 §5, which defaults to the Family: the Agent was given this one Connection, and a Family rule would reach Connections it never saw. When the Connection is in a Family, the Family is one choice away.
   - When the check found no resolving sample, the button reads **Add anyway**. It is never disabled by the check.
   - The Proposal becomes `accepted` with `rule_id` and `saved_for`, and a toast names the rule.
-- **Not now** (`agentProposals:later` `{ id }`): `pending` becomes `later`. It leaves the strip and toasts and stays in Needs you under Later until it expires. A `later` Proposal can be reopened to `pending` (`agentProposals:reopen` `{ id }`).
-- **Never for this pair** (`agentProposals:decline` `{ id }`): `declined`. Main appends the pair key to X26's `refs.discovery.never` (its caps and oldest-out rule apply), so neither discovery nor any Agent offers the pair again.
+- **Not now** (`agentProposals:later` `{ id }`): `pending` becomes `later`. It leaves the strip and toasts and stays in Needs you under Not now until it expires. A `later` Proposal can be reopened to `pending` (`agentProposals:reopen` `{ id }`).
+- **Decline** (`agentProposals:decline` `{ id }`): `declined`. Main appends the pair key to X26's `refs.discovery.never` (its caps and oldest-out rule apply), so neither discovery nor any Agent offers the pair again.
 
 What the Agent learns through `get_proposal` is the status: `pending`, `later`, `accepted`, `declined`, `expired` or `obsolete`.
 
@@ -161,7 +194,7 @@ What the Agent learns through `get_proposal` is the status: `pending`, `later`, 
 
 On a collection tab's Documents view, an open `pending` Proposal whose source namespace is that tab's, on the tab's Connection, shows in X26's strip under the Filter Bar:
 
-- "**laptop-claude** proposes a Reference Rule: **`orders.customerId` → `customers._id`**" ("**laptop-claude** and 1 other Agent propose …" when several back it), the reasons as in §5, the check, and **Add Reference Rule** (or Add anyway), **Not now**, **Never for this pair**. A Family member also gets **Save for the Family**.
+- "**laptop-claude** proposes a Reference Rule: **`orders.customerId` → `customers._id`**" ("**laptop-claude** and 1 other Agent propose …" when several back it), the reasons as in §5, the check, and **Add Reference Rule** (or Add anyway), **Not now**, **Decline**. A Family member also gets **Save for the Family**.
 - X26 allows one strip per tab. A discovery suggestion from the user's own copy takes it first; the Proposal waits in Needs you and comes back when the strip is free. Several Proposals for one tab show one at a time, oldest first.
 - Escape acts as Not now and calls `stopPropagation()`, as in X26.
 
@@ -184,7 +217,7 @@ No channel takes a secret. `agentProposals:accept` adds no power the renderer la
 - `propose_reference_rule` creates one `pending` row and never a Reference Rule. No path creates a rule from a Proposal except `agentProposals:accept`.
 - Each refusal in §4.1 returns its code. A Proposal on a shared Connection that is not open is refused `NOT_OPEN` and makes a Connection request (X27 §16.6).
 - A repeat of an open pair by the same token returns the same id and writes nothing. The same pair from another token adds that token as a backer and returns the same id, which `get_proposal` then answers for it. A token backing 20 open Proposals is refused `PROPOSAL_LIMIT` for a new or joined Proposal, and still gets the id back when it repeats a pair it already backs.
-- A pair on the Never list is refused `PROPOSAL_DECLINED`, and Never for this pair adds the key to `refs.discovery.never`.
+- A pair on the Never list is refused `PROPOSAL_DECLINED`, and Decline adds the key to `refs.discovery.never`.
 - Accept uses the stored pair, defaults to this Connection, and refuses a Proposal that is no longer open or whose source field gained a rule.
 - `get_proposal` reports the status to the Proposal's backers only.
 - Proposals expire after 30 days, become obsolete when a rule covers the source field, and are pruned 90 days after a decision.

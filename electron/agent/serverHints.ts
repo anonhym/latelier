@@ -2,7 +2,8 @@
  * What an Agent is told about a database error, written by the app (X27 §17.2).
  * The table is keyed by the server's numeric code, so nothing in a hint comes
  * from the server's reply: a driver's own message can echo values, namespaces
- * and hosts, and is never read.
+ * and hosts. The one exception sits beside the hint, not in it: an unknown
+ * operator or stage the Agent itself sent is named (`misspeltOperator.ts`).
  */
 
 const SYNTAX = "The server rejected the query's syntax: check operator names and value types.";

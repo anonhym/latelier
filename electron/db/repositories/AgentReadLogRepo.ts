@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Database, Statement } from 'better-sqlite3';
-import type { AgentCallFacets, AgentCallRow, AgentCallsQuery, AgentSessionReach } from '@shared/types';
+import { z } from 'zod';
+import type { AgentCallFacets, AgentCallRow, AgentCallsQuery, AgentNoteSubmitSummary, AgentSessionReach } from '@shared/types';
 import { SystemError } from '../../errors.ts';
 import type { Logger } from '../../log.ts';
 import { AGENT_ERROR_CODES, type AgentOutcome } from '../../agent/errorMap.ts';
@@ -32,6 +33,7 @@ export function capRequestJson(json: string): string {
 /** The most Connections and tools `callFacets` answers with (X27 §17.7). */
 export const FACET_CONNECTIONS_MAX = 500;
 export const FACET_TOOLS_MAX = 64;
+export const FACET_AGENTS_MAX = 500;
 
 /** `error_message` is capped here (X27 §17.3): the text of one error result, which is short, so the cap only bounds a bug. */
 export const ERROR_MESSAGE_MAX_BYTES = 4_096;
@@ -44,6 +46,22 @@ export function capErrorMessage(text: string): string {
   // A UTF-8 continuation byte is 10xxxxxx: the cut fell inside a character, so step back to where it starts.
   while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1;
   return bytes.subarray(0, end).toString('utf8');
+}
+
+type AppliedLimits = AgentCallRow['appliedLimits'];
+
+/** The column's text for the limits a call hit: `limit` first when both, and null for a call that was not cut. */
+export function encodeAppliedLimits(limits: AppliedLimits | undefined): string | null {
+  if (!limits || limits.length === 0) return null;
+  const hitLimit = limits.includes('limit');
+  const hitBytes = limits.includes('bytes');
+  if (hitLimit && hitBytes) return 'limit,bytes';
+  return hitLimit ? 'limit' : 'bytes';
+}
+
+function decodeAppliedLimits(cell: string | null): AppliedLimits {
+  if (cell === null) return null;
+  return cell === 'limit,bytes' ? ['limit', 'bytes'] : [cell as 'limit' | 'bytes'];
 }
 
 /** One session's counters moving by one call. */
@@ -74,19 +92,29 @@ export interface AgentReadLogEntry {
   durationMs: number;
   outcome: AgentOutcome;
   truncated: boolean;
+  /** The limits that cut the answer, when it was cut; absent or null otherwise. */
+  appliedLimits?: AppliedLimits;
   /** The server's numeric code of a `DB_ERROR`; absent or null on every other row. */
   serverCode?: number | null;
   /** The validated code name that came with `serverCode`; absent or null otherwise. */
   codeName?: string | null;
   /** The exact text of the error result the Agent received; absent or null on `ok` and `INPUT_REQUIRED`. Sealed here. */
   errorMessage?: string | null;
+  /** What a `submit_notes` call did, as `AgentNoteSubmitSummary` JSON; absent or null on every other row. Sealed here. */
+  resultSummary?: string | null;
 }
+
+/** The stored summary's shape, checked on read: a cell that opens but does not parse reads as none, with a warning. */
+const ResultSummarySchema = z.strictObject({
+  items: z.array(z.strictObject({ field: z.string(), status: z.enum(['saved', 'waiting for the user', 'unchanged']) })),
+  proposalId: z.string().nullable(),
+});
 
 const OUTCOMES: ReadonlySet<string> = new Set<string>(['ok', 'INPUT_REQUIRED', ...AGENT_ERROR_CODES]);
 
-/** Every column but the two sealed ones: what a `summary` read selects, so it never even loads them. */
+/** Every column but the sealed ones: what a `summary` read selects, so it never even loads them. */
 const SUMMARY_COLUMNS =
-  'id, session_id, ts, token_id, token_name, client_name, client_version, connection_id, connection_name, database, collection, tool, doc_count, bytes, duration_ms, outcome, truncated, server_code, code_name';
+  'id, session_id, ts, token_id, token_name, client_name, client_version, connection_id, connection_name, database, collection, tool, doc_count, bytes, duration_ms, outcome, truncated, applied_limits, server_code, code_name';
 
 interface LogDbRow {
   id: string;
@@ -108,10 +136,13 @@ interface LogDbRow {
   duration_ms: number;
   outcome: string;
   truncated: number;
+  applied_limits: string | null;
   server_code: number | null;
   code_name: string | null;
   /** Absent from a `summary` read. */
   error_message?: Buffer | null;
+  /** Absent from a `summary` read. */
+  result_summary?: Buffer | null;
 }
 
 /**
@@ -129,6 +160,7 @@ export class AgentReadLogRepo {
   private reachStmt: Statement;
   private facetConnectionsStmt: Statement;
   private facetToolsStmt: Statement;
+  private facetAgentsStmt: Statement;
   private writeRow: (params: Record<string, unknown>, bump: SessionBump | null) => void;
   private listStmts = new Map<string, Statement>();
   private deleteOlderThanStmt: Statement<[number]>;
@@ -142,11 +174,11 @@ export class AgentReadLogRepo {
       INSERT INTO agent_read_log
         (id, session_id, ts, token_id, token_name, client_name, client_version, connection_id, connection_name,
          database, collection, tool, request_json, doc_count, bytes, duration_ms, outcome, truncated,
-         server_code, code_name, error_message)
+         applied_limits, server_code, code_name, error_message, result_summary)
       VALUES
         (@id, @session_id, @ts, @token_id, @token_name, @client_name, @client_version, @connection_id, @connection_name,
          @database, @collection, @tool, @request_json, @doc_count, @bytes, @duration_ms, @outcome, @truncated,
-         @server_code, @code_name, @error_message)
+         @applied_limits, @server_code, @code_name, @error_message, @result_summary)
     `);
     // The session's lifetime counters move with the row (X27 §17.6). `last_call_at` only moves forward,
     // so it stays the newest `ts` whatever order rows arrive in, as the backfill's MAX(ts) is. A session
@@ -195,6 +227,19 @@ export class AgentReadLogRepo {
       GROUP BY l.connection_id
       ORDER BY MAX(l.ts) DESC, l.connection_id DESC
       LIMIT ${FACET_CONNECTIONS_MAX}`);
+    // Each Agent once, newest first, with the name on its newest row; revoked when its token is gone.
+    this.facetAgentsStmt = db.prepare(`
+      SELECT
+        l.token_id AS id,
+        (SELECT n.token_name FROM agent_read_log n
+          WHERE n.token_id = l.token_id
+          ORDER BY n.ts DESC, n.id DESC LIMIT 1) AS name,
+        (l.token_id NOT IN (SELECT t.id FROM agent_tokens t)) AS revoked
+      FROM agent_read_log l
+      WHERE l.token_id IS NOT NULL
+      GROUP BY l.token_id
+      ORDER BY MAX(l.ts) DESC, l.token_id DESC
+      LIMIT ${FACET_AGENTS_MAX}`);
     this.facetToolsStmt = db.prepare(`SELECT DISTINCT tool FROM agent_read_log ORDER BY tool LIMIT ${FACET_TOOLS_MAX}`);
     // julianday rather than a text comparison: `ts` is ISO-8601 with a `T`
     // separator, `datetime('now', ...)` is not (see AuditRepo).
@@ -226,6 +271,9 @@ export class AgentReadLogRepo {
       entry.errorMessage == null
         ? null
         : this.cipher.seal('agent_read_log', 'error_message', id, capErrorMessage(entry.errorMessage));
+    // Bounded by the call: at most 50 items of a field path each, so no cap of its own.
+    const resultSummary =
+      entry.resultSummary == null ? null : this.cipher.seal('agent_read_log', 'result_summary', id, entry.resultSummary);
     const kind = outcomeKind(entry.outcome);
     const sessionId = entry.sessionId ?? null;
     // A paused call's asking round is not a call, and a row outside a session counts for no session.
@@ -252,9 +300,11 @@ export class AgentReadLogRepo {
       duration_ms: entry.durationMs,
       outcome: entry.outcome,
       truncated: entry.truncated ? 1 : 0,
+      applied_limits: encodeAppliedLimits(entry.appliedLimits),
       server_code: entry.serverCode ?? null,
       code_name: entry.codeName ?? null,
       error_message: errorMessage,
+      result_summary: resultSummary,
     };
     this.writeRow(params, bump);
     return id;
@@ -288,6 +338,7 @@ export class AgentReadLogRepo {
         summary || row.error_message == null
           ? null
           : openListedCell(this.cipher, this.log, 'agent_read_log', 'error_message', row.id, row.error_message);
+      const resultSummary = summary || row.result_summary == null ? null : this.resultSummaryOf(row.id, row.result_summary);
       return {
         id: row.id,
         sessionId: row.session_id,
@@ -308,11 +359,33 @@ export class AgentReadLogRepo {
         serverCode: row.server_code,
         codeName: row.code_name,
         truncated: row.truncated === 1,
+        appliedLimits: decodeAppliedLimits(row.applied_limits),
         errorMessage,
         request,
         requestTruncated: request !== null && isTruncatedMarker(request, REQUEST_JSON_MAX_BYTES),
+        resultSummary,
       };
     });
+  }
+
+  /** A row's call summary, opened and parsed; one that cannot be opened or does not have the stored shape reads as none. */
+  private resultSummaryOf(id: string, cell: Buffer): AgentNoteSubmitSummary | null {
+    const text = openListedCell(this.cipher, this.log, 'agent_read_log', 'result_summary', id, cell);
+    if (text === null) return null;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      this.log?.warn('db', 'skipped an unreadable call summary', { id });
+      return null;
+    }
+    const parsed = ResultSummarySchema.safeParse(raw);
+    if (!parsed.success) {
+      this.log?.warn('db', 'skipped an unreadable call summary', { id });
+      return null;
+    }
+    return parsed.data;
   }
 
   /**
@@ -342,11 +415,16 @@ export class AgentReadLogRepo {
     }));
   }
 
-  /** Every Connection and tool the log holds (X27 §17.7): the options of All activity's filters. */
+  /** Every Connection, tool and Agent the log holds (X27 §17.7): the options of All activity's filters. */
   callFacets(): AgentCallFacets {
     const connections = this.facetConnectionsStmt.all() as Array<{ id: string; name: string | null }>;
     const tools = this.facetToolsStmt.all() as Array<{ tool: string }>;
-    return { connections: connections.map((c) => ({ id: c.id, name: c.name })), tools: tools.map((t) => t.tool) };
+    const agents = this.facetAgentsStmt.all() as Array<{ id: string; name: string | null; revoked: number }>;
+    return {
+      connections: connections.map((c) => ({ id: c.id, name: c.name })),
+      tools: tools.map((t) => t.tool),
+      agents: agents.map((a) => ({ id: a.id, name: a.name, revoked: a.revoked === 1 })),
+    };
   }
 
   private prepared(where: string, summary: boolean): Statement {

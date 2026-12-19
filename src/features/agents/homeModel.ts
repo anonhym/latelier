@@ -1,9 +1,23 @@
-import type { AgentAccessState, AgentCallSummary, ConnectionSummary, PrivilegeResult } from '@shared/types';
+import type { AgentAccessState, AgentCallSummary, AgentSessionInfo, ConnectionSummary, PrivilegeResult } from '@shared/types';
 import { ago } from './agentsTime';
 import { outcomeKind } from './outcomeClass';
 
 /** "Used now by" counts the live sessions that called a Connection within this window (X30 §5.1). */
 export const USED_NOW_WINDOW_MS = 5 * 60_000;
+
+/** "Reading" in the status bar lasts this long after the last Agent call (X30 §10.3). */
+export const READING_WINDOW_MS = 5_000;
+
+/**
+ * The status bar's Agent item (X30 §10.3): how many Agents have a live session,
+ * and " · reading" while a call landed within `READING_WINDOW_MS`. Null when no
+ * Agent is connected, whether Agent Access is on or off: there is nothing to say.
+ */
+export function agentsStatusText(sessions: ReadonlyArray<Pick<AgentSessionInfo, 'tokenId'>>, reading: boolean): string | null {
+  const agents = new Set(sessions.map((s) => s.tokenId)).size;
+  if (agents === 0) return null;
+  return `${agents} ${agents === 1 ? 'Agent' : 'Agents'} connected${reading ? ' · reading' : ''}`;
+}
 
 /** Home's one status line (X30 §5.1). */
 export function homeStatusLine(state: Pick<AgentAccessState, 'enabled' | 'bridgeInstalled' | 'sessions'>): string {
@@ -46,6 +60,28 @@ export interface ConnectionActivity {
   lastOutcome: string;
   /** Session id → its newest call on this Connection. */
   recent: Map<string, string>;
+  /**
+   * The Read Log could not be read for this Connection, so nothing here says
+   * when it was last called. A call pushed live clears it: that call is the newest.
+   */
+  failed?: boolean;
+}
+
+/** A Connection whose read failed: no call known, and Home says so instead of "never". */
+export function markFailed(into: ReadonlyMap<string, ConnectionActivity>, id: string): Map<string, ConnectionActivity> {
+  const out = new Map(into);
+  const known = into.get(id);
+  // A call already folded in from the live push stays: it is the newest, and the failed read only lacks older rows.
+  if (!known) out.set(id, { lastAt: '', lastOutcome: '', recent: new Map(), failed: true });
+  return out;
+}
+
+/** Retrying a failed Connection: its failed record goes, so the fresh rows fold in as a first read. */
+export function markRead(into: ReadonlyMap<string, ConnectionActivity>, id: string): ReadonlyMap<string, ConnectionActivity> {
+  if (!into.get(id)?.failed) return into;
+  const out = new Map(into);
+  out.delete(id);
+  return out;
 }
 
 /**
@@ -68,6 +104,8 @@ export function foldActivity(
     } else if (row.ts > a.lastAt) {
       a.lastAt = row.ts;
       a.lastOutcome = row.outcome;
+      // A failed read has no last call; a row that names one ends the failure.
+      delete a.failed;
     }
     if (row.sessionId) {
       const seen = a.recent.get(row.sessionId);
@@ -91,13 +129,26 @@ export interface ConnectionRow {
   askedBy: string[];
   usedNowBy: string;
   lastCall: string;
+  /** The Read Log could not be read for it: the cell offers Retry. */
+  lastCallFailed: boolean;
+  /** When an Agent last called it, as epoch ms; 0 when none is known. For sorting only. */
+  lastCallAt: number;
   /** An Agent has called this Connection: the Last Agent call cell opens its activity. */
   hasCall: boolean;
-  /** Open, on a shared Connection that is not open. */
+  /**
+   * Open, on a Connection that is not open and not being opened, shared or not.
+   * An errored one offers it too: pressing it connects again. Opening never shares.
+   */
   showOpen: boolean;
 }
 
-function statusOf(shared: boolean, open: boolean): { status: string; tone: StatusTone } {
+/**
+ * The Status cell: a connect in flight and a failed one say so whether or not
+ * the Connection is shared; otherwise it is open or not, and shared or not.
+ */
+function statusOf(shared: boolean, open: boolean, runtime: ConnectionSummary['status']): { status: string; tone: StatusTone } {
+  if (runtime === 'connecting') return { status: 'Connecting…', tone: 'neutral' };
+  if (runtime === 'error') return { status: 'Error', tone: 'warn' };
   if (shared) return open ? { status: 'Open · reachable', tone: 'ok' } : { status: 'Not open', tone: 'warn' };
   return { status: open ? 'Open · not shared' : 'Closed · not shared', tone: 'neutral' };
 }
@@ -118,9 +169,10 @@ export function usedNowText(
   return `${callers.length} ${callers.length === 1 ? 'session' : 'sessions'} · ${names.join(', ')}`;
 }
 
-/** "2m ago", "refused · 2m ago", "failed · 2m ago", or "never". */
+/** "2m ago", "refused · 2m ago", "failed · 2m ago", "never", or "could not read" when the log could not be. */
 export function lastCallText(activity: ConnectionActivity | undefined, now: number): string {
   if (!activity) return 'never';
+  if (activity.failed) return 'could not read';
   const when = ago(activity.lastAt, now);
   const kind = outcomeKind(activity.lastOutcome);
   return kind === 'refused' || kind === 'failed' ? `${kind} · ${when}` : when;
@@ -154,13 +206,15 @@ export function connectionRows(input: {
         name: c.name,
         shared,
         open,
-        ...statusOf(shared, open),
+        ...statusOf(shared, open, c.status),
         privilege: state.privilege[c.id],
         askedBy,
         usedNowBy: usedNowText(a, state.sessions, now),
         lastCall: lastCallText(a, now),
-        hasCall: a !== undefined,
-        showOpen: shared && !open,
+        lastCallFailed: a?.failed === true,
+        lastCallAt: a && !a.failed ? new Date(a.lastAt).getTime() || 0 : 0,
+        hasCall: a !== undefined && !a.failed,
+        showOpen: !open && c.status !== 'connecting',
       };
     });
 }
@@ -171,4 +225,37 @@ export function privilegePill(result: PrivilegeResult | undefined): { label: str
   if (result.kind === 'read-only') return { label: 'read-only', tone: 'ok' };
   if (result.kind === 'beyond-read') return { label: 'can write', tone: 'warn' };
   return { label: 'cannot verify', tone: 'warn' };
+}
+
+export type ConnectionSortKey = 'name' | 'status' | 'lastCall';
+export interface ConnectionSort {
+  key: ConnectionSortKey;
+  dir: 'asc' | 'desc';
+}
+
+/** Rows whose name contains the typed text, ignoring case and surrounding spaces. A blank query keeps every row. */
+export function filterConnectionRows<T extends Pick<ConnectionRow, 'name'>>(rows: readonly T[], query: string): T[] {
+  const q = query.trim().toLowerCase();
+  return q === '' ? [...rows] : rows.filter((r) => r.name.toLowerCase().includes(q));
+}
+
+/**
+ * Rows ordered by one column. With no sort the given order stands (shared first, then name). Ties fall back to the
+ * name so the order never jumps. Ascending is A to Z, open before closed, and most recent call first.
+ */
+export function sortConnectionRows<T extends Pick<ConnectionRow, 'name' | 'open' | 'lastCallAt'>>(rows: readonly T[], sort: ConnectionSort | null): T[] {
+  if (!sort) return [...rows];
+  const sign = sort.dir === 'asc' ? 1 : -1;
+  const by = (a: T, b: T): number => {
+    if (sort.key === 'name') return a.name.localeCompare(b.name);
+    if (sort.key === 'status') return Number(b.open) - Number(a.open);
+    return b.lastCallAt - a.lastCallAt;
+  };
+  return [...rows].sort((a, b) => sign * by(a, b) || a.name.localeCompare(b.name));
+}
+
+/** Clicking a header: first click sorts ascending, the next descending, the third returns to the default order. */
+export function nextSort(current: ConnectionSort | null, key: ConnectionSortKey): ConnectionSort | null {
+  if (!current || current.key !== key) return { key, dir: 'asc' };
+  return current.dir === 'asc' ? { key, dir: 'desc' } : null;
 }

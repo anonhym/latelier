@@ -41,8 +41,7 @@ test('switcher: keyboard-only find-and-switch, and focus returns to the trigger'
     await seedConnection(win, { ...baseConnInput(host, port), name: 'Beta Cluster' });
 
     const switcher = new WorkspacePage(win).switcher;
-    // The generic trigger: opening a Connection opens no tab, so the
-    // breadcrumb names the last one connected rather than a Focused Tab's.
+    // The navigator's fixed-name trigger: it needs no tab and names no Connection.
     const trigger = switcher.trigger;
     await expect(trigger).toBeVisible({ timeout: 8000 });
     await trigger.click();
@@ -78,10 +77,11 @@ test('switcher: keyboard-only find-and-switch, and focus returns to the trigger'
     await expect(switcher.listbox).toHaveCount(0);
     // #79 — ↵ closes the popover with focus still in its search field, and
     // the dropdown stays mounted through its exit transition; focus must
-    // come back to the trigger rather than go down with the dropdown to
-    // <body>. Asserted before `expectStatusDot`, which clicks the trigger
-    // itself and would mask a miss.
-    await expect(switcher.trigger).toBeFocused({ timeout: 1000 });
+    // not go down with the dropdown to <body>. A chosen row also reveals its
+    // root in the navigator (W01 §16.5), so the tree takes the focus, for the
+    // next keys to walk its databases. Asserted before `expectStatusDot`,
+    // which clicks the trigger itself and would mask a miss.
+    await expect(win.locator('[role="tree"]')).toBeFocused({ timeout: 2000 });
     await expectStatusDot(win, 'Beta Cluster', 'connected');
 
     // Esc changes nothing and hands focus back to the trigger, so the user is

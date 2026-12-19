@@ -1,9 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import {
+  READING_WINDOW_MS,
   USED_NOW_WINDOW_MS,
+  agentsStatusText,
   connectionRows,
+  filterConnectionRows,
+  nextSort,
+  sortConnectionRows,
   foldActivity,
   homeStatusLine,
+  markFailed,
+  markRead,
   lastCallText,
   privilegePill,
   setupSteps,
@@ -206,6 +213,51 @@ describe('usedNowText and lastCallText', () => {
     const future = foldActivity([{ connectionId: 'c', sessionId: null, ts: minutesAgo(2), outcome: 'FUTURE_CODE' }]).get('c');
     expect(lastCallText(future, NOW)).toBe('failed · 2m ago');
   });
+
+  it('says it could not read, never "never", for a Connection whose log failed', () => {
+    const failed = markFailed(new Map(), 'c').get('c');
+    expect(lastCallText(failed, NOW)).toBe('could not read');
+    expect(usedNowText(failed, live, NOW)).toBe('—');
+  });
+});
+
+describe('a failed read of a Connection log', () => {
+  const row = { connectionId: 'c', sessionId: 's1', ts: minutesAgo(2), outcome: 'ok' };
+
+  it('keeps a call already folded in, and a later failed marker never overwrites it', () => {
+    const known = foldActivity([row]);
+    expect(markFailed(known, 'c')).toEqual(known);
+  });
+
+  it('a call that arrives live ends the failure', () => {
+    const failed = markFailed(new Map(), 'c');
+    const folded = foldActivity([row], failed).get('c')!;
+    expect(folded.failed).toBeUndefined();
+    expect(lastCallText(folded, NOW)).toBe('2m ago');
+  });
+
+  it('retrying drops the failed record only, so fresh rows fold in as a first read', () => {
+    const failed = markFailed(new Map(), 'c');
+    expect(markRead(failed, 'c').has('c')).toBe(false);
+    const healthy = foldActivity([row]);
+    expect(markRead(healthy, 'c')).toBe(healthy);
+  });
+});
+
+describe('connectionRows with a failed read', () => {
+  it('marks the cell failed and not a link, unlike a Connection with no call', () => {
+    const rows = connectionRows({
+      connections: [
+        { id: 'a', name: 'A', status: 'connected', shareWithAgents: true },
+        { id: 'b', name: 'B', status: 'connected', shareWithAgents: true },
+      ],
+      state: { privilege: {}, sessions: [], connectionRequests: [] },
+      activity: markFailed(new Map(), 'a'),
+      now: NOW,
+    });
+    expect(rows[0]).toMatchObject({ lastCall: 'could not read', lastCallFailed: true, hasCall: false });
+    expect(rows[1]).toMatchObject({ lastCall: 'never', lastCallFailed: false, hasCall: false });
+  });
 });
 
 describe('connectionRows', () => {
@@ -217,6 +269,9 @@ describe('connectionRows', () => {
     { id: 'c-ana', name: 'analytics', status: 'connecting' as const },
   ];
 
+  const rowsOf = (list: Parameters<typeof connectionRows>[0]['connections']) =>
+    connectionRows({ connections: list, state: { privilege: {}, sessions: [], connectionRequests: [] }, activity: new Map(), now: NOW });
+
   it('lists shared first, then by name, with each status', () => {
     const rows = connectionRows({
       connections,
@@ -227,11 +282,44 @@ describe('connectionRows', () => {
     expect(rows.map((r) => [r.name, r.shared, r.open, r.status, r.tone, r.showOpen])).toEqual([
       ['Local dev', true, true, 'Open · reachable', 'ok', false],
       ['Shop (prod)', true, false, 'Not open', 'warn', true],
-      ['analytics', false, false, 'Closed · not shared', 'neutral', false],
-      ['Archive 2023', false, false, 'Closed · not shared', 'neutral', false],
+      ['analytics', false, false, 'Connecting…', 'neutral', false],
+      ['Archive 2023', false, false, 'Closed · not shared', 'neutral', true],
       ['Reports replica', false, true, 'Open · not shared', 'neutral', false],
     ]);
     expect(rows.every((r) => r.askedBy.length === 0 && r.usedNowBy === '—' && r.lastCall === 'never' && !r.hasCall)).toBe(true);
+  });
+
+  it('says a failed connect is an Error, shared or not, and offers Open again on it', () => {
+    const rows = rowsOf([
+      { id: 'e1', name: 'Broken shared', status: 'error', shareWithAgents: true },
+      { id: 'e2', name: 'Broken private', status: 'error', shareWithAgents: false },
+    ]);
+    expect(rows.map((r) => [r.name, r.open, r.status, r.tone, r.showOpen])).toEqual([
+      ['Broken shared', false, 'Error', 'warn', true],
+      ['Broken private', false, 'Error', 'warn', true],
+    ]);
+  });
+
+  it('says a connect in flight is Connecting…, shared or not, and offers no Open while it runs', () => {
+    const rows = rowsOf([
+      { id: 'k1', name: 'Slow shared', status: 'connecting', shareWithAgents: true },
+      { id: 'k2', name: 'Slow private', status: 'connecting', shareWithAgents: false },
+    ]);
+    expect(rows.map((r) => [r.status, r.tone, r.showOpen])).toEqual([
+      ['Connecting…', 'neutral', false],
+      ['Connecting…', 'neutral', false],
+    ]);
+  });
+
+  it('offers Open on a closed Connection whether or not it is shared, and on an unknown one', () => {
+    const rows = rowsOf([
+      { id: 'u1', name: 'Never connected', status: 'unknown', shareWithAgents: false },
+      { id: 'u2', name: 'Shared closed', status: 'disconnected', shareWithAgents: true },
+    ]);
+    expect(rows.map((r) => [r.name, r.status, r.showOpen])).toEqual([
+      ['Shared closed', 'Not open', true],
+      ['Never connected', 'Closed · not shared', true],
+    ]);
   });
 
   it('names the Agents that asked for a Connection, and carries privilege and activity', () => {
@@ -298,7 +386,7 @@ describe('needsYou', () => {
       [],
       [],
     );
-    expect(items.map((i) => [i.sessionId, i.agent, i.kind === 'connection-request' ? i.outcome : null])).toEqual([
+    expect(items.map((i) => [i.kind === 'connection-request' ? i.sessionId : null, i.agent, i.kind === 'connection-request' ? i.outcome : null])).toEqual([
       ['new', 'An Agent', 'waiting'],
       ['old', 'laptop-claude', 'refused'],
     ]);
@@ -324,6 +412,28 @@ describe('needsYou', () => {
     expect(needsYouBySession(null, []).size).toBe(0);
   });
 
+  it('counts the Query requests of each session, beside its Connection requests (X30 §20)', () => {
+    const query = (id: string, sessionId: string) => ({
+      id,
+      sessionId,
+      tokenName: 'laptop-claude',
+      clientName: null,
+      folder: null,
+      connectionId: 'c1',
+      connectionName: 'Shop',
+      database: 'shop',
+      collection: 'orders',
+      kind: 'find' as const,
+      reason: null,
+      createdAt: minutesAgo(1),
+    });
+    const by = needsYouBySession({ connectionRequests: [request()], queryRequests: [query('q1', 's1'), query('q2', 's3')] }, []);
+    expect([...by.entries()]).toEqual([
+      ['s1', 2],
+      ['s3', 1],
+    ]);
+  });
+
   it('counts the pending Proposals each session backs, beside its requests', () => {
     const by = needsYouBySession({ connectionRequests: [request()] }, [
       proposal({ id: 'p1', backers: [backer({ sessionId: 's1' }), backer({ tokenId: 't2', sessionId: 's2' }), backer({ tokenId: 't3', sessionId: null })] }),
@@ -333,5 +443,54 @@ describe('needsYou', () => {
       ['s1', 2],
       ['s2', 1],
     ]);
+  });
+});
+
+describe('agentsStatusText', () => {
+  it('is null with no live session, reading or not', () => {
+    expect(agentsStatusText([], false)).toBeNull();
+    expect(agentsStatusText([], true)).toBeNull();
+  });
+
+  it('counts Agents, not sessions, and says Agent for one', () => {
+    expect(agentsStatusText([{ tokenId: 't1' }], false)).toBe('1 Agent connected');
+    expect(agentsStatusText([{ tokenId: 't1' }, { tokenId: 't1' }], false)).toBe('1 Agent connected');
+    expect(agentsStatusText([{ tokenId: 't1' }, { tokenId: 't2' }], false)).toBe('2 Agents connected');
+  });
+
+  it('adds " · reading" while one is reading', () => {
+    expect(agentsStatusText([{ tokenId: 't1' }, { tokenId: 't2' }], true)).toBe('2 Agents connected · reading');
+  });
+
+  it('reads for five seconds', () => {
+    expect(READING_WINDOW_MS).toBe(5_000);
+  });
+});
+
+describe('filterConnectionRows, sortConnectionRows and nextSort', () => {
+  const r = (name: string, open: boolean, lastCallAt: number) => ({ name, open, lastCallAt });
+  const rows = [r('Beta', false, 0), r('alpha', true, 5), r('Gamma', true, 9)];
+
+  it('filters by name, ignoring case and outer spaces; blank keeps all', () => {
+    expect(filterConnectionRows(rows, '  AL ').map((x) => x.name)).toEqual(['alpha']);
+    expect(filterConnectionRows(rows, '   ')).toHaveLength(3);
+    expect(filterConnectionRows(rows, 'zzz')).toEqual([]);
+  });
+
+  it('sorts by name, open first, or most recent call first, and flips on desc', () => {
+    expect(sortConnectionRows(rows, { key: 'name', dir: 'asc' }).map((x) => x.name)).toEqual(['alpha', 'Beta', 'Gamma']);
+    expect(sortConnectionRows(rows, { key: 'name', dir: 'desc' }).map((x) => x.name)).toEqual(['Gamma', 'Beta', 'alpha']);
+    expect(sortConnectionRows(rows, { key: 'status', dir: 'asc' }).map((x) => x.name)).toEqual(['alpha', 'Gamma', 'Beta']);
+    expect(sortConnectionRows(rows, { key: 'lastCall', dir: 'asc' }).map((x) => x.name)).toEqual(['Gamma', 'alpha', 'Beta']);
+    expect(sortConnectionRows(rows, null).map((x) => x.name)).toEqual(['Beta', 'alpha', 'Gamma']);
+  });
+
+  it('cycles asc, desc, none and restarts on another column', () => {
+    const a = nextSort(null, 'name');
+    expect(a).toEqual({ key: 'name', dir: 'asc' });
+    const d = nextSort(a, 'name');
+    expect(d).toEqual({ key: 'name', dir: 'desc' });
+    expect(nextSort(d, 'name')).toBeNull();
+    expect(nextSort(d, 'status')).toEqual({ key: 'status', dir: 'asc' });
   });
 });

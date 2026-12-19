@@ -3,6 +3,10 @@
 > **Status: Implemented.** §1–§17 shipped; where §16 names a part of §4.5, §5.2, §8, §11 or the Scope, §16 is what ships. The UI of §11.3 and §12 is superseded by [X30](./X30-agents-mode.md).
 >
 > **Amended 2026-12-10:** §17 is Implemented.
+>
+> **Amended 2026-12-17:** the default size budget is 64 KiB, with `maxKiB` to raise it (§9.2); the metadata line comes first and nothing follows the closing tag (§9.3); every tool has a `title` and `idempotentHint` (§8); one `INVALID_INPUT` wording (§9.4, §17.2); `serverInfo.version` is the app version.
+>
+> **Amended 2026-12-17 (load limits):** up to 16 calls wait for a slot, each for at most 15 s, and opening a Connection's agent client is limited to 5 s and happens before a slot is taken (§6.2, §6.4, §17.2); a `DB_ERROR` for an unknown operator or stage names it when the Agent itself sent that exact `$name` (§9.4, §17.2).
 
 ## Purpose
 
@@ -69,7 +73,7 @@ The design was settled in a discussion that started from a study of the official
 - **Agent Access**: the app-wide setting that lets Agents in.
 - **Shared with Agents**: a persisted flag on one Connection that makes it visible to Agents while it is open.
 - **Agent Token**: the secret an Agent presents, one per named Agent.
-- **Agent Bridge**: the `latelier-agent-bridge` executable, forwarding bytes between an Agent's stdio and the app's socket. It speaks no MCP itself.
+- **Agent Bridge**: the `latelier-agent-bridge` executable, relaying an Agent's stdio to the app's socket. While the app is away it answers the client's requests itself (§17.15); otherwise it is a relay.
 - **Agent Read Log**: the record of every Agent tool call.
 
 "MCP server" stays an implementation word. Avoid "assistant", "bot" and "AI mode" in the UI.
@@ -125,12 +129,12 @@ There is no HTTP server and no TCP port. Every Agent client in scope supports st
 
 ### 4.2 Agent Bridge
 
-> Amended on 2026-12-10 by §17.8: the exit-3 line names its cause, the refusal lines say how to fix them, a mid-session close prints a line, and the bridge gains `--version` and `--doctor`.
+> Amended on 2026-12-10 by §17.8: the exit-3 line names its cause, the refusal lines say how to fix them, a mid-session close prints a line, and the bridge gains `--version` and `--doctor`. Amended on 2026-12-17 by §17.15: the bridge outlives the app. It keeps the client's session alive while L'Atelier is away, reconnects, and `--doctor` checks the token.
 
 - The bridge is **a separate Rust executable**, `latelier-agent-bridge`, in a `bridge/` crate, using the standard library only (no dependencies). It is built for every target the app ships, copied into the bundle as an extra resource, unpacked from the asar, and signed and notarized with the app on macOS and signed on Windows.
 - It is not the Electron binary. A spike measured `--agent-stdio` on the Electron binary at about 185 ms median to the first handshake byte, about 214 MB RSS across three processes (the main process plus two Chromium helpers), and a short Foreground activation state before `app.dock.hide()` could run. A Rust spike measured about 2 ms median, 1.9 MB RSS, 296 KB on disk, and no Dock registration at all. See §14.
-- The bridge opens no window, database, vault or Mongo client. It reads `LATELIER_AGENT_TOKEN` from its environment (and refuses a token with characters outside `A-Z a-z 0-9 - _`, so it can never build a malformed handshake), connects to the socket (§4.3), sends the handshake (§4.5), then pipes bytes both ways until either side closes, and exits. It never logs the token.
-- If the socket is not reachable (the app is not running, or Agent Access is off), the bridge writes one line to stderr, "L'Atelier is not running or Agent Access is off", and exits non-zero (3). A missing or malformed token exits 2. If the app refuses the handshake (unknown or revoked token, or an unsupported protocol) it prints one stderr line ("L'Atelier refused this Agent token", or "L'Atelier does not support this bridge's protocol version") and exits 4. On Windows, if the pipe is not served by a process of the current user (or that cannot be checked), it sends no token, prints one stderr line and exits 5. It never starts the app.
+- The bridge opens no window, database, vault or Mongo client. It reads `LATELIER_AGENT_TOKEN` from its environment (and refuses a token with characters outside `A-Z a-z 0-9 - _`, so it can never build a malformed handshake), connects to the socket (§4.3), sends the handshake (§4.5), then relays the client's messages to the app and the app's to the client until the client closes its input, and exits. It reads the messages only as lines, to keep the client's session alive across the app's absence (§17.15). It never logs the token.
+- If the socket is not reachable (the app is not running, or Agent Access is off), the bridge writes one line to stderr, "L'Atelier is not running or Agent Access is off", and keeps waiting for it (§17.15); it exits 3 only if the client closes its input before the app was ever reached. A missing or malformed token exits 2. If the app refuses the handshake (unknown or revoked token, or an unsupported protocol) it prints one stderr line ("L'Atelier refused this Agent token", or "L'Atelier does not support this bridge's protocol version") and exits 4. On Windows, if the pipe is not served by a process of the current user (or that cannot be checked), it sends no token, prints one stderr line and exits 5. It never starts the app.
 - Because the bridge is separate, `electron/main.ts` needs no early-dispatch change: there is no second mode of the app, no interaction with `requestSingleInstanceLock()`, and the `runAsNode` fuse stays off.
 
 ### 4.3 Socket
@@ -142,8 +146,9 @@ There is no HTTP server and no TCP port. Every Agent client in scope supports st
 ### 4.4 Lifecycle
 
 - **Starts** when Agent Access is on, after the pool and services are built in `app.whenReady()`.
-- **Stops** when Agent Access is turned off: the listener closes, every live session closes, and in-flight work is cancelled (§10).
-- **At quit**, "stop agent server" is the **first** step of the teardown sequence in `beginShutdown`, before the pool disconnects. Agent work does not count in `runningWork()` and never triggers the quit prompt.
+- **A failed start is recorded.** When the switch is on and the server cannot listen, `AgentAccessState.listenError` carries a short reason and the app logs the error code only: another program answering on the socket ("another copy of L'Atelier or another program is already listening on the Agent socket"), `EADDRINUSE` ("the socket path is in use"), `EACCES` or `EPERM` ("permission was denied on the socket folder"), anything else ("an unexpected error (see the log)"). It clears on a successful start and when the switch goes off.
+- **Stops** when Agent Access is turned off: the listener closes, every live session closes, and in-flight work is cancelled (§10). Turning it back on while that stop is still running waits for the stop to finish.
+- **At quit**, "stop agent server" is the **first** step of the teardown sequence in `beginShutdown`, before the pool disconnects. Agent work does not count in `runningWork()` and never triggers the quit prompt. A call that arrives from the moment the quit starts is refused `CANCELLED` (§10), and the stop uses the quit budgets even when an access-off stop was already running.
 - **Test instances** (`ATELIER_USER_DATA_DIR` set) put the socket under their throwaway `userData`, so parallel or leftover instances never collide.
 
 ### 4.5 Handshake and sessions
@@ -185,7 +190,7 @@ A small main-process module in front of the pool, with the same `readDb`/`readCl
 
 ### 6.2 Agent client per shared Connection
 
-- Each shared Open Connection gets a separate `MongoClient`, opened lazily on the first Agent call, from the same URI, credentials and TLS as the pooled client, with `maxPoolSize: 2`. Agent queries never queue behind, or block, the user's own UI, even when the user set `maxPoolSize: 1`. The cost is up to two extra server connections per shared Connection.
+- Each shared Open Connection gets a separate `MongoClient`, opened lazily on the first Agent call, from the same URI, credentials and TLS as the pooled client, with `maxPoolSize: 2`, and with `serverSelectionTimeoutMS` and `connectTimeoutMS` each the smaller of the Connection's own setting and 5,000 ms, so opening it, and any later server selection, never waits more than 5 s (the driver's default is 30 s), and a lower limit the user chose is kept. Agent queries never queue behind, or block, the user's own UI, even when the user set `maxPoolSize: 1`. The cost is up to two extra server connections per shared Connection.
 - It is closed when the Connection closes or drops, when its flag is turned off, when Agent Access is turned off, and at quit.
 - SSH-tunnelled Connections: the connection schema refuses SSH tunnels today (`SSH_UNSUPPORTED_MESSAGE` in `electron/ipc/schemas/connection.ts`), and `MongoPool.openControlClient` refuses them too. When tunnels land, an SSH-tunnelled Connection stays unshareable with Agents until a follow-up spec makes the agent client reuse the tunnel (decided, open question 3). `agentAccess:set-shared` refuses it with a clear message.
 
@@ -202,17 +207,22 @@ So the Agent tools use their own small find, count and aggregate functions over 
 
 ### 6.4 Load limits
 
-> Amended on 2026-12-10 by §17.9: `distinct` returns at most 1,000 values.
+> Amended on 2026-12-10 by §17.9: `distinct` returns at most 1,000 values. Amended on 2026-12-17: the queue holds 16 and a queued call waits at most 15 s; the agent client's open has its own 5 s limit.
 
 | Limit | Value |
 | --- | --- |
 | `maxTimeMS` on every operation | 10 000 ms |
 | `allowDiskUse` | `false` |
-| Concurrent Agent operations per Connection | 2; up to 4 more wait; beyond that the call fails with `BUSY` |
+| Concurrent Agent operations per Connection | 2 run; up to 16 more wait; beyond that the call fails with `BUSY` at once |
+| Wait for a slot | at most 15 000 ms, then the call fails with `BUSY` |
+| Opening the agent client | at most 5 000 ms (server selection and the socket connect), then the call fails with `UNREACHABLE` |
 | `skip` | at most 10 000 |
 | Pipeline | at most 30 stages, at most 64 KiB as JSON |
 | Filter, projection, sort | at most 16 KiB each as JSON |
+| Result size | 64 KiB of text by default; `find` and `aggregate` take `maxKiB` (1 to 1,024) to raise it to 1 MiB; `explain_find`, `explain_aggregate` and `collection_schema` answer one item and keep 1 MiB (§9.2) |
 | `comment` on every command | `"latelier-agent"`, so a DBA can find Agent operations in `currentOp`, the profiler and the slow-query log |
+
+**Order of admission.** A call is admitted in this order: the gates and the token; the Connection's agent client, opened on first use under its 5 s limit and shared by every call that arrives meanwhile; then a slot. The client comes first, so a server that is slow to answer holds no slot. `maxTimeMS` bounds the server-side work of a running call to 10 s; server selection can take up to 5 s on top of that, but only on the call that opens the client. Calls that wait on that shared open are not counted in the queue: when it resolves they take a slot or queue in the order they arrived, and any beyond the 2 + 16 that fit are refused `BUSY` then. A call that is not first in line waits in a queue of 16, each for at most 15 s. A call that finds the queue full fails `BUSY` at once; a call whose wait ran out fails `BUSY` with its own wording (§17.2) and is not run. A parallel batch of ten reads on one Connection therefore all succeed, two at a time. A call waits at most 5 s for the client, then at most 15 s for a slot, then its work runs for at most 10 s.
 
 ## 7. What an Agent may run
 
@@ -250,8 +260,14 @@ The same rule filters `list_databases` and `list_collections`, so the Agent is n
 > Amended by [X29](./X29-agent-access-mcp-2026.md) §4: in the 2026-07-28 era, a call on a shared Connection that is closed can pause and ask the user to open it.
 >
 > Amended on 2026-12-10 by §17.4 and §17.9: every input field carries a description, results say when a collection does not exist and how to read the next page, `list_connections` says why a Connection's databases are missing, and three tools join: `distinct`, `server_info` and `collection_stats`.
+>
+> Amended by [X31](./X31-catalog.md) §5: three read tools join, `describe_database`, `describe_collection` and `search_catalog`. They read Notes through `NotesService.effective`, keep every name and Note inside §9.3's envelope, leave out a Note on a §7.4 namespace, and write one Agent Read Log row each. `describe_database` and `search_catalog` keep 64 KiB; `describe_collection` answers one item and keeps 1 MiB, like `collection_schema`; it does not sample a view or a time-series collection, and `describe_database` reads no count for a time-series collection.
+>
+> Amended by [X31](./X31-catalog.md) §5.4: two tools write, and only app state, never a database: `propose_reference_rule` and `submit_notes`. `submit_notes` carries the same annotation as `propose_reference_rule`: submitting the same Notes again replaces the lines of the same Note Proposal.
+>
+> Amended by [X28](./X28-agent-proposals.md) §4.4 (Draft): `show_query` is a third tool that writes app state only, a request in main's memory for the user to look at a query, never a database. It carries the same annotation as `propose_reference_rule`, reads no documents and runs nothing.
 
-Every tool has `annotations: { readOnlyHint: true, openWorldHint: false }`, and a strict input schema. A tool returns no `outputSchema` and no `structuredContent`: some clients show the model only the structured part of a result and drop the text, which hid the documents themselves (found in a real client).
+Every tool has a short `title` (also in `annotations.title`, for clients that read only that), and `annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false }`: a read changes nothing, so repeating it is safe. `propose_reference_rule` keeps its own annotation, `{ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }` ([X28](./X28-agent-proposals.md) §4): it writes app state, and filing the same pair again returns the same Proposal. Every tool has a strict input schema. The server reports the app's own version as `serverInfo.version`, so a client's log says which L'Atelier it talked to. A tool returns no `outputSchema` and no `structuredContent`: some clients show the model only the structured part of a result and drop the text, which hid the documents themselves (found in a real client).
 
 | Tool | Input | Returns |
 | --- | --- | --- |
@@ -260,11 +276,13 @@ Every tool has `annotations: { readOnlyHint: true, openWorldHint: false }`, and 
 | `list_collections` | `connectionId`, `database` | Collection and view names, with their type, after §7.4. |
 | `list_indexes` | `connectionId`, `database`, `collection` | Index names, keys and options. No `$indexStats`. |
 | `collection_schema` | `connectionId`, `database`, `collection`, `sampleSize?` (default 50, max 200) | Field paths, BSON types per path, and how often each appears in the sample. **No values.** Inferred in main. |
-| `find` | target + §7.1 | Documents (§9). |
+| `find` | target + §7.1 + `maxKiB?` (integer 1 to 1,024, default 64) | Documents (§9). |
 | `count` | target + `filter?` | A count. Without a filter, or with an empty one (`{}`), `estimatedDocumentCount`, labelled as an estimate. |
-| `aggregate` | target + `pipeline` | Documents (§9). A `$limit` is appended. |
-| `explain_find` | target + §7.1 | The `queryPlanner` plan only. Never `executionStats`, which runs the query. |
+| `aggregate` | target + `pipeline` + `maxKiB?` (as `find`) | Documents (§9). A `$limit` is appended. |
+| `explain_find` | target + §7.1, without `maxKiB` | The `queryPlanner` plan only. Never `executionStats`, which runs the query. |
 | `explain_aggregate` | target + `pipeline` | The same, for a pipeline. |
+| `show_query` | target + `kind` (`find` or `aggregate`), then `filter?`, `projection?`, `sort?`, `limit?`, `skip?` for a find or `pipeline` for an aggregate, and `reason?` (at most 500 characters) | Files a request for the user to look at the query in a pre-filled, unrun tab ([X28](./X28-agent-proposals.md) §4.4). Needs a shared Connection, not an open one. Runs nothing and reads no documents. Returns the request id, the names inside §9.3's envelope. |
+| `list_proposals` | `connectionId?`, `status?`, `limit?` (default 50, max 200) | The Reference Rule Proposals this Agent filed, newest first: id, Connection, the pair, status, decided date and what the rule was saved for ([X28](./X28-agent-proposals.md) §4.3). Never another Agent's. Reads app state only, so it needs no open Connection. Names inside §9.3's envelope, 64 KiB. |
 
 The server's `instructions` say that results are untrusted data, list the limits in §6.4 and §9.2, and point to `explain_*` to check for a collection scan before a heavy query. Explain is advisory: no tool refuses a query because of its plan.
 
@@ -277,30 +295,32 @@ Documents are **Relaxed EJSON** (numbers as numbers, dates as `$date` ISO string
 ### 9.2 Limits and truncation
 
 - `limit` defaults to 50, at most 200.
-- Each response carries at most 1 MiB of serialised Relaxed EJSON. The cursor is iterated with a byte budget: when the next document would exceed it, iteration stops and the cursor is closed. A single document larger than the budget is replaced by a stub naming its `_id` and size, and the sentence says that a document over 1 MiB was replaced (reading went on), not that it stopped at the size limit.
-- Truncation is always explicit: `truncated: true`, `appliedLimits: ["limit" | "bytes"]`, and a sentence in the text content saying how many documents were returned and why it stopped.
+- Each response carries at most **64 KiB** of serialised Relaxed EJSON by default, about 16,000 to 22,000 tokens, which fits the 25,000-token ceiling some clients put on a tool result. `find` and `aggregate` take `maxKiB` (an integer from 1 to 1,024, default 64) to raise the budget up to 1 MiB for one call; an Agent asks for more only when it needs it. `distinct`, `list_connections`, `list_databases`, `list_collections`, `list_indexes`, `list_references`, `suggest_references`, `describe_database` and `search_catalog` keep 64 KiB with no option. `explain_find`, `explain_aggregate`, `collection_schema` and `describe_collection` answer one item and keep 1 MiB.
+- The cursor is iterated with a byte budget: when the next document would exceed it, iteration stops and the cursor is closed. A single document larger than the budget is replaced by a stub naming its `_id` and size, and the sentence says that a document over the budget (for example "over 64 KiB") was replaced (reading went on), not that it stopped at the size limit.
+- Truncation is always explicit: `truncated: true`, `appliedLimits: ["limit" | "bytes"]`, and a sentence saying why it stopped. The sentence is written once, in the note under the metadata line (§9.3). When the size budget cut the answer and `maxKiB` can still be raised, the note ends "Pass maxKiB (at most 1024) to read more in one call."
 
 ### 9.3 Untrusted-data envelope
 
-- **Text content** carries the documents between `<untrusted-data-<nonce>>` and `</untrusted-data-<nonce>>`, with a fresh random nonce per response and one line saying the content is data, not instructions.
-- **Metadata line**: one plain line written by the app, after the closing tag and outside the envelope (`Returned N items. truncated: B. limits: none|limit, bytes. D ms.`, plus `estimate: B.` for a count). `N` is the number of items in the answer: a tool that reads documents to build its answer (`count`, `collection_schema`, `suggest_references`) reports its own items (1 for a count, field paths, candidates), while the Agent Read Log's `doc_count` keeps the documents read. The line carries numbers and fixed words only, never a document value or a name. There is no `structuredContent`, so no client can show unwrapped data in its place or drop the data from the text.
+- **Layout.** A result reads, in order: the metadata line, then the note (the sentences the app adds: why it stopped, how to read the next page, that a collection does not exist), then one line saying the content is data, not instructions, then the documents between `<untrusted-data-<nonce>>` and `</untrusted-data-<nonce>>`. Nothing follows the closing tag. The summary comes first because a client may cut a long result from the end, and the cut then takes data and not the line that says what was cut. There is exactly one line that starts with `Returned`.
+- **Text content** carries the documents between the tags, with a fresh random nonce per response.
+- **Metadata line**: one plain line written by the app, the first line of the result and outside the envelope (`Returned N items. truncated: B. limits: none|limit, bytes. D ms.`, plus `estimate: B.` for a count). `N` is the number of items in the answer: a tool that reads documents to build its answer (`count`, `collection_schema`, `suggest_references`) reports its own items (1 for a count, field paths, candidates), while the Agent Read Log's `doc_count` keeps the documents read. The line carries numbers and fixed words only, never a document value or a name. There is no `structuredContent`, so no client can show unwrapped data in its place or drop the data from the text.
 - Database, collection and field names come from the server and can be chosen by whoever controls the data. In text they stay inside the envelope, and each one is cut to 256 characters.
 
 ### 9.4 Errors
 
 > Amended on 2026-12-10 by §17.2: the codes `UNREACHABLE` and `INTERNAL`, the server's code name and an app-written hint on `DB_ERROR`, and messages that say what to do next.
 
-Errors are mapped to stable codes (`NOT_SHARED`, `NOT_OPEN`, `ACCESS_OFF`, `NAMESPACE_DENIED`, `STAGE_NOT_ALLOWED`, `JS_NOT_ALLOWED`, `INVALID_INPUT`, `BUSY`, `TIMEOUT`, `CANCELLED`, `UNREACHABLE`, `INTERNAL`, `DB_ERROR`). They come with a short message the app wrote, and the message says what the Agent can do next where there is something to do. The driver's own message (`errmsg`) is never forwarded, because it can echo field values, namespaces and hosts.
+Errors are mapped to stable codes (`NOT_SHARED`, `NOT_OPEN`, `ACCESS_OFF`, `NAMESPACE_DENIED`, `STAGE_NOT_ALLOWED`, `JS_NOT_ALLOWED`, `INVALID_INPUT`, `BUSY`, `TIMEOUT`, `CANCELLED`, `UNREACHABLE`, `INTERNAL`, `DB_ERROR`), plus the codes of the tools that write app state: [X28](./X28-agent-proposals.md)'s `PROPOSAL_DECLINED`, `ALREADY_CONFIGURED` and `PROPOSAL_LIMIT`, [X31](./X31-catalog.md)'s `NOTE_HAS_VALUE`, and `show_query`'s `QUERY_DECLINED` and `QUERY_LIMIT` (X28 §4.4). They come with a short message the app wrote, and the message says what the Agent can do next where there is something to do. The driver's own message (`errmsg`) is never forwarded, because it can echo field values, namespaces and hosts.
 
 The text of an error result is one line: `<CODE>: <app message>`. On `DB_ERROR` it is followed by ` (server code <n> <codeName>)` and, when the app knows the code, ` Hint: <hint>`:
 
 - `<n>` is the server's numeric error code.
 - `<codeName>` is the server's code name (for example `QueryExceededMemoryLimitNoDiskUseAllowed`), included only when it matches `^[A-Za-z0-9]{1,64}$`; anything else is left out, and the number stands alone.
-- The hint is written by the app, chosen from a fixed table keyed by the numeric code (§17.2). A code the table does not know gets no hint. Nothing in the hint comes from the server's reply.
+- The hint is written by the app, chosen from a fixed table keyed by the numeric code (§17.2). A code the table does not know gets no hint. Nothing in the hint comes from the server's reply, with one narrow exception: when the reply says an operator or stage is unknown, and the exact `$name` it names is an object key in the `filter`, `projection`, `sort` or `pipeline` the Agent itself sent, the text names that token (` Unknown operator $gte2.` or ` Unknown stage $macth.`, before the hint). The token is the Agent's own text, never the server's: a token the Agent did not send as a key, a string value such as `"$price"`, and every other part of the reply are not used. §17.2 has the rule.
 
 Which code applies:
 
-- `UNREACHABLE`: the agent client could not reach or log in to the Connection's server: server selection, network and TLS failures, a closed topology, and a MongoDB driver error while the agent client is being opened (an authentication failure included).
+- `UNREACHABLE`: the agent client could not reach or log in to the Connection's server: server selection, network and TLS failures, a closed topology, and a MongoDB driver error while the agent client is being opened (an authentication failure included). The Agent Bridge uses the same code, in the same `UNREACHABLE: <message>` form, when it cannot reach L'Atelier itself (§17.15).
 - `INTERNAL`: anything thrown that is not a MongoDB driver error and not one the app raised on purpose: a defect in L'Atelier, not the Agent's input. That includes a failure that is not a driver error while the agent client is being opened. Also a call whose Agent Read Log row cannot be written (§11.2).
 - `DB_ERROR`: any other MongoDB driver error.
 
@@ -321,6 +341,10 @@ Each of these cancels every Agent operation in flight on the affected Connection
 
 The driver (7.7) accepts no abort signal on `listIndexes` or `estimatedDocumentCount`. Those two run to their end after a token revoke or an MCP cancel; revoking or closing the Connection, or turning Agent Access off, still stops them because the agent client is closed. Their result is discarded either way. An edit that changes which server or user a Connection points at (the fields the app already treats as identity) clears its Shared with Agents flag and cancels its in-flight work; the user shares it again through the dialog.
 
+Closing is orderly: the server stops listening, waits for each running `tools/call` to send its answer (up to 3 seconds, 0.5 at quit), then ends each socket with a graceful FIN. A call that Agent Access going off cut short therefore reaches the client as its `ACCESS_OFF` answer before the socket closes, not as a dropped connection. A client that never lets its socket close cannot hold this up: pending sockets (not yet past the handshake) are destroyed at once, and the grace period (2 seconds, 0.5 at quit) starts after the drain, so turning Agent Access off takes at most 5.5 seconds in all (3 + 2, plus 0.5 for the listener's own close once every socket was destroyed) and a quit at most 1.5. After the grace period the server destroys every socket still open, however its session ended, and the stop completes. At quit a call that arrives from the first instant of the quit, drain included, is refused `CANCELLED` unread, and it still writes its Agent Read Log row (§11.1). A quit that comes while Agent Access going off is still stopping cuts what is left of the drain and the grace to the quit budgets (0.5 seconds each, counted from the quit). A switch turned back on waits behind a stop still running, because starts and stops are queued one at a time. A stop that could not finish in time is logged with the error's class (`errName`) only, never its message.
+
+A request the bridge had relayed and the app had not answered when the socket closed (Agent Access turned off, token revoked, app quit) is answered by the bridge with `UNREACHABLE` (§17.15), so the Agent gets an answer where it used to get silence.
+
 After every `await` that returns data, the gates are checked again, **before** serialising. A result that arrives after revocation is discarded, and the call returns `CANCELLED`. No data leaves the app after the user said stop.
 
 ## 11. Agent Read Log
@@ -328,6 +352,8 @@ After every `await` that returns data, the gates are checked again, **before** s
 ### 11.1 Table
 
 > Amended by [X29](./X29-agent-access-mcp-2026.md) §5: `outcome` also takes `INPUT_REQUIRED`, for a call's asking round.
+>
+> Amended on 2026-12-17: `applied_limits` says why a result was cut (migration `027`).
 
 A new table `agent_read_log` with these columns:
 
@@ -340,8 +366,13 @@ A new table `agent_read_log` with these columns:
 - `doc_count`, `bytes`, `duration_ms`
 - `outcome`: `ok`, or the error code
 - `truncated`
+- `applied_limits`: `TEXT`, which limits cut the result: `limit` (the row cap), `bytes` (the size cap) or `limit,bytes`, in that order, enforced by a CHECK. NULL means the call was not cut, or the row was written before migration `027`; a legacy cut row has `truncated = 1` and no reason, and the UI says only "cut". `list-calls` and `call-event` return it as `appliedLimits`, an array or null. The Activity result reads it as X30 §19.6 words ("cut at the limit (50)", "cut at 64 KiB"). The Read Log keeps no column of its own in §12: its columns are these.
 
 One row per tool call, including refused ones: a refusal is the most interesting row.
+
+That includes a call the app refused unread because it is quitting (§10): it gets a `CANCELLED` row with no count, and the row is written while the database is still open, since closing it is the last teardown step.
+
+> Amended by [X31](./X31-catalog.md) §2: migration 028 adds `result_summary`, what a `submit_notes` call did per item (each field path with saved, waiting for the user or unchanged, and the Note Proposal's id), sealed by `ColumnCipher` like `request_json`. It is null on every other tool's row and on a refused call. A call's detail reads it back, parsed in main; a summary read opens no sealed column and leaves it null.
 
 ### 11.2 Rules
 
@@ -349,7 +380,7 @@ One row per tool call, including refused ones: a refusal is the most interesting
 - **No foreign key cascade.** Rows survive the deletion of their Connection or token, because the history is the point, and the copied names keep them readable.
 - **Retention: 90 days**, the same as the Audit Log, pruned by `MaintenanceService`.
 - It is not the Audit Log: [ADR 0002](../docs/adr/0002-audit-log-scope.md) scopes that to writes with undo, and its `op` CHECK constraint is fixed.
-- **Fail closed.** The row is written before any data is returned to the Agent, and a call whose row cannot be written returns `INTERNAL` with no data: "L'Atelier could not record this call in its Agent Read Log, so it returned no data. Not caused by your query." A read the user cannot see afterwards does not happen. (Until 2026-12-10 this was `DB_ERROR`, which sent Agents looking for a fault in their query; §17.2.)
+- **Fail closed.** The row is written before any data is returned to the Agent, and a call whose row cannot be written returns `INTERNAL` with no data: "L'Atelier could not record this call in its Agent Read Log, so it returned no data. Not caused by your query." A read the user cannot see afterwards does not happen. (Until 2026-12-10 this was `DB_ERROR`, which sent Agents looking for a fault in their query; §17.2.) A tool that writes app state ([X28](./X28-agent-proposals.md), [X31](./X31-catalog.md) §5.4) writes it in the same transaction as its row; when that transaction rolls back, because the write or the row failed, the call is still recorded, on a row of its own with outcome `INTERNAL`, no count and no result summary. Only when that insert fails too is nothing recorded.
 - **Error detail** (§17.3): a row that ends in an error also stores the server's numeric code and code name, in plaintext, and the exact error text the Agent received, sealed by `ColumnCipher` like `request_json`.
 - `request_json` is capped at 16 KiB, with a truncation marker, so oversized requests (which are refused and still logged) cannot grow the table.
 
@@ -390,6 +421,7 @@ Renderer-facing channels. None takes or returns a token. All go through `shared/
 
 - `agentAccess:get-state` → `{ enabled, socketPath, sessionReadCount, sessionCount, tokens: [{ id, name, createdAt, lastUsedAt }], bridgeInstalled, bridgePath, platformCaveat, privilege }`
 - `agentAccess:remove-bridge`: removes the per-user bridge copy; refused while Agent Access is on
+- `agentAccess:install-bridge`: copies the bundled bridge to the per-user path again and answers with the state, whose `bridgeError` says why the copy is missing (X30 §7)
 - `agentAccess:request-enable` (main dialog), `agentAccess:disable`
 - `agentAccess:set-shared` `{ connectionId, shared }`: on `true`, main runs §3.3 and its dialog
 - `agentAccess:add-token` `{ name }`, `agentAccess:regenerate-token` `{ id }`: the token is shown and copied in main-owned UI only
@@ -397,6 +429,8 @@ Renderer-facing channels. None takes or returns a token. All go through `shared/
 - `agentAccess:state-event` (push): the same state object
 
 No channel carries a secret from the renderer, so the `SECRET_INPUT` allowlist is unchanged. The `ipc-channel-auditor` agent confirms this.
+
+> Amended by [X31](./X31-catalog.md) §9: `agentAccess:set-note-trust` `{ tokenId, allow }` turns "Save Notes without asking" on, after main's own dialog, or off without one, and is the only channel that sets it. `agentAccess:get-state` gives each token `saveNotesUnreviewed` and `unreviewedNoteCount`.
 
 ## 14. Alternatives considered
 
@@ -433,7 +467,7 @@ None block implementation. Each was decided before it started:
 
 ## Acceptance criteria
 
-- With Agent Access off, nothing listens and the bridge exits 3 with its stderr message.
+- With Agent Access off, nothing listens, and the bridge prints its stderr message and waits for the app (§17.15); it exits 3 only when the client closes its input before the app was ever reached.
 - The bridge is a std-only Rust executable that is built for every shipped target, present in every package, signed on macOS and unsigned on Windows (where the app itself is unsigned) (on macOS, Developer ID signed with the hardened runtime inside the app bundle so it is covered by the app's notarization, checked by a release-workflow step such as `codesign --verify --strict` on the built bridge before upload, in the style of `scripts/verify-fuses.mjs`), never logs the token, and rejects a token with characters outside `A-Z a-z 0-9 - _`. The handshake carries `protocol: 1` and an unsupported protocol is refused.
 - Agent Access can only be turned on through main's dialog. Writing its `app_state` key from the renderer is refused.
 - Shared with Agents can only be set through `agentAccess:set-shared` and its dialog. A `shareWithAgents` key sent to `conn:create` or `conn:update` is stripped and leaves the stored flag unchanged. Duplicate, Export, Import and Family Export never carry it.
@@ -494,14 +528,14 @@ None block implementation. Each was decided before it started:
   - `request_json` is encrypted at rest and capped at 16 KiB;
   - rows survive Connection deletion;
   - retention prunes at 90 days.
-- `connection-export.spec.ts`, extended: an exported shared Connection carries no share field, and the imported one is unshared.
+- `connection-export-format.spec.ts`, extended: an exported shared Connection carries no share field, and the imported one is unshared.
 - `agent-access-handlers.spec.ts`: each channel's validation, and a `shareWithAgents` key sent to `conn:create` and `conn:update` being stripped, leaving the stored flag unchanged.
 
 **Component** (mocked `window.atelier`)
 
 - `settings-agent-access.spec.tsx`: off and on states, token list, and that no token ever appears in rendered output.
 - `share-with-agents.spec.tsx`: the marker shows only while Agent Access is on, and its tooltip shows the last privilege result.
-- `agent-status-indicator.spec.tsx`: with no focused Connection, hidden when off; shows the count; click opens Settings.
+- The status indicator test (hidden when off, shows the count, click opens Settings) was dropped with the status bar of §12.2, which X30 replaces.
 - `agents-share-hint.spec.tsx`: the hint shows on a collection tab of an open Connection while Agent Access is off and nothing is shared, sits above the status-bar control, opens Settings from Set up, and stays hidden otherwise.
 - `agent-snippets.spec.ts`: the Claude Code command's exact text, and that a real `/bin/sh` reads the quoted bridge path back as one word for paths with spaces, apostrophes and shell metacharacters.
 - `agent-share-entry-points.spec.tsx`: the Claude Code setup steps, and the status-bar control shows "Agents off" for a focused Connection, shares or stops sharing it by name, disables Share while it is not open, and opens Settings; the navigator root menu offers Share (disabled while not open) and Stop sharing; Settings lists the shared Connections with their open state and a Stop sharing button, and shows the next step only while something is shared and no Agent exists.
@@ -513,7 +547,7 @@ None block implementation. Each was decided before it started:
   - `list_connections` lists the shared Connection;
   - `find` returns documents;
   - stopping the share makes the next call fail with `NOT_SHARED`.
-- Bridge with Agent Access off exits 3 with its stderr message; with no token it exits 2; with a token the app refuses it exits 4.
+- Bridge with Agent Access off and the client's input closed exits 3 with its stderr message (with the input open it waits and answers `UNREACHABLE`); with no token it exits 2; with a token the app refuses it exits 4.
 - A bridge speaking an unsupported `protocol` is refused.
 
 **Manual**
@@ -603,9 +637,10 @@ The two fit together: X29's question tells the user to open the Connection in L'
 - **Only `NOT_OPEN` and `INPUT_REQUIRED` make a request.** `NOT_SHARED` never does: an unknown id reads as not shared (`AgentGate.checkConnection`), so a request built on it would let text the Agent read point a "share this?" prompt at any Connection id it guessed. A Connection an Agent can name has been shared already, and §2 lists it as `unavailable`.
 - A request ends when its Connection opens, when the user dismisses it (`agentAccess:dismiss-request` `{ sessionId, connectionId }`), when its session ends, when the Connection is unshared or deleted, or 30 minutes after its `lastAt`. Requests are not persisted.
 - **A dismissal holds for the session.** After the user dismisses a (session, Connection) pair, further `NOT_OPEN` or `INPUT_REQUIRED` rows on it make no new request for the rest of that session, so an Agent steered by its data cannot keep asking the user to open a Connection. The refusals are still logged.
+- **An open clears the marks.** When a Connection becomes open, every session's dismissal and host decline for it are forgotten, so the user's earlier no (which answered a question about a closed Connection) does not outlive the Connection having been open: if it is closed again, a later `NOT_OPEN` raises a new request and asks once more. A decline with no open in between stays quiet.
 - **The Agent never opens anything.** The renderer's Open button runs the user's ordinary connect action. §1's "letting an Agent open, wake or connect a Connection" stays out of scope: the Agent asks, and a person clicks.
 - The `NOT_OPEN` message to the Agent depends on whether the user has already said no:
-  - By default it is "This Connection is not open. L'Atelier has asked the user to open it. Call list_connections to see when its state is \"available\", or ask the user to tell you when it is open."
+  - By default it is "This Connection is not open. L'Atelier has asked the user to open it. Call list_connections to see when its state is \"available\", or ask the user to tell you when it is open. The user can open it from latelier://connection/<id>." The last sentence is the Connection's app link ([X32](./X32-app-links.md) §7), built from the app's own id; it is left out for an id that is not one.
   - On the retry of an accepted question whose Connection is still connecting, it is "This Connection is still opening. Call the tool again in a few seconds." The call does not wait.
   - Once the user has dismissed the request for that (session, Connection) pair, or declined or cancelled X29's question (the pair is then remembered for the session, so no later call asks again, and the request stays on screen), it is "The Connection is shared but not open, and the user chose not to open it now. Do not retry unless the user asks you to." Without this, an Agent told to try again would keep making calls the user has already turned down.
 
@@ -630,6 +665,7 @@ This replaces §5.2's token window (a native message box with five copy buttons 
 
 - `agentAccess:connect-client` `{ name, client }` (`client` is a `SnippetClient`): main shows a one-question native confirm: "Copy the setup for {client}? It contains a new Agent Token named “{name}”. Paste it into {client} straight away." On confirm, main creates the token, builds the snippet with `configSnippet`, writes it with `clipboard.writeText`, and returns `{ tokenId, copiedAt }`. Cancel returns `{ cancelled: true }` and creates nothing.
 - `agentAccess:copy-setup` `{ id, client }` for an existing Agent: the confirm asks "Copy the {client} setup for “{name}”?", says "It contains this Agent's token. Anything that can read your clipboard can use it until you revoke or regenerate it.", and says the token will be **regenerated** and how many of the Agent's live sessions will end (§5.2). Its buttons are Cancel and Copy setup. On confirm, main regenerates and copies the same way. A token cannot be copied without being regenerated, because it is never stored.
+- **The server name.** `claude mcp add` fails when the name already exists in its scope ("MCP server {name} already exists in {scope} config"), so every Agent cannot be `latelier`. A name is fixed per Agent at its first copy and never changes, so a setup already pasted keeps matching what the app says to check or remove: main stores `{ tokenId: name }` in `app_state` (main-only) and drops the entry when the token is revoked. An Agent with no stored name takes `latelier` when no live Agent holds it, and otherwise `latelier-<slug>`, the slug being its name lowercased, each run of characters outside `a-z0-9` folded to one `-`, trimmed of `-` and cut to 40 characters (the first eight characters of its id when nothing is left), with `-2`, `-3` and so on past every name a live Agent holds. An existing install with nothing stored resolves its oldest Agent to `latelier`. A name is only letters, digits, `-` and `_`. The command and the JSON `mcpServers` key both use it. `AgentAccessState.agentSetups` carries each Agent's stored or would-be name with its setups, and `newAgentSetup` the same for an Agent not yet created. The paste instructions for Claude Code (command) say how to check (`claude mcp list`), remove (`claude mcp remove {name} --scope user`) and diagnose (`--doctor`) it.
 - A failed clipboard write fails the call. After `connect-client` the new token is deleted, since nobody holds it. After `copy-setup` the old token is already gone and its sessions ended, so the error says to copy the setup again.
 - Main resolves the call only after the clipboard write returns, so the renderer reports "copied" only when it is true.
 - **Clearing.** Five minutes after a copy, and at quit, main reads the clipboard and clears it only if it still holds exactly the text main wrote. Anything the user copied since is left alone.
@@ -637,7 +673,7 @@ This replaces §5.2's token window (a native message box with five copy buttons 
 
 ### 16.9 IPC
 
-Added, through the 5-file contract and `registerAgentAccessChannels`: `agentAccess:list-calls`, `agentAccess:list-sessions`, `agentAccess:call-event` (push), `agentAccess:end-session`, `agentAccess:dismiss-request`, `agentAccess:connect-client`, `agentAccess:copy-setup`, and [X30 §13](./X30-agents-mode.md)'s `agentAccess:rename-token`. `agentAccess:get-state` and `agentAccess:state-event` carry §16.4's fields. Removed: `agentAccess:add-token`, `agentAccess:regenerate-token`. No channel carries a secret from the renderer, and none returns a token, so the `SECRET_INPUT` allowlist is unchanged.
+Added, through the 5-file contract and `registerAgentAccessChannels`: `agentAccess:list-calls`, `agentAccess:list-sessions`, `agentAccess:call-event` (push), `agentAccess:end-session`, `agentAccess:dismiss-request`, `agentAccess:connect-client`, `agentAccess:copy-setup`, and [X30 §13](./X30-agents-mode.md)'s `agentAccess:rename-token`. `agentAccess:get-state` and `agentAccess:state-event` carry §16.4's fields. Removed: `agentAccess:add-token`, `agentAccess:regenerate-token`. [X31 §9](./X31-catalog.md)'s `agentAccess:set-note-trust` joins them. No channel carries a secret from the renderer, and none returns a token, so the `SECRET_INPUT` allowlist is unchanged.
 
 ### 16.10 Acceptance criteria
 
@@ -703,7 +739,7 @@ An audit of real sessions found three gaps:
 
 ### 17.2 Error codes and messages
 
-§9.4 lists the codes and the text format. The messages are these. Anything an Agent sent that is echoed back is cut and checked as below; nothing from a driver message is ever read.
+§9.4 lists the codes and the text format. The messages are these. Anything an Agent sent that is echoed back is cut and checked as below; no driver message is ever forwarded, and the one thing read from it is whether it names an unknown operator or stage the Agent itself sent (below).
 
 | Code | When | Message |
 | --- | --- | --- |
@@ -714,30 +750,44 @@ An audit of real sessions found three gaps:
 | `STAGE_NOT_ALLOWED` | §7.2 | "The pipeline stage <op> is not allowed." then the stage's alternative, if it has one, then "Allowed stages: <the §7.2 list>." |
 | `JS_NOT_ALLOWED` | §7.3 | "<op> runs JavaScript on the server and is not allowed. Use $expr instead." `<op>` is one of the three fixed names. |
 | `INVALID_INPUT` | schema and shape errors | field-level text, below |
-| `BUSY` | §6.4 | "Too many Agent operations on this Connection: 2 run at once and up to 4 more wait. Try again shortly." |
+| `NOTE_HAS_VALUE` | [X31](./X31-catalog.md) §3: a `submit_notes` call where any submitted text (the database name, the collection name, a field path or a Note) looks like a value copied from the data | "These Notes hold what looks like a value copied from the data: <argument>: <kinds>; .... Notes, and the names and field paths they sit on, describe data and must not contain it. Nothing was saved or proposed." Each argument is named (`database`, `collection`, `notes[i].field`, `notes[i].text`), and a value cut across arguments by its join (`database + collection + notes[i].field`, `notes[i].field + notes[i].text`), with the kinds found (an email address, an ObjectId, a UUID, a long number). The scan reads the text folded and with invisible characters and combining marks removed (X31 §3). No submitted text is quoted, since any of it may be the value. |
+| `PROPOSAL_LIMIT` | [X31](./X31-catalog.md) §5.4: a `submit_notes` call that would open a 21st Note Proposal, or add a line past a Note Proposal's 200th | "This Agent already has 20 open Note Proposals. Add to one of them (the same database or collection), or wait until the user decides some." or "This Note Proposal already holds 200 lines, the most one can hold. Submit new text for fields it already has, or wait until the user decides it." |
+| `QUERY_DECLINED` | [X28](./X28-agent-proposals.md) §4.4: a `show_query` call for a query the user declined in this session | "The user declined to look at this query. Do not show it again unless asked." |
+| `QUERY_LIMIT` | X28 §4.4: a `show_query` call that would open a sixth request in the session | "This session already has 5 queries waiting for the user. Wait until the user opens or declines some of them." |
+| `BUSY` | §6.4, the queue is full | "Too many Agent operations on this Connection: 2 run at once and up to 16 more wait. Try again in a few seconds." |
+| `BUSY` | §6.4, the call waited 15 s for a slot | "This call waited 15 s for a free slot on this Connection and was not run. Try again in a few seconds, or send fewer calls at once." |
 | `TIMEOUT` | `maxTimeMS` | "Stopped after 10 s (maxTimeMS). Narrow the filter, add a limit, or call explain_find or explain_aggregate to check for a COLLSCAN; list_indexes shows the indexes a query can use." |
 | `CANCELLED` | the client cancelled the request | "The client cancelled this call." |
 | `CANCELLED` | the Connection closed, dropped or stopped being shared while the call ran | "The Connection was closed or stopped being shared while this call ran." |
 | `UNREACHABLE` | §9.4 | "L'Atelier could not reach this Connection's server. Ask the user to check the Connection in L'Atelier." |
+| `UNREACHABLE` | server selection timed out (5 s, §6.4) | "L'Atelier could not reach this Connection's server within 5 s. Ask the user to check the Connection in L'Atelier." |
 | `INTERNAL` | §9.4 | "L'Atelier hit an internal error; this is not caused by your input. The user can find details in L'Atelier's log." |
 | `DB_ERROR` | §9.4 | "The database rejected the operation." with the server code, code name and hint |
 
 A call stopped mid-way is reported by why it stopped, checked in this order: the token or Agent Access first (`ACCESS_OFF`), then the Connection (`CANCELLED`, Connection wording), then the client's cancel (`CANCELLED`, client wording). [X29 §4.1](./X29-agent-access-mcp-2026.md)'s rule is unchanged: a Connection that closes during a call is not asked about.
 
+**A misspelt operator or stage.** A `DB_ERROR` for an unknown operator or stage names it, so the Agent stops guessing: `... (server code 2 BadValue) Unknown operator $gte2. Hint: ...`. The rule is narrow, because a server's reply can echo values, namespaces and hosts:
+
+- It applies only to the reply of these codes, and only when the reply carries the server's own wording: 2 (BadValue) with "unknown operator" or "unknown top level operator"; 168 (InvalidPipelineOperator) with "Unrecognized expression"; 40324 with "Unrecognized pipeline stage name"; 31325 with "Unknown expression"; 15952 with "unknown group operator". Any other reply, or a code outside this list, gives the text it gave before.
+- The app looks for a `$name` token (`$` then 1 to 64 letters, digits or underscores) after that wording in the reply, and keeps the first one that is an object key, at any depth, in the `filter`, `projection`, `sort` or `pipeline` the Agent sent in this call. A string value such as `"$price"`, a key in any other input field, and every token the Agent did not send are not candidates.
+- The text adds ` Unknown stage <token>.` when the code is 40324 or the token is a key of a top-level pipeline stage, else ` Unknown operator <token>.`, before the hint. Nothing else from the reply is used, and nothing else from it is forwarded. If no token qualifies, the text is the generic one.
+- A stage that is not on the §7.2 allowlist is refused before the server is asked (`STAGE_NOT_ALLOWED`, which names it), so a misspelt stage reaches the server only as a stage the allowlist knows and the server version does not.
+
 **Stage alternatives.** `$collStats` → "Use count for a document count, collection_stats for sizes and indexes, or collection_schema for the shape."; `$indexStats` → "list_indexes lists the indexes."; `$out` and `$merge` → "Agents are read-only."; `$search`, `$searchMeta` and `$vectorSearch` → "Atlas Search is not available to Agents." Other refused stages get none.
 
-**Where in a pipeline.** A stage-shape error and an Extended JSON error say where: `pipeline[2]: Each pipeline stage must have exactly one operator.`, `pipeline[1].$lookup.pipeline[0]: …`, `pipeline[0].$facet.<key>[3]: …`, `pipeline[3] is not valid Extended JSON.` A `$facet` key is the Agent's own text: it is cut to 64 characters, and shown as `(unprintable)` when `hasUnsafeChars` finds a control, format or separator character in it. A `from` or `coll` that is not a string is `INVALID_INPUT`, "$lookup.from must be a collection name string" (naming the stage it is in).
+**Where in a pipeline.** A stage-shape error and an Extended JSON error say where: `pipeline[2]: does not have exactly one operator. A stage is an object with exactly one operator.`, `pipeline[1].$lookup.pipeline[0]: …`, `pipeline[0].$facet.<key>[3]: …`, `pipeline[3]: is not valid Extended JSON. …` A `$facet` key is the Agent's own text: it is cut to 64 characters, and shown as `(unprintable)` when `hasUnsafeChars` finds a control, format or separator character in it. A `from` or `coll` that is not a string is `INVALID_INPUT` and names the stage it is in (`$lookup.from: is not a collection name string. A collection name string is accepted.`).
 
-**Field-level argument errors.** `INVALID_INPUT` lists up to five issues, `<path>: <what is wrong>`. The text is built from the issue's fixed fields (code, bounds, expected type, format) and from the tool's own schema, never from the issue's `message`, which can quote the value:
+**One wording for `INVALID_INPUT`.** Every `INVALID_INPUT` an Agent can get reads `<input>: <what is wrong>. <what is accepted>.`: the input first, so the Agent sees which one to fix, then the fault, then what would be accepted. Several faults in one call are joined with a space, up to five. A test walks every site that raises it and checks the shape. The text is built from the issue's fixed fields (code, bounds, expected type, format) and from the tool's own schema, never from the issue's `message`, which can quote the value:
 
-- a number or string over its bound: `limit: must be at most 200`, `database: must be at most 256 characters`; under it: `must be at least 1`; an array: `pipeline: must have at most 30 items`;
-- a missing field: `database: required string`; a field of the wrong type: `skip: must be a number`;
-- `connectionId` not a UUID: `connectionId: must be a Connection id from list_connections`;
-- a filter, projection, sort or pipeline stage that is not an object: `filter: must be a JSON object, not a string` (the type named from the value the Agent sent: string, number, boolean, array or null);
-- an unknown field: `unknown field <names>; allowed: <the tool's own field names>`;
-- any other issue: its zod code, as before.
+- a number or string over its bound: `limit: is too large. A number at most 200 is accepted.`, `database: is too long. A string of at most 256 characters is accepted.`; under it: `is too short. A string of at least 1 character is accepted.`; an array: `pipeline: has too many items. An array of at most 30 items is accepted.`;
+- a missing field: `database: is required. A string is accepted.`; a field of the wrong type: `skip: is a string. A number is accepted.`;
+- `connectionId` not a UUID: `connectionId: is not a Connection id. A Connection id from list_connections is accepted.`;
+- a filter, projection, sort or pipeline stage that is not an object: `filter: is a string. A JSON object is accepted.` (the type named from the value the Agent sent: string, number, boolean, array or null);
+- an unknown field: `input: has the unknown field <names>. The fields accepted are: <the tool's own field names>.`;
+- a `maxKiB` outside 1 to 1,024: `maxKiB: is too large. A number at most 1024 is accepted.`;
+- any other issue: `<path>: is not valid. The tool's inputSchema in tools/list says what is accepted.`
 
-Path parts and unknown field names are the Agent's own keys: each is cut to 64 characters and shown as `(unprintable)` when it holds an unsafe character. An unknown tool is "Unknown tool. The tools are: <names>." The Proposal tools' own messages (`get_proposal` on an id this Agent did not file: "No Proposal with this proposalId was filed by this Agent. Use the proposalId that propose_reference_rule returned.", which reads the same for an id that names another Agent's Proposal; `ALREADY_CONFIGURED`, `PROPOSAL_DECLINED`) are unchanged.
+Path parts and unknown field names are the Agent's own keys: each is cut to 64 characters and shown as `(unprintable)` when it holds an unsafe character. An unknown tool is `name: no tool has this name. The tools are: <names>.` The Proposal tools' own refusals use the same wording (`get_proposal` on an id this Agent did not file: `proposalId: is not a Proposal this Agent filed. The proposalId that propose_reference_rule returned is accepted.`, which reads the same for an id that names another Agent's Proposal); `ALREADY_CONFIGURED` and `PROPOSAL_DECLINED` are not `INVALID_INPUT` and are unchanged.
 
 **The hint table.** A pure module keyed by the server's numeric code. It holds at least:
 
@@ -769,16 +819,16 @@ They are written in the same insert as the rest of the row. `list-calls` returns
 ### 17.4 What results say
 
 - **A collection that does not exist.** When `find`, `aggregate`, `count`, `collection_schema` or `distinct` returns nothing, the tool runs one `listCollections` filtered to the collection's name on the same lease, under §6.4's limits. If the collection is absent, the app-written note after the envelope adds "No collection named this exists in this database; list_collections shows those that do." An empty `list_collections` adds "This database has no collections, or does not exist; list_databases shows those that do." `list_indexes` and `collection_stats` on a missing collection answer `ok`, the first with no indexes and the second with an empty object, each with the same note, instead of `DB_ERROR` with code 26. A note never names the namespace.
-- **The next page.** A `find` cut at its limit adds "Call again with skip: <skip + returned> for the next page." When that would pass 10,000 it says instead "skip stops at 10000: sort on _id and filter on _id greater than the last _id returned for later pages." An `aggregate` cut at its limit adds "For the next page, add $skip, or a $match on _id greater than the last _id."
+- **The next page.** (These sentences are the note of §9.3: they follow the metadata line.) A `find` cut at its limit adds "Call again with skip: <skip + returned> for the next page." When that would pass 10,000 it says instead "skip stops at 10000: sort on _id and filter on _id greater than the last _id returned for later pages." An `aggregate` cut at its limit adds "For the next page, add $skip, or a $match on _id greater than the last _id." A cut by size alone (the 64 KiB default is the common cause) leaves documents unread as a cut by count does, so it adds the same sentence, after "Stopped at the 64 KiB size limit."; a document replaced by a stub is not a stop and adds none. When both cut the answer the sentence is said once. "Pass maxKiB (at most 1024) to read more in one call." follows it, and only while `maxKiB` is below 1,024.
 - **Field descriptions.** Every input field of every tool carries a description in its JSON Schema, for example `filter`: "Extended JSON object, e.g. {\"_id\":{\"$oid\":\"…\"}}; pass an object, not a string", and `skip`: "At most 10000; for deeper pages filter on _id greater than the last _id."
 - **`list_connections`.** A Connection whose databases could not be listed has `databases: null` and `databasesError`: `BUSY`, `TIMEOUT`, `UNREACHABLE`, `INTERNAL` or `DB_ERROR`.
-- **Instructions.** The server instructions add: allowDiskUse is off, so a `$sort` or `$group` over more than 100 MB fails, and the 10-second limit applies to each call. They name the three tools of §17.9.
+- **Instructions.** The server instructions add: allowDiskUse is off, so a `$sort` or `$group` over more than 100 MB fails, and the 10-second limit applies to each operation once it runs. They name the three tools of §17.9.
 
 ### 17.5 Refused and failed
 
 Every outcome other than `ok` and `INPUT_REQUIRED` is one of two kinds, everywhere it is counted, filtered or labelled:
 
-- **Refused**, a policy decision: `NOT_SHARED`, `NOT_OPEN`, `ACCESS_OFF`, `NAMESPACE_DENIED`, `STAGE_NOT_ALLOWED`, `JS_NOT_ALLOWED`, `INVALID_INPUT`, `PROPOSAL_DECLINED`, `ALREADY_CONFIGURED`, `PROPOSAL_LIMIT`.
+- **Refused**, a policy decision: `NOT_SHARED`, `NOT_OPEN`, `ACCESS_OFF`, `NAMESPACE_DENIED`, `STAGE_NOT_ALLOWED`, `JS_NOT_ALLOWED`, `INVALID_INPUT`, `PROPOSAL_DECLINED`, `ALREADY_CONFIGURED`, `PROPOSAL_LIMIT`, [X31](./X31-catalog.md)'s `NOTE_HAS_VALUE`, and [X28](./X28-agent-proposals.md) §4.4's `QUERY_DECLINED` and `QUERY_LIMIT`.
 - **Failed**, a runtime fault: `TIMEOUT`, `DB_ERROR`, `UNREACHABLE`, `INTERNAL`, `BUSY`, `CANCELLED`, and any outcome a later version adds that is not listed as refused.
 
 `shared/types.ts` names both lists as string-literal unions, and main and the renderer each hold a `Record` over them, so a code added to one side and not classified fails the type check. `list-calls`' `outcome` takes `all`, `ok`, `refused` or `failed`. `refusedCount` counts refusals only, and `failedCount` joins it on `AgentSessionInfo` and `AgentSessionRow`.
@@ -799,7 +849,7 @@ Changes to §16.5's channels, and new ones, all through the 5-file contract and 
 - `agentAccess:list-sessions` gains `sort?: 'started' | 'lastCall' | 'calls'` (default `started`), `hideEmpty?` (leaves out ended sessions with no call; a live session always shows), `hasProblems?` (only sessions with a refusal or a failure) and `folder?` (1 to 256 characters, matched case-insensitively against the display form of the folder). Its cursor becomes `before?: { key, id }`, where `key` is the last row's `startedAt`, its `lastCallAt ?? startedAt`, or its `callCount`, by sort. All orders are descending, with `id` descending as the tie-break. The folder is sealed, so main opens each candidate row and matches it before filling the page, in the same loop that already leaves out unheld open rows: a page can come back short, and a reader pages on until an empty page.
 - `agentAccess:get-session` `{ id }` → `{ session, olderId, newerId }` or null: one row with its counts and display folder, and the ids of the same Agent's previous and next sessions by start time, skipping ended sessions with no call. Null for an unknown id and for an open row the running app does not hold.
 - `agentAccess:session-reached` `{ sessionId }` → one entry per Connection the session named: `connectionId`, `connectionName` (from its newest row), `calls`, `refused`, `failed`, `lastAt` and `lastProblem` (the outcome of its newest refused or failed row, or null). One grouped query, newest first; rows without a Connection are left out.
-- `agentAccess:list-call-facets` `{}` → `{ connections: [{ id, name }], tools: string[] }`: every Connection and tool in the log, each Connection with the name of its newest row, so the filters can offer Connections that have since been deleted. At most 500 Connections and 64 tools.
+- `agentAccess:list-call-facets` `{}` → `{ connections: [{ id, name }], tools: string[], agents: [{ id, name, revoked }] }`: every Connection, tool and Agent in the log, each Connection and Agent with the name of its newest row, so the filters can offer Connections that have since been deleted and Agents whose token was revoked (`revoked` is true when no token has that id). At most 500 Connections, 64 tools and 500 Agents.
 - `agentAccess:clear-sessions` `{ scope: 'empty' | 'ended' | 'olderThan', days?, tokenId? }`: `days` (1 to 90) is required with `olderThan`. Main counts what would go and asks in a native dialog: "Delete <n> ended sessions and their <m> Agent Read Log rows? This cannot be undone." The words follow the counts: "1 ended session" for one, "its" for "their" when one session goes, "1 Agent Read Log row" for one row, and with no row to delete (the empty scope) the clause is left out, as in "Delete 3 ended sessions? This cannot be undone." On confirm it deletes, in one transaction, the matching ended sessions and their log rows, and returns `{ sessions, calls }`; cancel returns `{ cancelled: true }`. A live session is never deleted, and neither is a session that backs a pending or later Proposal ([X28](./X28-agent-proposals.md)). Rows written outside a session are never touched. The renderer cannot clear anything without main's dialog: the log is the user's record of what Agents read.
 - `AgentAccessState.tokens` entries gain `sessionCount` and `emptySessionCount` (ended with no call), cached in main and refreshed when a session opens, closes or is cleared.
 
@@ -807,22 +857,22 @@ No channel carries a secret, and none returns a token.
 
 ### 17.8 Agent Bridge diagnostics
 
-The bridge still speaks no MCP. Its stderr lines change, and it gains two flags:
+The bridge spoke no MCP when this section was first written (§17.11 and §17.15 record the later change: it answers a few MCP requests itself while the app is away). Its stderr lines change, and it gains two flags:
 
 - **Exit 3 names its cause.** Every line starts with "L'Atelier is not running or Agent Access is off", then the cause in parentheses: `(no endpoint file at <path>)`, `(the endpoint file at <path> is empty)`, `(nothing answers at <socket or pipe>)`, `(nothing answers at LATELIER_AGENT_SOCKET=<path>; unset it to use L'Atelier's default)`, or `(cannot find L'Atelier's data folder: HOME is not set)` (`APPDATA is not set` on Windows). An app that turned Agent Access off removes its listener, so from the bridge "off" and "not running" look alike, and the line says both.
 - **Refusals say how to fix them.** Exit 4 for a token: "L'Atelier refused this Agent token. Copy the setup again from L'Atelier → Agents (Copy setup again…) and paste it into your Agent client." For a protocol: "L'Atelier does not support this bridge's protocol version (this bridge speaks protocol 2). Update L'Atelier, or restart your Agent client so it starts the bridge L'Atelier installed." The could-not-record line is unchanged, and so is its 24-byte `-32003` prefix check.
-- **A close from the app's side** while the client's input is still open prints "L'Atelier ended this session (it quit, Agent Access was turned off, the token was revoked, or the user ended the session)." and exits 0. Requests in flight get no synthesized reply: the bridge never parses the stream.
+- **A close from the app's side** while the client's input is still open: if the app still answers a moment later, it closed the session on purpose, and the bridge prints "L'Atelier ended this session (the token was revoked, or the user ended the session)." and exits 0. If it does not answer, the app has quit or turned Agent Access off, and the bridge waits for it (§17.15). *(Amended 2026-12-17: it used to print the line, with "it quit" and "Agent Access was turned off" among the causes, and exit 0 for every close, and a request in flight got no reply because the bridge never parsed the stream. Now each such request gets one `UNREACHABLE` answer.)*
 - **`--version`** prints `latelier-agent-bridge <crate version> (handshake protocol 2)` and exits 0.
-- **`--doctor`** never sends the token: it reports whether `LATELIER_AGENT_TOKEN` is set and well formed (never its value), where the endpoint came from (the override or the endpoint file, with its path), and whether something answers there, running the Windows owner check where it applies. It connects and closes **without sending the handshake**, so the token never leaves the process. It exits 0 when everything checks out, else with the code a normal start would have used (2, 3 or 5).
+- **`--doctor`** reports whether `LATELIER_AGENT_TOKEN` is set and well formed (never its value), where the endpoint came from (the override or the endpoint file, with its path), whether something answers there (running the Windows owner check where it applies), and whether the app accepts the token. It sends the handshake and one `server/discover` request to the app, and nothing else anywhere; it never prints the token. The probe is used instead of `initialize` because a discovery probe is never counted as a client (X29 §2), so a check leaves no session in the Agents page and does not touch the token's last-used time (only a tool call does). It reads one reply line, for at most 5 seconds, and reports `token: accepted by L'Atelier (Agent Access is on)` and exits 0, or `token: refused by L'Atelier (revoked, regenerated or unknown). Copy the setup again from L'Atelier → Agents.` and exits 4, or the protocol and could-not-record lines and exits 4. With nothing answering it says `connect: nothing answers` and that the app is not running or Agent Access is off (from the bridge the two look alike) and exits 3; otherwise it exits with the code a normal start would have used (2 or 5). *(Amended 2026-12-17: it used to connect and close without sending the handshake, so it printed `connect: ok` for a revoked Agent.)*
 - Any other argument prints "Unknown argument. Use --version or --doctor, or no argument to run." and exits 2.
 
 ### 17.9 Three more tools
 
-Each is read-only (`readOnlyHint: true`, `openWorldHint: false`), passes the three gates, takes a concurrency slot, carries `comment`, `maxTimeMS` and `allowDiskUse: false` where the command takes them, writes one Agent Read Log row, and keeps every name inside the §9.3 envelope, cut to 256 characters.
+Each is read-only (`readOnlyHint: true`, `idempotentHint: true`, `openWorldHint: false`), passes the three gates, takes a concurrency slot, carries `comment`, `maxTimeMS` and `allowDiskUse: false` where the command takes them, writes one Agent Read Log row, and keeps every name inside the §9.3 envelope, cut to 256 characters.
 
 | Tool | Input | Returns |
 | --- | --- | --- |
-| `distinct` | target + `field`, `filter?`, `limit?` (default 100, at most 1,000) | The distinct values of `field` among the documents `filter` matches, as Relaxed EJSON, at most `limit` and at most 1 MiB, with the same explicit truncation as `find`. |
+| `distinct` | target + `field`, `filter?`, `limit?` (default 100, at most 1,000) | The distinct values of `field` among the documents `filter` matches, as Relaxed EJSON, at most `limit` and at most 64 KiB, with the same explicit truncation as `find`. |
 | `server_info` | `connectionId` | `version`, `gitVersion` and `storageEngines` from `buildInfo`, plus `topology` (`standalone`, `replicaSet`, `sharded`, or `unknown` when the client's topology description is none of those) read from the agent client's own topology description. A direct connection to a replica-set member reports `replicaSet`. No host, port, set member, URI or user. |
 | `collection_stats` | target | `count`, `size`, `avgObjSize`, `storageSize`, `nindexes`, `totalIndexSize` and `indexSizes` (index name → bytes). Summed over shards on a sharded collection. Nothing else from the server's reply. |
 
@@ -846,7 +896,7 @@ Each is read-only (`readOnlyHint: true`, `openWorldHint: false`), passes the thr
 - **`server_info` reads `buildInfo` only**: `hello` names hosts, and the feature compatibility version needs `getParameter`.
 - **`distinct` uses the server's command and caps afterwards**, because a `$group` does not flatten arrays as `distinct` does.
 - **`list_indexes` on a missing collection is `ok` with a note**, like every other tool, not `DB_ERROR`.
-- **A bridge that cannot reach the app does not answer MCP itself** (with no tools and the reason in its instructions): the bridge speaks no MCP (§1), and a client already shows a server that exited with its stderr line.
+- **A bridge that cannot reach the app answers MCP itself, with no tools and the reason in its instructions** (§17.15). *(Reversed 2026-12-17: the decision was that the bridge speaks no MCP and a client shows a server that exited with its stderr line. In practice the host marks the server failed and the user must reconnect by hand, with no hint why.)*
 - **`CANCELLED` is kept for both kinds of mid-call stop**, with a message for each; a revoked token is `ACCESS_OFF`.
 - **Session counters are lifetime totals**, kept in the insert's transaction by the repository rather than by a trigger, so the refused and failed lists live in TypeScript.
 - **Clearing sessions deletes their log rows too**, behind main's dialog, and keeps sessions that back open Proposals.
@@ -855,6 +905,7 @@ Each is read-only (`readOnlyHint: true`, `openWorldHint: false`), passes the thr
 
 - A server error reaches the Agent as `DB_ERROR: The database rejected the operation. (server code <n> <codeName>)`, plus `Hint: …` for a code in the table; a code name outside `^[A-Za-z0-9]{1,64}$` is left out. No driver message, value, namespace or host appears in any error text or log line.
 - A selection, network or TLS failure, and a driver error opening the agent client, authentication included, is `UNREACHABLE`. A non-driver error, including one while opening the client, is `INTERNAL`, logged with stack frames and without the message. A Read Log write failure is `INTERNAL` with no data.
+- A misspelt operator or stage the Agent sent is named in the `DB_ERROR` text; a token it did not send as an object key, a string value, and any other part of the server's reply never are.
 - Every message in §17.2's table is the one sent. Schema errors are field-level and never read an issue's `message`. Unknown keys list the allowed fields. An unknown tool lists the tools. Pipeline errors say which stage, by index.
 - An unknown and an unshared Connection id get the same `NOT_SHARED` text.
 - A client cancel, a Connection closing, and a revoked token mid-call give the two `CANCELLED` texts and `ACCESS_OFF` respectively.
@@ -866,7 +917,7 @@ Each is read-only (`readOnlyHint: true`, `openWorldHint: false`), passes the thr
 - `refused` and `failed` partition every outcome but `ok` and `INPUT_REQUIRED`, in SQL, in main and in the renderer, and a new code that is not classified fails the type check.
 - Session counters match the log after the backfill and after every insert, ignore `INPUT_REQUIRED`, and change in the same transaction as the row.
 - `list-sessions` sorts by start, last call or calls, filters by folder, hidden empties and problems, and pages each order without gaps or repeats past 200 sessions. `get-session`, `session-reached`, `list-call-facets` and `clear-sessions` behave as §17.7 says; clearing needs main's dialog and never removes a live session or one backing an open Proposal.
-- The bridge's exit-3 line names its cause, the refusal lines carry their fix, a close from the app prints its line, `--version` prints the crate version and protocol, and `--doctor` never sends the token.
+- The bridge's exit-3 line names its cause, the refusal lines carry their fix, a close from the app prints its line, `--version` prints the crate version and protocol, and `--doctor` sends the token to the app only and says whether it was accepted.
 - `distinct`, `server_info` and `collection_stats` return only the fields §17.9 lists, pass the gates, and write one row each.
 
 ### 17.13 Test cases
@@ -875,6 +926,9 @@ Each is read-only (`readOnlyHint: true`, `openWorldHint: false`), passes the thr
 
 - `agent-error-map.spec.ts` (rewritten): each code's message; `UNREACHABLE` for every selection and network error class and for an error raised while opening the client; `INTERNAL` for a plain `Error`, `TypeError` and `RangeError`; `DB_ERROR` text with and without a valid code name, a code name that fails the pattern, a known and an unknown code; a driver message carrying a canary never appears.
 - `agent-server-hints.spec.ts`: every table entry, and no hint for an unknown code.
+- `agent-misspelt-operator.spec.ts` and `agent-error-map-operator.property.spec.ts`: each code and its wording, a misspelt operator and stage named, a token absent from the input, a string value and a field value giving the generic text, the 64-character and depth bounds; and for arbitrary replies and inputs the named token is always an object key of the input.
+- `agent-concurrency.spec.ts` (extend, fake timers): the wait bound, a timed-out waiter leaving the queue, the timer cleared on grant and on abort.
+- `agent-limits-copy.spec.ts`: the Setup limits card and the server instructions repeat the enforced numbers.
 - `agent-zod-describe.spec.ts`: each issue kind's text, a string where an object is expected, unknown keys with the allowed list, a hostile key cut and shown as `(unprintable)`, at most five issues, and that a canary in a value never appears.
 - `agent-outcome-class.spec.ts`: every code classified, an unknown outcome is failed, and the SQL fragments list the same codes.
 - `agent-pipeline-guard.spec.ts` (extend): stage index paths at depth, the stage alternatives, the allowlist line, the operator named in `JS_NOT_ALLOWED`.
@@ -885,11 +939,11 @@ Each is read-only (`readOnlyHint: true`, `openWorldHint: false`), passes the thr
 **Integration** (real SQLite, `mongodb-memory-server`)
 
 - `agent-tools.spec.ts` (extend): code 2 with its code name and hint; code 292 from a `$sort` over more than 100 MB; a timeout's text; a missing collection's note on each tool; `list_indexes` on a missing collection; unknown and unshared ids alike; `databasesError` with a busy Connection; descriptions in `tools/list`.
-- `agent-gate.spec.ts` (extend): the three mid-call stops; an agent client that cannot connect is `UNREACHABLE`.
+- `agent-gate.spec.ts` (extend): the three mid-call stops; an agent client that cannot connect is `UNREACHABLE`; a parallel batch of ten reads is all answered; the client opens before a slot is taken; an open against a server that never answers fails `UNREACHABLE` after 5 s and holds no slot; a revocation during the open or the wait leaves no client behind.
 - `migration-023-agent-read-log-errors.spec.ts` and `migration-024-agent-session-counters.spec.ts`: columns, backfill against a seeded log, indexes.
 - `agent-read-log.spec.ts` (extend): error fields stored, the text sealed at rest, `summary` opens nothing; counters after inserts of every kind; `list-sessions` sorted and filtered over 500 seeded sessions with tied keys, paged to the end in each order; `get-session` neighbours; `session-reached`; facets; `clear-sessions` in each scope, skipping live and Proposal-backing sessions, cancel changing nothing.
 - `agent-new-tools.spec.ts`: `distinct` on scalars and arrays, its cap and its filter guards; `server_info` fields and no host anywhere in its text; `collection_stats` fields, a view's code 166, and a `$collStats` in an Agent's own pipeline still refused.
-- `agent-bridge.spec.ts` (extend): each exit-3 cause line; `--version`; `--doctor` against a running app writes no token to the socket.
+- `agent-bridge.spec.ts` (extend): each exit-3 cause line; `--version`; `--doctor` against a running app leaves no session and reports the token accepted, and with a revoked token exits 4.
 
 **Bridge** (`cargo test`): `--version` and `--doctor` output, each resolve failure's line, the refusal lines, the close line, and the `-32003` prefix tests unchanged. Windows code keeps compiling.
 
@@ -900,3 +954,22 @@ Each is read-only (`readOnlyHint: true`, `openWorldHint: false`), passes the thr
 ### 17.14 Definition of done
 
 All eight gates in `CLAUDE.md` § Definition of done apply: two migrations, IPC, main-process code, a bridge change and renderer code.
+
+### 17.15 Amendment — the bridge outlives the app
+
+Decided 2026-12-17. This reverses two decisions of §17: the bridge speaking no MCP (§17.11), and `--doctor` never sending the token (§17.8).
+
+- **Start with the app away.** The bridge does not exit 3. It prints the §17.8 line once, tries the endpoint again with a wait that starts at 250 ms and doubles to 5 s, and looks the endpoint up afresh on each try (the pipe name changes with each app start on Windows). Meanwhile it answers the client itself, one line per request:
+  - `initialize`: the client's own protocol version if the app's server supports it, else the newest one it does (`2025-11-25`; the bridge keeps the app's list, and a test compares it with the MCP SDK's), `capabilities: { tools: { listChanged: true } }`, `serverInfo: { name: "latelier", version: <the bridge's> }`, and `instructions`. The instructions say that L'Atelier is not running or Agent Access is off, that the tools appear once L'Atelier is open and Agent Access is on, and to start with `list_connections` then. They carry the app's own untrusted-data rule (§8) word for word, because a client that starts while the app is away must not run under a weaker rule than one that starts with it open; a test compares that sentence with the app's `instructions`.
+  - `tools/list`: no tools, as a result with `resultType: "complete"`, `ttlMs: 0` and `cacheScope: "private"`. `ping`: `{"resultType":"complete"}`.
+  - `tools/call`: an error result (`isError: true`) whose text is `UNREACHABLE: L'Atelier is not running or Agent Access is off. Ask the user to open L'Atelier and check Agent Access.`
+  - `server/discover`: JSON-RPC `-32601`, so a client that probes for the 2026-07-28 era falls back to `initialize` (X29 §6).
+  - Any other request: JSON-RPC error `-32000` with the same text. Notifications are dropped.
+- **The app appears, or comes back.** The bridge sends the handshake, then the client's `initialize` again, with an id of its own, holds the client's lines until the app has answered it, swallows that answer, sends the client's `notifications/initialized`, and then relays as before. If the client's session rests on an `initialize` the bridge itself answered (it started while the app was away, or the app dropped before answering it), the bridge also writes `notifications/tools/list_changed` to the client so it lists the tools again: that answer advertised `tools.listChanged`. A client that initialized against the app is not sent one, because the app's own `initialize` does not advertise it.
+  - **A replay that is not answered.** The lines held for the replay are capped at 256, and the replay gets 10 seconds. Past either, the bridge answers each held request `UNREACHABLE`, lets go of that socket, and looks for the app again with the usual wait, so a wedged app cannot hold a client's requests forever. A client of the 2026-07-28 era sends its envelope with every request and needs no replay. The reconnect is a new socket, so a new session with a new id and the same Agent in the Agents page; the old one ended as `app-quit` or `unknown`.
+- **The app drops.** The bridge reads each line it relays, only as far as the top-level `id`, `method` and whether it is a reply, with a small scanner (no dependencies, no recursion). Each request sent to the app and not answered when the socket closes gets one answer from the bridge (`UNREACHABLE`, or the away answer for `initialize`), and the bridge goes back to waiting. A request the client cancels with `notifications/cancelled` is taken off that list first, since the client no longer waits for it; the cancellation itself is relayed.
+- **A close the app meant.** After the app closes a session the bridge waits a quarter second and tries the endpoint once. An app that answers closed the session on purpose (the user ended it, or the Agent's token was revoked), so the bridge prints the §17.8 close line and exits 0 as it always did: ending a session in the app still ends the Agent's access, and is not undone by a reconnect. An app that does not answer has quit or turned Agent Access off, and the bridge waits for it. A token revoked while the app was away is refused at the handshake of the reconnect, and the bridge exits 4 and does not retry.
+- **Exit codes.** 0 when the client closes its input, 2 for the token, 4 for a refusal, 5 for the Windows owner check, 1 for a broken stream. 3 only when the client closes its input and the app was never reached, and for `--doctor`.
+- **Lines.** The bridge relays whole lines, newline-terminated, as MCP over stdio defines them. A last line with no newline is relayed when the input ends.
+- **Acceptance.** Start the host with L'Atelier closed, open L'Atelier, and the next call works without touching the host; quit and reopen L'Atelier mid-session, same; a call in flight when the app quits is answered `UNREACHABLE`. Checking this with a real host (Claude Code) is a human step.
+- **Tests.** `bridge/src/scan.rs` and `bridge/src/session.rs` unit tests (tricky strings, each state, the replay, the drop with two requests in flight); `bridge/tests/cli.rs` (a fake app that appears after the start, quits and reopens mid-session, revokes the token, never answers the replay, and each `--doctor` outcome); `tests/integration/agent-bridge.spec.ts` (the real app enabled after the bridge started, and disabled and enabled mid-session; the away `initialize` against the app's own `instructions` and the SDK's protocol versions).

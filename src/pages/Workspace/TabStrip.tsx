@@ -1,5 +1,5 @@
 import React from 'react';
-import { ActionIcon, Menu, Tooltip, UnstyledButton } from '@mantine/core';
+import { ActionIcon, Tooltip, VisuallyHidden } from '@mantine/core';
 import { themeVars } from '../../theme/themeVars';
 import { I } from '../../icons';
 import { ContextMenu } from '../../components/ContextMenu';
@@ -10,8 +10,42 @@ import { isDormant } from '../../state/connections';
 import { isContextMenuKey, anchorFromRect } from '../../utils/contextMenuKey';
 import { formatShortcut } from '../../commands/shortcutLabel';
 import { isMacRenderer } from '../../utils/platform';
-import { ShareMarker } from '../../features/agentAccess/ShareMarker';
-import { IconPlugConnected } from '@tabler/icons-react';
+import { IconPinFilled, IconPlug, IconPlugOff } from '@tabler/icons-react';
+import { needsYouLabel } from '../../features/agents/needsYou';
+import { TAB_LABEL_MAX_CHARS, middleEllipsis } from './tabEllipsis';
+import { tabBareName, tabConnSuffix, tabDbSuffix } from './tabClash';
+import { ACTIVE_TAB_SHADOW, DROP_BAR_SHADOW, liftedColor } from './activeTabStyle';
+import { tabAgentSeeded, tabUnsaved } from './tabMarks';
+import { AGENTS_TAB_ID, stripOrder } from '../../features/agents/tabOrder';
+import { isTabNavKey, movedTab, scrollCorrection, tabStopId, type TabNavKey } from './tabStripKeys';
+import { NO_DRAG } from './appRegion';
+
+/**
+ * Scrolls `tab` into view, then fully inside the tablist's own visible width
+ * (its `clientWidth`). Nothing is pinned over the tablist: `+ ▾` and the tab
+ * list sit beside it in the strip's controls.
+ */
+function revealTab(strip: HTMLElement | null, tab: HTMLElement | null): void {
+  if (!strip || !tab) return;
+  tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const left = strip.getBoundingClientRect().left;
+  const at = tab.getBoundingClientRect();
+  strip.scrollLeft += scrollCorrection(
+    { left: at.left, right: at.right },
+    { left, right: left + strip.clientWidth },
+    0,
+    0,
+  );
+}
+
+/** The attribute a tab is found by when focus moves to it; the Agents tab's id holds a NUL, which a selector cannot carry. */
+const tabKeyOf = (id: string): string => (id === AGENTS_TAB_ID ? 'agents' : id);
+
+function findTabEl(strip: HTMLElement | null, id: string): HTMLElement | null {
+  const key = tabKeyOf(id);
+  const all = strip?.querySelectorAll<HTMLElement>('[data-tab-key]') ?? [];
+  return Array.from(all).find((el) => el.dataset.tabKey === key) ?? null;
+}
 
 interface TabStripProps {
   tabs: WorkspaceTab[];
@@ -25,14 +59,9 @@ interface TabStripProps {
   onActivate: (id: string) => void;
   onClose: (id: string) => void;
   onReorder: (orderedIds: string[]) => void;
-  onOpenNewScript: () => void;
   /** W01 §14.8: whether a closed tab can be brought back, and bringing it back. */
   canReopen: boolean;
   onReopen: () => void;
-  /** `+ ▾` → Open collection…: the §8 picker. */
-  onOpenCollectionPicker: () => void;
-  /** `+ ▾` → New aggregation on the Focused Tab's collection. */
-  onNewAggregation: (tabId: string) => void;
   onTogglePin: (id: string) => void;
   /** Close `ids` as one action (Close others / Close to the right); `keepId` is the tab the menu was opened on. */
   onCloseMany: (ids: string[], keepId: string) => void;
@@ -44,17 +73,31 @@ interface TabStripProps {
    * dragged, pinned or reordered.
    */
   agentsTab?: AgentsTabProps | null;
+  /** Whether a collection tab's namespace is a view (it then wears the view glyph). Absent: none is. */
+  isView?: (tab: WorkspaceTab) => boolean;
 }
 
 export interface AgentsTabProps {
+  /** The full label ("Agents · laptop-claude · shop-api"): the accessible name, the tooltip and the tab list. */
   label: string;
+  /** What the strip shows: a prefix of `label`. */
+  shortLabel: string;
+  /** Open Needs you items, shown as a count on the tab; absent or zero shows nothing. */
+  needsYou?: number;
   focused: boolean;
   onActivate: () => void;
   onClose: () => void;
 }
 
-/** The Agents tab: plug icon, its page in the label, a close button; never draggable. */
-function AgentsStripTab({ label, focused, onActivate, onClose }: AgentsTabProps) {
+interface AgentsStripTabProps extends AgentsTabProps {
+  /** Whether this is the strip's one tab stop (roving tabindex). */
+  tabStop: boolean;
+  onNavKey: (key: TabNavKey) => void;
+  onTabFocus: () => void;
+}
+
+/** The Agents tab: the plug, its page in the label, the Needs you count, a close button; never draggable. */
+function AgentsStripTab({ label, shortLabel, needsYou = 0, focused, onActivate, onClose, tabStop, onNavKey, onTabFocus }: AgentsStripTabProps) {
   const T = themeVars;
   const mac = isMacRenderer();
   return (
@@ -62,42 +105,79 @@ function AgentsStripTab({ label, focused, onActivate, onClose }: AgentsTabProps)
       data-testid="agents-tab"
       role="tab"
       aria-selected={focused}
-      aria-label={label}
-      title={label}
-      tabIndex={focused ? 0 : -1}
+      aria-label={needsYou > 0 ? `${label}, ${needsYouLabel(needsYou)}` : label}
+      data-tab-key="agents"
+      className="focus-ring"
+      tabIndex={tabStop ? 0 : -1}
       draggable={false}
       onClick={onActivate}
+      onFocus={onTabFocus}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onActivate();
+        } else if (e.target === e.currentTarget && isTabNavKey(e)) {
+          e.preventDefault();
+          onNavKey(e.key);
         }
       }}
       style={{
         display: 'flex',
         alignItems: 'center',
         gap: themeVars.gapXs,
-        padding: '0 12px',
-        fontSize: T.fsSm,
+        padding: '0 10px',
+        marginLeft: 10,
+        fontSize: T.fsMd,
         cursor: 'pointer',
         whiteSpace: 'nowrap',
-        background: focused ? T.surfaceRaised : 'transparent',
-        color: focused ? T.text : T.textMuted,
-        borderRight: `1px solid ${T.border}`,
-        borderLeft: `3px solid ${T.accentBorder}`,
-        fontWeight: focused ? 500 : undefined,
+        flexShrink: 0,
+        boxSizing: 'border-box',
+        // Neutral on purpose: no Connection dot, so the tab can never be taken
+        // for a Connection's tab (X30 §4). It wears the same active cue as any tab.
+        boxShadow: focused ? ACTIVE_TAB_SHADOW : undefined,
+        color: T.text,
+        fontWeight: focused ? 600 : 500,
         maxWidth: 320,
       }}
     >
       <span aria-hidden style={{ display: 'flex', color: T.textMuted }}>
-        <IconPlugConnected size={13} stroke={1.5} />
+        <IconPlug size={13} stroke={1.5} />
       </span>
-      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
+      <Tooltip label={label} withArrow openDelay={400}>
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{shortLabel}</span>
+      </Tooltip>
+      {needsYou > 0 && (
+        <>
+          <span
+            aria-hidden
+            data-testid="agents-tab-needs-you"
+            style={{
+              fontSize: T.fsXs,
+              fontWeight: 600,
+              lineHeight: '16px',
+              minWidth: 16,
+              height: 16,
+              borderRadius: 8,
+              padding: '0 5px',
+              boxSizing: 'border-box',
+              textAlign: 'center',
+              background: T.warn,
+              color: T.onWarn,
+            }}
+          >
+            {needsYou}
+          </span>
+          <VisuallyHidden>{needsYouLabel(needsYou)}</VisuallyHidden>
+        </>
+      )}
       <Tooltip label={`Close tab ${formatShortcut('⌘W', mac)}`} withArrow openDelay={400}>
         <ActionIcon
           variant="subtle"
           color="gray"
           size="xs"
+          // Not a tab stop: the strip is one (roving tabindex). Keyboard users
+          // close with ⌘W or the tab's context menu (Shift+F10).
+          tabIndex={-1}
           onClick={(e) => {
             e.stopPropagation();
             onClose();
@@ -111,6 +191,62 @@ function AgentsStripTab({ label, focused, onActivate, onClose }: AgentsTabProps)
         </ActionIcon>
       </Tooltip>
     </div>
+  );
+}
+
+/** The marker on a tab whose query an Agent seeded, until the user's first Run. */
+function AgentTag() {
+  const T = themeVars;
+  return (
+    <span
+      data-testid="tab-agent-tag"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: themeVars.gapXs,
+        fontSize: T.fsXs,
+        fontWeight: 600,
+        padding: '1px 5px',
+        borderRadius: 8,
+        color: T.accentInk,
+        background: T.accentBorder,
+        flex: 'none',
+      }}
+    >
+      <IconPlug size={10} stroke={1.5} aria-hidden="true" />
+      Agent
+    </span>
+  );
+}
+
+/**
+ * A tab's kind icon. A plain collection has none: its name is the whole
+ * story. A Dormant tab wears the unplugged glyph in its place, so the state
+ * does not rest on a colour alone.
+ */
+function TabKindIcon({
+  tab,
+  dormant,
+  active,
+  color,
+  isView,
+}: {
+  tab: WorkspaceTab;
+  dormant: boolean;
+  active: boolean;
+  color: string;
+  isView: boolean;
+}) {
+  let icon: React.ReactNode = null;
+  if (dormant) icon = <IconPlugOff size={13} stroke={1.5} />;
+  else if (tab.kind === 'script') icon = I.code;
+  else if (tab.kind === 'server') icon = I.server;
+  else if (isView) icon = I.view;
+  if (icon === null) return null;
+  return (
+    <span aria-hidden data-testid="tab-kind-icon" style={{ display: 'flex', flex: 'none', color: active && !dormant ? color : themeVars.textMuted }}>
+      {icon}
+    </span>
   );
 }
 
@@ -147,15 +283,13 @@ export function TabStrip({
   onActivate,
   onClose,
   onReorder,
-  onOpenNewScript,
   canReopen,
   onReopen,
-  onOpenCollectionPicker,
-  onNewAggregation,
   onTogglePin,
   onCloseMany,
   onReveal,
   agentsTab = null,
+  isView,
 }: TabStripProps) {
   const T = themeVars;
   const [dragId, setDragId] = React.useState<string | null>(null);
@@ -169,8 +303,10 @@ export function TabStrip({
     // to hand focus back to on close instead of stranding it on `<body>`.
     returnFocusTo?: HTMLElement | null;
   } | null>(null);
-  const [collapsedGroups, setCollapsedGroups] = React.useState<Set<string>>(() => new Set());
   const stripRef = React.useRef<HTMLDivElement>(null);
+  // Where keyboard focus last rested, and which Focused Tab it was chosen under:
+  // once the Focused Tab changes the tab stop follows it again.
+  const [rover, setRover] = React.useState<{ id: string; forFocused: string | null } | null>(null);
 
   // The strip never overflows vertically, so a plain vertical wheel/trackpad
   // gesture over it should scroll it sideways like a horizontal-only strip —
@@ -191,15 +327,6 @@ export function TabStrip({
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
-
-  const toggleGroupCollapsed = (connectionId: string) => {
-    setCollapsedGroups((prev) => {
-      const next = new Set(prev);
-      if (next.has(connectionId)) next.delete(connectionId);
-      else next.add(connectionId);
-      return next;
-    });
-  };
 
   /** A tab's Connection is a property of the tab; dragging is not how you
    *  would change it. So a drop across groups is refused (X16 §4.4). */
@@ -250,8 +377,6 @@ export function TabStrip({
   };
 
   const menuTab = menu ? tabs.find((t) => t.id === menu.tabId) : null;
-  const activeTab = tabs.find((t) => t.id === activeId);
-  const activeCollectionTab = activeTab?.kind === 'collection' ? activeTab : null;
   const mac = isMacRenderer();
 
   const groups = React.useMemo(
@@ -263,33 +388,42 @@ export function TabStrip({
     [tabs, connections],
   );
 
-  // X16 §13.1 — the chip is drawn only while two or more Connections have
-  // tabs, and collapsing is the chip's action: when it goes, so does every
-  // collapse, so no tab is ever hidden behind a control that is not drawn.
-  const showChips = groups.length >= 2;
-  // Adjusted during render, not in an effect, so no frame shows the
-  // collapsed group without its chip.
-  const [chipsShown, setChipsShown] = React.useState(showChips);
-  if (chipsShown !== showChips) {
-    setChipsShown(showChips);
-    if (!showChips) setCollapsedGroups(new Set());
-  }
-
   // Bulk closes read the strip's on-screen (grouped) order, never the stored
-  // one, and leave pinned tabs alone. A collapsed group's tabs are not on
-  // screen, so they are not closed either.
+  // one, and leave pinned tabs alone.
   const bulkTargets = React.useMemo(() => {
     if (!menuTab) return { others: [], right: [] };
-    const onScreen = groups
-      .filter((g) => g.connectionId === menuTab.connectionId || !collapsedGroups.has(g.connectionId))
-      .flatMap((g) => g.tabs);
+    const onScreen = groups.flatMap((g) => g.tabs);
     const at = onScreen.findIndex((t) => t.id === menuTab.id);
     const closable = (t: WorkspaceTab) => t.id !== menuTab.id && !t.pinned;
     return {
       others: onScreen.filter(closable).map((t) => t.id),
       right: onScreen.slice(at + 1).filter(closable).map((t) => t.id),
     };
-  }, [groups, menuTab, collapsedGroups]);
+  }, [groups, menuTab]);
+
+  // The Focused Tab, Agents tab included (`activeId` is null while it is in front).
+  const focusedKey = agentsTab?.focused ? AGENTS_TAB_ID : activeId;
+
+  // The strip's tabs in on-screen order, the stops on the way.
+  const order = React.useMemo(
+    () => stripOrder(groups.flatMap((g) => g.tabs.map((t) => t.id)), agentsTab !== null),
+    [groups, agentsTab],
+  );
+  const stopId = tabStopId(order, focusedKey, rover);
+
+  const moveFocus = (fromId: string, key: TabNavKey) => {
+    const to = movedTab(order, fromId, key);
+    const el = to === null ? null : findTabEl(stripRef.current, to);
+    el?.focus();
+    revealTab(stripRef.current, el);
+  };
+
+  // A tab that becomes the Focused Tab (⌘1–9, the palette, a new tab) is
+  // brought into view: the strip scrolls and the tab may be off-screen.
+  React.useEffect(() => {
+    if (focusedKey === null) return;
+    revealTab(stripRef.current, findTabEl(stripRef.current, focusedKey));
+  }, [focusedKey]);
 
   return (
     <div
@@ -302,17 +436,19 @@ export function TabStrip({
       // itself a roving-tabindex stop — the tabs are.
       tabIndex={-1}
       style={{
-        height: 32,
+        // As wide as its tabs, and no wider than the strip leaves it: the
+        // strip's drag spacer takes the rest. Never a drag region itself, so a
+        // tab drag reorders and the wheel scrolls.
+        flex: '0 1 auto',
+        minWidth: 0,
         display: 'flex',
         alignItems: 'stretch',
-        borderBottom: `1px solid ${T.border}`,
-        background: T.surface,
-        flexShrink: 0,
         paddingLeft: 8,
         overflowX: 'auto',
+        ...NO_DRAG,
       }}
     >
-      {groups.map(({ connectionId, connection, tabs: groupTabs }) => {
+      {groups.map(({ connectionId, connection, tabs: groupTabs }, groupIndex) => {
         // Not a name: a Connection missing from the list is unresolved (it
         // loads asynchronously, and the window before it resolves is
         // deliberate), and a plausible-looking label would be
@@ -329,9 +465,7 @@ export function TabStrip({
         // unresolved: an unresolved tab must not flash muted before its
         // Connection has even loaded.
         const dormant = isDormant(connection);
-        const collapsed = collapsedGroups.has(connectionId);
-        const groupActive = groupTabs.some((t) => t.id === activeId);
-        const groupColor = connection?.color ?? T.border;
+        const groupColor = liftedColor(connection?.color ?? T.border);
         return (
           <div
             key={connectionId}
@@ -340,66 +474,21 @@ export function TabStrip({
             style={{
               display: 'flex',
               alignItems: 'stretch',
-              // The divider between groups.
-              ...(showChips ? { borderRight: `2px solid ${T.borderMed}`, marginRight: 8 } : {}),
+              flexShrink: 0,
+              boxSizing: 'border-box',
+              marginLeft: groupIndex === 0 ? 0 : 6,
             }}
           >
-            {/* The Tab Group header: the name is the identity, the filled colour
-                is the second cue — two Connections can share a palette
-                family. One button, so a click anywhere on it toggles the
-                group. Lit when the group holds the Focused Tab. */}
-            {showChips && <button
-              type="button"
-              onClick={() => toggleGroupCollapsed(connectionId)}
-              aria-expanded={!collapsed}
-              // The visible Connection name is the accessible name (Label in Name);
-              // `aria-expanded` carries the state.
-              aria-label={familyName ? `${name} (${familyName})` : name}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: themeVars.gapXs,
-                padding: '0 10px',
-                fontSize: T.fsXs,
-                fontWeight: 600,
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                border: 'none',
-                // Solid text on both fills: muted text on the tint fell under 4.5:1.
-                color: T.text,
-                background: `color-mix(in srgb, ${groupColor} ${groupActive ? 'var(--atelier-conn-tint-active)' : 'var(--atelier-conn-tint)'}, ${T.bg})`,
-                borderLeft: `3px solid ${connection?.color ?? T.border}`,
-                transition: 'background 120ms',
-              }}
-            >
-              <span
-                aria-hidden
-                style={{
-                  display: 'inline-flex',
-                  fontSize: T.fsXs,
-                  transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
-                  transition: 'transform 120ms',
-                }}
-              >
-                {I.chevD}
-              </span>
-              {/* Before the name, so the header's own controls never cover it (X30 §10.2). */}
-              {connection && <ShareMarker connection={connection} />}
-              <span>{name}</span>
-              {/* Read-only: the Connection's Family, after its name. Clicking it is clicking the header. */}
-              {familyName && (
-                <span aria-hidden title={`Family: ${familyName}`} style={{ fontWeight: 400, color: T.textMuted }}>
-                  {familyName}
-                </span>
-              )}
-              {readOnly && <ReadOnlyBadge />}
-            </button>}
-            {!collapsed && groupTabs.map((tab) => {
+            {groupTabs.map((tab) => {
               const active = tab.id === activeId;
               const over =
                 dragOverId === tab.id && dragId !== tab.id && sameGroup(dragId, tab.id);
               const label = tabLabel(tab, tabs);
               const preview = tab.id === previewId;
+              const unsaved = tabUnsaved(tab);
+              const agentSeeded = tabAgentSeeded(tab);
+              const dbSuffix = tabDbSuffix(tab, tabs);
+              const connSuffix = tabConnSuffix(tab, tabs, connection?.name);
               // Follows the label, so two same-named tabs' close buttons differ too.
               const closeLabel = `Close ${
                 tab.kind === 'script'
@@ -410,6 +499,8 @@ export function TabStrip({
                 <div
                   key={tab.id}
                   data-tab-id={tab.id}
+                  data-tab-key={tab.id}
+                  className={`focus-ring${unsaved ? ' atelier-tab-unsaved' : ''}`}
                   data-hint-anchor={active ? 'tabs.pin' : undefined}
                   // e2e-reliable signal for "Dormant" — the inline muted
                   // style alone is too fragile for Playwright to assert on.
@@ -417,9 +508,9 @@ export function TabStrip({
                   data-preview={preview || undefined}
                   title={`${
                     tab.kind === 'collection'
-                      ? `${name} · ${tab.dbName}.${tab.collection}`
-                      : `${name} · ${label}`
-                  }${preview ? '\nPreview: the next single click replaces it' : ''}`}
+                      ? `${familyName ? `${name} (${familyName})` : name} · ${tab.dbName}.${tab.collection}`
+                      : `${familyName ? `${name} (${familyName})` : name} · ${label}`
+                  }${preview ? '\nPreview: the next single click replaces it' : ''}${unsaved ? '\nUnsaved pipeline changes' : ''}`}
                   draggable
                   onDragStart={() => {
                     onKeep(tab.id);
@@ -439,10 +530,16 @@ export function TabStrip({
                   }}
                   onClick={() => onActivate(tab.id)}
                   onDoubleClick={() => onKeep(tab.id)}
+                  onFocus={() => setRover({ id: tab.id, forFocused: focusedKey })}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       onActivate(tab.id);
+                    } else if (e.target === e.currentTarget && isTabNavKey(e)) {
+                      // Focus moves; the tab is activated by Enter or Space, so
+                      // arrowing past a Dormant tab does not connect it.
+                      e.preventDefault();
+                      moveFocus(tab.id, e.key);
                     } else if (isContextMenuKey(e)) {
                       // #55 — the tab is already the widget's own focusable
                       // element (unlike the grid/tree surfaces), so it is
@@ -478,57 +575,68 @@ export function TabStrip({
                   // "orders" does not tell a screen-reader user which server
                   // the query would run against.
                   // The italic label is a visual cue only; the name says "preview" too.
-                  aria-label={`${label} — ${name}${readOnly ? ' (read-only)' : ''}${preview ? ' (preview)' : ''}`}
-                  tabIndex={active ? 0 : -1}
+                  aria-label={`${label} — ${name}${readOnly ? ' (read-only)' : ''}${preview ? ' (preview)' : ''}${agentSeeded ? ' (from an Agent)' : ''}${unsaved ? ' (unsaved changes)' : ''}`}
+                  tabIndex={tab.id === stopId ? 0 : -1}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
                     gap: themeVars.gapXs,
-                    padding: '0 12px',
-                    fontSize: T.fsSm,
+                    padding: '0 10px',
+                    fontSize: T.fsMd,
                     cursor: 'pointer',
                     whiteSpace: 'nowrap',
-                    background: active ? T.surfaceRaised : 'transparent',
-                    // Dormant wins over the active highlight's full-contrast
-                    // text: the tab you're looking at can be the one whose
-                    // Connection just dropped, and that pane is about to show
-                    // the not-connected state, not the grid the color would
-                    // otherwise imply is current.
-                    color: dormant ? T.textGhost : active ? T.text : T.textMuted,
+                    minWidth: 0,
+                    boxSizing: 'border-box',
+                    maxWidth: active ? 240 : 200,
+                    // Dormant says so with its icon and a colour that still
+                    // passes 4.5:1, not with opacity: the tab you're looking at
+                    // can be the one whose Connection just dropped, and that
+                    // pane is about to show the not-connected state.
+                    color: dormant ? T.textGhost : T.text,
                     borderRight: `1px solid ${T.border}`,
-                    // The Connection's colour on every tab, chip or not.
-                    borderLeft: `3px solid ${groupColor}`,
-                    boxShadow: over ? `inset 0 -2px 0 ${T.accentBorder}` : undefined,
-                    fontWeight: active ? 500 : undefined,
-                    opacity: dragId === tab.id ? 0.6 : dormant ? 0.6 : 1,
+                    boxShadow: [active ? ACTIVE_TAB_SHADOW : null, over ? DROP_BAR_SHADOW : null]
+                      .filter((x) => x !== null)
+                      .join(', ') || undefined,
+                    fontWeight: active ? 600 : 500,
+                    opacity: dragId === tab.id ? 0.6 : 1,
                   }}
                 >
+                  <span
+                    aria-hidden
+                    data-testid="tab-conn-dot"
+                    style={{ width: 8, height: 8, borderRadius: '50%', background: groupColor, flex: 'none' }}
+                  />
                   {tab.pinned && (
                     <Tooltip label="Pinned" withArrow>
-                      <span
-                        style={{ fontSize: T.fsXs, color: T.accentInk, lineHeight: 1 }}
-                        aria-label="Pinned"
-                      >
-                        ●
+                      <span aria-label="Pinned" style={{ display: 'flex', flex: 'none', color: T.accentInk }}>
+                        <IconPinFilled size={12} aria-hidden="true" />
                       </span>
                     </Tooltip>
                   )}
-                  <span aria-hidden style={{ display: 'flex', color: T.textMuted }}>
-                    {tab.kind === 'script'
-                      ? I.code
-                      : tab.kind === 'server'
-                        ? I.server
-                        : tab.state.activeView === 'aggregation'
-                        ? I.sum
-                        : I.coll}
+                  <TabKindIcon tab={tab} dormant={dormant} active={active} color={groupColor} isView={isView?.(tab) ?? false} />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', fontStyle: preview ? 'italic' : undefined }}>
+                    {middleEllipsis(tabBareName(tab), TAB_LABEL_MAX_CHARS)}
                   </span>
-                  <span style={preview ? { fontStyle: 'italic' } : undefined}>{label}</span>
+                  {dbSuffix !== null && (
+                    <span aria-hidden data-testid="tab-db-suffix" style={{ color: T.textMuted, fontWeight: 400, flex: 'none' }}>
+                      {dbSuffix}
+                    </span>
+                  )}
+                  {connSuffix !== null && (
+                    <span aria-hidden data-testid="tab-conn-suffix" style={{ color: T.textMuted, fontWeight: 400, flex: 'none' }}>
+                      {` · ${connSuffix}`}
+                    </span>
+                  )}
+                  {agentSeeded && <AgentTag />}
                   {readOnly && <ReadOnlyBadge />}
                   <Tooltip label={`Close tab ${formatShortcut('⌘W', mac)}`} withArrow openDelay={400}>
                   <ActionIcon
                     variant="subtle"
                     color="gray"
                     size="xs"
+                    // Not a tab stop: the strip is one (roving tabindex). Keyboard
+                    // users close with ⌘W or the tab's context menu (Shift+F10).
+                    tabIndex={-1}
                     onClick={(e) => {
                       e.stopPropagation();
                       onClose(tab.id);
@@ -543,7 +651,20 @@ export function TabStrip({
                     }}
                     aria-label={closeLabel}
                   >
-                    {I.close}
+                    {unsaved ? (
+                      // An amber dot stands where the × is while there are unsaved
+                      // changes; the × returns on hover or focus (index.css).
+                      <>
+                        <span
+                          aria-hidden
+                          className="atelier-tab-dot"
+                          style={{ width: 7, height: 7, borderRadius: '50%', background: T.warn, flex: 'none' }}
+                        />
+                        <span aria-hidden className="atelier-tab-x" style={{ display: 'flex' }}>{I.close}</span>
+                      </>
+                    ) : (
+                      I.close
+                    )}
                   </ActionIcon>
                   </Tooltip>
                 </div>
@@ -552,42 +673,14 @@ export function TabStrip({
           </div>
         );
       })}
-      {agentsTab && <AgentsStripTab {...agentsTab} />}
-      <Menu position="bottom-start">
-        <Menu.Target>
-          <UnstyledButton
-            aria-label="New tab"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: themeVars.gapXs,
-              padding: '0 10px',
-              color: T.textMuted,
-              fontSize: T.fsSm,
-              flexShrink: 0,
-            }}
-          >
-            <span aria-hidden style={{ display: 'flex' }}>{I.plus}</span>
-            <span aria-hidden style={{ display: 'flex' }}>{I.chevD}</span>
-          </UnstyledButton>
-        </Menu.Target>
-        <Menu.Dropdown>
-          <Menu.Item
-            onClick={onOpenCollectionPicker}
-            rightSection={<span style={{ color: T.textMuted }}>{formatShortcut('⌘T', mac)}</span>}
-          >
-            Open collection…
-          </Menu.Item>
-          <Menu.Item onClick={onOpenNewScript}>New script</Menu.Item>
-          <Menu.Item
-            disabled={!activeCollectionTab}
-            onClick={() => activeCollectionTab && onNewAggregation(activeCollectionTab.id)}
-          >
-            {activeCollectionTab ? `New aggregation on ${activeCollectionTab.collection}` : 'New aggregation'}
-          </Menu.Item>
-        </Menu.Dropdown>
-      </Menu>
-
+      {agentsTab && (
+        <AgentsStripTab
+          {...agentsTab}
+          tabStop={stopId === AGENTS_TAB_ID}
+          onNavKey={(key) => moveFocus(AGENTS_TAB_ID, key)}
+          onTabFocus={() => setRover({ id: AGENTS_TAB_ID, forFocused: focusedKey })}
+        />
+      )}
       {menu && menuTab && (
         <ContextMenu
           menu={{

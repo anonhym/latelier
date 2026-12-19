@@ -25,6 +25,8 @@ export interface FieldSuggestion {
   source: string;
   /** How often the path appeared in the sample. Higher = more common. */
   frequency?: number;
+  /** The field's effective Note, plain text, when the Connection has one. */
+  note?: string;
 }
 
 export interface ValueSuggestion {

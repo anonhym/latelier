@@ -3,6 +3,8 @@ import { Button } from '@mantine/core';
 import { List, useDynamicRowHeight, useListRef, type RowComponentProps } from 'react-window';
 import { themeVars } from '../../theme/themeVars';
 import { useRovingFocus } from '../../hooks/useRovingFocus';
+import { ScrollRestore } from './scrollRestore';
+import { useLatest } from '../../commands/useLatest';
 import type { AgentCallRow } from '@shared/types';
 import { ActivityDetail } from './ActivityDetail';
 import { outcomeTint, resultText, rowKind, targetText, type ActivityFilter, type QuerySeed } from './activityRow';
@@ -173,6 +175,11 @@ export function ActivityTable({
   showAgent = false,
   fill = false,
   empty = 'No Agent calls yet.',
+  initialOpenRowId,
+  initialScrollTop,
+  onViewChange,
+  seekCallId,
+  seekNonce,
 }: {
   filter: ActivityFilter;
   onOpenQuery: (seed: QuerySeed) => void;
@@ -182,9 +189,20 @@ export function ActivityTable({
   showAgent?: boolean;
   fill?: boolean;
   empty?: string;
+  /** The call that was open, and how far the list was scrolled, when the page was left: put back on return. */
+  initialOpenRowId?: string;
+  initialScrollTop?: number;
+  /** Told when a call opens or closes, and the scroll as the table goes away. */
+  onViewChange?: (patch: { openRowId?: string; tableScrollTop?: number }) => void;
+  /** A call a link named (X32 §6): opened, and brought into view once it is among the loaded rows. */
+  seekCallId?: string;
+  /** A fresh value for each landing of the same link: the call opens again after the user closed it. */
+  seekNonce?: number;
 }) {
-  const { rows, pending, loading, exhausted, failed, loadOlder } = useActivityRows(filter);
-  const [openId, setOpenId] = React.useState<string | null>(null);
+  const { rows, pending, loading, exhausted, failed, olderFailed, loadOlder } = useActivityRows(filter);
+  const [openId, setOpenId] = React.useState<string | null>(seekCallId ?? initialOpenRowId ?? null);
+  const viewChange = useLatest(onViewChange);
+  React.useEffect(() => viewChange.current?.({ openRowId: openId ?? undefined }), [openId, viewChange]);
   const now = useNow();
   const today = dayWord(new Date(now).toISOString(), now);
   // A different filter is a different list: its rows are measured afresh and the highlight starts at the top.
@@ -226,7 +244,48 @@ export function ActivityTable({
     holdScrollOffset(listRef.current?.element ?? null, added * ROW_HEIGHT);
   }, [rows, listRef]);
 
+  // The list is put back where it was left as rows arrive: older rows are read as the end comes into view,
+  // so a position deeper than the first page is reached by trying again until it is, the log runs out, a
+  // read of older rows fails, or the user scrolls.
+  const [restorer] = React.useState(() => new ScrollRestore(initialScrollTop ?? 0));
+  // The list's own element is handed to `listRef` only after the list's first render, which this component
+  // is not told of; the grid's rowgroup is that element, and is in the DOM by the time this effect runs.
+  const grid = React.useRef<HTMLDivElement>(null);
+  const restoreScroll = React.useCallback(() => {
+    const scroller = grid.current?.querySelector<HTMLElement>('[role="rowgroup"]');
+    if (scroller && rows.length > 0) restorer.attempt(scroller, { settled: exhausted, failed: olderFailed });
+  }, [rows.length, exhausted, olderFailed, restorer]);
+  React.useLayoutEffect(restoreScroll);
+  // A different filter is a different list, which starts at the top.
+  const lastFilter = React.useRef(filterKey);
+  React.useEffect(() => {
+    if (lastFilter.current === filterKey) return;
+    lastFilter.current = filterKey;
+    restorer.reset();
+  }, [filterKey, restorer]);
+  React.useEffect(() => () => viewChange.current?.({ tableScrollTop: restorer.position }), [viewChange, restorer]);
+
   const toggle = React.useCallback((id: string) => setOpenId((cur) => (cur === id ? null : id)), []);
+
+  // The linked call is brought into view once, the first time it is among the rows: older rows may have to load first.
+  const seekIndex = seekCallId === undefined ? -1 : rowIndexOf(rows, seekCallId);
+  const sought = React.useRef(false);
+  // A link that lands while this table is already showing is a new ask: it opens its call and is sought afresh.
+  const [lastSeek, setLastSeek] = React.useState({ callId: seekCallId, nonce: seekNonce });
+  if (seekCallId !== lastSeek.callId || seekNonce !== lastSeek.nonce) {
+    setLastSeek({ callId: seekCallId, nonce: seekNonce });
+    if (seekCallId !== undefined) setOpenId(seekCallId);
+  }
+  React.useEffect(() => {
+    sought.current = false;
+  }, [seekCallId, seekNonce]);
+  React.useEffect(() => {
+    if (sought.current || seekIndex < 0) return;
+    sought.current = true;
+    roving.setActiveIndex(seekIndex);
+    listRef.current?.scrollToRow({ index: seekIndex, align: 'center' });
+  }, [seekIndex, seekNonce, roving, listRef]);
+  const seekMissing = seekCallId !== undefined && seekIndex < 0 && !loading && !failed;
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     roving.onKeyDown(e);
@@ -274,6 +333,7 @@ export function ActivityTable({
   return (
     <div data-testid="activity-table" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', ...(fill ? { flex: 1, minHeight: 0 } : {}) }}>
       <div
+        ref={grid}
         role="grid"
         aria-label="Agent calls"
         aria-rowcount={rows.length + 1}
@@ -325,14 +385,25 @@ export function ActivityTable({
             rowKey={rowKey}
             overscanCount={4}
             onRowsRendered={onRowsRendered}
+            onScroll={(e) => restorer.onScroll(e.currentTarget)}
             style={fill ? { flex: 1, minHeight: 0 } : { height: selfSizedHeight(rows.length, (i) => rowHeight.getRowHeight(i) ?? ROW_HEIGHT) }}
           />
         )}
       </div>
+      {seekMissing && (
+        <p role="status" data-testid="activity-seek-missing" style={{ margin: 0, padding: '8px 14px', borderTop: `1px solid ${T.border}`, fontSize: T.fsSm, color: T.textMuted }}>
+          {exhausted ? 'This call is not in the Agent Read Log.' : 'This call is not in the loaded rows.'}
+        </p>
+      )}
       {rows.length > 0 && !exhausted && (
-        <div style={{ padding: '8px 14px', borderTop: `1px solid ${T.border}` }}>
-          <Button size="compact-xs" variant="subtle" color="gray" onClick={() => void loadOlder()}>
-            Load older
+        <div style={{ padding: '8px 14px', borderTop: `1px solid ${T.border}`, display: 'flex', alignItems: 'center', gap: themeVars.gapSm }}>
+          {olderFailed && (
+            <span role="alert" style={{ fontSize: T.fsSm, color: T.redText }}>
+              Could not load older calls.
+            </span>
+          )}
+          <Button size="compact-xs" variant={olderFailed ? 'default' : 'subtle'} color="gray" onClick={() => void loadOlder()}>
+            {olderFailed ? 'Retry' : 'Load older'}
           </Button>
         </div>
       )}

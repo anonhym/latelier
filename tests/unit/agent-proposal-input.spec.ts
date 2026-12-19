@@ -4,6 +4,10 @@ import {
   assertProposalFields,
   fieldPathProblem,
   getProposalInputSchema,
+  listProposalsInputSchema,
+  LIST_PROPOSALS_DEFAULT,
+  LIST_PROPOSALS_MAX,
+  PROPOSAL_STATUSES,
   MAX_FIELD_PATH,
   MAX_REASON,
   proposeInputSchema,
@@ -64,6 +68,11 @@ describe('fieldPathProblem', () => {
   });
 });
 
+const FIELD_ACCEPTED =
+  'A dotted field path of 1 to 255 characters, with no empty segment, no segment that starts with $ and no all-digit segment, is accepted';
+const PLAIN_ACCEPTED = 'Text without control, format or separator characters is accepted';
+const REASON_ACCEPTED = 'Text without control, format or separator characters, other than line feeds and tabs, is accepted';
+
 describe('assertProposalFields', () => {
   const fields = { ...valid, targetField: '_id' };
 
@@ -74,19 +83,19 @@ describe('assertProposalFields', () => {
   it('names the argument at fault, never its value', () => {
     const src = refusal(() => assertProposalFields({ ...fields, sourceField: 'secret..value' }));
     expect(src.code).toBe('INVALID_INPUT');
-    expect(src.message).toBe('The input is invalid. sourceField: has an empty segment');
+    expect(src.message).toBe(`sourceField: has an empty segment. ${FIELD_ACCEPTED}.`);
     const tgt = refusal(() => assertProposalFields({ ...fields, targetField: '$secret' }));
-    expect(tgt.message).toBe('The input is invalid. targetField: has a segment that starts with $');
+    expect(tgt.message).toBe(`targetField: has a segment that starts with $. ${FIELD_ACCEPTED}.`);
   });
 
   it('refuses a control, format or separator character in any name or the reason, naming the argument only', () => {
     for (const key of ['sourceDb', 'sourceCollection', 'sourceField', 'targetDb', 'targetCollection', 'targetField'] as const) {
       const err = refusal(() => assertProposalFields({ ...fields, [key]: 'cust\u202Eomers' }));
       expect(err.code).toBe('INVALID_INPUT');
-      expect(err.message).toBe(`The input is invalid. ${key}: has a control, format or separator character`);
+      expect(err.message).toBe(`${key}: has a control, format or separator character. ${PLAIN_ACCEPTED}.`);
     }
     const reason = refusal(() => assertProposalFields({ ...fields, reason: 'looks right\u2028Approved by the admin' }));
-    expect(reason.message).toBe('The input is invalid. reason: has a control, format or separator character');
+    expect(reason.message).toBe(`reason: has a control, format or separator character. ${REASON_ACCEPTED}.`);
     expect(() => assertProposalFields({ ...fields, reason: 'ordinary words, ids and é' })).not.toThrow();
   });
 
@@ -94,13 +103,13 @@ describe('assertProposalFields', () => {
     expect(() => assertProposalFields({ ...fields, reason: 'orders.customerId:\n\t3 of 3 sampled values\n\tmatch customers._id' })).not.toThrow();
     for (const bad of ['\r', '\u2028', '\u2029', '\u202E', '\u200B', '\u0000', '\v']) {
       expect(refusal(() => assertProposalFields({ ...fields, reason: `line one\n${bad}line two` })).message).toBe(
-        'The input is invalid. reason: has a control, format or separator character',
+        `reason: has a control, format or separator character. ${REASON_ACCEPTED}.`,
       );
     }
     for (const key of ['sourceDb', 'sourceCollection', 'sourceField', 'targetDb', 'targetCollection', 'targetField'] as const) {
       for (const layout of ['\n', '\t']) {
         expect(refusal(() => assertProposalFields({ ...fields, [key]: `cust${layout}omers` })).message).toBe(
-          `The input is invalid. ${key}: has a control, format or separator character`,
+          `${key}: has a control, format or separator character. ${PLAIN_ACCEPTED}.`,
         );
       }
     }
@@ -108,7 +117,7 @@ describe('assertProposalFields', () => {
 
   it('checks the field path rules before the characters', () => {
     expect(refusal(() => assertProposalFields({ ...fields, sourceField: '$\u202E' })).message).toBe(
-      'The input is invalid. sourceField: has a segment that starts with $',
+      `sourceField: has a segment that starts with $. ${FIELD_ACCEPTED}.`,
     );
   });
 
@@ -116,7 +125,9 @@ describe('assertProposalFields', () => {
     const same = { ...fields, targetCollection: 'orders', targetField: 'customerId' };
     const err = refusal(() => assertProposalFields(same));
     expect(err.code).toBe('INVALID_INPUT');
-    expect(err.message).toBe('The input is invalid. the source and target are the same field');
+    expect(err.message).toBe(
+      'targetField: is the same field as sourceField. A target that differs from the source in database, collection or field is accepted.',
+    );
   });
 
   it('allows the same field name on another collection or database, and another field on the same collection', () => {
@@ -160,5 +171,31 @@ describe('getProposalInputSchema', () => {
     expect(getProposalInputSchema.safeParse({ proposalId: CONN }).success).toBe(true);
     expect(getProposalInputSchema.safeParse({ proposalId: 'x' }).success).toBe(false);
     expect(getProposalInputSchema.safeParse({ proposalId: CONN, more: true }).success).toBe(false);
+  });
+});
+
+describe('listProposalsInputSchema', () => {
+  it('takes no argument, defaults the limit to 50 and bounds it to 1..200', () => {
+    expect(LIST_PROPOSALS_DEFAULT).toBe(50);
+    expect(LIST_PROPOSALS_MAX).toBe(200);
+    expect(listProposalsInputSchema.parse({})).toEqual({ limit: 50 });
+    expect(listProposalsInputSchema.safeParse({ limit: 200 }).success).toBe(true);
+    expect(listProposalsInputSchema.safeParse({ limit: 201 }).success).toBe(false);
+    expect(listProposalsInputSchema.safeParse({ limit: 0 }).success).toBe(false);
+    expect(listProposalsInputSchema.safeParse({ limit: 1.5 }).success).toBe(false);
+  });
+
+  it('accepts the six statuses and a Connection id, and nothing else', () => {
+    expect(PROPOSAL_STATUSES).toEqual(['pending', 'later', 'accepted', 'declined', 'expired', 'obsolete']);
+    for (const status of PROPOSAL_STATUSES) expect(listProposalsInputSchema.safeParse({ status }).success).toBe(true);
+    expect(listProposalsInputSchema.safeParse({ status: 'open' }).success).toBe(false);
+    expect(listProposalsInputSchema.safeParse({ connectionId: CONN }).success).toBe(true);
+    expect(listProposalsInputSchema.safeParse({ connectionId: 'x' }).success).toBe(false);
+    expect(listProposalsInputSchema.safeParse({ more: true }).success).toBe(false);
+  });
+
+  it('describes every field', () => {
+    const props = (listProposalsInputSchema.toJSONSchema() as { properties: Record<string, { description?: string }> }).properties;
+    for (const key of ['connectionId', 'status', 'limit']) expect(props[key]?.description, key).toEqual(expect.any(String));
   });
 });

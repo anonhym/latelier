@@ -1,10 +1,25 @@
 // IPC contract shared by main and renderer. Runtime-free.
 
 import type {
+  EffectiveNote,
+  Note,
+  NotesChangedEvent,
+  NotesCopyResult,
+  UnreviewedNotesList,
+  NotesCopyToCollectionInput,
+  NotesListInput,
+  NotesOverrideInput,
+  NotesSetInput,
   AgentProposal,
   AgentProposalCheck,
   AgentProposalEvent,
+  AgentNoteProposal,
+  AgentNoteProposalDecideInput,
+  AgentNoteProposalDecideResult,
+  AgentNoteProposalEvent,
+  AgentNoteProposalsQuery,
   AgentProposalSavedFor,
+  AgentQueryRequestSeed,
   AgentProposalsQuery,
   AgentAccessState,
   AgentCallFacets,
@@ -24,6 +39,7 @@ import type {
   AggExplainInput,
   AggInput,
   AggResult,
+  ReceivedAppLink,
   AggRunAndSaveInput,
   AggResultWire,
   AggSaveCounts,
@@ -332,6 +348,16 @@ export interface IpcApi {
     /** The answer to a flush request: the pending tab edits have been sent. */
     flushDone: () => Promise<void>;
     /**
+     * A `latelier://` link reached main (X32 §4); returns the unsubscribe. A
+     * ping only: the link itself is taken with `takePendingLink`.
+     */
+    onOpenLink: (cb: () => void) => () => void;
+    /**
+     * The link main holds, parsed, or `null`; taking it clears it, so each
+     * link lands once. The Workspace asks when it mounts and on each ping.
+     */
+    takePendingLink: () => Promise<ReceivedAppLink | null>;
+    /**
      * Writes a renderer error to main's log file under the `renderer` tag
      * (F06 §8). Main caps how many lines it takes per minute and drops the
      * rest silently, still answering ok.
@@ -377,6 +403,10 @@ export interface IpcApi {
     revokeToken: (input: { id: string }) => Promise<{ ok: true }>;
     /** Deletes the per-user copy of the Agent Bridge. Refused while Agent Access is on. */
     removeBridge: () => Promise<{ removed: boolean }>;
+    /** Copies the bundled bridge to the per-user path again (Setup's Retry) and answers with the state, which says why if it could not. */
+    installBridge: () => Promise<AgentAccessState>;
+    /** Main pushes this when the user clicked an OS notification: show Agents Home. Returns the unsubscribe. */
+    onFocusNeedsYou: (cb: () => void) => () => void;
     /** Main pushes the state on every change; returns the unsubscribe. */
     onState: (cb: (state: AgentAccessState) => void) => () => void;
     /**
@@ -409,6 +439,13 @@ export interface IpcApi {
     /** Ends a Connection request; that session makes no new one for that Connection (X27 §16.6). */
     dismissRequest: (input: { sessionId: string; connectionId: string }) => Promise<{ ok: true }>;
     /**
+     * Opens a Query request (X30 §20): it leaves Needs you, and the query comes back to fill an unrun tab. NOT_FOUND once it is no longer waiting.
+     * With `keep` the query comes back and the request stays, so the renderer can fill the tab first and take the request only once that worked.
+     */
+    openQueryRequest: (input: { id: string; keep?: boolean }) => Promise<AgentQueryRequestSeed>;
+    /** Declines a Query request: it goes, and its session cannot show the same query again. */
+    declineQueryRequest: (input: { id: string }) => Promise<{ ok: true }>;
+    /**
      * After main's confirm, creates an Agent Token and copies the client's
      * setup, which holds it, to the clipboard (X27 §16.8). Resolves once the
      * write has returned. The token never comes back.
@@ -418,6 +455,12 @@ export interface IpcApi {
     copySetup: (input: { id: string; client: SnippetClient }) => Promise<AgentCopyResult>;
     /** Renames an Agent. Stored log and session rows keep the name they were written with. */
     renameToken: (input: { id: string; name: string }) => Promise<AgentTokenInfo>;
+    /**
+     * "Save Notes without asking" (X31 §6.1). Turning it on asks in main's own
+     * dialog; `saveNotesUnreviewed` is the value now in force, so a cancelled
+     * dialog comes back false with `cancelled`. Turning it off asks nothing.
+     */
+    setNoteTrust: (input: { tokenId: string; allow: boolean }) => Promise<{ saveNotesUnreviewed: boolean; cancelled?: true }>;
   };
 
   /**
@@ -440,6 +483,24 @@ export interface IpcApi {
     decline: (input: { id: string }) => Promise<{ ok: true }>;
     /** Main pushes each Proposal added or changed; returns the unsubscribe. */
     onChanged: (cb: (event: AgentProposalEvent) => void) => () => void;
+  };
+
+  /**
+   * Note Proposals (X31 §5.5). An Agent proposes Notes; only `decide`, on the
+   * user's click, writes them, from the stored lines. Every text and name a
+   * Proposal holds came from an Agent: untrusted text.
+   */
+  agentNoteProposals: {
+    /** Newest first; expiry and the obsolete rule are applied first. Line texts decrypted in main, each with the Note in effect now. */
+    list: (input: AgentNoteProposalsQuery) => Promise<AgentNoteProposal[]>;
+    /** Save ticked: the ticked lines become Notes for the Connection or its Family, the rest are declined. CONFLICT once not open. */
+    decide: (input: AgentNoteProposalDecideInput) => Promise<AgentNoteProposalDecideResult>;
+    /** Not now: pending becomes later. */
+    later: (input: { id: string }) => Promise<{ ok: true }>;
+    /** later becomes pending. */
+    reopen: (input: { id: string }) => Promise<{ ok: true }>;
+    /** Main pushes each Note Proposal added or changed; returns the unsubscribe. */
+    onChanged: (cb: (event: AgentNoteProposalEvent) => void) => () => void;
   };
 
   /** Refuses any URL that does not start with https://www.mongodb.com/docs/. */
@@ -673,6 +734,31 @@ export interface IpcApi {
     resetToShared: (input: { id: string }) => Promise<void>;
   };
 
+  /**
+   * Notes (X31): short plain texts on a Database, a Collection or a field, owned
+   * by a Connection or its Family. Text is plain text everywhere and stored sealed.
+   */
+  notes: {
+    /** Effective Notes, text decrypted. Hidden Overrides are included with `hidden: true` so Structure can offer Reset; every other reader drops them. */
+    list: (input: NotesListInput) => Promise<EffectiveNote[]>;
+    /** Creates or replaces the owner's Note for that target. VALIDATION with `details: NoteValueDetails` when the value scan finds something and `allowDetected` is not set. */
+    set: (input: NotesSetInput) => Promise<Note>;
+    /** Replace a shared Note on one connection, or hide it there (`patch: { hidden: true }`). */
+    override: (input: NotesOverrideInput) => Promise<Note>;
+    /** Delete a connection's Override so the shared Note takes over again. */
+    resetToShared: (input: { id: string }) => Promise<void>;
+    delete: (input: { id: string }) => Promise<void>;
+    /** Keep: the Note stops being marked Unreviewed; the Agent stays its author. `updatedAt` is the one the user was shown: CONFLICT (`reason: 'changed'`) when the Note was replaced since, and nothing is marked. */
+    review: (input: { id: string; updatedAt: string }) => Promise<Note>;
+    /** Owner-level rows (not per connection), text decrypted; every Agent's when `tokenId` is omitted. `unreadable` counts, per Agent, the ones stored but not openable. */
+    listUnreviewed: (input: { tokenId?: string }) => Promise<UnreviewedNotesList>;
+    deleteUnreviewed: (input: { tokenId: string; count: number }) => Promise<{ deleted: number }>;
+    /** After a rename: copy the old collection's visible Notes to the new name, skipping a target that already has one. */
+    copyToCollection: (input: NotesCopyToCollectionInput) => Promise<NotesCopyResult>;
+    /** Main pushes a hint to list again after any Note changes; it never carries text. Returns the unsubscribe. */
+    onChanged: (cb: (event: NotesChangedEvent) => void) => () => void;
+  };
+
   /** Connection Families (X23): named sets of connections that share reference rules and row summaries. */
   families: {
     list: () => Promise<ConnectionFamily[]>;
@@ -761,6 +847,18 @@ export interface IpcApi {
 }
 
 // Channel name registry.
+/**
+ * The preference behind the OS notification for a request while the window is in the background (X30 §8.1).
+ * One definition for main, which reads it, and the renderer, which writes it.
+ */
+export const NOTIFY_OUTSIDE_WINDOW_KEY = 'agents.notifyOutsideWindow';
+
+/**
+ * The `bridgeError` of a build that does not ship the Agent Bridge. Retrying copies nothing new, so Setup does
+ * not offer it; main writes this exact text and the renderer compares against it.
+ */
+export const BRIDGE_NOT_BUNDLED_REASON = "this build of L'Atelier does not include it";
+
 export const IPC_CHANNELS = {
   // Connection CRUD -----------------------------------------
   connList:      'conn:list',
@@ -789,6 +887,8 @@ export const IPC_CHANNELS = {
   appFlushRequestEvent: 'app:flush-request-event',
   appFlushDone: 'app:flushDone',
   appLog: 'app:log',
+  appOpenLinkEvent: 'app:open-link-event',
+  appTakePendingLink: 'app:takePendingLink',
 
   // Auto-update -----------------------------------------
   updatesGetState:   'updates:getState',
@@ -803,8 +903,10 @@ export const IPC_CHANNELS = {
   agentAccessSetShared:       'agentAccess:set-shared',
   agentAccessRevokeToken:     'agentAccess:revoke-token',
   agentAccessRemoveBridge:    'agentAccess:remove-bridge',
+  agentAccessInstallBridge:   'agentAccess:install-bridge',
   agentAccessStateEvent:      'agentAccess:state-event',
   agentAccessCallEvent:       'agentAccess:call-event',
+  agentAccessFocusNeedsYouEvent: 'agentAccess:focus-needs-you-event',
   agentAccessListCalls:       'agentAccess:list-calls',
   agentAccessListCallFacets:  'agentAccess:list-call-facets',
   agentAccessListSessions:    'agentAccess:list-sessions',
@@ -813,9 +915,12 @@ export const IPC_CHANNELS = {
   agentAccessClearSessions:   'agentAccess:clear-sessions',
   agentAccessEndSession:      'agentAccess:end-session',
   agentAccessDismissRequest:  'agentAccess:dismiss-request',
+  agentAccessOpenQueryRequest:    'agentAccess:open-query-request',
+  agentAccessDeclineQueryRequest: 'agentAccess:decline-query-request',
   agentAccessConnectClient:   'agentAccess:connect-client',
   agentAccessCopySetup:       'agentAccess:copy-setup',
   agentAccessRenameToken:     'agentAccess:rename-token',
+  agentAccessSetNoteTrust:    'agentAccess:set-note-trust',
   agentProposalsList:         'agentProposals:list',
   agentProposalsCheck:        'agentProposals:check',
   agentProposalsAccept:       'agentProposals:accept',
@@ -823,6 +928,11 @@ export const IPC_CHANNELS = {
   agentProposalsReopen:       'agentProposals:reopen',
   agentProposalsDecline:      'agentProposals:decline',
   agentProposalsChangedEvent: 'agentProposals:changed-event',
+  agentNoteProposalsList:         'agentNoteProposals:list',
+  agentNoteProposalsDecide:       'agentNoteProposals:decide',
+  agentNoteProposalsLater:        'agentNoteProposals:later',
+  agentNoteProposalsReopen:       'agentNoteProposals:reopen',
+  agentNoteProposalsChangedEvent: 'agentNoteProposals:changed-event',
 
   // Docs-restricted external opener -----------------------------------------
   docsOpenExternal:  'docs:openExternal',
@@ -944,6 +1054,17 @@ export const IPC_CHANNELS = {
   refsOverride:      'refs:override',
   refsResetToShared: 'refs:resetToShared',
 
+  notesList:             'notes:list',
+  notesSet:              'notes:set',
+  notesOverride:         'notes:override',
+  notesResetToShared:    'notes:resetToShared',
+  notesDelete:           'notes:delete',
+  notesReview:           'notes:review',
+  notesListUnreviewed:   'notes:listUnreviewed',
+  notesDeleteUnreviewed: 'notes:deleteUnreviewed',
+  notesCopyToCollection: 'notes:copyToCollection',
+  notesChangedEvent:     'notes:changed-event',
+
   // Connection Families ---------------------------------------
   familiesList:          'families:list',
   familiesCreate:        'families:create',
@@ -1035,6 +1156,7 @@ interface AdaptedSig {
   'app:diagnosticBundle':    { in: EmptyObject; out: ApiOut<'app', 'diagnosticBundle'> };
   'app:getInfo':             { in: EmptyObject; out: ApiOut<'app', 'getInfo'> };
   'app:flushDone':           { in: EmptyObject; out: ApiOut<'app', 'flushDone'> };
+  'app:takePendingLink':     { in: EmptyObject; out: ApiOut<'app', 'takePendingLink'> };
   'updates:getState':        { in: EmptyObject; out: ApiOut<'updates', 'getState'> };
   'updates:check':           { in: EmptyObject; out: ApiOut<'updates', 'check'> };
   'updates:restart':         { in: EmptyObject; out: ApiOut<'updates', 'restart'> };
@@ -1065,6 +1187,7 @@ interface AdaptedSig {
   'agentAccess:set-shared':       { in: ApiArg<'agentAccess', 'setShared'>; out: ApiOut<'agentAccess', 'setShared'> };
   'agentAccess:revoke-token':     { in: ApiArg<'agentAccess', 'revokeToken'>; out: ApiOut<'agentAccess', 'revokeToken'> };
   'agentAccess:remove-bridge':    { in: EmptyObject; out: ApiOut<'agentAccess', 'removeBridge'> };
+  'agentAccess:install-bridge':   { in: EmptyObject; out: ApiOut<'agentAccess', 'installBridge'> };
   'agentAccess:list-calls':       { in: ApiArg<'agentAccess', 'listCalls'>; out: ApiOut<'agentAccess', 'listCalls'> };
   'agentAccess:list-call-facets': { in: EmptyObject; out: ApiOut<'agentAccess', 'listCallFacets'> };
   'agentAccess:list-sessions':    { in: ApiArg<'agentAccess', 'listSessions'>; out: ApiOut<'agentAccess', 'listSessions'> };
@@ -1073,9 +1196,12 @@ interface AdaptedSig {
   'agentAccess:clear-sessions':   { in: ApiArg<'agentAccess', 'clearSessions'>; out: ApiOut<'agentAccess', 'clearSessions'> };
   'agentAccess:end-session':      { in: ApiArg<'agentAccess', 'endSession'>; out: ApiOut<'agentAccess', 'endSession'> };
   'agentAccess:dismiss-request':  { in: ApiArg<'agentAccess', 'dismissRequest'>; out: ApiOut<'agentAccess', 'dismissRequest'> };
+  'agentAccess:open-query-request':    { in: ApiArg<'agentAccess', 'openQueryRequest'>; out: ApiOut<'agentAccess', 'openQueryRequest'> };
+  'agentAccess:decline-query-request': { in: ApiArg<'agentAccess', 'declineQueryRequest'>; out: ApiOut<'agentAccess', 'declineQueryRequest'> };
   'agentAccess:connect-client':   { in: ApiArg<'agentAccess', 'connectClient'>; out: ApiOut<'agentAccess', 'connectClient'> };
   'agentAccess:copy-setup':       { in: ApiArg<'agentAccess', 'copySetup'>; out: ApiOut<'agentAccess', 'copySetup'> };
   'agentAccess:rename-token':     { in: ApiArg<'agentAccess', 'renameToken'>; out: ApiOut<'agentAccess', 'renameToken'> };
+  'agentAccess:set-note-trust':   { in: ApiArg<'agentAccess', 'setNoteTrust'>; out: ApiOut<'agentAccess', 'setNoteTrust'> };
   'query:find':     { in: ApiArg<'query', 'find'>; out: FindResultWire };
   'agg:run':        { in: ApiArg<'agg', 'run'>; out: AggResultWire };
   'agg:runAndSave': { in: ApiArg<'agg', 'runAndSave'>; out: AggResultWire & AggSaveCounts };

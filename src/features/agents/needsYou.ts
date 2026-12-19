@@ -1,6 +1,7 @@
-import type { AgentAccessState, AgentConnectionRequest, AgentProposal, AgentSessionInfo } from '@shared/types';
+import type { AgentAccessState, AgentConnectionRequest, AgentNoteProposal, AgentProposal, AgentQueryRequest, AgentSessionInfo, Note } from '@shared/types';
 import { shortId } from './activityRow';
 import { ago } from './agentsTime';
+import { noteProposalCount, noteProposalTarget, unreviewedGroups } from './noteProposalView';
 import { proposalPairText, proposalWho, reviewSessionId } from './proposalView';
 import { compareCodeUnits } from '../../utils/codeUnitOrder';
 
@@ -28,7 +29,7 @@ export interface ConnectionRequestItem {
   meta: string;
 }
 
-/** An open Proposal (X28): `pending` in the list, `later` under Later. */
+/** An open Proposal (X28): `pending` in the list, `later` under Not now. */
 export interface ProposalItem {
   kind: 'proposal';
   /** `proposal:{id}`: never a request's key, whose session id is a UUID. */
@@ -48,7 +49,61 @@ export interface ProposalItem {
   meta: string;
 }
 
-export type NeedsYouItem = ConnectionRequestItem | ProposalItem;
+/** An open Note Proposal (X31 §5.5): `pending` in the list, `later` under Not now. */
+export interface NoteProposalItem {
+  kind: 'note-proposal';
+  /** `note-proposal:{id}`: never another kind's key. */
+  key: string;
+  proposal: AgentNoteProposal;
+  status: 'pending' | 'later';
+  /** The Agent's name, never empty. Text only. */
+  agent: string;
+  /** `shop.orders`, or `shop` for a Database's Notes. Text only. */
+  target: string;
+  /** The lines still waiting for a decision. */
+  count: number;
+  at: string;
+  /** "claude-code · ~/Projects/shop-api · 2m ago". Text only. */
+  meta: string;
+}
+
+/** A Query request (X30 §20): an Agent asks the user to look at a query in a pre-filled, unrun tab. */
+export interface QueryRequestItem {
+  kind: 'query-request';
+  /** `query:{id}`: never a request's key or a Proposal's. */
+  key: string;
+  request: AgentQueryRequest;
+  sessionId: string;
+  /** Who asked: the Agent's name, never empty. Text only. */
+  agent: string;
+  /** "a find" or "an aggregation". */
+  what: string;
+  /** `{db}.{collection}`. Text only. */
+  namespace: string;
+  at: string;
+  /** "claude-code · ~/Projects/shop-api · 2m ago". Text only. */
+  meta: string;
+}
+
+/**
+ * One Agent's Unreviewed Notes (X31 §6): the Notes it saved without asking
+ * that nobody has kept yet. Listed in Needs you, never counted by the badge.
+ */
+export interface UnreviewedNotesItem {
+  kind: 'unreviewed-notes';
+  /** `unreviewed:{tokenId}`. */
+  key: string;
+  tokenId: string;
+  /** The author's name, never empty. Text only. */
+  agent: string;
+  count: number;
+  /** The newest of its Notes' times, for ordering. */
+  at: string;
+  /** "2m ago": when the newest of its Notes was saved. */
+  meta: string;
+}
+
+export type NeedsYouItem = ConnectionRequestItem | ProposalItem | NoteProposalItem | UnreviewedNotesItem | QueryRequestItem;
 
 /**
  * Every open request for one Connection, as the list draws them (X30 §19.7):
@@ -68,16 +123,39 @@ export interface ConnectionRequestGroup {
   newestAt: string;
 }
 
-/** What `NeedsYouList` draws: one entry per Connection with requests, and each open Proposal. */
-export type NeedsYouListItem = ConnectionRequestGroup | ProposalItem;
+/** What `NeedsYouList` draws: one entry per Connection with requests, and each open Proposal, Note Proposal, Unreviewed group and Query request. */
+export type NeedsYouListItem = ConnectionRequestGroup | ProposalItem | NoteProposalItem | UnreviewedNotesItem | QueryRequestItem;
 
-type Requests = Pick<AgentAccessState, 'connectionRequests'> | null;
+/** The set-aside items, under Not now. */
+export type LaterItem = ProposalItem | NoteProposalItem;
+
+/** What Needs you lists besides requests and Reference Proposals. */
+export interface MoreNeedsYou {
+  noteProposals?: readonly AgentNoteProposal[];
+  /** Every Agent's Unreviewed Notes; grouped by author here. */
+  unreviewedNotes?: readonly Note[];
+  /** Per Agent token, how many stored Unreviewed Notes cannot be opened; they still need the user. */
+  unreadableUnreviewed?: ReadonlyMap<string, number>;
+}
+
+/** `queryRequests` may be absent: a caller that has only Connection requests counts no Query request. */
+type Requests = (Pick<AgentAccessState, 'connectionRequests'> & Partial<Pick<AgentAccessState, 'queryRequests'>>) | null;
 type Sessions = ReadonlyArray<Pick<AgentSessionInfo, 'id' | 'folder'>>;
 
-/** The badge's count, as the list shows it: one per Connection with requests, plus each `pending` Proposal. */
-export function needsYouCount(state: Requests, proposals: readonly AgentProposal[]): number {
+/**
+ * The badge's count, as the list shows it: one per Connection with requests,
+ * plus each `pending` Proposal and Note Proposal, and each Query request.
+ * Unreviewed Notes are never counted: they are already saved, and keeping
+ * them is not urgent.
+ */
+export function needsYouCount(state: Requests, proposals: readonly AgentProposal[], noteProposals: readonly AgentNoteProposal[] = []): number {
   const connections = new Set((state?.connectionRequests ?? []).map((r) => r.connectionId));
-  return connections.size + proposals.filter((p) => p.status === 'pending').length;
+  return (
+    connections.size +
+    proposals.filter((p) => p.status === 'pending').length +
+    noteProposals.filter((p) => p.status === 'pending').length +
+    (state?.queryRequests?.length ?? 0)
+  );
 }
 
 /** The badge's accessible text. */
@@ -111,6 +189,25 @@ function requestItems(state: Requests, now: number): ConnectionRequestItem[] {
     client: req.clientName,
     at: req.lastAt,
     meta: requestMeta(req, now),
+  }));
+}
+
+/** "a find" or "an aggregation", as the sentence reads it. */
+export function queryWhat(kind: AgentQueryRequest['kind']): string {
+  return kind === 'aggregate' ? 'an aggregation' : 'a find';
+}
+
+function queryItems(state: Requests, now: number): QueryRequestItem[] {
+  return (state?.queryRequests ?? []).map((req) => ({
+    kind: 'query-request' as const,
+    key: `query:${req.id}`,
+    request: req,
+    sessionId: req.sessionId,
+    agent: req.tokenName || 'An Agent',
+    what: queryWhat(req.kind),
+    namespace: `${req.database}.${req.collection}`,
+    at: req.createdAt,
+    meta: [req.clientName, req.folder, ago(req.createdAt, now)].filter((x): x is string => !!x).join(' · '),
   }));
 }
 
@@ -148,13 +245,50 @@ function withStatus(proposals: readonly AgentProposal[], status: OpenProposal['s
   return proposals.filter((p): p is OpenProposal => p.status === status).map((p) => toItem(p, now, sessions));
 }
 
+type OpenNoteProposal = AgentNoteProposal & { status: 'pending' | 'later' };
+
+function toNoteItem(p: OpenNoteProposal, now: number, sessions: Sessions): NoteProposalItem {
+  const folder = sessions.find((s) => s.id === p.sessionId)?.folder ?? null;
+  return {
+    kind: 'note-proposal',
+    key: `note-proposal:${p.id}`,
+    proposal: p,
+    status: p.status,
+    agent: p.tokenName || 'An Agent',
+    target: noteProposalTarget(p.dbName, p.collection),
+    count: noteProposalCount(p),
+    at: p.createdAt,
+    meta: [p.clientName, folder, ago(p.createdAt, now)].filter((x): x is string => !!x).join(' · '),
+  };
+}
+
+function noteItems(proposals: readonly AgentNoteProposal[], status: OpenNoteProposal['status'], now: number, sessions: Sessions): NoteProposalItem[] {
+  return proposals.filter((p): p is OpenNoteProposal => p.status === status).map((p) => toNoteItem(p, now, sessions));
+}
+
+function unreviewedItems(notes: readonly Note[], unreadable: ReadonlyMap<string, number>, now: number): UnreviewedNotesItem[] {
+  return unreviewedGroups(notes, unreadable).map((g) => ({ kind: 'unreviewed-notes' as const, key: `unreviewed:${g.tokenId}`, ...g, meta: ago(g.at, now) }));
+}
+
 function newestFirst<T extends { at: string; key: string }>(items: T[]): T[] {
   return items.sort((a, b) => compareCodeUnits(b.at, a.at) || compareCodeUnits(a.key, b.key));
 }
 
-/** Every open request and `pending` Proposal, newest first. */
-export function needsYouItems(state: Requests, now: number, proposals: readonly AgentProposal[], sessions: Sessions): NeedsYouItem[] {
-  return newestFirst<NeedsYouItem>([...requestItems(state, now), ...withStatus(proposals, 'pending', now, sessions)]);
+/** Every open request, `pending` Proposal and Note Proposal, Query request, and each Agent's Unreviewed Notes, newest first. */
+export function needsYouItems(
+  state: Requests,
+  now: number,
+  proposals: readonly AgentProposal[],
+  sessions: Sessions,
+  more: MoreNeedsYou = {},
+): NeedsYouItem[] {
+  return newestFirst<NeedsYouItem>([
+    ...requestItems(state, now),
+    ...withStatus(proposals, 'pending', now, sessions),
+    ...noteItems(more.noteProposals ?? [], 'pending', now, sessions),
+    ...unreviewedItems(more.unreviewedNotes ?? [], more.unreadableUnreviewed ?? new Map(), now),
+    ...queryItems(state, now),
+  ]);
 }
 
 
@@ -168,7 +302,8 @@ export function groupNeedsYou(items: readonly NeedsYouItem[]): NeedsYouListItem[
   const groups = new Map<string, ConnectionRequestGroup>();
   const out: NeedsYouListItem[] = [];
   for (const item of newestFirst([...items])) {
-    if (item.kind === 'proposal') {
+    // Only Connection requests group; every other kind is an item of its own.
+    if (item.kind !== 'connection-request') {
       out.push(item);
       continue;
     }
@@ -193,34 +328,58 @@ export function groupNeedsYou(items: readonly NeedsYouItem[]): NeedsYouListItem[
   return out;
 }
 
-/** The `later` Proposals, under Later, newest first. */
-export function laterItems(proposals: readonly AgentProposal[], now: number, sessions: Sessions): ProposalItem[] {
-  return newestFirst(withStatus(proposals, 'later', now, sessions));
+/** The `later` Proposals and Note Proposals, under Not now, newest first. */
+export function laterItems(
+  proposals: readonly AgentProposal[],
+  now: number,
+  sessions: Sessions,
+  noteProposals: readonly AgentNoteProposal[] = [],
+): LaterItem[] {
+  return newestFirst<LaterItem>([...withStatus(proposals, 'later', now, sessions), ...noteItems(noteProposals, 'later', now, sessions)]);
 }
 
-/** The items of one session: its Connection requests, and the Proposals any of its backers filed in it. */
+/**
+ * The items of one session: its Connection requests and Query requests, the
+ * Proposals any of its backers filed in it, and the Note Proposals it filed.
+ * An Agent's Unreviewed Notes belong to no session.
+ */
 export function forSession<T extends NeedsYouItem>(items: readonly T[], sessionId: string): T[] {
-  return items.filter((item) =>
-    item.kind === 'connection-request' ? item.sessionId === sessionId : item.proposal.backers.some((b) => b.sessionId === sessionId),
-  );
+  // Each kind named, so a kind added later fails the typecheck here rather than landing on the wrong session.
+  return items.filter((item): boolean => {
+    switch (item.kind) {
+      case 'connection-request':
+      case 'query-request':
+        return item.sessionId === sessionId;
+      case 'proposal':
+        return item.proposal.backers.some((b) => b.sessionId === sessionId);
+      case 'note-proposal':
+        return item.proposal.sessionId === sessionId;
+      case 'unreviewed-notes':
+        return false;
+    }
+  });
 }
 
 /**
  * What Needs you holds per session, for the sidebar's session badge: its open
- * requests and the `pending` Proposals it backs, as a session page lists them.
+ * requests, its Query requests and the `pending` Proposals it backs, as a
+ * session page lists them.
  */
 export function needsYouBySession(
-  state: Pick<AgentAccessState, 'connectionRequests'> | null,
+  state: Requests,
   proposals: readonly AgentProposal[],
+  noteProposals: readonly AgentNoteProposal[] = [],
 ): Map<string, number> {
   const out = new Map<string, number>();
   const add = (sessionId: string) => out.set(sessionId, (out.get(sessionId) ?? 0) + 1);
   for (const r of state?.connectionRequests ?? []) add(r.sessionId);
+  for (const q of state?.queryRequests ?? []) add(q.sessionId);
   for (const p of proposals) {
     if (p.status !== 'pending') continue;
     // Backers are one per Agent, so a session backs a Proposal once.
     for (const b of p.backers) if (b.sessionId) add(b.sessionId);
   }
+  for (const p of noteProposals) if (p.status === 'pending' && p.sessionId) add(p.sessionId);
   return out;
 }
 

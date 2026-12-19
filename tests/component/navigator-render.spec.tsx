@@ -13,7 +13,6 @@ import {
 
 function mountNavigator(props: Partial<DbCollectionNavigatorProps> = {}) {
   const baseProps: DbCollectionNavigatorProps = {
-    connectionsWithTabs: new Set(),
     connections: [connectionFixture({ id: 'c1', name: 'Prod', color: '#1A6835' })],
     focusedConnectionId: 'c1',
     activeDbName: 'downlink',

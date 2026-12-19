@@ -150,7 +150,7 @@ test('Needs you in Databases mode: a request toast connects, and Proposals are d
           arguments: { connectionId, sourceDb: DB, sourceCollection: 'orders', sourceField, targetDb: DB, targetCollection, reason: `${sourceField} <b>holds</b> ${targetCollection}._id` },
         });
         expect(res.isError).toBeUndefined();
-        return (JSON.parse(textOf(res).split('\n')[1]!) as { proposalId: string }).proposalId;
+        return (JSON.parse(textOf(res).split('\n')[2]!) as { proposalId: string }).proposalId;
       };
       const customerProposal = await propose('customerId', 'customers');
       const sellerProposal = await propose('sellerId', 'sellers');
@@ -165,7 +165,7 @@ test('Needs you in Databases mode: a request toast connects, and Proposals are d
       // Add Reference Rule: for this Connection, and the Agent reads it as accepted.
       await strip.getByRole('button', { name: 'Add Reference Rule' }).click();
       await expect
-        .poll(async () => textOf(await client.callTool({ name: 'get_proposal', arguments: { proposalId: customerProposal } })).split('\n')[0])
+        .poll(async () => textOf(await client.callTool({ name: 'get_proposal', arguments: { proposalId: customerProposal } })).split('\n')[1])
         .toBe(JSON.stringify({ proposalId: customerProposal, status: 'accepted', savedFor: 'connection' }));
       const rules = await win.evaluate(
         (id) => (window as unknown as { atelier: Api }).atelier.refs.list({ connectionId: id }),
@@ -188,17 +188,17 @@ test('Needs you in Databases mode: a request toast connects, and Proposals are d
       await drawer.getByRole('button', { name: 'Close reference drawer' }).click();
       await expect(drawer).toHaveCount(0);
 
-      // The next one takes the strip; Never for this pair asks the app confirm first.
+      // The next one takes the strip; Decline asks the app confirm first.
       await expect(strip).toHaveAttribute('data-proposal-id', sellerProposal);
-      await strip.getByRole('button', { name: 'Never for this pair' }).click();
-      const confirm = win.getByRole('dialog', { name: 'Never for this pair?' });
+      await strip.getByRole('button', { name: 'Decline' }).click();
+      const confirm = win.getByRole('dialog', { name: 'Decline this Proposal?' });
       await confirm.getByRole('button', { name: 'Cancel' }).click();
       await expect(confirm).toHaveCount(0);
       expect(textOf(await client.callTool({ name: 'get_proposal', arguments: { proposalId: sellerProposal } }))).toContain('"status":"pending"');
-      await strip.getByRole('button', { name: 'Never for this pair' }).click();
-      await confirm.getByRole('button', { name: 'Never for this pair' }).click();
+      await strip.getByRole('button', { name: 'Decline' }).click();
+      await confirm.getByRole('button', { name: 'Decline' }).click();
       await expect
-        .poll(async () => textOf(await client.callTool({ name: 'get_proposal', arguments: { proposalId: sellerProposal } })).split('\n')[0])
+        .poll(async () => textOf(await client.callTool({ name: 'get_proposal', arguments: { proposalId: sellerProposal } })).split('\n')[1])
         .toContain('"status":"declined"');
       await expect(strip).toHaveCount(0);
     } finally {

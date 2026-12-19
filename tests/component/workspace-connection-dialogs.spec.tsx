@@ -23,7 +23,7 @@
 //      its own focus trap) but never exercises for Delete, whose dialog uses
 //      `returnFocusTo` directly.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor, within, titleBar } from '../helpers/render';
+import { render, screen, fireEvent, waitFor, within } from '../helpers/render';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import Workspace from '../../src/pages/Workspace';
@@ -106,10 +106,10 @@ describe('workspace connection dialogs (T3)', () => {
       // content a plain `<header>`, which — portalled straight under
       // `<body>`, outside any sectioning element — computes the same
       // implicit "banner" landmark role as AppShell's real header. Querying
-      // `titleBar()` (unscoped `getByRole('banner')`) again once the dialog
-      // is open would throw on that ambiguity, so the trigger reference is
-      // grabbed once, up front, and reused directly below instead.
-      const trigger = await titleBar().findByRole('button', { name: /^Connection: /i });
+      // the banner again once the dialog is open would throw on that
+      // ambiguity, so the trigger reference is grabbed once, up front, and
+      // reused directly below instead.
+      const trigger = await screen.findByRole('button', { name: 'Open connection' });
       await userEvent.click(trigger);
       const listbox = await screen.findByRole('listbox', { name: 'Connections' });
       await userEvent.click(within(listbox).getByRole('button', { name: 'Actions for Alpha' }));
@@ -152,7 +152,7 @@ describe('workspace connection dialogs (T3)', () => {
       });
       mountWorkspace();
 
-      const trigger = await titleBar().findByRole('button', { name: /^Connection: /i });
+      const trigger = await screen.findByRole('button', { name: 'Open connection' });
       await userEvent.click(trigger);
       await screen.findByRole('listbox', { name: 'Connections' });
       await userEvent.click(screen.getByRole('button', { name: 'Manage all' }));

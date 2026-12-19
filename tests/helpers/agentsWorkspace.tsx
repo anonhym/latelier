@@ -33,6 +33,11 @@ const ALL_HINTS_DISMISSED: FeatureHintDismissalState = {
 };
 
 export function agentState(over: Partial<AgentAccessState> = {}): AgentAccessState {
+  const state = agentStateBase(over);
+  return over.newAgentSetup ? state : { ...state, newAgentSetup: { serverName: 'latelier', templates: state.snippetTemplates } };
+}
+
+function agentStateBase(over: Partial<AgentAccessState>): AgentAccessState {
   return {
     ...AGENT_ACCESS_OFF,
     enabled: true,
@@ -50,7 +55,16 @@ export function agentState(over: Partial<AgentAccessState> = {}): AgentAccessSta
 }
 
 export function token(id: string, name: string, over: Partial<AgentTokenInfo> = {}): AgentTokenInfo {
-  return { id, name, createdAt: '2026-11-01T00:00:00.000Z', sessionCount: 0, emptySessionCount: 0, ...over };
+  return {
+    id,
+    name,
+    createdAt: '2026-11-01T00:00:00.000Z',
+    sessionCount: 0,
+    emptySessionCount: 0,
+    saveNotesUnreviewed: false,
+    unreviewedNoteCount: 0,
+    ...over,
+  };
 }
 
 export function liveSession(over: Partial<AgentSessionInfo> = {}): AgentSessionInfo {

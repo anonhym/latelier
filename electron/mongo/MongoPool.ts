@@ -15,6 +15,7 @@ import type {
   ProbeErrorCode,
   ProbeResult,
 } from '@shared/types';
+import { AGENT_OPEN_TIMEOUT_MS } from '../agent/agentLimits.ts';
 import { NotFoundError, ReadOnlyConnectionError, SystemError, ValidationError } from '../errors.ts';
 import type { Logger } from '../log.ts';
 import type { SecretsVault } from '../secrets/SecretsVault.ts';
@@ -443,18 +444,35 @@ export class MongoPool extends EventEmitter {
    * the driver's server-selection wait queue, so a `connect()` against a
    * server that stopped answering rejects at once instead of after the
    * selection timeout. A revocation or the app quitting must not wait that out.
+   *
+   * Its own, shorter timeouts (`AGENT_OPEN_TIMEOUT_MS`) bound the open and
+   * every later server selection, so a call that needs this client never waits
+   * the driver's 30 s default; X27 §6.4 promises an Agent far less.
    */
   async openAgentClient(id: string, signal?: AbortSignal): Promise<MongoClient> {
-    return this.openOwnClient(id, 2, 'agent client', signal);
+    // A lower limit the user set on the Connection is kept: the agent open never waits more than 5 s, and never longer than the user chose.
+    const conn = this.repo.findById(id);
+    const own = conn ? buildOptions(conn) : {};
+    const limit = (value: number | undefined) => Math.min(value ?? AGENT_OPEN_TIMEOUT_MS, AGENT_OPEN_TIMEOUT_MS);
+    return this.openOwnClient(id, 2, 'agent client', signal, {
+      serverSelectionTimeoutMS: limit(own.serverSelectionTimeoutMS),
+      connectTimeoutMS: limit(own.connectTimeoutMS),
+    });
   }
 
-  private async openOwnClient(id: string, maxPoolSize: number, label: string, signal?: AbortSignal): Promise<MongoClient> {
+  private async openOwnClient(
+    id: string,
+    maxPoolSize: number,
+    label: string,
+    signal?: AbortSignal,
+    extraOpts?: MongoClientOptions,
+  ): Promise<MongoClient> {
     const conn = this.repo.findById(id);
     if (!conn) throw new NotFoundError(`connection ${id} not found`);
     if (conn.ssh?.enabled) throw new ValidationError('SSH tunnels are not supported yet');
     if (signal?.aborted) throw new SystemError('DB_ERROR', `opening the ${label} was cancelled`);
     const { uri, opts } = this.connectArgs(id, conn);
-    const client = this.clientFactory(uri, { ...opts, maxPoolSize });
+    const client = this.clientFactory(uri, { ...opts, maxPoolSize, ...extraOpts });
     const closeQuietly = () =>
       client.close().catch((closeErr: unknown) => {
         this.log?.warn('mongo', `close failed (${label})`, {

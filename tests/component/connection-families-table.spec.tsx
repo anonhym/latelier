@@ -214,7 +214,6 @@ describe('Connection Switcher — the Family name', () => {
     render(
       <ConnectionSwitcher
         connections={CONNS}
-        focusedConnectionId="c1"
         onSwitch={vi.fn()}
         onManage={vi.fn()}
         onDisconnect={vi.fn()}
@@ -223,7 +222,7 @@ describe('Connection Switcher — the Family name', () => {
         onExpand={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: /Alpha/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open connection' }));
     const row = screen.getByRole('option', { name: 'Bravo' });
     expect(within(row).getByText('Acme')).toBeTruthy();
     expect(row.getAttribute('aria-describedby')).toBeTruthy();

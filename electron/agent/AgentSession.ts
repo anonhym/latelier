@@ -17,6 +17,7 @@ import { sessionRecordFailedLine } from './handshake.ts';
 import {
   OPEN_CONNECTION_KEY,
   acceptsFormElicitation,
+  acceptsUrlElicitation,
   clientInfoOf,
   envelopeClientInfo,
   openConnectionAnswer,
@@ -35,8 +36,6 @@ export const MAX_MESSAGE_BYTES = 1_048_576;
 export const READ_BUFFER_OVERFLOW_PREFIX = 'ReadBuffer exceeded maximum size';
 
 export { MAX_CLIENT_INFO_CHARS } from './openConnectionPause.ts';
-
-const SERVER_INFO = { name: 'latelier', version: '1' };
 
 /** The question has no fields: accepting is the answer. */
 const EMPTY_FORM = { type: 'object' as const, properties: {} };
@@ -57,6 +56,8 @@ export interface AgentSessionSnapshot {
 
 export interface AgentSessionDeps {
   socket: Socket;
+  /** The app's version, which `initialize` reports as the server's, so a client's log says which L'Atelier it talked to. */
+  appVersion: string;
   identity: AgentSessionIdentity;
   runner: AgentToolRunner;
   tools: readonly AgentTool[];
@@ -108,6 +109,11 @@ export class AgentSession {
   private clientInfo: ClientInfo = { clientName: null, clientVersion: null };
   private clientInfoStored = false;
   private reason: AgentSessionEndReason | null = null;
+  /** `tools/call` handlers that have not yet returned their answer to the SDK. */
+  private inFlight = 0;
+  private idleWaiters: Array<() => void> = [];
+  /** Set by a drain at quit: a call that arrives now is refused unread, so nothing starts after the user quit. */
+  private refusingNew = false;
 
   constructor(deps: AgentSessionDeps) {
     this.deps = deps;
@@ -188,6 +194,53 @@ export class AgentSession {
     this.markClosed();
   }
 
+  /** From now on a call that arrives is refused unread, so nothing starts after the user quit. */
+  refuseNewCalls(): void {
+    this.refusingNew = true;
+  }
+
+  /**
+   * Resolves once every running `tools/call` has handed its answer to the
+   * transport (and the transport has had a turn to write it), or after
+   * `budgetMs`, whichever is first. Closing after this ends the socket with
+   * the answers already queued ahead of the FIN. When `quit` fires while it
+   * waits, it waits at most `quit.budgetMs` more.
+   */
+  async drain(budgetMs: number, refuseNew = false, quit?: { signal: Promise<void>; budgetMs: number }): Promise<void> {
+    if (refuseNew) this.refusingNew = true;
+    if (this.inFlight > 0) {
+      const timers: NodeJS.Timeout[] = [];
+      let wake!: () => void;
+      const idle = new Promise<void>((resolve) => {
+        wake = resolve;
+        this.idleWaiters.push(resolve);
+      });
+      const expired = new Promise<void>((resolve) => {
+        const arm = (after: number): void => {
+          const timer = setTimeout(resolve, after);
+          timer.unref();
+          timers.push(timer);
+        };
+        arm(budgetMs);
+        if (quit) void quit.signal.then(() => arm(quit.budgetMs));
+      });
+      await Promise.race([idle, expired]);
+      for (const timer of timers) clearTimeout(timer);
+      // An expired wait must not leave its resolver behind for a later call to wake.
+      this.idleWaiters = this.idleWaiters.filter((waiter) => waiter !== wake);
+    }
+    // The SDK writes a handler's answer a turn after the handler returns.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+
+  private callFinished(): void {
+    this.inFlight -= 1;
+    if (this.inFlight > 0) return;
+    const waiters = this.idleWaiters;
+    this.idleWaiters = [];
+    for (const wake of waiters) wake();
+  }
+
   /** Immediate: nothing more is sent. */
   destroy(reason: AgentSessionEndReason): void {
     this.reason ??= reason;
@@ -199,7 +252,7 @@ export class AgentSession {
 
   /** One instance per era the connection tries: a probe that falls back to `initialize` builds a second one. */
   private buildServer(era: ProtocolEra): Server {
-    const server = new Server(SERVER_INFO, {
+    const server = new Server({ name: 'latelier', version: this.deps.appVersion }, {
       capabilities: { tools: {} },
       instructions: SERVER_INSTRUCTIONS,
       // On a 2025 connection the SDK would turn a pause into a held server-to-client request; the app never pauses there, and this makes sure.
@@ -211,19 +264,39 @@ export class AgentSession {
     server.setRequestHandler('tools/call', async (request, ctx) => {
       const modern = era === 'modern';
       const { envelope, inputResponses, droppedInputResponseKeys } = ctx.mcpReq;
+      if (this.refusingNew) {
+        // Still a call, so it still has its row: one per call, refusals included.
+        const refusedIdentity: AgentSessionIdentity = {
+          ...this.identity,
+          ...(modern ? envelopeClientInfo(envelope) : clientInfoOf(server.getClientVersion())),
+        };
+        return this.deps.runner.refuseAppStopped(refusedIdentity, request.params.name, request.params.arguments);
+      }
       // Per call: in the modern era nothing ties one request's client info to the next, and calls can overlap.
       const identity: AgentSessionIdentity = {
         ...this.identity,
         ...(modern ? envelopeClientInfo(envelope) : clientInfoOf(server.getClientVersion())),
       };
       const ask: AgentAskState = modern
-        ? { canAsk: acceptsFormElicitation(envelope), answer: openConnectionAnswer(inputResponses, droppedInputResponseKeys) }
+        ? {
+            canAsk: acceptsFormElicitation(envelope),
+            canAskUrl: acceptsUrlElicitation(envelope),
+            answer: openConnectionAnswer(inputResponses, droppedInputResponseKeys),
+          }
         : { canAsk: false, answer: 'none' };
-      const reply = await this.deps.runner.call(identity, request.params.name, request.params.arguments, ctx.mcpReq.signal, ask);
+      this.inFlight += 1;
+      let reply: Awaited<ReturnType<AgentToolRunner['call']>>;
+      try {
+        reply = await this.deps.runner.call(identity, request.params.name, request.params.arguments, ctx.mcpReq.signal, ask);
+      } finally {
+        this.callFinished();
+      }
       if (reply.kind === 'ask') {
-        return inputRequired({
-          inputRequests: { [OPEN_CONNECTION_KEY]: inputRequired.elicit({ message: reply.message, requestedSchema: EMPTY_FORM }) },
-        });
+        const request =
+          reply.url === null
+            ? inputRequired.elicit({ message: reply.message, requestedSchema: EMPTY_FORM })
+            : inputRequired.elicitUrl({ message: reply.message, url: reply.url });
+        return inputRequired({ inputRequests: { [OPEN_CONNECTION_KEY]: request } });
       }
       // After the response is queued: closing now would drop it.
       if (reply.closeSession) setImmediate(() => this.close(this.deps.refusedReason()));

@@ -20,16 +20,12 @@ export function announceCopied(result: AgentCopyResult, client: SnippetClient, n
   return true;
 }
 
-export type AgentTokenDialog = { kind: 'copy'; token: AgentTokenInfo } | { kind: 'rename'; token: AgentTokenInfo } | null;
+export type AgentTokenDialog = { kind: 'rename'; token: AgentTokenInfo } | null;
 
 export interface AgentTokenActions {
   dialog: AgentTokenDialog;
   closeDialog: () => void;
   busy: boolean;
-  /** Opens the client choice for Copy setup again… */
-  askCopySetup: (token: AgentTokenInfo) => void;
-  /** Regenerates the token after main's confirm, ending its live sessions, and copies the setup. */
-  copySetup: (token: AgentTokenInfo, client: SnippetClient) => Promise<void>;
   askRename: (token: AgentTokenInfo) => void;
   rename: (token: AgentTokenInfo, name: string) => Promise<boolean>;
   /** Asks in an app dialog, then revokes, which ends every session of that token. */
@@ -37,8 +33,8 @@ export interface AgentTokenActions {
 }
 
 /**
- * An Agent's menu (X30 §3, §5.3): Copy setup again…, Rename…, Revoke…. Shared
- * by the sidebar row and the Agent page. Main owns every confirm that guards
+ * An Agent's menu (X30 §3, §5.3): Rename… and Revoke…, beside Copy setup again…,
+ * which opens the Connect panel instead. Shared by the sidebar row and the Agent page. Main owns every confirm that guards
  * the token; the renderer only asks.
  */
 export function useAgentTokenActions(): AgentTokenActions {
@@ -46,20 +42,7 @@ export function useAgentTokenActions(): AgentTokenActions {
   const [busy, setBusy] = React.useState(false);
 
   const closeDialog = React.useCallback(() => setDialog(null), []);
-  const askCopySetup = React.useCallback((token: AgentTokenInfo) => setDialog({ kind: 'copy', token }), []);
   const askRename = React.useCallback((token: AgentTokenInfo) => setDialog({ kind: 'rename', token }), []);
-
-  const copySetup = React.useCallback(async (token: AgentTokenInfo, client: SnippetClient) => {
-    setBusy(true);
-    try {
-      const result = await api.agentAccess.copySetup({ id: token.id, client });
-      if (announceCopied(result, client, token.name)) setDialog(null);
-    } catch (err) {
-      notify.error(getErrorMessage(err, 'Could not copy the setup.'));
-    } finally {
-      setBusy(false);
-    }
-  }, []);
 
   const rename = React.useCallback(async (token: AgentTokenInfo, name: string) => {
     setBusy(true);
@@ -91,7 +74,7 @@ export function useAgentTokenActions(): AgentTokenActions {
   }, []);
 
   return React.useMemo(
-    () => ({ dialog, closeDialog, busy, askCopySetup, copySetup, askRename, rename, revoke }),
-    [dialog, closeDialog, busy, askCopySetup, copySetup, askRename, rename, revoke],
+    () => ({ dialog, closeDialog, busy, askRename, rename, revoke }),
+    [dialog, closeDialog, busy, askRename, rename, revoke],
   );
 }

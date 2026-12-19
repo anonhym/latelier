@@ -1,4 +1,5 @@
 import type { ZodError } from 'zod';
+import { invalidInputText } from './invalidInput.ts';
 import { echoKey } from './safeText.ts';
 
 /**
@@ -56,11 +57,39 @@ function kindPhrase(value: unknown): string {
   return withArticle(Array.isArray(value) ? 'array' : typeof value);
 }
 
-function bound(side: 'max' | 'min', origin: string, limit: number | bigint, inclusive: boolean): string {
+/** What one issue says: where, what is wrong, what would have been accepted. */
+interface IssueText {
+  input: string;
+  problem: string;
+  accepted: string;
+}
+
+type Side = 'max' | 'min';
+
+/** The bound as a phrase that follows "a string of", "an array of" or "a number of". */
+function boundPhrase(side: Side, limit: number | bigint, inclusive: boolean): string {
   const sign = side === 'max' ? (inclusive ? 'at most' : 'less than') : inclusive ? 'at least' : 'more than';
-  if (origin === 'string') return `must be ${sign} ${limit} ${limit === 1 ? 'character' : 'characters'}`;
-  if (origin === 'array' || origin === 'set') return `must have ${sign} ${limit} ${limit === 1 ? 'item' : 'items'}`;
-  return `must be ${sign} ${limit}`;
+  return `${sign} ${limit}`;
+}
+
+/** The unit a bound counts, in the singular or plural the number needs. */
+function unitOf(origin: string, limit: number | bigint): string {
+  const one = limit === 1 || limit === 1n;
+  if (origin === 'string') return one ? ' character' : ' characters';
+  if (origin === 'array' || origin === 'set') return one ? ' item' : ' items';
+  return '';
+}
+
+function boundText(side: Side, issue: { origin: string }, limit: number | bigint, inclusive: boolean): Pick<IssueText, 'problem' | 'accepted'> {
+  const { origin } = issue;
+  const phrase = `${boundPhrase(side, limit, inclusive)}${unitOf(origin, limit)}`;
+  if (origin === 'string') {
+    return { problem: side === 'max' ? 'is too long' : 'is too short', accepted: `A string of ${phrase} is accepted` };
+  }
+  if (origin === 'array' || origin === 'set') {
+    return { problem: side === 'max' ? 'has too many items' : 'has too few items', accepted: `An array of ${phrase} is accepted` };
+  }
+  return { problem: side === 'max' ? 'is too large' : 'is too small', accepted: `A number ${phrase} is accepted` };
 }
 
 /** A filter, projection or sort, or one stage of a pipeline: each must be a JSON object. */
@@ -69,47 +98,72 @@ function isObjectField(path: readonly PropertyKey[]): boolean {
   return path.length === 2 && path[0] === 'pipeline' && typeof path[1] === 'number';
 }
 
+function capitalise(text: string): string {
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+}
+
+const CONNECTION_ID_ACCEPTED = 'A Connection id from list_connections is accepted';
+
+function isConnectionId(path: readonly PropertyKey[]): boolean {
+  return path[path.length - 1] === 'connectionId';
+}
+
+/** What the schema says would have been accepted when it does not say more than the tool's own listing does. */
+const SEE_SCHEMA = "The tool's inputSchema in tools/list says what is accepted";
+
 /** What is wrong at one path, in words that hold nothing the Agent sent. */
-function problemOf(issue: Issue, ctx: ZodDescribeContext): string {
+function problemOf(issue: Issue, ctx: ZodDescribeContext): Pick<IssueText, 'problem' | 'accepted'> {
   switch (issue.code) {
     case 'too_big':
-      return bound('max', issue.origin, issue.maximum, issue.inclusive ?? true);
+      return boundText('max', issue, issue.maximum, issue.inclusive ?? true);
     case 'too_small':
-      return bound('min', issue.origin, issue.minimum, issue.inclusive ?? true);
+      return boundText('min', issue, issue.minimum, issue.inclusive ?? true);
     case 'invalid_type': {
-      if (issue.expected === 'int') return 'must be an integer';
-      if (valueAt(ctx.input, issue.path) === undefined) return `required ${issue.expected}`;
-      return `must be ${withArticle(issue.expected)}`;
+      if (issue.expected === 'int') return { problem: 'is not an integer', accepted: 'An integer is accepted' };
+      const accepted = isConnectionId(issue.path)
+        ? CONNECTION_ID_ACCEPTED
+        : `${capitalise(withArticle(issue.expected))} is accepted`;
+      const sent = valueAt(ctx.input, issue.path);
+      return sent === undefined ? { problem: 'is required', accepted } : { problem: `is ${kindPhrase(sent)}`, accepted };
     }
     case 'invalid_format':
-      if (issue.format === 'uuid' && issue.path[issue.path.length - 1] === 'connectionId') {
-        return 'must be a Connection id from list_connections';
+      if (issue.format === 'uuid' && isConnectionId(issue.path)) {
+        return { problem: 'is not a Connection id', accepted: CONNECTION_ID_ACCEPTED };
       }
-      return issue.code;
+      return { problem: `is not a valid ${issue.format}`, accepted: `A value in the ${issue.format} format is accepted` };
+    case 'invalid_value':
+      // The values are the schema's own, never the Agent's.
+      return { problem: 'is not an accepted value', accepted: `One of ${issue.values.map(String).join(', ')} is accepted` };
     case 'custom':
-      if (isObjectField(issue.path)) return `must be a JSON object, not ${kindPhrase(valueAt(ctx.input, issue.path))}`;
-      return issue.code;
+      if (isObjectField(issue.path)) {
+        return { problem: `is ${kindPhrase(valueAt(ctx.input, issue.path))}`, accepted: 'A JSON object is accepted' };
+      }
+      return { problem: 'is not valid', accepted: SEE_SCHEMA };
     default:
-      return issue.code;
+      return { problem: 'is not valid', accepted: SEE_SCHEMA };
   }
 }
 
-function describeIssue(issue: Issue, ctx: ZodDescribeContext): string {
+function describeIssue(issue: Issue, ctx: ZodDescribeContext): IssueText {
   const path = pathText(issue.path);
+  const input = path === '' ? 'input' : path;
   if (issue.code === 'unrecognized_keys') {
     const shown = issue.keys.slice(0, MAX_UNKNOWN_KEYS).map((key) => echoKey(key));
     const more = issue.keys.length - shown.length;
     const names = `${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
-    const allowed = ctx.allowedKeys.length === 0 ? '' : `; allowed: ${ctx.allowedKeys.join(', ')}`;
-    return `${path === '' ? '' : `${path}: `}unknown field ${names}${allowed}`;
+    const accepted = ctx.allowedKeys.length === 0 ? 'No fields are accepted' : `The fields accepted are: ${ctx.allowedKeys.join(', ')}`;
+    return { input, problem: `has ${issue.keys.length === 1 ? 'the unknown field' : 'the unknown fields'} ${names}`, accepted };
   }
-  return `${path === '' ? 'input' : path}: ${problemOf(issue, ctx)}`;
+  return { input, ...problemOf(issue, ctx) };
 }
 
-/** Up to five issues, `<path>: <what is wrong>`, joined by semicolons. */
+/** Up to five issues, each `<input>: <what is wrong>. <what is accepted>.` (X27 §9.4), one after another. */
 export function describeZodIssues(err: ZodError, ctx: ZodDescribeContext): string {
   return err.issues
     .slice(0, MAX_ISSUES)
-    .map((issue) => describeIssue(issue, ctx))
-    .join('; ');
+    .map((issue) => {
+      const text = describeIssue(issue, ctx);
+      return invalidInputText(text.input, text.problem, text.accepted);
+    })
+    .join(' ');
 }

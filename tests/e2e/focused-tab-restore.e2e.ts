@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import {
   baseConnInput,
   freshUserData,
@@ -6,17 +6,30 @@ import {
   stopAllMemoryServers,
   withAppOnUserData,
 } from '../helpers/e2eApp';
-import { WorkspacePage } from './pages';
 import fs from 'node:fs';
 
 test.afterAll(stopAllMemoryServers);
 
 /**
+ * The Focused Tab's Connection, read where the chrome states it: the selected
+ * tab's accessible name ends `— {Connection}`, and the status bar names it.
+ * The tablist scope keeps the sidebar's own selected `Databases` segment out.
+ */
+async function expectFocusedConnection(win: Page, name: string) {
+  await expect(win.getByRole('tablist', { name: 'Open tabs' }).getByRole('tab', { selected: true })).toHaveAttribute(
+    'aria-label',
+    new RegExp(`— ${name}`),
+    { timeout: 10_000 },
+  );
+  await expect(win.getByTestId('status-bar')).toContainText(name);
+}
+
+/**
  * X16.1, spec §4.7 — launch restores the tab set as persisted, and the
  * Focused Tab (`is_active`) is where the Data View's Connection comes from.
  * Modeled on `workspace-restore.e2e.ts`'s quit + relaunch shape, but asserting
- * the *rendered* Data View on the second launch (TitleBar name, which tab is
- * selected), not just the raw tab rows.
+ * the *rendered* Data View on the second launch (the Connection in the tab
+ * and the status bar, which tab is selected), not just the raw tab rows.
  *
  * The Focused Tab is deliberately the second tab opened, so a restore that
  * followed strip order rather than `is_active` would land on the wrong one.
@@ -29,7 +42,6 @@ test('restores the same Focused Tab, runs it and focuses its filter, across a qu
     await withAppOnUserData(userDataDir, async (app) => {
       const win = await app.firstWindow();
       await win.waitForLoadState('domcontentloaded');
-      const ws = new WorkspacePage(win);
 
       await win.evaluate(async (input) => {
         const api = (window as unknown as {
@@ -83,7 +95,7 @@ test('restores the same Focused Tab, runs it and focuses its filter, across a qu
       // artifact of the tabs having been opened this session.
       await win.reload();
       await win.waitForLoadState('domcontentloaded');
-      await expect(ws.switcher.triggerNamed('E2E Target')).toBeVisible({ timeout: 10_000 });
+      await expectFocusedConnection(win, 'E2E Target');
       await expect(win.getByRole('tab', { name: /beta/ })).toHaveAttribute('aria-selected', 'true');
     });
 
@@ -91,11 +103,10 @@ test('restores the same Focused Tab, runs it and focuses its filter, across a qu
     await withAppOnUserData(userDataDir, async (app) => {
       const win = await app.firstWindow();
       await win.waitForLoadState('domcontentloaded');
-      const ws = new WorkspacePage(win);
 
       // The Connection is named because the Focused Tab names it — nothing
       // else persists the choice.
-      await expect(ws.switcher.triggerNamed('E2E Target')).toBeVisible({ timeout: 10_000 });
+      await expectFocusedConnection(win, 'E2E Target');
       await expect(win.getByRole('tab', { name: /alpha/ })).toBeVisible();
       await expect(win.getByRole('tab', { name: /beta/ })).toHaveAttribute('aria-selected', 'true');
       await expect(win.getByRole('tab', { name: /alpha/ })).toHaveAttribute(

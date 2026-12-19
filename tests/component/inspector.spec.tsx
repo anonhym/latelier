@@ -85,7 +85,7 @@ function mountWorkspace(options: { view?: CollectionView; builderCollapsed?: boo
 }
 
 const ready = async () => {
-  await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('Prod'));
+  await waitFor(() => expect(screen.getByTestId('status-bar').textContent).toContain('Prod'));
 };
 const strip = () => screen.queryByRole('tablist', { name: 'Inspector view' });
 const filterInput = () => document.getElementById('query-bar-filter') as HTMLTextAreaElement;

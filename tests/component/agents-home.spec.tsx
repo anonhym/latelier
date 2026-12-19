@@ -10,6 +10,7 @@ import { AgentsHome } from '../../src/features/agents/AgentsHome';
 import { useConnectionActivity } from '../../src/features/agents/useConnectionActivity';
 import { NEEDS_YOU_EMPTY } from '../../src/features/agents/NeedsYouList';
 import { resetProposalStore, setOpenProposals } from '../../src/features/agents/proposalStore';
+import { refreshUnreviewedNotes, resetUnreviewedNotesStore } from '../../src/features/agents/unreviewedNotesStore';
 import { backer, proposal } from '../helpers/agentProposalFixture';
 import type { IpcApi } from '@shared/ipc';
 import type { AgentAccessState, AgentCallSummary, AgentConnectionRequest, AgentSessionRow, ConnectionSummary } from '@shared/types';
@@ -18,6 +19,7 @@ afterEach(() => {
   notifications.clean();
   uninstallAtelierMock();
   resetProposalStore();
+  resetUnreviewedNotesStore();
   vi.restoreAllMocks();
 });
 
@@ -67,16 +69,17 @@ const call = (over: Partial<AgentCallSummary>): AgentCallSummary => ({
   serverCode: null,
   codeName: null,
   truncated: false,
+  appliedLimits: null,
   ...over,
 });
 
 /** Home as the Workspace draws it: the activity is read above it, for the run. */
-function HomeWithActivity(props: Omit<React.ComponentProps<typeof AgentsHome>, 'activity'>) {
-  const activity = useConnectionActivity(
+function HomeWithActivity(props: Omit<React.ComponentProps<typeof AgentsHome>, 'activity' | 'onRetryActivity'>) {
+  const { activity, retry } = useConnectionActivity(
     React.useMemo(() => props.connections.map((c) => c.id), [props.connections]),
     true,
   );
-  return <AgentsHome {...props} activity={activity} />;
+  return <AgentsHome {...props} activity={activity} onRetryActivity={retry} />;
 }
 
 function mount(
@@ -105,7 +108,7 @@ function mount(
   });
   const onNavigate = vi.fn();
   const openConnection = vi.fn();
-  const props = { connections: opts.connections ?? CONNECTIONS, onNavigate, openConnection };
+  const props = { connections: opts.connections ?? CONNECTIONS, onNavigate, openConnection, onOpenQuery: vi.fn() };
   const view = render(<HomeWithActivity state={opts.state ?? agentState()} {...props} />);
   return {
     api,
@@ -129,6 +132,40 @@ describe('Agents Home', () => {
     document.body.textContent = '';
     mount({ state: agentState({ sessions: [liveSession({ id: 'a' }), liveSession({ id: 'b', tokenId: 't2' })] }) });
     expect(screen.getByTestId('agents-status-line').textContent).toBe('Agent Access is on · 2 live sessions from 2 Agents');
+  });
+
+  describe('the Agent Access switch', () => {
+    it('is in the header with the same label as Setup, and turning it off asks nothing', async () => {
+      const disable = vi.fn(async () => ({ enabled: false as const }));
+      const requestEnable = vi.fn(async () => ({ enabled: true }));
+      mount({ agentAccess: { disable, requestEnable } });
+      const header = screen.getByTestId('agents-home-access');
+      const sw = within(header).getByRole('switch', { name: 'Agent Access' }) as HTMLInputElement;
+      expect(sw.checked).toBe(true);
+      fireEvent.click(sw);
+      await waitFor(() => expect(disable).toHaveBeenCalledTimes(1));
+      expect(requestEnable).not.toHaveBeenCalled();
+      // No confirmation of ours: the only dialog is main's, and it is not asked for here.
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('toggles from a click on its visible label', async () => {
+      const disable = vi.fn(async () => ({ enabled: false as const }));
+      mount({ agentAccess: { disable, requestEnable: vi.fn(async () => ({ enabled: true })) } });
+      fireEvent.click(within(screen.getByTestId('agents-home-access')).getByText('Agent Access'));
+      await waitFor(() => expect(disable).toHaveBeenCalledTimes(1));
+    });
+
+    it('turns on through the existing enable path, which main confirms', async () => {
+      const disable = vi.fn(async () => ({ enabled: false as const }));
+      const requestEnable = vi.fn(async () => ({ enabled: true }));
+      mount({ state: agentState({ enabled: false }), agentAccess: { disable, requestEnable } });
+      const sw = within(screen.getByTestId('agents-home-access')).getByRole('switch', { name: 'Agent Access' }) as HTMLInputElement;
+      expect(sw.checked).toBe(false);
+      fireEvent.click(sw);
+      await waitFor(() => expect(requestEnable).toHaveBeenCalledTimes(1));
+      expect(disable).not.toHaveBeenCalled();
+    });
   });
 
   describe('the setup checklist', () => {
@@ -183,6 +220,33 @@ describe('Agents Home', () => {
       expect(screen.getByText('An Agent sees a Connection only while it is shared and open.')).toBeTruthy();
     });
 
+    it('filters the table by name, says so when nothing matches, and offers Open on a closed one', () => {
+      const { openConnection } = mount();
+      const ids = () => screen.getAllByTestId('agents-connection-row').map((r) => r.dataset.connectionId);
+      fireEvent.change(screen.getByRole('textbox', { name: 'Filter connections' }), { target: { value: ' SHOP ' } });
+      expect(ids()).toEqual(['c-shop']);
+      fireEvent.click(within(row('Shop (prod)')).getByRole('button', { name: 'Open Shop (prod)' }));
+      expect(openConnection).toHaveBeenCalledWith('c-shop');
+      fireEvent.change(screen.getByRole('textbox', { name: 'Filter connections' }), { target: { value: 'zzz' } });
+      expect(screen.queryAllByTestId('agents-connection-row')).toEqual([]);
+      expect(screen.getByText(/No connection matches/)).toBeTruthy();
+    });
+
+    it('sorts by a column header: ascending, descending, then back to the default order', () => {
+      mount();
+      const ids = () => screen.getAllByTestId('agents-connection-row').map((r) => r.dataset.connectionId);
+      const header = screen.getByRole('button', { name: 'Sort by Connection' });
+      fireEvent.click(header);
+      expect(ids()).toEqual(['c-arch', 'c-local', 'c-rep', 'c-shop']);
+      expect(screen.getByRole('columnheader', { name: /Connection/ }).getAttribute('aria-sort')).toBe('ascending');
+      fireEvent.click(header);
+      expect(ids()).toEqual(['c-shop', 'c-rep', 'c-local', 'c-arch']);
+      fireEvent.click(header);
+      expect(ids()).toEqual(['c-local', 'c-shop', 'c-arch', 'c-rep']);
+      fireEvent.click(screen.getByRole('button', { name: 'Sort by Status' }));
+      expect(ids().slice(0, 2).sort()).toEqual(['c-local', 'c-rep']);
+    });
+
     it("shows a shared Connection's privilege as a pill", () => {
       mount({ state: agentState({ privilege: { 'c-local': { kind: 'beyond-read', roles: ['readWrite'] } } }) });
       expect(within(row('Local dev')).getByText('can write')).toBeTruthy();
@@ -207,7 +271,31 @@ describe('Agents Home', () => {
       expect(row('Local dev').dataset.requested).toBeUndefined();
       fireEvent.click(within(shop).getByRole('button', { name: 'Open Shop (prod)' }));
       expect(openConnection).toHaveBeenCalledWith('c-shop');
-      expect(within(row('Archive 2023')).queryByRole('button', { name: /^Open/ })).toBeNull();
+      // Open is on every closed Connection, not an open one.
+      expect(within(row('Archive 2023')).getByRole('button', { name: 'Open Archive 2023' })).toBeTruthy();
+      expect(within(row('Local dev')).queryByRole('button', { name: /^Open/ })).toBeNull();
+    });
+
+    it('opens a closed, unshared Connection from its row without sharing it', async () => {
+      const setShared = vi.fn(async ({ shared }: { shared: boolean }) => ({ shared }));
+      const { openConnection } = mount({ agentAccess: { setShared } });
+      fireEvent.click(within(row('Archive 2023')).getByRole('button', { name: 'Open Archive 2023' }));
+      expect(openConnection).toHaveBeenCalledWith('c-arch');
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      expect(setShared).not.toHaveBeenCalled();
+    });
+
+    it('says Connecting… and Error from the Connection status, with Open again only on the failed one', () => {
+      mount({
+        connections: [
+          connectionFixture({ id: 'c-slow', name: 'Slow one', status: 'connecting', shareWithAgents: true }),
+          connectionFixture({ id: 'c-bad', name: 'Broken one', status: 'error', shareWithAgents: false }),
+        ],
+      });
+      expect(within(row('Slow one')).getByText('Connecting…')).toBeTruthy();
+      expect(within(row('Slow one')).queryByRole('button', { name: /^Open/ })).toBeNull();
+      expect(within(row('Broken one')).getByText('Error')).toBeTruthy();
+      expect(within(row('Broken one')).getByRole('button', { name: 'Open Broken one' })).toBeTruthy();
     });
 
     it('derives Used now by and Last Agent call from the log, and follows new calls', async () => {
@@ -243,6 +331,66 @@ describe('Agents Home', () => {
       // No call yet: nothing to open.
       expect(within(row('Reports replica')).getByText('never')).toBeTruthy();
       expect(within(row('Reports replica')).queryByRole('button', { name: /never/ })).toBeNull();
+    });
+
+    it('says "could not read" for a Connection whose log failed, with a Retry that reads it again', async () => {
+      let failing = true;
+      const listCalls = vi.fn(async (q: { connectionId?: string }) => {
+        if (q.connectionId === 'c-shop' && failing) throw new Error('database is locked');
+        return q.connectionId === 'c-shop' ? [call({ id: 'k9', connectionId: 'c-shop', ts: minutesAgo(3) })] : [];
+      });
+      mount({ state: agentState(), agentAccess: { listCalls: listCalls as never } });
+      const shop = row('Shop (prod)');
+      expect(await within(shop).findByText('could not read')).toBeTruthy();
+      // It is not "never": nothing is known, and the cell is no link to an activity page.
+      expect(within(shop).queryByText('never')).toBeNull();
+      expect(within(shop).queryByRole('button', { name: /show Shop \(prod\) in All activity/ })).toBeNull();
+      // A Connection that read fine is unaffected.
+      expect(within(row('Reports replica')).getByText('never')).toBeTruthy();
+      failing = false;
+      fireEvent.click(within(shop).getByRole('button', { name: /retry/i }));
+      expect(await within(shop).findByRole('button', { name: /[23]m ago/ })).toBeTruthy();
+      expect(within(shop).queryByText('could not read')).toBeNull();
+      expect(within(shop).queryByRole('button', { name: /retry/i })).toBeNull();
+    });
+
+    it('keeps saying could not read while a Retry is out, and a second press is no second read', async () => {
+      let release!: () => void;
+      let failing = true;
+      const held = new Promise<void>((r) => (release = r));
+      const listCalls = vi.fn(async (q: { connectionId?: string }) => {
+        if (q.connectionId !== 'c-shop') return [];
+        if (failing) throw new Error('database is locked');
+        await held;
+        return [];
+      });
+      mount({ state: agentState(), agentAccess: { listCalls: listCalls as never } });
+      const shop = row('Shop (prod)');
+      await within(shop).findByText('could not read');
+      failing = false;
+      const before = listCalls.mock.calls.length;
+      fireEvent.click(within(shop).getByRole('button', { name: /retry/i }));
+      fireEvent.click(within(shop).getByRole('button', { name: /retry/i }));
+      await waitFor(() => expect(listCalls.mock.calls.length).toBe(before + 1));
+      // Nothing is known yet: never "never".
+      expect(within(shop).getByText('could not read')).toBeTruthy();
+      expect(within(shop).queryByText('never')).toBeNull();
+      await act(async () => release());
+      // Only a read that found no calls may say never.
+      expect(await within(shop).findByText('never')).toBeTruthy();
+      expect(listCalls.mock.calls.length).toBe(before + 1);
+    });
+
+    it('a live call replaces a failed read with the call it saw', async () => {
+      const listCalls = vi.fn(async (q: { connectionId?: string }) => {
+        if (q.connectionId === 'c-shop') throw new Error('database is locked');
+        return [];
+      });
+      const { pushCall } = mount({ state: agentState(), agentAccess: { listCalls: listCalls as never } });
+      expect(await within(row('Shop (prod)')).findByText('could not read')).toBeTruthy();
+      pushCall(call({ id: 'live', connectionId: 'c-shop', ts: minutesAgo(0) }));
+      expect(await within(row('Shop (prod)')).findByRole('button', { name: /just now/ })).toBeTruthy();
+      expect(within(row('Shop (prod)')).queryByText('could not read')).toBeNull();
     });
 
     it('reads past a short page while calls are still inside the window', async () => {
@@ -289,7 +437,7 @@ describe('Agents Home', () => {
       expect(items[1]!.textContent).toContain('claude-code · ~/Projects/shop-api · 9m ago · find on shop.orders');
       fireEvent.click(within(items[1]!).getByRole('button', { name: 'Open Shop (prod)' }));
       expect(openConnection).toHaveBeenCalledWith('c-shop');
-      fireEvent.click(within(items[0]!).getByRole('button', { name: 'Not now' }));
+      fireEvent.click(within(items[0]!).getByRole('button', { name: /^Not now: / }));
       await waitFor(() => expect(dismissRequest).toHaveBeenCalledWith({ sessionId: 's-new', connectionId: 'c-local' }));
     });
 
@@ -313,7 +461,7 @@ describe('Agents Home', () => {
       expect(screen.getAllByTestId('needs-you-request')).toHaveLength(1);
       fireEvent.click(within(group).getByRole('button', { name: 'Open Shop (prod)' }));
       expect(openConnection).toHaveBeenCalledWith('c-shop');
-      fireEvent.click(within(group).getByRole('button', { name: 'Not now for all' }));
+      fireEvent.click(within(group).getByRole('button', { name: /^Not now for all: / }));
       await waitFor(() => expect(dismissRequest).toHaveBeenCalledTimes(3));
       expect(dismissRequest).toHaveBeenCalledWith({ sessionId: 's1', connectionId: 'c-shop' });
       expect(dismissRequest).toHaveBeenCalledWith({ sessionId: 's2', connectionId: 'c-shop' });
@@ -331,7 +479,7 @@ describe('Agents Home', () => {
         }),
         agentAccess: { dismissRequest },
       });
-      const all = within(screen.getByTestId('needs-you-request-group')).getByRole('button', { name: 'Not now for all' }) as HTMLButtonElement;
+      const all = within(screen.getByTestId('needs-you-request-group')).getByRole('button', { name: /^Not now for all: / }) as HTMLButtonElement;
       fireEvent.click(all);
       await waitFor(() => expect(all.disabled).toBe(true));
       await waitFor(() => expect(dismissRequest).toHaveBeenCalledTimes(3));
@@ -345,7 +493,7 @@ describe('Agents Home', () => {
         throw new Error('main said no');
       });
       mount({ state: agentState({ connectionRequests: [request({ sessionId: 's1' })] }), agentAccess: { dismissRequest } });
-      fireEvent.click(within(screen.getByTestId('needs-you-request')).getByRole('button', { name: 'Not now' }));
+      fireEvent.click(within(screen.getByTestId('needs-you-request')).getByRole('button', { name: /^Not now: / }));
       expect(await screen.findByText('main said no')).toBeTruthy();
       expect(screen.getAllByText(/main said no/)).toHaveLength(1);
     });
@@ -381,5 +529,22 @@ describe('Home: a Proposal in Needs you', () => {
     fireEvent.click(goneReview);
     expect(goneReview.getAttribute('aria-expanded')).toBe('true');
     expect(within(gone!).getByTestId('proposal-card')).toBeTruthy();
+  });
+});
+
+describe('Home: Unreviewed Notes in Needs you', () => {
+  it('lists an Agent whose Unreviewed Notes cannot be opened, and Review opens the dialog that deletes them', async () => {
+    mount();
+    installAtelierMock({
+      notes: { listUnreviewed: async () => ({ notes: [], unreadable: [{ tokenId: 'gone', count: 2 }] }) },
+    });
+    await act(async () => {
+      await refreshUnreviewedNotes();
+    });
+    const rows = await screen.findAllByTestId('needs-you-unreviewed');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.dataset.tokenId).toBe('gone');
+    fireEvent.click(within(rows[0]!).getByRole('button', { name: /Review/ }));
+    expect((await screen.findByTestId('unreadable-unreviewed')).textContent).toContain('2 notes cannot be opened');
   });
 });

@@ -21,7 +21,7 @@ describe('the Proposal check', () => {
       targetCollection,
       reason: 'the values look like customer ids',
     });
-    return (JSON.parse(textOf(r).split('\n')[1]!) as { proposalId: string }).proposalId;
+    return (JSON.parse(textOf(r).split('\n')[2]!) as { proposalId: string }).proposalId;
   }
 
   let clock = Date.parse('2026-11-27T10:00:00.000Z');
@@ -98,7 +98,7 @@ describe('the Proposal check', () => {
       targetField: 'label',
       reason: 'labels match',
     });
-    const id = (JSON.parse(textOf(r).split('\n')[1]!) as { proposalId: string }).proposalId;
+    const id = (JSON.parse(textOf(r).split('\n')[2]!) as { proposalId: string }).proposalId;
     expect(await f.h.proposals.check(id)).toMatchObject({ kind: 'sampled', sampled: 1, resolved: 0 });
   });
 

@@ -116,11 +116,12 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe('swallowed errors in src/', () => {
+  // Parses every file of src/, which takes over 5s on a slow CI runner.
   it('finds no empty catch and no .catch or .then rejection handler that drops the error', () => {
     const hits = sourceFiles('src')
       .flatMap((f) => findSwallowedErrors(f, readFileSync(f, 'utf8')));
     expect(hits).toEqual([]);
-  });
+  }, 30_000);
 
   it('flags each swallowing shape', () => {
     const src = [

@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, titleBar, waitFor, within, fireEvent, act } from '../helpers/render';
+import { render, screen, statusBar, waitFor, within, fireEvent, act } from '../helpers/render';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useNavigationType } from 'react-router-dom';
 import {
@@ -135,7 +135,7 @@ async function openViaPalette(name: string) {
 }
 
 async function openSwitcher() {
-  const trigger = await screen.findByRole('button', { name: /^Connection: Prod — US East/i });
+  const trigger = await screen.findByRole('button', { name: 'Open connection' });
   await userEvent.click(trigger);
   return screen.findByRole('listbox', { name: 'Connections' });
 }
@@ -252,7 +252,7 @@ describe('command palette connection opening', () => {
 
     render(app(['/workspace']));
 
-    await waitFor(() => expect(titleBar().getByText('Staging')).toBeTruthy());
+    await waitFor(() => expect(statusBar().getByText(/^Staging( ·|$)/)).toBeTruthy());
     await screen.findByLabelText('Close orders');
 
     await openViaPalette('Staging');
@@ -277,8 +277,8 @@ describe('command palette connection opening', () => {
 
     await waitFor(() => expect(screen.queryByText('connection detail screen')).toBeNull());
     await waitFor(() => expect(connect).toHaveBeenCalledWith('c3'));
-    // No tab was opened (§4.6): the breadcrumb asks for a collection.
-    expect(titleBar().getByRole('button', { name: 'Choose a collection…' })).toBeTruthy();
+    // No tab was opened (§4.6): the canvas asks for a collection.
+    expect(screen.getByRole('button', { name: /^Search collections (⌘P|Ctrl\+P)/ })).toBeTruthy();
   });
 
   it('opening the Connection that owns the persisted tabs, from OUTSIDE /workspace, destroys none of them', async () => {
@@ -304,7 +304,7 @@ describe('command palette connection opening', () => {
     await openViaPalette('Prod — US East');
 
     await waitFor(() => expect(screen.queryByText('connection detail screen')).toBeNull());
-    await waitFor(() => expect(titleBar().getByText('Prod — US East')).toBeTruthy());
+    await waitFor(() => expect(statusBar().getByText(/^Prod — US East( ·|$)/)).toBeTruthy());
     // Give any (bugged) in-flight teardown a chance to run before asserting
     // it never did.
     await act(async () => {
@@ -350,7 +350,7 @@ describe('command palette connection opening', () => {
     expect(closeSpy).not.toHaveBeenCalled();
     expect(screen.getByLabelText('Close orders')).toBeTruthy();
     // The Focused Tab never moved, so the TitleBar still names c1.
-    expect(titleBar().getByText('Prod — US East')).toBeTruthy();
+    expect(statusBar().getByText(/^Prod — US East( ·|$)/)).toBeTruthy();
   });
 
   it('opens the Connection whatever order conn.list and tabs.list resolve in', async () => {
@@ -532,7 +532,7 @@ describe('command palette connection opening', () => {
     });
 
     render(app(['/workspace']));
-    await screen.findByRole('button', { name: /^Connection: Prod — US East/i });
+    await screen.findByRole('button', { name: 'Open connection' });
 
     await openViaPalette('Staging');
     await openViaPalette('Prod — EU West');

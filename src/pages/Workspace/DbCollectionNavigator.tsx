@@ -9,7 +9,7 @@ import {
   type RowComponentProps,
 } from 'react-window';
 import type { CollectionInfo, DbInfo } from '@shared/ipc';
-import type { ConnectionSummary, ProbeErrorCode } from '@shared/types';
+import type { ConnectionSummary, EffectiveNote, ProbeErrorCode } from '@shared/types';
 import { api } from '../../api/atelier';
 import { logFailure } from '../../utils/rendererLog';
 import { copyToClipboard } from '../../utils/clipboard';
@@ -19,6 +19,9 @@ import { AGENT_ACCESS_COPY } from '../../features/agentAccess/agentAccessCopy';
 import { shareWithAgents, stopSharingWithAgents } from '../../features/agentAccess/useShareWithAgents';
 import { copyConnectionString } from '../../features/connections/connectionRowMenu';
 import { isKnownNotConnected } from '../../state/connections';
+import { sortPinnedFirst } from '../../state/connectionPins';
+import { usePinnedConnections } from '../../state/usePinnedConnections';
+import { liftedColor } from './activeTabStyle';
 import { I } from '../../icons';
 import { themeVars } from '../../theme/themeVars';
 import type { ThemeVars as Theme } from '../../theme/themeVars';
@@ -28,6 +31,9 @@ import {
 } from '../../components/ContextMenu';
 import { CreateCollectionDrawer } from './CreateCollectionDrawer';
 import { RenameCollectionModal } from './RenameCollectionModal';
+import { NoteEditDialog } from '../../features/notes/NoteEditDialog';
+import { noteFor } from '../../features/notes/noteLookup';
+import { useConnectionNotes } from '../../features/notes/notesStore';
 import { ModifyViewModal } from './ModifyViewModal';
 import { SaveAsViewModal } from './Aggregation/SaveAsViewModal';
 import { ImportDialog } from './ImportDialog';
@@ -72,10 +78,8 @@ export interface NavigatorRevealInput {
 }
 
 export interface DbCollectionNavigatorProps {
-  /** One root per Connection; a Saved one (no live client, no tabs) has no root here. */
+  /** One root per Connection: open ones first, then the not-open ones (Dormant and Saved) dimmed. */
   connections: ConnectionSummary[];
-  /** Connections with an open workspace tab — the half of Saved-vs-Dormant `status` can't carry. */
-  connectionsWithTabs: ReadonlySet<string>;
   /** The Focused Tab's Connection — the root that opens by default. `null` when no tab is open. */
   focusedConnectionId: string | null;
   activeDbName: string | null;
@@ -182,6 +186,8 @@ type TreeRow =
       /** Open in a tab that is not the Focused Tab: a dot. */
       hasOpenTab: boolean;
     }
+  // A 1px rule between the open roots and the not-open ones: inert, never focusable.
+  | { kind: 'section-divider'; id: string }
   | { kind: 'skeleton'; id: string; dbName: string }
   | { kind: 'coll-empty'; id: string; dbName: string }
   | { kind: 'db-skeleton'; id: string; index: number }
@@ -284,7 +290,6 @@ const SPINE_WIDTH = 3;
 
 export function DbCollectionNavigator({
   connections,
-  connectionsWithTabs,
   focusedConnectionId,
   activeDbName,
   activeCollection,
@@ -373,6 +378,9 @@ export function DbCollectionNavigator({
       : emptyCache();
   // Gate is the pool's live-client flag, never `cache` (which outlives a drop within a session).
   const isConnected = expandedConn?.status === 'connected';
+  // Only the expanded, connected Connection is listed: the tree shows one Connection's databases at a time, and Notes of a disconnected one are not worth a list per row.
+  const { notes: connectionNotes } = useConnectionNotes(isConnected ? connectionId : null);
+  const [noteTarget, setNoteTarget] = React.useState<{ connectionId: string; dbName: string; collection?: string } | null>(null);
   const dbExpanded = React.useMemo(
     () => (connectionId ? ownGet(expanded, connectionId) ?? {} : {}),
     [expanded, connectionId],
@@ -514,6 +522,7 @@ export function DbCollectionNavigator({
 
   const filterLower = filter.trim().toLowerCase();
   const filterActive = filterLower.length > 0;
+  const { pinnedIds } = usePinnedConnections(connections);
 
   React.useEffect(() => {
     if (!filterActive || !connectionId || !cache.dbs) return;
@@ -554,6 +563,8 @@ export function DbCollectionNavigator({
       void api.prefs.set(expandedKey, next === id).catch((err) => logFailure(`saving preference ${expandedKey}`, err));
       if (next === id && isKnownNotConnected(connections.find((c) => c.id === id))) {
         void api.mongo.connect(id).catch((err) => logFailure('connect', err));
+        // The same "last used" stamp the Connection picker records on open.
+        void api.conn.touchUsed(id).catch((err) => logFailure('marking the connection used', err));
       }
       dispatch({ type: 'expandedConnSet', id: next });
     },
@@ -694,15 +705,19 @@ export function DbCollectionNavigator({
     const matches = (name: string) =>
       !filterActive || name.toLowerCase().includes(filterLower);
     const out: TreeRow[] = [];
-    for (const conn of connections) {
-      // Open/Connecting/Failed always root; Dormant (has tabs, no client) roots
-      // greyed; Saved (no client, no tabs) has no root at all.
-      const hasRoot =
-        conn.status === 'connected' ||
-        conn.status === 'connecting' ||
-        conn.status === 'error' ||
-        connectionsWithTabs.has(conn.id);
-      if (!hasRoot) continue;
+    // Open (connected/connecting/failed) first in today's order, then the
+    // not-open roots (Dormant and Saved), pinned first. A filter hides the
+    // latter: it searches collections, and a closed root has none to show.
+    const isOpen = (c: ConnectionSummary) =>
+      c.status === 'connected' || c.status === 'connecting' || c.status === 'error';
+    const openConns = connections.filter(isOpen);
+    const closedConns = filterActive
+      ? []
+      : sortPinnedFirst(connections.filter((c) => !isOpen(c)), pinnedIds);
+    for (const conn of [...openConns, ...closedConns]) {
+      if (openConns.length > 0 && closedConns.length > 0 && conn.id === closedConns[0].id) {
+        out.push({ kind: 'section-divider', id: 'section-divider' });
+      }
       const isExpanded = conn.id === connectionId;
       // #66 — computed up front so the row below can carry it: `cache` is
       // only ever this connection's own cache when `isExpanded` (it's a
@@ -817,7 +832,7 @@ export function DbCollectionNavigator({
     return out;
   }, [
     connections,
-    connectionsWithTabs,
+    pinnedIds,
     connectErrors,
     connectionId,
     isConnected,
@@ -1130,6 +1145,12 @@ export function DbCollectionNavigator({
     { kind: 'sep' },
     { kind: 'item', label: 'Copy name', icon: I.copy, onClick: () => void copyToClipboard(row.coll.name, 'Collection name copied to the clipboard.') },
     { kind: 'item', label: 'Copy namespace', icon: I.copy, onClick: () => void copyToClipboard(`${row.dbName}.${row.coll.name}`, 'Namespace copied to the clipboard.') },
+    {
+      kind: 'item',
+      label: 'Edit note…',
+      icon: I.edit,
+      onClick: () => setNoteTarget({ connectionId: row.connectionId, dbName: row.dbName, collection: row.coll.name }),
+    },
     { kind: 'sep' },
     {
       kind: 'item',
@@ -1197,7 +1218,7 @@ export function DbCollectionNavigator({
         }),
       destructive: true,
     },
-  ], [openFromRow, setRenameTarget, setModifyViewTarget, openDuplicateView, setDropCollTarget, setImportTarget, onOpenReferences]);
+  ], [openFromRow, setRenameTarget, setModifyViewTarget, openDuplicateView, setDropCollTarget, setImportTarget, setNoteTarget, onOpenReferences]);
 
   const buildDbMenu = React.useCallback((row: Extract<TreeRow, { kind: 'db' }>): MenuItem[] => [
     {
@@ -1213,6 +1234,12 @@ export function DbCollectionNavigator({
       onClick: () => refreshDb(row.connectionId, row.db.name),
     },
     { kind: 'item', label: 'Copy DB name', icon: I.copy, onClick: () => void copyToClipboard(row.db.name, 'Database name copied to the clipboard.') },
+    {
+      kind: 'item',
+      label: 'Edit note…',
+      icon: I.edit,
+      onClick: () => setNoteTarget({ connectionId: row.connectionId, dbName: row.db.name }),
+    },
     { kind: 'sep' },
     {
       kind: 'item',
@@ -1221,7 +1248,7 @@ export function DbCollectionNavigator({
       onClick: () => setDropDbTarget({ connectionId: row.connectionId, dbName: row.db.name }),
       destructive: true,
     },
-  ], [refreshDb, setCreateCollDb, setDropDbTarget]);
+  ], [refreshDb, setCreateCollDb, setDropDbTarget, setNoteTarget]);
 
   const buildConnectionMenu = React.useCallback((
     row: Extract<TreeRow, { kind: 'connection' }>,
@@ -1388,6 +1415,8 @@ export function DbCollectionNavigator({
       onCreateCollection,
       handleCollClick,
       onRowContextMenu,
+      notes: connectionNotes,
+      notesConnectionId: isConnected ? connectionId : null,
     }),
     [
       displayedRows,
@@ -1410,6 +1439,8 @@ export function DbCollectionNavigator({
       onCreateCollection,
       handleCollClick,
       onRowContextMenu,
+      connectionNotes,
+      connectionId,
     ],
   );
 
@@ -1432,7 +1463,10 @@ export function DbCollectionNavigator({
       {/* Filter + refresh row */}
       <div
         style={{
-          padding: '8px 10px',
+          // 44px like the Aggregation toolbar beside it, so the two rules line up.
+          height: 44,
+          boxSizing: 'border-box',
+          padding: '0 10px',
           borderBottom: `1px solid ${T.border}`,
           display: 'flex',
           gap: themeVars.gapXs,
@@ -1583,6 +1617,16 @@ export function DbCollectionNavigator({
         />
       )}
 
+      {noteTarget && (
+        <NoteEditDialog
+          connectionId={noteTarget.connectionId}
+          dbName={noteTarget.dbName}
+          collection={noteTarget.collection}
+          returnFocusTo={menuTrigger}
+          onClose={() => setNoteTarget(null)}
+        />
+      )}
+
       {modifyViewTarget && (
         <ModifyViewModal
           connectionId={modifyViewTarget.connectionId}
@@ -1673,6 +1717,10 @@ interface NavRowProps {
   onCreateCollection: (connectionId: string, dbName: string) => void;
   handleCollClick: (e: React.MouseEvent, row: Extract<TreeRow, { kind: 'coll' }>) => void;
   onRowContextMenu: (e: React.MouseEvent, row: TreeRow) => void;
+  /** The expanded Connection's effective Notes, read through the shared store. */
+  notes: readonly EffectiveNote[];
+  /** The Connection those Notes belong to; a row of any other Connection shows none. */
+  notesConnectionId: string | null;
 }
 
 function NavRowImpl({
@@ -1699,6 +1747,8 @@ function NavRowImpl({
   onCreateCollection,
   handleCollClick,
   onRowContextMenu,
+  notes,
+  notesConnectionId,
 }: RowComponentProps<NavRowProps>) {
   const row = rows[index]!;
   // #66 — guarded by `isNavigableRow` too: only these three kinds carry the
@@ -1758,8 +1808,11 @@ function NavRowImpl({
         onContextMenu={(e) => onRowContextMenu(e, row)}
         onRefresh={() => refreshDb(row.connectionId, row.db.name)}
         onCreateCollection={() => onCreateCollection(row.connectionId, row.db.name)}
+        note={row.connectionId === notesConnectionId ? noteFor(notes, row.db.name)?.text : undefined}
       />
     );
+  } else if (row.kind === 'section-divider') {
+    content = <div aria-hidden data-testid="nav-section-divider" style={{ height: 1, margin: '4px 10px', background: T.border }} />;
   } else if (row.kind === 'skeleton') {
     content = <SkeletonRow T={T} />;
   } else if (row.kind === 'db-skeleton') {
@@ -1801,6 +1854,7 @@ function NavRowImpl({
         dimmed={!isConnected}
         onClick={(e) => handleCollClick(e, row)}
         onContextMenu={(e) => onRowContextMenu(e, row)}
+        note={row.connectionId === notesConnectionId ? noteFor(notes, row.dbName, row.coll.name)?.text : undefined}
       />
     );
   }
@@ -1989,6 +2043,8 @@ function ConnectionRow({
 }) {
   const [hovered, setHovered] = React.useState(false);
   const barVisible = hovered || isFocused;
+  // Open means a live client or one on its way; Dormant and Saved read dimmed.
+  const isOpen = isConnected || conn.status === 'connecting' || conn.status === 'error';
   // Status is spoken in words, never colour alone (a11y).
   const statusWord = isConnected
     ? 'Connected'
@@ -2034,7 +2090,7 @@ function ConnectionRow({
         minHeight: ROW_HEIGHT,
         boxSizing: 'border-box',
         padding: '4px 10px',
-        color: isConnected ? T.text : T.textMuted,
+        color: isOpen ? T.text : T.textMuted,
         fontWeight: 600,
         outline: isFocused ? `1px solid ${T.accentBorder}` : 'none',
         outlineOffset: -1,
@@ -2053,6 +2109,20 @@ function ConnectionRow({
       </span>
       {/* Before the name, so the row's hover buttons never cover it (X30 §10.2). */}
       <ShareMarker connection={conn} />
+      {/* The Connection's colour as its tab dots draw it; a hollow ring when not open. */}
+      <span
+        aria-hidden
+        data-testid="nav-connection-dot"
+        style={{
+          flexShrink: 0,
+          width: 8,
+          height: 8,
+          borderRadius: '50%',
+          boxSizing: 'border-box',
+          background: isOpen ? liftedColor(conn.color ?? T.border) : 'transparent',
+          border: isOpen ? 'none' : `1px solid ${T.textGhost}`,
+        }}
+      />
       <span
         style={{
           flex: 1,
@@ -2062,6 +2132,11 @@ function ConnectionRow({
         }}
       >
         {conn.name}
+        {conn.familyName && (
+          <span data-testid="nav-connection-family" style={{ marginLeft: 6, fontWeight: 400, color: T.textMuted }}>
+            {conn.familyName}
+          </span>
+        )}
       </span>
       {conn.readOnly && (
         <span
@@ -2169,9 +2244,12 @@ function DbRow({
   onContextMenu,
   onRefresh,
   onCreateCollection,
+  note,
 }: {
   T: Theme;
   row: Extract<TreeRow, { kind: 'db' }>;
+  /** The Database's Note, shown as the row's tooltip. */
+  note?: string;
   isActiveDb: boolean;
   isFocused: boolean;
   dimmed: boolean;
@@ -2189,6 +2267,7 @@ function DbRow({
       aria-level={2}
       aria-expanded={row.isExpanded}
       data-testid={`nav-db-${row.db.name}`}
+      title={note}
       // #58 — see ConnectionRow's comment: no `tabIndex`, real focus stays
       // on the container, this row is only named via `aria-activedescendant`.
       onClick={onClick}
@@ -2319,6 +2398,20 @@ function HoverBarButton({
   );
 }
 
+/** The kind of Collection, when it is not a plain one, then its Note. */
+function collTitle(coll: CollectionInfo, note: string | undefined): string | undefined {
+  const kind =
+    coll.type === 'view'
+      ? 'View'
+      : coll.type === 'timeseries'
+        ? 'Time-series'
+        : coll.capped
+          ? 'Capped collection'
+          : undefined;
+  if (kind && note) return `${kind}\n${note}`;
+  return kind ?? note;
+}
+
 function CollRow({
   T,
   row,
@@ -2326,9 +2419,12 @@ function CollRow({
   dimmed,
   onClick,
   onContextMenu,
+  note,
 }: {
   T: Theme;
   row: Extract<TreeRow, { kind: 'coll' }>;
+  /** The Collection's Note, appended to the row's tooltip. */
+  note?: string;
   isFocused: boolean;
   dimmed: boolean;
   onClick: (e: React.MouseEvent) => void;
@@ -2352,15 +2448,7 @@ function CollRow({
       // on the container, this row is only named via `aria-activedescendant`.
       onClick={onClick}
       onContextMenu={onContextMenu}
-      title={
-        coll.type === 'view'
-          ? 'View'
-          : coll.type === 'timeseries'
-            ? 'Time-series'
-            : coll.capped
-              ? 'Capped collection'
-              : undefined
-      }
+      title={collTitle(coll, note)}
       style={{
         display: 'flex',
         alignItems: 'center',

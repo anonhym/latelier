@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button, Switch, Tooltip, UnstyledButton, VisuallyHidden } from '@mantine/core';
+import { Button, Switch, TextInput, Tooltip, UnstyledButton, VisuallyHidden } from '@mantine/core';
 import { IconPlus } from '@tabler/icons-react';
 import { api, getErrorMessage } from '../../api/atelier';
 import { notify } from '../../theme/notifications';
@@ -8,11 +8,15 @@ import type { AgentAccessState, ConnectionSummary } from '@shared/types';
 import { AGENT_ACCESS_COPY, privilegeText } from '../agentAccess/agentAccessCopy';
 import { shareWithAgents, stopSharingWithAgents } from '../agentAccess/useShareWithAgents';
 import type { AgentsPage } from './agentsPage';
-import { connectionRows, homeStatusLine, privilegePill, setupSteps, showSetup, type ConnectionActivity, type ConnectionRow, type SetupStep, type StatusTone } from './homeModel';
+import { connectionRows, filterConnectionRows, homeStatusLine, nextSort, sortConnectionRows, type ConnectionSort, type ConnectionSortKey, privilegePill, setupSteps, showSetup, type ConnectionActivity, type ConnectionRow, type SetupStep, type StatusTone } from './homeModel';
 import { dismissRequests } from './dismissRequests';
+import type { QuerySeed } from './activityRow';
 import { laterItems, needsYouItems, type ProposalItem } from './needsYou';
+import { useOpenNoteProposals } from './noteProposalStore';
 import { useOpenProposals } from './proposalStore';
+import { useUnreviewedNotes } from './unreviewedNotesStore';
 import { NeedsYouList } from './NeedsYouList';
+import { AgentAccessToggle } from './SetupCapabilities';
 import { useAnySessionEver } from './useAnySessionEver';
 import { useNow } from './useNow';
 
@@ -112,17 +116,45 @@ function SetupChecklist({
   );
 }
 
+function SortHeader({
+  label,
+  sortKey,
+  sort,
+  onSort,
+}: {
+  label: string;
+  sortKey: ConnectionSortKey;
+  sort: ConnectionSort | null;
+  onSort: (key: ConnectionSortKey) => void;
+}) {
+  const active = sort?.key === sortKey ? sort.dir : null;
+  return (
+    <span role="columnheader" aria-sort={active === 'asc' ? 'ascending' : active === 'desc' ? 'descending' : 'none'}>
+      <UnstyledButton
+        onClick={() => onSort(sortKey)}
+        aria-label={`Sort by ${label}`}
+        style={{ font: 'inherit', color: active ? T.text : 'inherit', fontWeight: 'inherit' }}
+      >
+        {label}
+        {active ? (active === 'asc' ? ' ↑' : ' ↓') : ''}
+      </UnstyledButton>
+    </span>
+  );
+}
+
 function ConnectionTableRow({
   row,
   onShared,
   onOpen,
   onActivity,
+  onRetryActivity,
 }: {
   row: ConnectionRow;
   onShared: (row: ConnectionRow, shared: boolean) => void;
   onOpen: (id: string) => void;
   /** Opens All activity for this Connection. */
   onActivity: (id: string) => void;
+  onRetryActivity: (id: string) => void;
 }) {
   const asked = row.askedBy.length > 0;
   const pill = privilegePill(row.privilege);
@@ -196,10 +228,21 @@ function ConnectionTableRow({
         ) : (
           row.lastCall
         )}
+        {row.lastCallFailed && (
+          <Button
+            size="compact-xs"
+            variant="default"
+            aria-label={`Could not read the last call of ${row.name}: retry`}
+            style={{ marginLeft: 6 }}
+            onClick={() => onRetryActivity(row.id)}
+          >
+            Retry
+          </Button>
+        )}
       </span>
       <span role="cell" style={{ textAlign: 'right' }}>
         {row.showOpen && (
-          <Button size="compact-xs" variant="default" aria-label={`Open ${row.name}`} onClick={() => onOpen(row.id)}>
+          <Button size="compact-xs" variant="light" aria-label={`Open ${row.name}`} onClick={() => onOpen(row.id)}>
             Open
           </Button>
         )}
@@ -216,20 +259,27 @@ export function AgentsHome({
   state,
   connections,
   activity,
+  onRetryActivity,
   onNavigate,
   openConnection,
+  onOpenQuery,
   reviewProposalId = null,
 }: {
   state: AgentAccessState;
   connections: ConnectionSummary[];
   /** Last Agent call and recent callers per Connection, kept above the tab for the run. */
   activity: ReadonlyMap<string, ConnectionActivity>;
+  /** Reads a Connection's recent calls again after a failed read. */
+  onRetryActivity: (connectionId: string) => void;
   onNavigate: (page: AgentsPage) => void;
   openConnection: (id: string) => void;
+  /** Fills a tab with an Agent's query, never run: Open as query's path, which a Query request's Open takes (X30 §20). */
+  onOpenQuery: (seed: QuerySeed) => void;
   /** A Proposal to open for review on arrival. */
   reviewProposalId?: string | null;
 }) {
   const now = useNow();
+  const accessId = React.useId();
   const tableRef = React.useRef<HTMLElement>(null);
   const anySessionEver = useAnySessionEver(state.sessions.length);
 
@@ -238,10 +288,19 @@ export function AgentsHome({
     anyShared: connections.some((c) => c.shareWithAgents),
     anySessionEver,
   });
-  const rows = connectionRows({ connections, state, activity, now });
+  const allRows = connectionRows({ connections, state, activity, now });
+  const [query, setQuery] = React.useState('');
+  const [sort, setSort] = React.useState<ConnectionSort | null>(null);
+  const rows = sortConnectionRows(filterConnectionRows(allRows, query), sort);
   const proposals = useOpenProposals().list;
-  const items = needsYouItems(state, now, proposals, state.sessions);
-  const later = laterItems(proposals, now, state.sessions);
+  const noteProposals = useOpenNoteProposals().list;
+  const unreviewed = useUnreviewedNotes();
+  const items = needsYouItems(state, now, proposals, state.sessions, {
+    noteProposals,
+    unreviewedNotes: unreviewed.list,
+    unreadableUnreviewed: unreviewed.unreadable,
+  });
+  const later = laterItems(proposals, now, state.sessions, noteProposals);
   // Review opens a Proposal in its first backer's session page; one whose session was not kept opens here.
   const [reviewing, setReviewing] = React.useState<string | null>(reviewProposalId);
   const review = (item: ProposalItem) => {
@@ -265,7 +324,14 @@ export function AgentsHome({
             {homeStatusLine(state)}
           </div>
         </div>
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: themeVars.gapXs }}>
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: themeVars.gapXs, alignItems: 'center' }}>
+          {/* The stop-all switch, where the user already is: off needs no confirmation. */}
+          <span data-testid="agents-home-access" style={{ display: 'inline-flex', alignItems: 'center', gap: themeVars.gapSm, marginRight: themeVars.gapSm }}>
+            <label htmlFor={accessId} style={{ fontSize: T.fsMd, cursor: 'pointer' }}>
+              {AGENT_ACCESS_COPY.switchLabel}
+            </label>
+            <AgentAccessToggle state={state} id={accessId} />
+          </span>
           <Button size="xs" variant="default" onClick={() => onNavigate({ kind: 'activity' })}>
             All activity
           </Button>
@@ -297,6 +363,7 @@ export function AgentsHome({
           onReview: review,
           // Review goes to the session page; only one whose session was not kept opens here.
           reviewsInPlace: (item) => item.sessionId === null,
+          onOpenQuery,
         }}
       />
 
@@ -311,6 +378,16 @@ export function AgentsHome({
           <h2 id="agents-connections-heading" style={{ margin: 0, fontSize: T.fsMd, fontWeight: 600 }}>
             Connections Agents can reach
           </h2>
+          {allRows.length > 1 && (
+            <TextInput
+              size="xs"
+              aria-label="Filter connections"
+              placeholder="Filter connections"
+              value={query}
+              onChange={(e) => setQuery(e.currentTarget.value)}
+              style={{ marginLeft: 'auto', width: 220 }}
+            />
+          )}
         </div>
         <div role="table" aria-labelledby="agents-connections-heading">
           <div
@@ -327,15 +404,20 @@ export function AgentsHome({
               fontWeight: 500,
             }}
           >
-            <span role="columnheader">Connection</span>
+            <SortHeader label="Connection" sortKey="name" sort={sort} onSort={(k) => setSort((cur) => nextSort(cur, k))} />
             <span role="columnheader">Shared</span>
-            <span role="columnheader">Status</span>
+            <SortHeader label="Status" sortKey="status" sort={sort} onSort={(k) => setSort((cur) => nextSort(cur, k))} />
             <span role="columnheader">Used now by</span>
-            <span role="columnheader">Last Agent call</span>
+            <SortHeader label="Last Agent call" sortKey="lastCall" sort={sort} onSort={(k) => setSort((cur) => nextSort(cur, k))} />
             <span role="columnheader">
               <VisuallyHidden>Action</VisuallyHidden>
             </span>
           </div>
+          {rows.length === 0 && allRows.length > 0 && (
+            <div role="row" style={{ padding: '12px 16px', borderTop: `1px solid ${T.border}`, color: T.textGhost, fontSize: T.fsMd }}>
+              <span role="cell">No connection matches “{query.trim()}”.</span>
+            </div>
+          )}
           {rows.map((row) => (
             <ConnectionTableRow
               key={row.id}
@@ -343,6 +425,7 @@ export function AgentsHome({
               onShared={(r, shared) => void (shared ? shareWithAgents(r.id) : stopSharingWithAgents(r.id))}
               onOpen={openConnection}
               onActivity={(connectionId) => onNavigate({ kind: 'activity', connectionId })}
+              onRetryActivity={onRetryActivity}
             />
           ))}
         </div>

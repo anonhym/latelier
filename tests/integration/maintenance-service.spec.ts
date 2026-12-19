@@ -5,6 +5,7 @@ import { AuditRepo } from '../../electron/db/repositories/AuditRepo';
 import { AgentReadLogRepo } from '../../electron/db/repositories/AgentReadLogRepo';
 import { AgentSessionRepo } from '../../electron/db/repositories/AgentSessionRepo';
 import { AgentProposalRepo } from '../../electron/db/repositories/AgentProposalRepo';
+import { AgentNoteProposalRepo } from '../../electron/db/repositories/AgentNoteProposalRepo';
 import { MaintenanceService } from '../../electron/services/MaintenanceService';
 import { createTempDb, type TempDb, createTempCipher } from '../helpers/db';
 
@@ -94,7 +95,8 @@ describe('RecentQueryRepo.deleteOlderThan + MaintenanceService.purgeExpired', ()
 
     const svc = new MaintenanceService({ recentRepo: repo, recentFieldValueRepo: new RecentFieldValueRepo(tmp.db, createTempCipher()), auditRepo: new AuditRepo(tmp.db, createTempCipher()), agentReadLogRepo: new AgentReadLogRepo(tmp.db, createTempCipher()),
       agentSessionRepo: new AgentSessionRepo(tmp.db, createTempCipher()),
-      agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()), checkpoint: () => {} });
+      agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()),
+      agentNoteProposalRepo: new AgentNoteProposalRepo(tmp.db, createTempCipher()), checkpoint: () => {} });
 
     // First run — old row gone, lastRunAt set.
     svc.runIfNeeded(appState);
@@ -127,6 +129,7 @@ describe('RecentQueryRepo.deleteOlderThan + MaintenanceService.purgeExpired', ()
       agentReadLogRepo: new AgentReadLogRepo(tmp.db, createTempCipher()),
       agentSessionRepo: new AgentSessionRepo(tmp.db, createTempCipher()),
       agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()),
+      agentNoteProposalRepo: new AgentNoteProposalRepo(tmp.db, createTempCipher()),
       checkpoint: () => {},
     }).runIfNeeded({
       get: <T>(key: string) => (store.get(key) ?? null) as T | null,
@@ -172,6 +175,7 @@ describe('RecentQueryRepo.deleteOlderThan + MaintenanceService.purgeExpired', ()
       agentReadLogRepo: log,
       agentSessionRepo: sessions,
       agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()),
+      agentNoteProposalRepo: new AgentNoteProposalRepo(tmp.db, createTempCipher()),
       checkpoint: () => {},
     }).runIfNeeded({
       get: <T>(key: string) => (store.get(key) ?? null) as T | null,
@@ -198,6 +202,7 @@ describe('RecentQueryRepo.deleteOlderThan + MaintenanceService.purgeExpired', ()
       agentReadLogRepo: new AgentReadLogRepo(tmp.db, createTempCipher()),
       agentSessionRepo: new AgentSessionRepo(tmp.db, createTempCipher()),
       agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()),
+      agentNoteProposalRepo: new AgentNoteProposalRepo(tmp.db, createTempCipher()),
       checkpoint: () => {},
     }).runIfNeeded({
       get: <T>(key: string) => (store.get(key) ?? null) as T | null,
@@ -233,6 +238,7 @@ describe('RecentQueryRepo.deleteOlderThan + MaintenanceService.purgeExpired', ()
       agentReadLogRepo: new AgentReadLogRepo(tmp.db, createTempCipher()),
       agentSessionRepo: new AgentSessionRepo(tmp.db, createTempCipher()),
       agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()),
+      agentNoteProposalRepo: new AgentNoteProposalRepo(tmp.db, createTempCipher()),
       checkpoint: () => {},
     }).runIfNeeded({
       get: <T>(key: string) => (store.get(key) ?? null) as T | null,
@@ -246,6 +252,47 @@ describe('RecentQueryRepo.deleteOlderThan + MaintenanceService.purgeExpired', ()
     ]);
     const backers = (tmp.db.prepare('SELECT proposal_id FROM agent_proposal_backers ORDER BY proposal_id').all() as { proposal_id: string }[]).map((r) => r.proposal_id);
     expect(backers).toEqual(['accepted-89d', 'later-live', 'pending-due']);
+  });
+
+  it('the same sweep expires Note Proposals past their 30 days, and deletes those decided over 90 days ago with their lines', () => {
+    const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
+    const insertNoteProposal = (id: string, status: string, decidedAt: string | null, expiresAt: string) => {
+      tmp.db
+        .prepare(
+          `INSERT INTO agent_note_proposals (id, status, connection_id, connection_name, db_name, collection, token_id, created_at, updated_at, decided_at, expires_at)
+           VALUES (?, ?, 'c', 'prod', 'shop', ?, 't', ?, ?, ?, ?)`,
+        )
+        .run(id, status, id, daysAgo(200), daysAgo(200), decidedAt, expiresAt);
+      tmp.db
+        .prepare("INSERT INTO agent_note_proposal_lines (id, proposal_id, field_path, body, status) VALUES (?, ?, 'f', x'01', 'pending')")
+        .run(`l-${id}`, id);
+    };
+    insertNoteProposal('decided-91d', 'decided', daysAgo(91), daysAgo(170));
+    insertNoteProposal('expired-89d', 'expired', daysAgo(89), daysAgo(170));
+    insertNoteProposal('pending-due', 'pending', null, daysAgo(1));
+    insertNoteProposal('later-live', 'later', null, new Date(Date.now() + 86_400_000).toISOString());
+    const store = new Map<string, unknown>();
+    new MaintenanceService({
+      recentRepo: new RecentQueryRepo(tmp.db, createTempCipher()),
+      recentFieldValueRepo: new RecentFieldValueRepo(tmp.db, createTempCipher()),
+      auditRepo: new AuditRepo(tmp.db, createTempCipher()),
+      agentReadLogRepo: new AgentReadLogRepo(tmp.db, createTempCipher()),
+      agentSessionRepo: new AgentSessionRepo(tmp.db, createTempCipher()),
+      agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()),
+      agentNoteProposalRepo: new AgentNoteProposalRepo(tmp.db, createTempCipher()),
+      checkpoint: () => {},
+    }).runIfNeeded({
+      get: <T>(key: string) => (store.get(key) ?? null) as T | null,
+      set: <T>(key: string, value: T) => void store.set(key, value),
+    });
+    const rows = tmp.db.prepare('SELECT id, status, decided_at IS NOT NULL AS decided FROM agent_note_proposals ORDER BY id').all();
+    expect(rows).toEqual([
+      { id: 'expired-89d', status: 'expired', decided: 1 },
+      { id: 'later-live', status: 'later', decided: 0 },
+      { id: 'pending-due', status: 'expired', decided: 1 },
+    ]);
+    const lines = (tmp.db.prepare('SELECT proposal_id FROM agent_note_proposal_lines ORDER BY proposal_id').all() as { proposal_id: string }[]).map((r) => r.proposal_id);
+    expect(lines).toEqual(['expired-89d', 'later-live', 'pending-due']);
   });
 
   it('the sweep deletes audit rows past 90 days and keeps newer ones', () => {
@@ -266,7 +313,8 @@ describe('RecentQueryRepo.deleteOlderThan + MaintenanceService.purgeExpired', ()
 
     new MaintenanceService({ recentRepo: new RecentQueryRepo(tmp.db, createTempCipher()), recentFieldValueRepo: new RecentFieldValueRepo(tmp.db, createTempCipher()), auditRepo: new AuditRepo(tmp.db, createTempCipher()), agentReadLogRepo: new AgentReadLogRepo(tmp.db, createTempCipher()),
       agentSessionRepo: new AgentSessionRepo(tmp.db, createTempCipher()),
-      agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()), checkpoint: () => {} }).runIfNeeded(appState);
+      agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()),
+      agentNoteProposalRepo: new AgentNoteProposalRepo(tmp.db, createTempCipher()), checkpoint: () => {} }).runIfNeeded(appState);
 
     const ids = (tmp.db.prepare('SELECT id FROM audit_log ORDER BY id').all() as { id: string }[]).map((r) => r.id);
     expect(ids).toEqual(['audit-89d', 'audit-now']);
@@ -308,7 +356,8 @@ describe('RecentQueryRepo.deleteOlderThan + MaintenanceService.purgeExpired', ()
 
       new MaintenanceService({ recentRepo: queryRepo, recentFieldValueRepo: fieldValueRepo, auditRepo: new AuditRepo(tmp.db, createTempCipher()), agentReadLogRepo: new AgentReadLogRepo(tmp.db, createTempCipher()),
       agentSessionRepo: new AgentSessionRepo(tmp.db, createTempCipher()),
-      agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()), checkpoint: () => {} }).runIfNeeded(appState);
+      agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()),
+      agentNoteProposalRepo: new AgentNoteProposalRepo(tmp.db, createTempCipher()), checkpoint: () => {} }).runIfNeeded(appState);
 
       const remaining = fieldValueRepo.list({ connectionId: CONNECTION_ID, dbName: 'mydb', collection: 'items', field: 'status' });
       expect(remaining.map((r) => r.id)).toEqual(['field-fresh']);

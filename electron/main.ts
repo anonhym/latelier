@@ -7,6 +7,7 @@ import {
   ipcMain,
   Menu,
   nativeTheme,
+  Notification,
   powerMonitor,
   safeStorage,
   screen,
@@ -55,7 +56,7 @@ import { registerUpdatesChannels } from './ipc/handlers/updates.ts';
 import { UpdateService, shouldCheckForUpdates } from './services/UpdateService.ts';
 import { loadUpdater } from './updater/loadUpdater.ts';
 import { registerSecretsChannels } from './ipc/handlers/secrets.ts';
-import { PLAINTEXT_FALLBACK_KEY } from './ipc/prefKeys.ts';
+import { NOTIFY_OUTSIDE_WINDOW_KEY, PLAINTEXT_FALLBACK_KEY } from './ipc/prefKeys.ts';
 import { registerTabsChannels } from './ipc/handlers/tabs.ts';
 import { registerQueryChannels } from './ipc/handlers/query.ts';
 import { registerDocChannels } from './ipc/handlers/doc.ts';
@@ -71,6 +72,9 @@ import { createUtilityProcessSpawner } from './services/runner/utilityProcessSpa
 import { DiagnosticService } from './services/DiagnosticService.ts';
 import { vaultSafeStorage, selectedBackend } from './secrets/keychainAvailability.ts';
 import { registerRefsChannels } from './ipc/handlers/refs.ts';
+import { registerNotesChannels } from './ipc/handlers/notes.ts';
+import { NotesRepo } from './db/repositories/NotesRepo.ts';
+import { NotesService } from './services/NotesService.ts';
 import { ReferenceRulesRepo } from './db/repositories/ReferenceRulesRepo.ts';
 import { ReferenceRulesService } from './services/ReferenceRulesService.ts';
 import { registerFamiliesChannels } from './ipc/handlers/families.ts';
@@ -102,7 +106,15 @@ import { bundledBridgePath, installedBridgePath } from './agent/bridgePaths.ts';
 import { registerAgentAccessChannels } from './ipc/handlers/agentAccess.ts';
 import { registerAgentProposalsChannels } from './ipc/handlers/agentProposals.ts';
 import { AgentProposalService } from './services/AgentProposalService.ts';
+import { NeedsYouNotifier, readAllOpen } from './services/NeedsYouNotifier.ts';
+import { NeedsYouFocus } from './services/needsYouFocus.ts';
+import { AppLinkInbox } from './links/appLinkInbox.ts';
+import { linkFromArgv, registerAppLinkScheme } from './links/appLink.ts';
+import { registerAppLinkChannels } from './ipc/handlers/appLinks.ts';
 import { AgentProposalRepo } from './db/repositories/AgentProposalRepo.ts';
+import { registerAgentNoteProposalsChannels } from './ipc/handlers/agentNoteProposals.ts';
+import { AgentNoteProposalService } from './services/AgentNoteProposalService.ts';
+import { AgentNoteProposalRepo } from './db/repositories/AgentNoteProposalRepo.ts';
 import { AgentReadLogRepo } from './db/repositories/AgentReadLogRepo.ts';
 import { AgentSessionRepo } from './db/repositories/AgentSessionRepo.ts';
 import { AgentTokenRepo } from './db/repositories/AgentTokenRepo.ts';
@@ -221,6 +233,35 @@ let connExportSvc: ConnectionExportService | null = null;
 let importWizardSvc: ImportWizardService | null = null;
 let tabsSvc: WorkspaceStateService | null = null;
 let agentSvc: AgentAccessService | null = null;
+// A click on an OS notification, held until the window it needs is up (X30 §8.1).
+let needsYouFocus: NeedsYouFocus | null = null;
+// `latelier://` links (X32 §4). It lives from the first line, not from `ready`:
+// macOS delivers the link that launched the app before then. Until the window
+// is created it only holds the link; the renderer takes it when it mounts.
+let appLinksReady = false;
+const appLinks = new AppLinkInbox({
+  window: () =>
+    win === null
+      ? null
+      : {
+          isDestroyed: () => win?.isDestroyed() ?? true,
+          isMinimized: () => win?.isMinimized() ?? false,
+          restore: () => win?.restore(),
+          show: () => win?.show(),
+          focus: () => win?.focus(),
+          sendLinkPing: () => win?.webContents.send(IPC_CHANNELS.appOpenLinkEvent),
+        },
+  createWindow: () => {
+    if (db) createWindow();
+  },
+  ready: () => appLinksReady,
+  // An e2e run keeps its windows hidden: a link must not show one on the user's screen.
+  showWindow: !isTestInstance,
+  // The kind only: the link's text is whatever its sender wrote.
+  onReceived: (kind) => log?.info('app-link', 'link received', { kind }),
+});
+// Electron frees a Notification when nothing holds it, and its click never fires; each is held until it ends.
+const liveNotifications = new Set<Notification>();
 let renderCrashesInWindow = 0;
 // What the renderer last reported as unsaved (`app:setUnsavedWork`). Reset
 // whenever the page that reported it goes (reload, crash, window closed), so
@@ -404,6 +445,9 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 600,
     titleBarStyle: 'hiddenInset',
+    // Centres the traffic lights in the 44px top row (W01 §16.7). macOS only:
+    // what hiddenInset draws elsewhere is unconfirmed, so those options stay as they were.
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 15 } } : {}),
     backgroundColor: backgroundForTheme(),
     icon: APP_ICON_AVAILABLE ? APP_ICON_PATH : undefined,
     show: false,
@@ -421,6 +465,8 @@ function createWindow(): void {
       preload: path.join(MAIN_DIST, 'preload.cjs'),
     },
   });
+
+  win.webContents.on('did-finish-load', () => needsYouFocus?.onPageLoaded());
 
   win.once('ready-to-show', () => {
     const w = win;
@@ -506,10 +552,23 @@ function createWindow(): void {
 
 // Platform events ------------------------------------------------------------
 
-app.on('second-instance', () => {
+// Windows and Linux hand a link to the running app as the second launch's argument.
+app.on('second-instance', (_event, argv) => {
+  const link = linkFromArgv(argv);
+  if (link !== null) {
+    appLinks.receive(link);
+    return;
+  }
   if (!win) return;
   if (win.isMinimized()) win.restore();
   win.focus();
+});
+
+// macOS hands a link over as an event, the one that launched the app included,
+// so this listener is registered before `ready`.
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  appLinks.receive(url);
 });
 
 app.on('window-all-closed', () => {
@@ -569,8 +628,9 @@ function beginShutdown(): void {
   const timeoutMs = 8_000;
   const work = runTeardown(
     [
-      // First: nothing an Agent asked for may still be running, or answered,
-      // once the user has quit.
+      // First: nothing an Agent asked for may still be running, and no new call
+      // starts, once the user has quit. A call cut short is answered CANCELLED
+      // on purpose, flushed before its socket closes, within a short bound.
       ['stop agent server', () => agentSvc?.stop()],
       // `app.exit` below destroys the window without its unload events, so
       // the tab edits the renderer still holds back are asked for here, while
@@ -594,6 +654,8 @@ function beginShutdown(): void {
 
   void Promise.race([work, new Promise<void>((r) => setTimeout(r, timeoutMs))]).then(() => {
     log?.info('shutdown', 'end');
+    // The icon's number must not outlive the app on a platform that keeps it. Here, not on `will-quit`: `app.exit` below emits neither `before-quit` nor `will-quit`.
+    app.setBadgeCount(0);
     app.exit(0);
   });
 }
@@ -872,6 +934,59 @@ app.whenReady().then(() => {
   // Before Agent Access: the relation tools read the same rules the user's editor does (X27 §16.7).
   const refsRepo = new ReferenceRulesRepo(db);
   const refsSvc = new ReferenceRulesService(refsRepo, pool);
+  // Notes (X31): one service every surface reads through, and the Agent tools reuse it. It reads
+  // `connections.family_id` itself, so it needs neither the Family repo (built below) nor the pool.
+  const notesRepo = new NotesRepo(db, cipher, log);
+  const notesSvc = new NotesService({
+    repo: notesRepo,
+    emit: (event) => {
+      if (win && !win.isDestroyed()) win.webContents.send(IPC_CHANNELS.notesChangedEvent, event);
+      // A Note changing can make a Note Proposal's line obsolete, which leaves the badge.
+      needsYou.refresh();
+    },
+  });
+  // The dock badge and the OS notification for what Needs you (X30 §8): fed by the two emitters below.
+  const needsYou = new NeedsYouNotifier({
+    setBadgeCount: (count) => app.setBadgeCount(count),
+    notify: ({ title, body }, onClick) => {
+      if (!Notification.isSupported()) return;
+      const notification = new Notification({ title, body });
+      liveNotifications.add(notification);
+      const release = () => void liveNotifications.delete(notification);
+      notification.on('click', () => {
+        release();
+        onClick();
+      });
+      notification.on('close', release);
+      notification.on('failed', release);
+      notification.show();
+    },
+    isFocused: () => win !== null && !win.isDestroyed() && win.isFocused(),
+    notifyEnabled: () => appState?.get<boolean>(NOTIFY_OUTSIDE_WINDOW_KEY) === true,
+    // Read at call time: both services are built below, and nothing calls these before they are.
+    requests: () => agentSvc?.openConnectionRequests() ?? [],
+    queries: () => agentSvc?.openQueryRequests() ?? [],
+    proposals: () => readAllOpen((q) => agentProposalSvc.list({ status: 'open', ...q })),
+    noteProposals: () => agentNoteProposalSvc.list({ status: 'open' }),
+    onClick: () => needsYouFocus?.request(),
+    log,
+    platform: process.platform,
+  });
+  needsYouFocus = new NeedsYouFocus({
+    window: () =>
+      win === null
+        ? null
+        : {
+            isDestroyed: () => win?.isDestroyed() ?? true,
+            isMinimized: () => win?.isMinimized() ?? false,
+            isLoading: () => win?.webContents.isLoading() ?? false,
+            restore: () => win?.restore(),
+            show: () => win?.show(),
+            focus: () => win?.focus(),
+            sendFocusRequest: () => win?.webContents.send(IPC_CHANNELS.agentAccessFocusNeedsYouEvent),
+          },
+    createWindow,
+  });
   // Agent Proposals (X28): the tools file them, the user's click accepts one through `refsSvc`.
   const agentProposalRepo = new AgentProposalRepo(db, cipher, log);
   const agentProposalSvc = new AgentProposalService({
@@ -884,11 +999,28 @@ app.whenReady().then(() => {
     log,
     emit: (event) => {
       if (win && !win.isDestroyed()) win.webContents.send(IPC_CHANNELS.agentProposalsChangedEvent, event);
+      needsYou.refresh();
+    },
+  });
+  // One token repository for Agent Access and the Note Proposals, which read "Save Notes without asking" from it.
+  const agentTokenRepo = new AgentTokenRepo(db);
+  // Note Proposals (X31 §5.4): `submit_notes` files them, the user's click decides one through `notesSvc`.
+  const agentNoteProposalRepo = new AgentNoteProposalRepo(db, cipher, log);
+  const agentNoteProposalSvc = new AgentNoteProposalService({
+    repo: agentNoteProposalRepo,
+    notes: notesSvc,
+    notesRepo,
+    tokenRepo: agentTokenRepo,
+    connections: connRepo,
+    emit: (event) => {
+      if (win && !win.isDestroyed()) win.webContents.send(IPC_CHANNELS.agentNoteProposalsChangedEvent, event);
+      needsYou.refresh();
     },
   });
   agentSvc = new AgentAccessService({
+    appVersion: app.getVersion(),
     appState,
-    tokenRepo: new AgentTokenRepo(db),
+    tokenRepo: agentTokenRepo,
     readLogRepo: agentReadLogRepo,
     sessionRepo: agentSessionRepo,
     connRepo,
@@ -908,10 +1040,14 @@ app.whenReady().then(() => {
       clearClipboard: () => clipboard.clear(),
     },
     refs: refsSvc,
+    notes: notesSvc,
     proposals: agentProposalSvc,
+    noteProposals: agentNoteProposalSvc,
+    countUnreviewedNotes: (tokenId) => notesRepo.countUnreviewedByToken(tokenId),
     // The state holds no token; the renderer learns of every change from here.
     emit: (state) => {
       if (win && !win.isDestroyed()) win.webContents.send(IPC_CHANNELS.agentAccessStateEvent, state);
+      needsYou.refresh();
     },
     // One summary per new Agent Read Log row; never the request.
     emitCall: (row) => {
@@ -919,6 +1055,8 @@ app.whenReady().then(() => {
     },
   });
   agentSvc.init();
+  // Learns what is already open, so nothing present at launch notifies, and sets the badge.
+  needsYou.refresh();
   const router = createRouter(
     ipcMain,
     senderCheck(() => win?.webContents.mainFrame ?? null, isAppLocation),
@@ -953,6 +1091,7 @@ app.whenReady().then(() => {
     agentReadLogRepo,
     agentSessionRepo,
     agentProposalRepo,
+    agentNoteProposalRepo,
     checkpoint: () => {
       if (!truncateWal(checkpointDb)) checkpointLog.warn('maintenance', 'wal checkpoint was blocked');
     },
@@ -980,6 +1119,7 @@ app.whenReady().then(() => {
     router, () => win, pickedImports, pickedCredentialPaths, diagnostic, unsaved, () => flushAck?.(),
     { log, gate: rendererLogGate },
   );
+  registerAppLinkChannels(router, appLinks);
   registerMongoChannels(router, pool, () => win?.webContents ?? null);
   registerMetaChannels(router, metaSvc);
   registerIndexChannels(router, indexSvc);
@@ -1007,6 +1147,7 @@ app.whenReady().then(() => {
   }, () => ({ columnKeyProtected: columnKey.protected }));
   registerAgentAccessChannels(router, agentSvc);
   registerAgentProposalsChannels(router, agentProposalSvc);
+  registerAgentNoteProposalsChannels(router, agentNoteProposalSvc);
   registerTabsChannels(router, tabsSvc);
   // Same window-lookup + `saveFilters` pattern as `app.ts`'s `saveFile`,
   // kept as a closure here rather than an import into query.ts so that file
@@ -1048,16 +1189,18 @@ app.whenReady().then(() => {
   registerScriptChannels(router, scriptSvc);
 
   registerRefsChannels(router, refsSvc);
+  registerNotesChannels(router, notesSvc);
 
   const familyRepo = new FamilyRepo(db);
   const rowSummaryRepo = new RowSummaryRepo(db);
-  registerFamiliesChannels(router, new FamilyService(familyRepo, refsRepo, rowSummaryRepo));
+  registerFamiliesChannels(router, new FamilyService(familyRepo, refsRepo, rowSummaryRepo, notesSvc));
   registerFamilyExportChannels(
     router,
     new FamilyExportService({
       families: familyRepo,
       rules: refsRepo,
       summaries: rowSummaryRepo,
+      notes: notesSvc,
       log: log ?? undefined,
       dialogs: {
         savePath: async (defaultName, message) => {
@@ -1099,6 +1242,13 @@ app.whenReady().then(() => {
   app.once('will-quit', () => updateSvc.stop());
 
   // 6. Window
+  if (registerAppLinkScheme(app, isTestInstance) === 'failed') {
+    log.warn('app-link', 'could not register the latelier:// scheme');
+  }
+  // A cold start on Windows and Linux carries its link as an argument.
+  const launchLink = linkFromArgv(process.argv);
+  if (launchLink !== null) appLinks.receive(launchLink);
+  appLinksReady = true;
   createWindow();
   // Off the critical path: start() never rejects.
   void updateSvc.start().then(() => updateSvc.startPeriodic());

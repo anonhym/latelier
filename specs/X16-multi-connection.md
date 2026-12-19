@@ -1,6 +1,6 @@
 # X16 — Multi-connection Data View
 
-> **Status: Implemented.** §1–§13 shipped, §13 being the conditional group chip, the breadcrumb as the Switcher's trigger, the Switcher and Connections table rows; where it names a part of §4.4 or §4.6, §13 is what ships.
+> **Status: Implemented.** §1–§13 shipped, §13 being the Connection header (always drawn from 2026-12-17, first the conditional group chip, and gone again on 2026-12-18: [W01 §16](./W01-workspace-shell.md)), the breadcrumb as the Switcher's trigger, the Switcher and Connections table rows; where it names a part of §4.4 or §4.6, §13 is what ships.
 
 ## Purpose
 
@@ -24,11 +24,11 @@ branch `prototype/multi-connection`; variant BS won.
 - Remove the single-active policy from `MongoPool` so several Connections stay connected.
 - A Cancel action on a Connection that is still connecting.
 - One navigator root per Connection, as an accordion: one root expanded at a time.
-- The Connection's colour as a spine down its navigator section and its strip chip.
-- One shared tab strip, tabs grouped by Connection behind a named chip; drag is constrained
+- The Connection's colour as a spine down its navigator section and its strip header.
+- One shared tab strip, tabs grouped by Connection behind a named header; drag is constrained
   inside a group.
 - Dormant Connections: restored tabs and a greyed root with no data.
-- Disconnect confirms, closes that Connection's tabs, removes its root.
+- Disconnect confirms, closes that Connection's tabs, and leaves its root dimmed in the closed section.
 - Read-only marker on the tab and on the root.
 - A failed connect surfaces on the root, with Retry, and closes nothing.
 - Retire `ui.workspace.activeConnectionId`.
@@ -81,9 +81,9 @@ A Connection is in exactly one of four states.
 
 | State | Live client | Navigator root | Tabs |
 |---|---|---|---|
-| Saved | no | none | none |
+| Saved | no | dimmed, below the open roots | none |
 | Open | yes | expandable, browsable | live |
-| Dormant | no | collapsed, greyed, **no data** | present, click to wake |
+| Dormant | no | collapsed, dimmed, **no data**, below the open roots | present, click to wake |
 | Connecting / Failed | pending / no | root present, shows progress or the error | unchanged |
 
 Transitions:
@@ -91,7 +91,7 @@ Transitions:
 - Switcher click, tab click on a Dormant tab, or expanding a Dormant root → **connects**.
 - Connect succeeds → Open. Connect fails → the root shows the error with Retry; nothing closes.
 - Connect hangs → Cancel calls `disconnect(id)`.
-- Disconnect (the button) → confirm → tabs close, root removed → Saved.
+- Disconnect (the button) → confirm → tabs close, root stays dimmed in the closed section → Saved.
 - Drops on its own (network loss, server restart) → **Dormant**. Tabs survive.
 - Launch → the Focused Tab's Connection connects; every other Connection with tabs → Dormant.
 
@@ -167,8 +167,13 @@ makes them the live Cancel path.
 
 ### 4.2 The navigator
 
-One root per Connection, as an accordion: at most one root expanded, and expanding a Dormant root
-connects it first.
+One root per saved Connection, as an accordion: at most one root expanded, and expanding a closed
+(Dormant or Saved) root connects it first.
+
+- **Two sections.** Open roots (connected, connecting, failed) come first; Dormant and Saved roots
+  follow, dimmed with the muted text colour (never opacity), pinned ones first, with an inert 1px rule
+  between the sections. While the collection Filter has text the closed roots are hidden. See
+  [W01 §16.3](./W01-workspace-shell.md).
 
 - The Connection's colour is a spine on the left edge of its whole section — header row and
   expanded subtree alike. Dormant and failed Connections get a muted rail, not their colour, so
@@ -192,14 +197,17 @@ No new IPC channel.
 
 ### 4.4 The tab strip
 
-One strip. Tabs are grouped by Connection, each group behind a chip carrying the Connection's
-name, its colour spine, and its read-only marker if set. Groups are separated by a visible
-divider. "Database" elsewhere in this app's UI language for a group means Connection, not
+> Amended on 2026-12-18 by [W01 §16](./W01-workspace-shell.md): the group header and its colour rule are gone; a dot on each tab names the Connection.
+
+One strip. Tabs are grouped by Connection, each group behind a header carrying the Connection's
+name, its colour and its read-only marker if set, and a colour rule under the group
+([W01 §14.4](./W01-workspace-shell.md)). The header is drawn for every group, one Connection
+included. "Database" elsewhere in this app's UI language for a group means Connection, not
 `CollectionTab.dbName` — a Connection carries the only colour a group or a selected tab's
-underline can draw on; `dbName` carries none, and grouping by it would put a Connection's tabs
+rule can draw on; `dbName` carries none, and grouping by it would put a Connection's tabs
 across several unlabelled, same-coloured groups instead of one.
 
-- Each tab shows its own kind icon, pin marker, label and close control, as today.
+- Each tab shows its pin marker, its kind icon where it has one, label and close control (W01 §14.4).
 - **Drag is constrained inside a group.** A tab reorders among its own Connection's tabs and
   cannot be dropped into another's. A tab's Connection is a property of the tab; dragging is not
   how you would change it.
@@ -219,8 +227,8 @@ That row is the Focused Tab, and its `connectionId` is the answer to "where am I
 ### 4.6 Disconnect, delete, and the Switcher
 
 - **Disconnect** confirms first, naming the Connection and counting its tabs
-  ("this closes 3 open tabs and removes it from the navigator"), then closes that Connection's
-  tabs and removes its root.
+  ("this closes 3 open tabs and removes it from the navigator's open roots"), then closes that Connection's
+  tabs; its root stays, dimmed, in the closed section.
 - **Delete** keeps its single existing confirmation, with the tab count added to the body. Two
   dialogs for one action is the thing people click through without reading.
 - **A Switcher row click connects only.** It adds an expanded navigator root and opens no tab —
@@ -298,7 +306,7 @@ green script is not evidence the contract is whole.
 - **`src/pages/Workspace/DbCollectionNavigator.tsx`** — one root becomes N, as an accordion. The
   per-connection cache and per-connection expand pref already exist and stay; the render and the
   empty state are what change.
-- **`src/pages/Workspace/TabStrip.tsx`** — grouping, chips, spine, in-group drag.
+- **`src/pages/Workspace/TabStrip.tsx`** — grouping, headers, colour rule, in-group drag.
 - **`src/state/activeConnection.ts`** and **`src/commands/PaletteContext.tsx`** — publish the
   Focused Tab's Connection.
 - Read-only props keep coming from a Connection record; the record is now the Focused Tab's, and
@@ -344,7 +352,7 @@ rewritten, not extended. Prior art: `conn-connect-disconnect.e2e.ts`, `connect-r
 - A Connection in `connecting` offers Cancel; Cancel makes the in-flight connect reject.
 - A failed connect renders its message and a Retry on that Connection's root, and closes no
   tabs.
-- The tab strip groups tabs by Connection behind a named chip carrying colour and, if set, the
+- The tab strip groups tabs by Connection behind a named header carrying colour and, if set, the
   read-only marker.
 - A tab can be reordered inside its group and cannot be dropped into another group.
 - A tab of a Dormant Connection renders muted; clicking it connects that Connection.
@@ -352,7 +360,7 @@ rewritten, not extended. Prior art: `conn-connect-disconnect.e2e.ts`, `connect-r
   a stale grid.
 - The read-only marker appears on the tab and on the root, and on neither is it the guard.
 - Disconnect confirms, naming the Connection and its tab count, then closes only that
-  Connection's tabs and removes its root.
+  Connection's tabs; its root stays, dimmed, in the closed section.
 - A Connection that drops on its own becomes Dormant and keeps its tabs.
 - Deleting a Connection with open tabs shows exactly one confirmation, with the tab count.
 - A Switcher row click connects and opens no tab.
@@ -435,21 +443,28 @@ function is deleted here, so the spec is deleted with it rather than adapted —
 protected (one call site for switching) stops existing when switching stops being a coordinated
 teardown.
 
-## 13. Amendment — the chip, the Switcher's trigger, and its rows
+## 13. Amendment — the header, the Switcher's trigger, and its rows
 
 > **Accepted, not built.** It supersedes the parts of §4.4 and §4.6 it names. The decision is recorded in the 2026-11-13 amendments to [ADR 0006](../docs/adr/0006-multi-connection-data-view.md) and [ADR 0001](../docs/adr/0001-data-view-home-connection-switcher.md).
 
-### 13.1 The group chip is conditional
+### 13.1 The Connection header is always drawn
 
-- The named chip of §4.4 is drawn only while tabs of **two or more Connections** are open. One Connection is the common case, and there the chip repeated a name the title bar already states and cost about 90px of the strip.
-- Without the chip, a tab's Connection still shows: every tab carries a stripe in its Connection's colour and its own read-only marker ([W01 §14.4](./W01-workspace-shell.md)).
-- Collapsing a group is the chip's action, so it exists only while the chip does. When the chip disappears (the second Connection's last tab closed), a collapsed group expands: tabs must never be hidden behind a control that is no longer drawn.
+> Reversed on 2026-12-18 by [W01 §16](./W01-workspace-shell.md): the strip draws no header; a dot on every tab and the navigator replace it.
+
+> Amended on 2026-12-17: the header was conditional on two Connections; it is now always drawn.
+
+- The header of §4.4 is drawn for every group, with one Connection or several. It costs a few tens of pixels and answers "which server" in the strip itself, which the title bar's breadcrumb does not do for every tab at once.
+- Collapsing a group is the header's action and is available with one Connection too. A collapsed group opens again when one of its tabs becomes the Focused Tab (a click on the tab list, ⌘1–⌘9, the palette), so a tab you move to is never hidden behind a header; a group you collapse yourself stays collapsed.
+- A tab's Connection shows by the group rule in its colour and by the header; a tab carries its own read-only marker ([W01 §14.4](./W01-workspace-shell.md)).
 - Grouping, the group order, and drag constrained inside a group are unchanged.
 
-### 13.2 The Switcher opens from the breadcrumb
+### 13.2 The Switcher opens from the navigator's `+ Open connection`
 
-- The Switcher's trigger is the first segment of the title-bar breadcrumb ([W01 §14.2](./W01-workspace-shell.md)), not a separate pill. It is the same popover on the same anchor, drawn as part of the location.
-- With a Connection open and no tab in front, that segment names the most recently connected Open Connection. `Select a connection` remains only for the state it describes: saved Connections, none open.
+> Amended on 2026-12-18 by [W01 §16.5](./W01-workspace-shell.md): the breadcrumb is gone from the title bar, and the Switcher's trigger moves to the navigator.
+
+- The Switcher's one trigger is `+ Open connection`, a full-width row above the navigator tree in Databases mode (accessible name `Open connection`), with a magnifier at its right. It is the same popover as before, anchored there. It never names a Connection.
+- The Focused Tab's Connection is stated by the status bar ([W01 §14.6](./W01-workspace-shell.md)) and by the dot on each tab. With no tab in front the status bar names none; the canvas says which Connection is open. `Select a connection` remains only on the empty state's own button, for the state it describes: saved Connections, none open.
+- Choosing a row connects it and reveals its root in the navigator.
 
 ### 13.3 Switcher rows
 
@@ -472,9 +487,9 @@ Supersedes the inline icon actions of §4.6's row content (the rest of that bull
 
 ### 13.6 Acceptance criteria
 
-- With tabs of one Connection open the strip draws no chip; opening a tab of a second Connection draws both chips.
-- Closing the second Connection's last tab removes the chips and expands a collapsed group.
-- Each tab shows its Connection's colour and, on a Read-Only Connection, the marker, with or without a chip.
+- The strip draws the Connection header with tabs of one Connection open, and a header per group with two.
+- Closing the second Connection's last tab leaves a collapsed group collapsed behind its header; its header opens it.
+- A tab of a Read-Only Connection carries the marker, under its group's colour rule.
 - The breadcrumb's first segment opens the Switcher; no other Switcher trigger is in the title bar.
 - A Switcher row shows no inline action icons; its `⋯` lists the five actions, Delete last after a divider.
 - Delete from the `⋯` opens the type-the-name confirmation.
@@ -483,8 +498,8 @@ Supersedes the inline icon actions of §4.6's row content (the rest of that bull
 
 ### 13.7 Test cases
 
-- **Component** (`workspace-tab-groups`): no chip with one Connection, chips with two, a collapsed group expanding when the chip leaves; the tab's stripe and read-only marker without a chip.
+- **Component** (`workspace-tab-groups`, `tab-strip`): the header with one Connection and with two, a group collapsing behind it and opening when one of its tabs becomes the Focused Tab; the colour rule and the read-only marker.
 - **Component** (`connection-switcher`): the trigger is the breadcrumb segment; a row has one `⋯` with the five items in order; `⌫`, `⌘↵` and `⌘E` still act; Delete opens its confirmation.
 - **Component** (Connections table): header `+ New` and `Import ▾`; the bulk bar's presence follows the checked set.
 - **Integration** (`mongo-pool`): a client whose server stops answering reports `disconnected` with a `lostReason` after the grace window, and recovers silently when the server returns inside it.
-- **E2E**: two Connections, tabs in each, close one side and watch the chip go.
+- **E2E**: two Connections, tabs in each, each group under its header.

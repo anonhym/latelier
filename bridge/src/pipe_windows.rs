@@ -13,13 +13,14 @@ use std::io::{self, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr;
-use std::sync::mpsc;
+use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::Duration;
 
 use crate::peer::{self, PeerCheck, PipeOwner};
+use crate::driver::{Event, Link};
 use crate::poll_relay::{self, PollPipe};
-use crate::relay::{HandshakeVerdict, ReplyTap, RunError, SessionEnd};
+use crate::relay::RunError;
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -256,7 +257,8 @@ fn check_peer(pipe: &File) -> PeerCheck {
     peer::both(by_process, check_pipe_owner(pipe, &own_user))
 }
 
-fn open(name: &str) -> io::Result<File> {
+/// Opens the named pipe, retrying while every instance is busy.
+fn open_pipe_file(name: &str) -> io::Result<File> {
     let mut attempt = 0;
     loop {
         match OpenOptions::new().read(true).write(true).security_qos_flags(SQOS_IDENTIFICATION).open(name) {
@@ -274,41 +276,50 @@ pub type Stream = Pipe;
 /// Opens the pipe and checks who serves it, writing nothing, so `--doctor` can use it without the
 /// token leaving the process. The check comes before the first byte: the handshake line is the token.
 pub fn connect(endpoint: &str) -> Result<Stream, RunError> {
-    let pipe = Pipe(open(endpoint).map_err(|_| RunError::Unreachable)?);
+    let pipe = Pipe(open_pipe_file(endpoint).map_err(|_| RunError::Unreachable)?);
     peer::enforce(check_peer(&pipe.0)).map_err(RunError::PeerRejected)?;
     Ok(pipe)
 }
 
-pub fn run(mut pipe: Stream, handshake: &[u8]) -> Result<SessionEnd, RunError> {
-    pipe.write_all(handshake).and_then(|()| pipe.flush()).map_err(RunError::Io)?;
-
-    // Stdin gets its own thread, and that thread never touches the pipe. The channel is
-    // bounded so a client that writes faster than the pipe drains cannot grow memory.
-    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(16);
+/// Starts moving bytes for one connection, as `pipe_unix::open` does: the app's bytes arrive as
+/// `Event::App` for `conn`, its end as `Event::AppEnd`, and what is sent on the returned link goes to
+/// the pipe. One thread owns the pipe and polls it (`poll_relay.rs`); it never touches stdin or stdout.
+pub fn open(mut pipe: Stream, conn: u64, events: Sender<Event>) -> io::Result<Link> {
+    let (send, outgoing) = mpsc::channel::<Vec<u8>>();
     thread::spawn(move || {
-        let mut stdin = io::stdin().lock();
-        let mut buf = [0u8; 16 * 1024];
-        loop {
-            match stdin.read(&mut buf) {
-                Ok(0) => return,
-                Ok(n) => {
-                    if tx.send(buf[..n].to_vec()).is_err() {
-                        return;
-                    }
-                }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                // A broken stdin ends the input like EOF does; dropping the sender says so.
-                Err(_) => return,
-            }
-        }
+        let mut out = EventWriter { conn, events: events.clone() };
+        // A pipe error that is not a close ends the connection the same way a close does: the loop's
+        // answer is the same, and which one it was is no use to anybody.
+        let _ = poll_relay::run(&mut pipe, &outgoing, &mut out, &poll_relay::TIMING);
+        // The loop may be gone already (the client left), and then nobody is waiting for this.
+        let _ = events.send(Event::AppEnd { conn });
     });
+    Ok(Link::new(send))
+}
 
-    let verdict = HandshakeVerdict::default();
-    let mut out = ReplyTap::new(io::stdout(), verdict.clone());
-    let result = poll_relay::run(&mut pipe, &rx, &mut out, &poll_relay::TIMING).map_err(RunError::Io);
-    // A refusal wins over whatever the close after it looked like: the app sent its line and hung up.
-    match verdict.get() {
-        Some(refusal) => Err(RunError::Refused(refusal)),
-        None => result,
+/// The `Write` the poll loop hands the app's bytes to: it turns each chunk into an event.
+struct EventWriter {
+    conn: u64,
+    events: Sender<Event>,
+}
+
+impl Write for EventWriter {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.events
+            .send(Event::App { conn: self.conn, data: data.to_vec() })
+            .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
+        Ok(data.len())
     }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `--doctor`: connects (the owner check runs first), writes `request` (the handshake and one
+/// request), and reads the app's first line, giving up after `timeout`. The line has no newline.
+pub fn exchange(endpoint: &str, request: &[u8], timeout: Duration) -> Result<Vec<u8>, RunError> {
+    let mut pipe = connect(endpoint)?;
+    pipe.write_all(request).and_then(|()| pipe.flush()).map_err(RunError::Io)?;
+    poll_relay::read_first_line(&mut pipe, timeout, poll_relay::TIMING.idle).map_err(RunError::Io)
 }

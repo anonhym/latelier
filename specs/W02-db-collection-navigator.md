@@ -558,7 +558,8 @@ These changes landed during the v2.2 iteration because they were blocking the na
 
 - Default width 240px. The header is the filter (placeholder `Filter collections`, was `Filter…`) and one refresh.
 - Rows are 28px.
-- The collapse control leaves the panel's edge: the sidebar is toggled from the title bar and with ⌘B ([W01 §14](./W01-workspace-shell.md)). The notch was 8px wide and hard to find.
+- The collapse control leaves the panel's edge: the sidebar is toggled with ⌘B and from the toggle in the navigator's own 44px top row, which moves to the tab strip's lead while the sidebar is collapsed ([W01 §16.7](./W01-workspace-shell.md)). The notch was 8px wide and hard to find.
+- The navigator runs the window's full height: its top row (traffic-light inset, sidebar toggle, the Databases | Agents switch) sits level with the tab strip, and `+ Open connection` and the tree fill the rest ([W01 §16.7](./W01-workspace-shell.md)).
 - A 32px footer row holds `+ Add connection`, which opens the connection form.
 
 ### 16.2 One selection style

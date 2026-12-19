@@ -28,7 +28,6 @@ function mountActive(
   });
   return render(
     <DbCollectionNavigator
-      connectionsWithTabs={new Set()}
       connections={[connectionFixture({ id: 'c1', name: 'Test' })]}
       focusedConnectionId="c1"
       activeDbName="shop"
@@ -79,7 +78,6 @@ describe('DbCollectionNavigator — the early collections fetch respects the con
     });
     render(
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Test', status: 'disconnected' })]}
         focusedConnectionId="c1"
         activeDbName="shop"

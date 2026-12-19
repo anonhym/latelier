@@ -91,7 +91,7 @@ const toggleButton = () => screen.getByRole('button', { name: /^Builder \(/ });
 describe('the Query builder has a palette entry', () => {
   it('offers a toggle whose switch shows the Inspector’s state, off for a fresh profile', async () => {
     renderWorkspace();
-    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('Prod'));
+    await waitFor(() => expect(screen.getByTestId('status-bar').textContent).toContain('Prod'));
 
     fireEvent.click(screen.getByText('toggle'));
     const row = screen.getByRole('option', { name: /^Query builder/ });
@@ -100,7 +100,7 @@ describe('the Query builder has a palette entry', () => {
 
   it('is on when the stored choice opened the Inspector', async () => {
     renderWorkspace('documents', false);
-    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('Prod'));
+    await waitFor(() => expect(screen.getByTestId('status-bar').textContent).toContain('Prod'));
     await screen.findByRole('tablist', { name: 'Inspector view' });
 
     fireEvent.click(screen.getByText('toggle'));
@@ -109,7 +109,7 @@ describe('the Query builder has a palette entry', () => {
 
   it('is withheld in the aggregation view, where the builder is shut and hidden', async () => {
     renderWorkspace('aggregation');
-    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('Prod'));
+    await waitFor(() => expect(screen.getByTestId('status-bar').textContent).toContain('Prod'));
 
     fireEvent.click(screen.getByText('toggle'));
     expect(screen.queryByRole('option', { name: /^Query builder/ })).toBeNull();
@@ -119,7 +119,7 @@ describe('the Query builder has a palette entry', () => {
 describe('⌘⇧B toggles the Inspector', () => {
   it('opens on Filter and puts focus on the selected tab', async () => {
     renderWorkspace();
-    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('Prod'));
+    await waitFor(() => expect(screen.getByTestId('status-bar').textContent).toContain('Prod'));
     expect(screen.queryByRole('tablist', { name: 'Inspector view' })).toBeNull();
 
     fireEvent.keyDown(window, { key: 'B', metaKey: true, shiftKey: true });
@@ -131,7 +131,7 @@ describe('⌘⇧B toggles the Inspector', () => {
 
   it('closes again and puts focus back on the Builder button', async () => {
     renderWorkspace('documents', false);
-    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('Prod'));
+    await waitFor(() => expect(screen.getByTestId('status-bar').textContent).toContain('Prod'));
     await screen.findByRole('tablist', { name: 'Inspector view' });
 
     fireEvent.keyDown(window, { key: 'B', metaKey: true, shiftKey: true });
@@ -145,7 +145,7 @@ describe('⌘⇧B toggles the Inspector', () => {
 
   it('is the Builder button’s own shortcut', async () => {
     renderWorkspace();
-    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('Prod'));
+    await waitFor(() => expect(screen.getByTestId('status-bar').textContent).toContain('Prod'));
 
     fireEvent.click(toggleButton());
     expect(await screen.findByRole('tablist', { name: 'Inspector view' })).toBeTruthy();
@@ -154,7 +154,7 @@ describe('⌘⇧B toggles the Inspector', () => {
 
   it('does nothing in the aggregation view', async () => {
     renderWorkspace('aggregation', false);
-    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('Prod'));
+    await waitFor(() => expect(screen.getByTestId('status-bar').textContent).toContain('Prod'));
     await screen.findByRole('tab', { name: /Aggregation/ });
 
     fireEvent.keyDown(window, { key: 'B', metaKey: true, shiftKey: true });
@@ -168,7 +168,7 @@ describe('⌘⇧B toggles the Inspector', () => {
 describe('⌘B toggles the sidebar, not the builder', () => {
   it('leaves the Inspector alone', async () => {
     renderWorkspace('documents', false);
-    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('Prod'));
+    await waitFor(() => expect(screen.getByTestId('status-bar').textContent).toContain('Prod'));
     await screen.findByRole('tablist', { name: 'Inspector view' });
     const sidebar = () => screen.getByRole('button', { name: 'Toggle sidebar' }).getAttribute('aria-pressed');
     const before = sidebar();
@@ -185,7 +185,7 @@ describe('the title bar’s Query Builder toggle', () => {
 
   it('opens and closes the Inspector, its pressed state tracking the Builder button', async () => {
     renderWorkspace();
-    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('Prod'));
+    await waitFor(() => expect(screen.getByTestId('status-bar').textContent).toContain('Prod'));
     expect(titleToggle().getAttribute('aria-pressed')).toBe('false');
 
     fireEvent.click(titleToggle());
@@ -200,7 +200,7 @@ describe('the title bar’s Query Builder toggle', () => {
 
   it('is disabled and unpressed in the aggregation view, where the panel is shut', async () => {
     renderWorkspace('aggregation', false);
-    await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('Prod'));
+    await waitFor(() => expect(screen.getByTestId('status-bar').textContent).toContain('Prod'));
     await screen.findByRole('tab', { name: /Aggregation/ });
     expect(titleToggle().disabled).toBe(true);
     expect(titleToggle().getAttribute('aria-pressed')).toBe('false');

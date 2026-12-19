@@ -13,6 +13,8 @@ import { UpdateStateProvider } from "./features/updates/UpdateStateProvider";
 import { UpdateCommands } from "./features/updates/UpdateCommands";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FlushOnQuit } from "./features/lifecycle/FlushOnQuit";
+import { FocusNeedsYou } from "./features/agents/FocusNeedsYou";
+import { AppLinkRoute } from "./features/appLinks/AppLinkRoute";
 
 /**
  * The root layout route: the provider stack every screen sits inside. Its own
@@ -25,6 +27,8 @@ export function RootLayout() {
   return (
     <ErrorBoundary>
       <FlushOnQuit />
+      <FocusNeedsYou />
+      <AppLinkRoute />
       <PaletteContextProvider>
         {/* Above Settings: its About section reads both the update state and the What's new window. */}
         <UpdateStateProvider>

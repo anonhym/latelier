@@ -21,6 +21,9 @@ const ConnectClientInput = z.strictObject({ name: AgentName, client: Client });
 const CopySetupInput = z.strictObject({ id: z.string().uuid(), client: Client });
 const RenameTokenInput = z.strictObject({ id: z.string().uuid(), name: AgentName });
 const DismissRequestInput = z.strictObject({ sessionId: z.string().uuid(), connectionId: z.string().uuid() });
+const QueryRequestInput = z.strictObject({ id: z.string().uuid() });
+const OpenQueryRequestInput = z.strictObject({ id: z.string().uuid(), keep: z.boolean().optional() });
+const SetNoteTrustInput = z.strictObject({ tokenId: z.string().uuid(), allow: z.boolean() });
 
 const PAGE_LIMIT = z.number().int().min(1).max(200);
 // Names an Agent sent or a log row holds: matched exactly, never parsed.
@@ -98,8 +101,13 @@ export function registerAgentAccessChannels(router: Router, svc: AgentAccessServ
   );
   router.register(IPC_CHANNELS.agentAccessCopySetup, zodValidator(CopySetupInput), ({ id, client }) => svc.copySetup(id, client));
   router.register(IPC_CHANNELS.agentAccessRenameToken, zodValidator(RenameTokenInput), ({ id, name }) => svc.renameToken(id, name));
+  // X31 §6.1: the only channel that sets "Save Notes without asking"; turning it on goes through main's own dialog.
+  router.register(IPC_CHANNELS.agentAccessSetNoteTrust, zodValidator(SetNoteTrustInput), ({ tokenId, allow }) =>
+    svc.setNoteTrust(tokenId, allow),
+  );
   router.register(IPC_CHANNELS.agentAccessRevokeToken, zodValidator(TokenIdInput), ({ id }) => svc.revokeTokenAndNotify(id));
   router.register(IPC_CHANNELS.agentAccessRemoveBridge, zodValidator(NoInput), () => svc.removeBridge());
+  router.register(IPC_CHANNELS.agentAccessInstallBridge, zodValidator(NoInput), () => svc.installBridgeNow());
   // Reading the log (X27 §16.5): the renderer never reads SQLite or decrypts anything itself.
   router.register(IPC_CHANNELS.agentAccessListCalls, zodValidator(ListCallsInput), (query) => svc.listCalls(query));
   router.register(IPC_CHANNELS.agentAccessListCallFacets, zodValidator(NoInput), () => svc.listCallFacets());
@@ -112,4 +120,7 @@ export function registerAgentAccessChannels(router: Router, svc: AgentAccessServ
   router.register(IPC_CHANNELS.agentAccessDismissRequest, zodValidator(DismissRequestInput), ({ sessionId, connectionId }) =>
     svc.dismissRequest(sessionId, connectionId),
   );
+  // X30 §20: the user's answer to an Agent's Query request. Open hands back only what main holds for that id.
+  router.register(IPC_CHANNELS.agentAccessOpenQueryRequest, zodValidator(OpenQueryRequestInput), ({ id, keep }) => svc.openQueryRequest(id, keep === true));
+  router.register(IPC_CHANNELS.agentAccessDeclineQueryRequest, zodValidator(QueryRequestInput), ({ id }) => svc.declineQueryRequest(id));
 }

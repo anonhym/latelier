@@ -2340,7 +2340,7 @@ function BuilderPaneInner({
   const handleReset = () => {
     // Reset empties the find options too, so a tab carrying a collation
     // doesn't silently lose it: name whichever are set.
-    const setOptions = (['collation', 'hint', 'maxTimeMS', 'readPreference'] as const).filter(
+    const setOptions = (['skip', 'collation', 'hint', 'maxTimeMS', 'readPreference'] as const).filter(
       (k) => (state.builder[k] ?? '').trim() !== '',
     );
     void confirmDestructive({

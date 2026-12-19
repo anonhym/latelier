@@ -3,7 +3,7 @@ import { themeVars } from '../../theme/themeVars';
 import type { AgentsCrumb, AgentsPage } from './agentsPage';
 
 /**
- * The title bar's breadcrumb while the Agents tab is in front (X30 §4, §19.8):
+ * The Agents page's header (X30 §4, §19.8), at the top of its content:
  * `Agents › {page}` or `Agents › {Agent} › {session}`. Every crumb but the
  * last is a link to its page, reachable by keyboard; the last is the page in
  * front. Plain text: Agent names and folders came from the Agent's side.

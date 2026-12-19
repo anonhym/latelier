@@ -54,7 +54,6 @@ function renderSwitcher(connections: ConnectionSummary[]) {
   render(
     <ConnectionSwitcher
       connections={connections}
-      focusedConnectionId={connections[0]?.id ?? null}
       onSwitch={vi.fn()}
       onManage={vi.fn()}
       onDisconnect={vi.fn()}
@@ -174,7 +173,7 @@ describe('pinned connections', () => {
     installAtelierMock({ prefs: { get: async () => ['c2'] as never } });
     renderSwitcher(CONNS);
 
-    fireEvent.click(screen.getByRole('button', { name: /^Connection: / }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open connection' }));
     const listbox = await screen.findByRole('listbox', { name: 'Connections' });
     await waitFor(() =>
       expect(within(listbox).getAllByRole('option').map((o) => o.getAttribute('aria-label'))).toEqual([
@@ -206,7 +205,7 @@ describe('server version badge', () => {
     installAtelierMock();
     renderSwitcher(VERSIONED);
 
-    fireEvent.click(screen.getByRole('button', { name: /^Connection: / }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open connection' }));
     const listbox = await screen.findByRole('listbox', { name: 'Connections' });
     // One line per row now: the version closes the muted "— host · v…" run.
     expect(within(listbox).getByText(/ · v7\.0\.5$/)).toBeTruthy();

@@ -59,6 +59,18 @@ export function acceptsFormElicitation(envelope: unknown): boolean {
 }
 
 /**
+ * Whether the request's declared capabilities cover a URL-mode elicitation:
+ * `elicitation.url` and nothing less, as the SDK's outbound check requires.
+ */
+export function acceptsUrlElicitation(envelope: unknown): boolean {
+  if (!isRecord(envelope)) return false;
+  const capabilities = envelope[CLIENT_CAPABILITIES_META_KEY];
+  if (!isRecord(capabilities)) return false;
+  const elicitation = capabilities.elicitation;
+  return isRecord(elicitation) && elicitation.url !== undefined;
+}
+
+/**
  * Where a call stands on the question: not asked yet, accepted, or answered
  * any other way. A malformed answer, or one the SDK dropped as malformed,
  * counts as answered: one call never asks twice.
@@ -75,7 +87,12 @@ export function openConnectionAnswer(
   return isRecord(answer) && answer.action === 'accept' ? 'accept' : 'refused';
 }
 
-/** The question, in the app's words. Only the name the user gave the Connection goes in: nothing from the database. */
-export function openConnectionMessage(connectionName: string): string {
-  return `The Connection "${connectionName.slice(0, MAX_PROMPT_NAME)}" is closed. Open it in L'Atelier, then accept to continue.`;
+/**
+ * The question, in the app's words. Only the name the user gave the Connection goes in: nothing from the
+ * database. A URL-mode question carries a link the user follows, so its words send them there first.
+ */
+export function openConnectionMessage(connectionName: string, viaLink = false): string {
+  const name = connectionName.slice(0, MAX_PROMPT_NAME);
+  if (viaLink) return `The Connection "${name}" is closed. Follow the link to see it in L'Atelier, open it there, then accept to continue.`;
+  return `The Connection "${name}" is closed. Open it in L'Atelier, then accept to continue.`;
 }

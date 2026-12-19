@@ -4,6 +4,7 @@ import {
   MAX_PROMPT_NAME,
   OPEN_CONNECTION_KEY,
   acceptsFormElicitation,
+  acceptsUrlElicitation,
   clientInfoOf,
   cutClientInfo,
   envelopeClientInfo,
@@ -12,6 +13,28 @@ import {
 } from '../../electron/agent/openConnectionPause';
 
 const caps = (elicitation: unknown) => ({ 'io.modelcontextprotocol/clientCapabilities': { elicitation } });
+
+describe('acceptsUrlElicitation', () => {
+  it('accepts url mode, alone or with form', () => {
+    expect(acceptsUrlElicitation(caps({ url: {} }))).toBe(true);
+    expect(acceptsUrlElicitation(caps({ form: {}, url: {} }))).toBe(true);
+  });
+
+  it('refuses form alone and a bare declaration, which meant form', () => {
+    expect(acceptsUrlElicitation(caps({ form: {} }))).toBe(false);
+    expect(acceptsUrlElicitation(caps({}))).toBe(false);
+  });
+
+  it('refuses an absent or malformed declaration', () => {
+    expect(acceptsUrlElicitation(undefined)).toBe(false);
+    expect(acceptsUrlElicitation(null)).toBe(false);
+    expect(acceptsUrlElicitation({})).toBe(false);
+    expect(acceptsUrlElicitation({ 'io.modelcontextprotocol/clientCapabilities': 'x' })).toBe(false);
+    expect(acceptsUrlElicitation({ 'io.modelcontextprotocol/clientCapabilities': {} })).toBe(false);
+    expect(acceptsUrlElicitation(caps(true))).toBe(false);
+    expect(acceptsUrlElicitation(caps(null))).toBe(false);
+  });
+});
 
 describe('acceptsFormElicitation', () => {
   it('accepts an explicit form mode, alone or with url', () => {
@@ -80,6 +103,13 @@ describe('openConnectionAnswer', () => {
 describe('openConnectionMessage', () => {
   it('names the Connection in the app’s own words', () => {
     expect(openConnectionMessage('prod')).toBe(`The Connection "prod" is closed. Open it in L'Atelier, then accept to continue.`);
+  });
+
+  it('words a URL-mode question for following the link first, then accepting', () => {
+    expect(openConnectionMessage('prod', true)).toBe(
+      `The Connection "prod" is closed. Follow the link to see it in L'Atelier, open it there, then accept to continue.`,
+    );
+    expect(openConnectionMessage('a'.repeat(300), true)).toContain(`"${'a'.repeat(256)}" is closed`);
   });
 
   it('cuts the name at 256 characters', () => {

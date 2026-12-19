@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 describe('Workspace shell', () => {
-  it('with a Connection open and no tab, the canvas lists its collections and the bar asks for one', async () => {
+  it('with a Connection open and no tab, the canvas lists its collections and no breadcrumb sits in the bar', async () => {
     const openCollection = vi.fn(async (input: { collection: string }) =>
       collectionTab({ id: 'new', collection: input.collection }),
     );
@@ -75,7 +75,7 @@ describe('Workspace shell', () => {
     expect(await screen.findByText('Prod is connected')).toBeTruthy();
     expect(screen.queryByText(/Select a collection from the sidebar/i)).toBeNull();
     expect(screen.getByRole('button', { name: /^Search collections (⌘P|Ctrl\+P)$/ })).toBeTruthy();
-    expect(within(screen.getByRole('navigation', { name: 'Location' })).getByRole('button', { name: 'Choose a collection…' })).toBeTruthy();
+    expect(screen.queryByRole('navigation', { name: 'Location' })).toBeNull();
 
     const list = await screen.findByRole('list', { name: 'Collections' });
     const row = await within(list).findByRole('button', { name: /app\.users/ });

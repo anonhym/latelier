@@ -38,7 +38,6 @@ function mountNavigatorAndTab(
   render(
     <DarkCtx.Provider value={false}>
       <DbCollectionNavigator
-        connectionsWithTabs={new Set()}
         connections={[connectionFixture({ id: 'c1', name: 'Prod' })]}
         focusedConnectionId="c1"
         activeDbName="shop"

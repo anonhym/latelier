@@ -148,3 +148,7 @@ The Decision puts tabs "behind a named Connection chip". A review of the shipped
 Unchanged: identity lives on the tab, tabs group by Connection in one strip, and drag stays inside a group. Detail in [X16 §13](../../specs/X16-multi-connection.md).
 
 Considered and rejected: keeping the chip always and shrinking it to a dot. The stripe on each tab already is that dot, and a chip that is always there for one group is a control with nothing to collapse against.
+
+## Amendment (2026-12-18) — a Disconnected root stays, and the tab strip loses its Connection header
+
+Two lines of the Decision no longer hold. "Disconnect ... removes its navigator root": the root now stays, dimmed, as the Connection's entry in the one list of every saved Connection, and one click on it connects again. "Tabs group by Connection ... behind a named Connection chip" (and the 2026-11-13 amendment that made the chip conditional): the strip draws no header; each tab wears a dot in its Connection's colour and the navigator names the Connection. Tabs are still grouped by Connection, a drag still stays inside its group, and Disconnect still closes that Connection's tabs after a confirmation. Detail in [W01 §16](../../specs/W01-workspace-shell.md).

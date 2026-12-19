@@ -17,6 +17,7 @@ import type {
 } from '../db/repositories/ReferenceRulesRepo.ts';
 import type { RowSummaryRepo } from '../db/repositories/RowSummaryRepo.ts';
 import { ruleKey } from './effectiveRules.ts';
+import type { NotesService } from './NotesService.ts';
 
 const MAX_FAMILY_NAME = 80;
 
@@ -50,16 +51,29 @@ function copyOfRule(rule: ReferenceRule, connectionId: string, now: string): Ref
   };
 }
 
+/** What Families need of Notes: the copy that "keep" makes, hidden Overrides going, and telling the renderer. */
+export type NotesForFamilies = Pick<
+  NotesService,
+  'copyFamilyToConnection' | 'dropHiddenOverrides' | 'notifyConnections' | 'listFamilyNotes' | 'familyNoteOverrides'
+>;
+
 /** Connection Families: naming, membership, and what happens to shared settings on leave and delete. */
 export class FamilyService {
   private families: FamilyRepo;
   private rules: ReferenceRulesRepo;
   private summaries: RowSummaryRepo;
+  private notes: NotesForFamilies;
 
-  constructor(families: FamilyRepo, rules: ReferenceRulesRepo, summaries: RowSummaryRepo) {
+  constructor(
+    families: FamilyRepo,
+    rules: ReferenceRulesRepo,
+    summaries: RowSummaryRepo,
+    notes: NotesForFamilies,
+  ) {
     this.families = families;
     this.rules = rules;
     this.summaries = summaries;
+    this.notes = notes;
   }
 
   list(): ConnectionFamily[] {
@@ -70,11 +84,14 @@ export class FamilyService {
     const name = validName(input.name);
     const now = nowIso();
     const id = randomUUID();
-    return this.families.transaction(() => {
+    const moved = new Set<string>();
+    const family = this.families.transaction(() => {
       this.families.insert({ id, name, created_at: now, updated_at: now });
-      for (const connectionId of new Set(input.memberIds ?? [])) this.join(connectionId, id, false);
+      for (const connectionId of new Set(input.memberIds ?? [])) this.join(connectionId, id, false, moved);
       return this.families.findByIdOrThrow(id);
     });
+    this.notes.notifyConnections(moved);
+    return family;
   }
 
   rename(input: FamilyRenameInput): ConnectionFamily {
@@ -88,12 +105,15 @@ export class FamilyService {
    */
   setMembership(input: FamilySetMembershipInput): ConnectionFamily[] {
     const keep = input.keepAsLocal === true;
+    const moved = new Set<string>();
     this.families.transaction(() => {
       if (input.familyId !== null) this.families.findByIdOrThrow(input.familyId);
       for (const connectionId of new Set(input.connectionIds)) {
-        this.join(connectionId, input.familyId, keep);
+        this.join(connectionId, input.familyId, keep, moved);
       }
     });
+    // After the commit: a rolled-back change tells nobody anything.
+    this.notes.notifyConnections(moved);
     return this.families.list();
   }
 
@@ -103,13 +123,17 @@ export class FamilyService {
    * Members are left with no Family.
    */
   delete(input: FamilyDeleteInput): void {
+    let members: string[] = [];
     this.families.transaction(() => {
       const family = this.families.findByIdOrThrow(input.id);
-      if (input.keepAsLocal) {
-        for (const connectionId of family.memberIds) this.copySharedToConnection(family.id, connectionId);
+      members = family.memberIds;
+      for (const connectionId of members) {
+        if (input.keepAsLocal) this.copySharedToConnection(family.id, connectionId);
+        this.notes.dropHiddenOverrides(connectionId);
       }
       this.families.deleteById(family.id);
     });
+    this.notes.notifyConnections(members);
   }
 
   /** The shared Reference Rules and Row Summaries a Family owns. */
@@ -118,6 +142,7 @@ export class FamilyService {
     return {
       rules: this.rules.listByOwner({ familyId: id }),
       rowSummaries: this.summaries.listByOwner({ familyId: id }),
+      notes: this.notes.listFamilyNotes(id),
     };
   }
 
@@ -126,7 +151,7 @@ export class FamilyService {
     const family = this.families.findByIdOrThrow(id);
     const sharedRules = this.rules.listByOwner({ familyId: id });
     const sharedSummaries = this.summaries.listByOwner({ familyId: id });
-    const out: FamilyOverrides = { rules: [], rowSummaries: [] };
+    const out: FamilyOverrides = { rules: [], rowSummaries: [], notes: [] };
 
     const ownRuleKeys = new Map(
       family.memberIds.map((m) => [m, new Set(this.rules.listByOwner({ connectionId: m }).map(ruleKey))]),
@@ -143,21 +168,27 @@ export class FamilyService {
       );
       if (connectionIds.length > 0) out.rowSummaries.push({ summaryId: shared.id, connectionIds });
     }
+    out.notes = this.notes.familyNoteOverrides(id, family.memberIds);
     return out;
   }
 
   /** Move one Connection to `target` (a leave, then a join); a no-op when it is already there. */
-  private join(connectionId: string, target: string | null, keepAsLocal: boolean): void {
+  private join(connectionId: string, target: string | null, keepAsLocal: boolean, moved: Set<string>): void {
     const current = this.families.familyIdOfConnection(connectionId);
     if (current === target) return;
-    if (current !== null && keepAsLocal) this.copySharedToConnection(current, connectionId);
+    if (current !== null) {
+      if (keepAsLocal) this.copySharedToConnection(current, connectionId);
+      // Leaving, with or without keep: what the Connection hid no longer sits under a shared Note.
+      this.notes.dropHiddenOverrides(connectionId);
+    }
     this.families.setFamily(connectionId, target);
+    moved.add(connectionId);
   }
 
   /**
    * Give a Connection a local copy of every shared setting of a Family that it
-   * has no row for. A row it already has is an Override and wins, so no copy
-   * replaces it.
+   * has no row for, Notes included. A row it already has is an Override and
+   * wins, so no copy replaces it.
    */
   private copySharedToConnection(familyId: string, connectionId: string): void {
     const now = nowIso();
@@ -176,5 +207,6 @@ export class FamilyService {
         updatedAt: now,
       });
     }
+    this.notes.copyFamilyToConnection(familyId, connectionId);
   }
 }

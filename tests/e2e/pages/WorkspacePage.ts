@@ -20,6 +20,10 @@ export class WorkspacePage {
   // Tree navigator
   get navigator() { return this.win.locator('[aria-label="Database navigator"]'); }
   get navigatorTree() { return this.win.locator('[role="tree"][aria-label="Databases and collections"]'); }
+  /** A Connection's root row in the navigator, by its id. */
+  navigatorConnection(connectionId: string) {
+    return this.win.locator(`[data-testid="nav-connection"][data-connection-id="${connectionId}"]`);
+  }
   get navigatorFilter() { return this.win.locator('[aria-label="Database navigator"] input[aria-label="Filter collections"]'); }
 
   // Tab strip (uses role="tab" + aria-selected)
@@ -228,6 +232,18 @@ export class WorkspacePage {
     await expect(this.win.locator(`[data-testid="nav-db-spinner-${dbName}"]`)).toHaveCount(0, {
       timeout: 10_000,
     });
+  }
+
+  /**
+   * Opens a Connection's navigator root if it is closed. Choosing a Connection
+   * in the Switcher reveals its root (W01 §16.5), and the roots are an
+   * accordion, so a spec that seeded two Connections and means to browse the
+   * first calls this before reaching for a database both list.
+   */
+  async expandNavigatorRoot(connectionName: string) {
+    const root = this.win.getByRole('treeitem', { name: new RegExp(`^${connectionName}\\.`) });
+    if ((await root.getAttribute('aria-expanded')) !== 'true') await root.click();
+    await expect(root).toHaveAttribute('aria-expanded', 'true');
   }
 
   /** Click a DB row, then a collection row, and wait for its tab to be active. */

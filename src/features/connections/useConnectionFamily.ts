@@ -1,6 +1,7 @@
 import React from 'react';
 import { api } from '../../api/atelier';
 import { logFailure } from '../../utils/rendererLog';
+import { onFamilyChanged } from './familyChanged';
 
 /**
  * The Connection Family a Connection belongs to, or `null` for none. Surfaces
@@ -13,19 +14,28 @@ export function useConnectionFamily(connectionId: string): { id: string; name: s
   const [read, setRead] = React.useState<{ connectionId: string; family: { id: string; name: string } | null } | null>(null);
   React.useEffect(() => {
     let live = true;
-    api.families
-      .list()
-      .then((all) => {
-        if (!live) return;
-        const mine = all.find((f) => f.memberIds.includes(connectionId));
-        setRead({ connectionId, family: mine ? { id: mine.id, name: mine.name } : null });
-      })
-      .catch((err) => {
-        if (live) setRead({ connectionId, family: null });
-        logFailure('family list', err);
-      });
+    // Only the newest read may settle, so a slow answer from before a join cannot undo it.
+    let latest = 0;
+    const load = () => {
+      const mine = ++latest;
+      api.families
+        .list()
+        .then((all) => {
+          if (!live || mine !== latest) return;
+          const family = all.find((f) => f.memberIds.includes(connectionId));
+          setRead({ connectionId, family: family ? { id: family.id, name: family.name } : null });
+        })
+        .catch((err) => {
+          if (live && mine === latest) setRead({ connectionId, family: null });
+          logFailure('family list', err);
+        });
+    };
+    load();
+    // A join, a leave or a delete happens in a dialog elsewhere; the Family this Connection is in changes under a mounted reader.
+    const off = onFamilyChanged(load);
     return () => {
       live = false;
+      off();
     };
   }, [connectionId]);
   return read?.connectionId === connectionId ? read.family : null;

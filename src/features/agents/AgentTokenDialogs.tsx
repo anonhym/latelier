@@ -1,58 +1,14 @@
 import React from 'react';
-import { Button, Group, Modal, NativeSelect, Stack, Text, TextInput } from '@mantine/core';
-import type { AgentTokenInfo, SnippetClient } from '@shared/types';
-import { AGENT_CLIENT_OPTIONS, DEFAULT_AGENT_CLIENT, isAgentClient } from '../agentAccess/agentClients';
+import { Button, Group, Modal, Stack, Text, TextInput } from '@mantine/core';
+import type { AgentTokenInfo } from '@shared/types';
 import { AGENT_NAME_MAX } from './connectPanel';
 import type { AgentTokenActions } from './useAgentTokenActions';
 
-/** The two app dialogs of an Agent's menu: the client to copy a setup for, and a new name. */
+/** The app dialog of an Agent's menu: a new name. Copying a setup again goes through the Connect panel. */
 export function AgentTokenDialogs({ actions }: { actions: AgentTokenActions }) {
   const { dialog } = actions;
   if (!dialog) return null;
-  return dialog.kind === 'copy' ? (
-    <CopySetupDialog token={dialog.token} actions={actions} />
-  ) : (
-    <RenameDialog token={dialog.token} actions={actions} />
-  );
-}
-
-function CopySetupDialog({ token, actions }: { token: AgentTokenInfo; actions: AgentTokenActions }) {
-  const [client, setClient] = React.useState<SnippetClient>(DEFAULT_AGENT_CLIENT);
-  return (
-    <Modal opened onClose={actions.closeDialog} title={`Copy setup again for “${token.name}”`} centered size={420}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void actions.copySetup(token, client);
-        }}
-      >
-        <Stack gap="sm">
-          <NativeSelect
-            size="xs"
-            label="Client"
-            data={[...AGENT_CLIENT_OPTIONS]}
-            value={client}
-            data-autofocus
-            onChange={(e) => {
-              const next = e.currentTarget.value;
-              if (isAgentClient(next)) setClient(next);
-            }}
-          />
-          <Text size="xs" c="dimmed">
-            This makes a new token for this Agent and ends its live sessions. Paste the new setup into the client.
-          </Text>
-          <Group justify="flex-end" gap="xs">
-            <Button variant="default" size="xs" onClick={actions.closeDialog}>
-              Cancel
-            </Button>
-            <Button type="submit" size="xs" loading={actions.busy}>
-              Copy setup
-            </Button>
-          </Group>
-        </Stack>
-      </form>
-    </Modal>
-  );
+  return <RenameDialog token={dialog.token} actions={actions} />;
 }
 
 function RenameDialog({ token, actions }: { token: AgentTokenInfo; actions: AgentTokenActions }) {

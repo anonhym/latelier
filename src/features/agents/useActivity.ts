@@ -22,6 +22,8 @@ export interface ActivityRows {
   /** True once a read of older rows came back empty. */
   exhausted: boolean;
   failed: boolean;
+  /** The last read of older rows failed; the rows already shown are kept, and loading older again retries. */
+  olderFailed: boolean;
   /** Starts a read of the page older than the last row; false when none was started (one is out for this filter, the log has no older rows, or there is no row). */
   loadOlder: () => boolean;
 }
@@ -38,7 +40,7 @@ function filterKey(filter: ActivityFilter): string {
 
 /** A pushed summary as a row, until its request is read. */
 function summaryRow(call: AgentCallSummary): AgentCallRow {
-  return { ...call, request: null, requestTruncated: false, errorMessage: null };
+  return { ...call, request: null, requestTruncated: false, errorMessage: null, resultSummary: null };
 }
 
 /** Merges rows by id, the later list winning, newest first. */
@@ -56,9 +58,10 @@ interface RowsState {
   loading: boolean;
   exhausted: boolean;
   failed: boolean;
+  olderFailed: boolean;
 }
 
-const fresh = (key: string): RowsState => ({ key, rows: [], pending: new Set(), loading: true, exhausted: false, failed: false });
+const fresh = (key: string): RowsState => ({ key, rows: [], pending: new Set(), loading: true, exhausted: false, failed: false, olderFailed: false });
 
 /** The state for `key`: the one held when it is that key's, else a fresh one. */
 const forKey = (s: RowsState, key: string): RowsState => (s.key === key ? s : fresh(key));
@@ -170,6 +173,7 @@ export function useActivityRows(filter: ActivityFilter): ActivityRows {
     if (loadingOlder.current === key || exhausted || !last) return false;
     loadingOlder.current = key;
     const query = callsQuery(JSON.parse(key) as ActivityFilter, Date.now());
+    setState((prev) => (prev.key === key && prev.olderFailed ? { ...prev, olderFailed: false } : prev));
     api.agentAccess
       .listCalls({ ...query, limit: PAGE, before: { ts: last.ts, id: last.id } })
       .then(
@@ -179,7 +183,10 @@ export function useActivityRows(filter: ActivityFilter): ActivityRows {
             if (prev.key !== key) return prev;
             return page.length === 0 ? { ...prev, exhausted: true } : { ...prev, rows: mergeRows(prev.rows, page) };
           }),
-        (err: unknown) => logFailure('listing older Agent calls', err),
+        (err: unknown) => {
+          logFailure('listing older Agent calls', err);
+          setState((prev) => (prev.key === key ? { ...prev, olderFailed: true } : prev));
+        },
       )
       .finally(() => {
         // A read for an earlier filter finishing must not clear the mark of this one's.
@@ -188,7 +195,7 @@ export function useActivityRows(filter: ActivityFilter): ActivityRows {
     return true;
   }, [key, exhausted, last]);
 
-  return { rows, pending: current.pending, loading: current.loading, exhausted, failed: current.failed, loadOlder };
+  return { rows, pending: current.pending, loading: current.loading, exhausted, failed: current.failed, olderFailed: current.olderFailed, loadOlder };
 }
 
 /** How long calls of one session wait before its Reached Connections are read again. */

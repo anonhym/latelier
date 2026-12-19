@@ -9,6 +9,8 @@ import { outcomeKind, REFUSED_CODES } from '../../electron/agent/outcomeClass';
 import { createTempCipher, loadMigrationsFromDisk, latestMigrationVersion } from '../helpers/db';
 
 const MIGRATION_FILE = path.join(__dirname, '../../electron/db/migrations/024-agent-session-counters.sql');
+/** Refused codes added after migration 024 was merged: its backfill SQL cannot name them. */
+const CODES_ADDED_AFTER_024: readonly string[] = ['NOTE_HAS_VALUE', 'QUERY_DECLINED', 'QUERY_LIMIT'];
 
 describe('migration 024: stored counters on Agent sessions', () => {
   let db: BetterSqlite3.Database | null = null;
@@ -150,11 +152,16 @@ describe('migration 024: stored counters on Agent sessions', () => {
       expect(list).not.toBeNull();
       return [...list![1]!.matchAll(/'([A-Za-z_]+)'/g)].map((m) => m[1]!);
     };
+    // The migration's backfill is frozen at the refused codes that existed when it was written: a merged
+    // migration is never edited, so a code added later is compared out rather than expected in its SQL.
+    const refusedThen = REFUSED_CODES.filter((code) => !CODES_ADDED_AFTER_024.includes(code));
     const refused = listed('refused_count = (SELECT');
-    expect([...refused].sort((a, b) => a.localeCompare(b))).toEqual([...REFUSED_CODES]);
+    expect([...refused].sort((a, b) => a.localeCompare(b))).toEqual(refusedThen);
     // The failed backfill excludes ok, the asking round and exactly the refused list.
     const failedExcludes = listed('failed_count = (SELECT');
-    expect([...failedExcludes].sort((a, b) => a.localeCompare(b))).toEqual(['INPUT_REQUIRED', 'ok', ...REFUSED_CODES].sort((a, b) => a.localeCompare(b)));
+    expect([...failedExcludes].sort((a, b) => a.localeCompare(b))).toEqual(['INPUT_REQUIRED', 'ok', ...refusedThen].sort((a, b) => a.localeCompare(b)));
+    // Each code named here really is a refusal now, so the list cannot hide a typo or a code that moved.
+    for (const code of CODES_ADDED_AFTER_024) expect(REFUSED_CODES).toContain(code);
   });
 
   it('keeps the counters of sessions that already have none at zero, and reads them through the repository', () => {

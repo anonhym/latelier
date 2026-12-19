@@ -127,6 +127,12 @@ export interface CompiledFindOptions {
   sort?: string;
   projection?: string;
   limit: number | null;
+  /**
+   * Where the first page starts (the Skip option). 0 when blank or not a whole
+   * number: `findOptionProblems` is the gate for the second. The pager's own
+   * page times the page size comes on top of it.
+   */
+  skip: number;
   collation?: string;
   hint?: string;
   maxTimeMS?: number;
@@ -160,6 +166,15 @@ function parseMaxTimeMS(raw: string | undefined): number | undefined {
   if (!/^\d+$/.test(text)) return undefined;
   const n = Number.parseInt(text, 10);
   return Number.isSafeInteger(n) && n >= 1 ? n : undefined;
+}
+
+/** Digits only, so `1.5`, `-3` and `5xyz` are refused rather than coerced; 0 is a valid skip. */
+function parseSkip(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const text = raw.trim();
+  if (!/^\d+$/.test(text)) return undefined;
+  const n = Number.parseInt(text, 10);
+  return Number.isSafeInteger(n) ? n : undefined;
 }
 
 /** The text as EJSON: Shell Syntax repaired (X14), strict text as is; undefined when it cannot be read. */
@@ -236,6 +251,7 @@ export function compileFindOptions(state: BuilderState): CompiledFindOptions {
     sort,
     projection,
     limit,
+    skip: parseSkip(state.skip) ?? 0,
     collation: collation ? (documentOption(collation) ?? collation) : undefined,
     hint: hint ? (hintOption(hint) ?? hint) : undefined,
     maxTimeMS: parseMaxTimeMS(state.maxTimeMS),
@@ -243,7 +259,7 @@ export function compileFindOptions(state: BuilderState): CompiledFindOptions {
   };
 }
 
-export type FindOptionKey = 'collation' | 'hint' | 'maxTimeMS' | 'readPreference';
+export type FindOptionKey = 'skip' | 'collation' | 'hint' | 'maxTimeMS' | 'readPreference';
 
 /**
  * Each find option that cannot run, by option, for the options row's own
@@ -254,6 +270,10 @@ export type FindOptionKey = 'collation' | 'hint' | 'maxTimeMS' | 'readPreference
  */
 export function findOptionProblems(state: BuilderState): Partial<Record<FindOptionKey, string>> {
   const problems: Partial<Record<FindOptionKey, string>> = {};
+  // A blank skip is unset; anything else must be digits.
+  if (state.skip?.trim() && parseSkip(state.skip) === undefined) {
+    problems.skip = 'Skip must be a whole number, 0 or more.';
+  }
   const collation = state.collation?.trim();
   if (collation && documentOption(collation) === undefined) {
     problems.collation = 'Can\'t parse this collation. Expected EJSON like { "locale": "en", "strength": 2 }.';
@@ -399,6 +419,7 @@ export function isDefaultQueryState(state: CollectionTabState): boolean {
     isDefaultFilter &&
     state.builder.sort === '' &&
     state.builder.limit === '' &&
+    !state.builder.skip?.trim() &&
     state.builder.projection.length === 0 &&
     !state.builder.projectionRaw?.trim()
   );
@@ -421,8 +442,11 @@ export function currentFilterJson(state: CollectionTabState): string | null {
 export function resultQueryKey(state: CollectionTabState): string | null {
   const filter = currentFilterJson(state);
   if (filter === null) return null;
-  const { sort, projection, limit, collation, hint, readPreference } = compileFindOptions(state.builder);
-  return JSON.stringify([filter, sort, projection, limit, collation, hint, readPreference]);
+  const { sort, projection, limit, skip, collation, hint, readPreference } = compileFindOptions(state.builder);
+  const key: unknown[] = [filter, sort, projection, limit, collation, hint, readPreference];
+  // Only a skip that applies joins the key, so a key stored before the option existed still matches.
+  if (skip > 0) key.push(skip);
+  return JSON.stringify(key);
 }
 
 /**
@@ -442,29 +466,40 @@ export function requireFilterJson(state: CollectionTabState): string {
 /**
  * True when an empty result is because the collection itself is empty
  * rather than because the committed filter matched nothing: no filter, on
- * the first page, and the run didn't error. `ResultViewer`'s `EmptyState`
+ * the first page with no explicit Skip, and the run didn't error. `ResultViewer`'s `EmptyState`
  * uses this to decide between "This collection is empty" (with an Import
  * CTA) and "No matching documents".
  */
 export function isUnfilteredFirstPage(state: CollectionTabState): boolean {
   const filter = state.queryRaw.trim();
-  return (filter === '' || filter === '{}') && state.page === 0 && !state.lastRun?.error;
+  // An explicit Skip can move past every document: that result is empty, the collection is not.
+  const skipped = (parseSkip(state.builder.skip) ?? 0) > 0;
+  return (filter === '' || filter === '{}') && state.page === 0 && !skipped && !state.lastRun?.error;
 }
 
 /**
  * `{ skip, limit }` for one page, treating `userLimit` as a hard cap across
  * pages. Past the cap `limit` is `0` — callers MUST short-circuit rather than
- * send that to Mongo, which reads `limit: 0` as unlimited.
+ * send that to Mongo, which reads `limit: 0` as unlimited. `startSkip` is where
+ * the first page starts (the Skip option); the limit counts from there, so the
+ * cap is spent by the pages alone.
  */
 export function effectivePageLimit(
   userLimit: number | null,
   page: number,
   pageSize: number,
+  startSkip = 0,
 ): { skip: number; limit: number } {
-  const skip = page * pageSize;
+  const paged = page * pageSize;
+  const skip = startSkip + paged;
   if (userLimit === null) return { skip, limit: pageSize };
-  const remaining = Math.max(0, userLimit - skip);
+  const remaining = Math.max(0, userLimit - paged);
   return { skip, limit: Math.min(pageSize, remaining) };
+}
+
+/** The documents the pager can reach: the matches left once the Skip option has passed some. */
+export function reachableCount(total: number, startSkip: number): number {
+  return Math.max(0, total - startSkip);
 }
 
 export const DRAGGED_FIELD_MIME = 'application/x-atelier-field';

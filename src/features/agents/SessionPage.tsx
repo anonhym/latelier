@@ -6,10 +6,12 @@ import { themeVars } from '../../theme/themeVars';
 import type { AgentAccessState, AgentCallOutcomeFilter, AgentSessionEndReason } from '@shared/types';
 import { endReasonWords, reachedConnections, shortId, type QuerySeed } from './activityRow';
 import { ActivityTable } from './ActivityTable';
-import { sessionWhere, type AgentsPage } from './agentsPage';
+import { sessionWhere, type AgentsPage, type AgentsPageView } from './agentsPage';
 import { dayAndClock, elapsedShort } from './agentsTime';
 import { forSession, laterItems, needsYouItems, type ProposalItem } from './needsYou';
 import { NeedsYouList } from './NeedsYouList';
+import { useOpenNoteProposals } from './noteProposalStore';
+import { SessionNotes } from './SessionNotes';
 import { useOpenProposals } from './proposalStore';
 import { useAgentTokenActions } from './useAgentTokenActions';
 import { dismissRequests } from './dismissRequests';
@@ -25,6 +27,9 @@ type SessionPageProps = {
   onOpenQuery: (seed: QuerySeed) => void;
   /** Moves to another page: Previous session and Next session, and the page's own details once read. */
   onNavigate: (page: AgentsPage) => void;
+  /** How the page was left, and where it records that (X30 §5). */
+  view?: AgentsPageView;
+  onViewChange?: (patch: Partial<AgentsPageView>) => void;
 };
 
 /** What the page knows of a session, live or ended. Every text came from the Agent's side. */
@@ -103,12 +108,20 @@ const when = dayAndClock;
  * from, the Connections it reached, what needs you from it, and its
  * Activity, live. An ended session's page shows the same, read-only.
  */
-export function SessionPage({ page, state, openConnection, onOpenQuery, onNavigate }: SessionPageProps) {
+export function SessionPage({ page, state, openConnection, onOpenQuery, onNavigate, view, onViewChange }: SessionPageProps) {
   const now = useNow();
   const live = state.sessions.find((s) => s.id === page.sessionId) ?? null;
   // A session that ends while shown is read again from the stored sessions;
-  // the row read while it was live stays on screen meanwhile.
-  const stored = useStoredSession(page.sessionId, live ? 'live' : 'ended');
+  // the row read while it was live stays on screen meanwhile. So is a session
+  // that starts: Previous and Next are read with it, and a newer session
+  // arriving is what enables Next. The read does not know this page's Agent
+  // before it lands, so any other live session counts; one extra read is cheap.
+  const others = state.sessions
+    .filter((s) => s.id !== page.sessionId)
+    .map((s) => s.id)
+    .sort((x, y) => x.localeCompare(y))
+    .join(',');
+  const stored = useStoredSession(page.sessionId, `${live ? 'live' : 'ended'}|${others}`);
   const known: SessionView | null = live ? { ...live, endedAt: null, endReason: null } : stored.row;
 
   const reachRead = useSessionReached(page.sessionId);
@@ -138,10 +151,12 @@ export function SessionPage({ page, state, openConnection, onOpenQuery, onNaviga
   }, [shown, known?.id, known?.startedAt]);
 
   const proposals = useOpenProposals().list;
-  const items = forSession(needsYouItems(state, now, proposals, state.sessions), page.sessionId);
-  const later = forSession(laterItems(proposals, now, state.sessions), page.sessionId);
+  const noteProposals = useOpenNoteProposals().list;
+  const items = forSession(needsYouItems(state, now, proposals, state.sessions, { noteProposals }), page.sessionId);
+  const later = forSession(laterItems(proposals, now, state.sessions, noteProposals), page.sessionId);
   const [reviewing, setReviewing] = React.useState<string | null>(page.proposalId ?? null);
-  const [outcome, setOutcome] = React.useState<AgentCallOutcomeFilter>('all');
+  const [outcome, setOutcome] = React.useState<AgentCallOutcomeFilter>(view?.filters?.outcome ?? 'all');
+  React.useEffect(() => onViewChange?.({ filters: { outcome } }), [outcome, onViewChange]);
   const actions = useAgentTokenActions();
   const ended = !live;
   const token = known?.tokenId ? state.tokens.find((t) => t.id === known.tokenId) : undefined;
@@ -278,17 +293,21 @@ export function SessionPage({ page, state, openConnection, onOpenQuery, onNaviga
       </section>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1.15fr)', gap: themeVars.gapLg, alignItems: 'start' }}>
-        <NeedsYouList
-          items={items}
-          later={later}
-          reviewing={reviewing}
-          handlers={{
-            onOpenConnection: openConnection,
-            onNotNow: (items) => dismissRequests(items),
-            onReview: review,
-            reviewsInPlace: () => true,
-          }}
-        />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: themeVars.gapLg, minWidth: 0 }}>
+          <NeedsYouList
+            items={items}
+            later={later}
+            reviewing={reviewing}
+            handlers={{
+              onOpenConnection: openConnection,
+              onNotNow: (items) => dismissRequests(items),
+              onReview: review,
+              reviewsInPlace: () => true,
+              onOpenQuery,
+            }}
+          />
+          <SessionNotes sessionId={page.sessionId} />
+        </div>
         <section aria-labelledby="session-activity-heading" style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: T.r, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapSm, padding: '10px 14px' }}>
             <h2 id="session-activity-heading" style={{ margin: 0, fontSize: T.fsMd, fontWeight: 600 }}>
@@ -306,6 +325,9 @@ export function SessionPage({ page, state, openConnection, onOpenQuery, onNaviga
           </div>
           <ActivityTable
             filter={{ sessionId: page.sessionId, outcome }}
+            initialOpenRowId={view?.openRowId}
+            initialScrollTop={view?.tableScrollTop}
+            onViewChange={onViewChange}
             onOpenQuery={onOpenQuery}
             empty={NO_CALL_TEXT[outcome]}
           />

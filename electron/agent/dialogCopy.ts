@@ -149,3 +149,25 @@ export function clearSessionsBox(sessions: number, calls: number): AgentMessageB
     detail: '',
   };
 }
+
+/** The button that turns "Save Notes without asking" on; Cancel is button 0 and the default. */
+export const NOTE_TRUST_CONFIRMED = 1;
+
+/**
+ * X31 §6.1: the one place "Save Notes without asking" is turned on. The
+ * Agent's name is its own text, so it goes through `displayName`; the detail
+ * is the spec's sentence, which says what trusting an Agent costs.
+ */
+export function noteTrustBox(agentName: string): AgentMessageBox {
+  const agent = displayName(agentName);
+  return {
+    type: 'warning',
+    buttons: ['Cancel', 'Allow'],
+    defaultId: 0,
+    cancelId: 0,
+    title: 'Save Notes without asking',
+    message: `Let ${agent} save Notes without asking?`,
+    detail:
+      'Its Notes take effect at once, on every connection of a family, and other Agents read them. They are marked Unreviewed until you keep, edit or delete them. A document it reads can influence what it writes.',
+  };
+}

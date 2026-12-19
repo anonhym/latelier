@@ -1,9 +1,10 @@
 // X30 §8: one Needs you list for Home, a session page and the toasts —
 // Connection requests and pending Proposals merged, Later apart and uncounted.
 import { describe, expect, it } from 'vitest';
-import type { AgentConnectionRequest } from '@shared/types';
-import { forSession, groupNeedsYou, laterItems, needsYouCount, needsYouItems, proposalItem, requestLabel } from '../../src/features/agents/needsYou';
+import type { AgentConnectionRequest, AgentQueryRequest } from '@shared/types';
+import { forSession, groupNeedsYou, laterItems, needsYouBySession, needsYouCount, needsYouItems, proposalItem, queryWhat, requestLabel } from '../../src/features/agents/needsYou';
 import { backer, proposal } from '../helpers/agentProposalFixture';
+import { noteLine, noteProposal, unreviewedNote } from '../helpers/noteProposalFixture';
 
 const NOW = Date.parse('2026-11-27T12:00:00.000Z');
 const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
@@ -22,6 +23,22 @@ const request = (over: Partial<AgentConnectionRequest> = {}): AgentConnectionReq
   database: 'shop',
   collection: 'orders',
   lastOutcome: 'refused',
+  ...over,
+});
+
+const queryRequest = (over: Partial<AgentQueryRequest> = {}): AgentQueryRequest => ({
+  id: 'q1',
+  sessionId: 's1',
+  tokenName: 'laptop-claude',
+  clientName: 'claude-code',
+  folder: '~/Projects/shop-api',
+  connectionId: 'c-shop',
+  connectionName: 'Shop (prod)',
+  database: 'shop',
+  collection: 'orders',
+  kind: 'find',
+  reason: 'Orders still open',
+  createdAt: minutesAgo(1),
   ...over,
 });
 
@@ -192,6 +209,53 @@ describe('laterItems', () => {
   });
 });
 
+describe('Query requests (X30 §20)', () => {
+  it('counts each one beside the requests and Proposals', () => {
+    const state = { connectionRequests: [request()], queryRequests: [queryRequest(), queryRequest({ id: 'q2' })] };
+    expect(needsYouCount(state, [proposal({ id: 'p' })])).toBe(4);
+    expect(needsYouCount({ connectionRequests: [], queryRequests: [queryRequest()] }, [])).toBe(1);
+  });
+
+  it('builds an item: who asks, a find or an aggregation, on which namespace, and its meta', () => {
+    const [item] = needsYouItems({ connectionRequests: [], queryRequests: [queryRequest()] }, NOW, [], []);
+    expect(item).toEqual({
+      kind: 'query-request',
+      key: 'query:q1',
+      request: queryRequest(),
+      sessionId: 's1',
+      agent: 'laptop-claude',
+      what: 'a find',
+      namespace: 'shop.orders',
+      at: minutesAgo(1),
+      meta: 'claude-code · ~/Projects/shop-api · 1m ago',
+    });
+    expect(queryWhat('aggregate')).toBe('an aggregation');
+    expect(queryWhat('find')).toBe('a find');
+  });
+
+  it('names an Agent whose name is empty "An Agent" too', () => {
+    const [item] = needsYouItems({ connectionRequests: [], queryRequests: [queryRequest({ tokenName: '' })] }, NOW, [], []);
+    expect(item).toMatchObject({ agent: 'An Agent' });
+  });
+
+  it('names an Agent with no name "An Agent", and leaves unknown parts out of the meta', () => {
+    const [item] = needsYouItems({ connectionRequests: [], queryRequests: [queryRequest({ tokenName: null, clientName: null, folder: null })] }, NOW, [], []);
+    expect(item).toMatchObject({ agent: 'An Agent', meta: '1m ago' });
+  });
+
+  it('merges with the other items newest first, and never groups', () => {
+    const state = { connectionRequests: [request()], queryRequests: [queryRequest({ id: 'old', createdAt: minutesAgo(9) }), queryRequest({ id: 'new', createdAt: minutesAgo(0) })] };
+    const items = needsYouItems(state, NOW, [], []);
+    expect(items.map((i) => i.key)).toEqual(['query:new', 's1\u0000c-shop', 'query:old']);
+    expect(groupNeedsYou(items).map((i) => i.kind)).toEqual(['query-request', 'connection-group', 'query-request']);
+  });
+
+  it("belongs to the session that filed it", () => {
+    const state = { connectionRequests: [], queryRequests: [queryRequest({ id: 'a' }), queryRequest({ id: 'b', sessionId: 's2' })] };
+    expect(forSession(needsYouItems(state, NOW, [], []), 's2').map((i) => i.key)).toEqual(['query:b']);
+  });
+});
+
 describe('forSession', () => {
   it("keeps a session's requests, and Proposals any of its backers filed in it", () => {
     const items = needsYouItems(
@@ -224,5 +288,94 @@ describe('requestLabel', () => {
 
   it('leaves out an empty meta', () => {
     expect(requestLabel({ agent: 'a', meta: '', sessionId: 'abcdefghij' } as never)).toBe('a · abcdefgh');
+  });
+});
+
+describe('Note Proposals and Unreviewed Notes in Needs you', () => {
+  const more = (noteProposals = [noteProposal()], unreviewedNotes = [unreviewedNote()]) => ({ noteProposals, unreviewedNotes });
+
+  it('counts pending Note Proposals with the rest, never a later or decided one, and never an Unreviewed group', () => {
+    const notes = [noteProposal({ id: 'a' }), noteProposal({ id: 'b' }), noteProposal({ id: 'l', status: 'later' }), noteProposal({ id: 'd', status: 'decided' }), noteProposal({ id: 'e', status: 'expired' })];
+    expect(needsYouCount(null, [], notes)).toBe(2);
+    expect(needsYouCount({ connectionRequests: [request()] }, [proposal()], notes)).toBe(4);
+    expect(needsYouCount(null, [], [])).toBe(0);
+  });
+
+  it('describes a Note Proposal: who, where, how many lines wait and when', () => {
+    const [item] = needsYouItems(null, NOW, [], [{ id: 's1', folder: '~/shop' }], {
+      noteProposals: [
+        noteProposal({ createdAt: minutesAgo(2), lines: [noteLine({ field: 'a' }), noteLine({ field: 'b' }), noteLine({ field: 'c', status: 'obsolete' }), noteLine({ field: 'd', status: 'declined' })] }),
+      ],
+    });
+    expect(item).toMatchObject({
+      kind: 'note-proposal',
+      key: 'note-proposal:np1',
+      status: 'pending',
+      agent: 'laptop-claude',
+      target: 'shop.orders',
+      count: 2,
+      at: minutesAgo(2),
+      meta: 'claude-code · ~/shop · 2m ago',
+    });
+  });
+
+  it('names a Database proposal by its database, and an Agent without a name "An Agent"', () => {
+    const [item] = needsYouItems(null, NOW, [], [], { noteProposals: [noteProposal({ collection: '', tokenName: null, clientName: null, createdAt: minutesAgo(1) })] });
+    expect(item).toMatchObject({ target: 'shop', agent: 'An Agent', meta: '1m ago' });
+  });
+
+  it('lists only pending Note Proposals among the items, and the later ones under Not now', () => {
+    const notes = [noteProposal({ id: 'p' }), noteProposal({ id: 'l', status: 'later' }), noteProposal({ id: 'd', status: 'decided' })];
+    expect(needsYouItems(null, NOW, [], [], { noteProposals: notes }).map((i) => i.key)).toEqual(['note-proposal:p']);
+    expect(laterItems([], NOW, [], notes).map((i) => [i.kind, i.key])).toEqual([['note-proposal', 'note-proposal:l']]);
+  });
+
+  it('merges later Proposals and later Note Proposals newest first', () => {
+    const later = laterItems(
+      [proposal({ id: 'old', status: 'later', createdAt: minutesAgo(30) })],
+      NOW,
+      [],
+      [noteProposal({ id: 'new', status: 'later', createdAt: minutesAgo(5) })],
+    );
+    expect(later.map((i) => i.key)).toEqual(['note-proposal:new', 'proposal:old']);
+  });
+
+  it('groups the Unreviewed Notes by Agent, newest first, with the newest time', () => {
+    const notes = [
+      unreviewedNote({ id: '1', authorTokenId: 't1', authorName: 'laptop-claude', updatedAt: minutesAgo(20) }),
+      unreviewedNote({ id: '2', authorTokenId: 't1', authorName: 'laptop-claude', updatedAt: minutesAgo(10) }),
+      unreviewedNote({ id: '3', authorTokenId: 't2', authorName: null, updatedAt: minutesAgo(15) }),
+    ];
+    const items = needsYouItems(null, NOW, [], [], { unreviewedNotes: notes });
+    expect(items).toEqual([
+      { kind: 'unreviewed-notes', key: 'unreviewed:t1', tokenId: 't1', agent: 'laptop-claude', count: 2, at: minutesAgo(10), meta: '10m ago' },
+      { kind: 'unreviewed-notes', key: 'unreviewed:t2', tokenId: 't2', agent: 'An Agent', count: 1, at: minutesAgo(15), meta: '15m ago' },
+    ]);
+  });
+
+  it('lists an Agent whose Unreviewed Notes are all unreadable, with no time to show', () => {
+    const items = needsYouItems(null, NOW, [], [], { unreviewedNotes: [], unreadableUnreviewed: new Map([['t9', 2]]) });
+    expect(items).toEqual([
+      { kind: 'unreviewed-notes', key: 'unreviewed:t9', tokenId: 't9', agent: 'An Agent', count: 2, at: '', meta: '' },
+    ]);
+  });
+
+  it('lists every kind newest first, each as its own entry rather than a Connection group', () => {
+    const items = needsYouItems({ connectionRequests: [request({ lastAt: minutesAgo(4) })] }, NOW, [proposal({ createdAt: minutesAgo(3) })], [], {
+      noteProposals: [noteProposal({ createdAt: minutesAgo(2) })],
+      unreviewedNotes: [unreviewedNote({ updatedAt: minutesAgo(1) })],
+    });
+    expect(groupNeedsYou(items).map((i) => i.kind)).toEqual(['unreviewed-notes', 'note-proposal', 'proposal', 'connection-group']);
+  });
+
+  it('puts a Note Proposal on the page of the session that filed it, and no Unreviewed group on any', () => {
+    const items = needsYouItems(null, NOW, [], [], more([noteProposal({ sessionId: 's1' }), noteProposal({ id: 'other', sessionId: 's2' }), noteProposal({ id: 'none', sessionId: null })]));
+    expect(forSession(items, 's1').map((i) => i.key)).toEqual(['note-proposal:np1']);
+    expect(forSession(needsYouItems(null, NOW, [], [], { unreviewedNotes: [unreviewedNote()] }), 's1')).toEqual([]);
+  });
+
+  it('counts a pending Note Proposal against the session that filed it', () => {
+    const counts = needsYouBySession(null, [], [noteProposal({ sessionId: 's1' }), noteProposal({ id: 'b', sessionId: 's1' }), noteProposal({ id: 'l', status: 'later', sessionId: 's1' }), noteProposal({ id: 'n', sessionId: null })]);
+    expect([...counts]).toEqual([['s1', 2]]);
   });
 });

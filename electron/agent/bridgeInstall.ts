@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Logger } from '../log.ts';
+import { bridgeFailureReason } from './bridgeReason.ts';
 
 export type BridgeCopyOutcome = 'copied' | 'unchanged' | 'missing-source' | 'failed';
 
@@ -18,6 +19,8 @@ export interface BridgeHandle {
   readonly installedPath: string;
   isInstalled(): boolean;
   ensureCopy(): BridgeCopyOutcome;
+  /** Why the last `ensureCopy` left no new copy; null after one that copied or found the copy current, and before any. */
+  failureReason(): string | null;
   remove(): boolean;
 }
 
@@ -43,6 +46,7 @@ function sameContent(a: string, b: string): boolean {
  */
 export class BridgeInstaller implements BridgeHandle {
   private deps: BridgeInstallerDeps;
+  private failure: string | null = null;
 
   constructor(deps: BridgeInstallerDeps) {
     this.deps = deps;
@@ -50,6 +54,10 @@ export class BridgeInstaller implements BridgeHandle {
 
   get installedPath(): string {
     return this.deps.installedPath;
+  }
+
+  failureReason(): string | null {
+    return this.failure;
   }
 
   isInstalled(): boolean {
@@ -62,29 +70,36 @@ export class BridgeInstaller implements BridgeHandle {
   }
 
   ensureCopy(): BridgeCopyOutcome {
+    const { outcome, errCode } = this.copy();
+    this.failure = outcome === 'missing-source' || outcome === 'failed' ? bridgeFailureReason(outcome, errCode) : null;
+    return outcome;
+  }
+
+  private copy(): { outcome: BridgeCopyOutcome; errCode?: string } {
     const { sourcePath, installedPath, log } = this.deps;
     if (!fs.existsSync(sourcePath)) {
       log.warn('agent', 'the Agent Bridge is not bundled with this build; nothing to install', { sourcePath });
-      return 'missing-source';
+      return { outcome: 'missing-source' };
     }
     const tmp = path.join(path.dirname(installedPath), `.${path.basename(installedPath)}.${randomBytes(6).toString('hex')}.tmp`);
     try {
-      if (this.isInstalled() && sameContent(sourcePath, installedPath)) return 'unchanged';
+      if (this.isInstalled() && sameContent(sourcePath, installedPath)) return { outcome: 'unchanged' };
       fs.mkdirSync(path.dirname(installedPath), { recursive: true });
       fs.copyFileSync(sourcePath, tmp);
       // Owner-only: the per-user copy is only ever run by the user it belongs to.
       fs.chmodSync(tmp, 0o700);
       fs.renameSync(tmp, installedPath);
       log.info('agent', 'installed the Agent Bridge', { installedPath });
-      return 'copied';
+      return { outcome: 'copied' };
     } catch (err) {
       fs.rmSync(tmp, { force: true });
+      const errCode = (err as NodeJS.ErrnoException).code;
       log.warn('agent', 'could not install the Agent Bridge', {
         installedPath,
         errName: err instanceof Error ? err.name : typeof err,
-        errCode: (err as NodeJS.ErrnoException).code,
+        errCode,
       });
-      return 'failed';
+      return { outcome: 'failed', errCode };
     }
   }
 

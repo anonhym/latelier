@@ -9,7 +9,7 @@
 // and pass vacuously.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { notifications } from '@mantine/notifications';
-import { render, renderHook, act, screen, fireEvent, waitFor, titleBar } from '../helpers/render';
+import { render, renderHook, act, screen, fireEvent, waitFor } from '../helpers/render';
 import { useWorkspacePanelPrefs } from '../../src/pages/Workspace/useWorkspacePanelPrefs';
 import { MemoryRouter } from 'react-router-dom';
 import Workspace from '../../src/pages/Workspace';
@@ -78,6 +78,61 @@ function mountWorkspace(prefsGet: (key: string) => Promise<unknown> = async () =
 afterEach(() => {
   uninstallAtelierMock();
   vi.restoreAllMocks();
+});
+
+describe('the sidebar toggle swaps places (W01 §16.7)', () => {
+  const toggles = () => screen.getAllByRole('button', { name: 'Toggle sidebar' });
+
+  it('is mounted once: in the navigator top row while expanded, in the strip lead while collapsed', async () => {
+    mountWorkspace();
+    await waitFor(() => expect(screen.queryByText('Loading workspace…')).toBeNull());
+    expect(toggles()).toHaveLength(1);
+    expect(screen.getByTestId('nav-top-row').contains(toggles()[0]!)).toBe(true);
+
+    fireEvent.click(toggles()[0]!);
+    await waitFor(() => expect(toggles()[0]!.getAttribute('aria-pressed')).toBe('false'));
+    expect(toggles()).toHaveLength(1);
+    expect(screen.queryByTestId('nav-top-row')).toBeNull();
+    expect(screen.getByTestId('strip-header').contains(toggles()[0]!)).toBe(true);
+    // The mode switch goes with the navigator; ⌘⇧A still brings it back.
+    expect(screen.queryByRole('tablist', { name: 'Sidebar mode' })).toBeNull();
+  });
+
+  it('hands focus to its replacement when the pressed toggle held focus, both ways', async () => {
+    mountWorkspace();
+    await waitFor(() => expect(screen.queryByText('Loading workspace…')).toBeNull());
+    const inNav = toggles()[0]!;
+    inNav.focus();
+    fireEvent.click(inNav);
+    await waitFor(() => expect(toggles()[0]!.getAttribute('aria-pressed')).toBe('false'));
+    const inStrip = toggles()[0]!;
+    expect(inStrip).not.toBe(inNav);
+    expect(document.activeElement).toBe(inStrip);
+
+    fireEvent.click(inStrip);
+    await waitFor(() => expect(toggles()[0]!.getAttribute('aria-pressed')).toBe('true'));
+    expect(document.activeElement).toBe(toggles()[0]);
+  });
+
+  it('hands focus over on ⌘B too, when the toggle held it', async () => {
+    mountWorkspace();
+    await waitFor(() => expect(screen.queryByText('Loading workspace…')).toBeNull());
+    toggles()[0]!.focus();
+    fireEvent.keyDown(window, { key: 'b', metaKey: true });
+    await waitFor(() => expect(toggles()[0]!.getAttribute('aria-pressed')).toBe('false'));
+    expect(screen.getByTestId('strip-header').contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(toggles()[0]);
+  });
+
+  it('leaves focus alone when the toggle did not hold it', async () => {
+    mountWorkspace();
+    await waitFor(() => expect(screen.queryByText('Loading workspace…')).toBeNull());
+    const settings = screen.getByRole('button', { name: 'Open settings' });
+    settings.focus();
+    fireEvent.click(toggles()[0]!);
+    await waitFor(() => expect(toggles()[0]!.getAttribute('aria-pressed')).toBe('false'));
+    expect(document.activeElement).toBe(settings);
+  });
 });
 
 describe('workspace panel prefs (T4)', () => {
@@ -252,7 +307,7 @@ describe('workspace panel prefs (T4)', () => {
 
     // Open the shell pane so its own split handle renders (Workspace.tsx
     // only mounts it while `shellOpen && focusedConnection`).
-    fireEvent.click(titleBar().getByRole('button', { name: 'Console' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Console' }));
     const shellHandle = await screen.findByRole('separator', { name: 'Resize shell pane' });
     fireEvent.keyDown(shellHandle, { key: 'ArrowUp' });
     await waitFor(() =>

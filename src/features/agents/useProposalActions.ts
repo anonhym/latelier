@@ -3,8 +3,9 @@ import { api, getErrorMessage } from '../../api/atelier';
 import { notify } from '../../theme/notifications';
 import { confirmDestructive } from '../../utils/confirm';
 import { logFailure } from '../../utils/rendererLog';
-import { notifyReferenceRulesChanged } from '../references/useReferenceRules';
+import { notifyReferenceRulesChanged } from '../connections/familyChanged';
 import type { AgentProposal, AgentProposalCheck, AgentProposalSavedFor } from '@shared/types';
+import { DECLINE } from './actionWords';
 import { checkProposal, refreshProposals } from './proposalStore';
 import { proposalPairText } from './proposalView';
 
@@ -58,7 +59,7 @@ export interface ProposalActions {
   later: () => Promise<void>;
   /** Move back: later becomes pending. */
   reopen: () => Promise<void>;
-  /** Never for this pair, after an app confirm. */
+  /** Decline, after an app confirm. */
   decline: () => Promise<void>;
 }
 
@@ -109,9 +110,9 @@ export function useProposalActions(proposal: AgentProposal): ProposalActions {
   const decline = React.useCallback(async () => {
     if (inFlight.current) return;
     const yes = await confirmDestructive({
-      title: 'Never for this pair?',
+      title: 'Decline this Proposal?',
       body: `${pair} will not be suggested again, by reference discovery or by any Agent.`,
-      confirmLabel: 'Never for this pair',
+      confirmLabel: DECLINE,
       focusCancel: true,
     });
     if (!yes) return;

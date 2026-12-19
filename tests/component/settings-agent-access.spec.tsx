@@ -23,7 +23,7 @@ const ON: AgentAccessState = {
   sessionReadCount: 3,
   sessionCount: 1,
   claudeCodeCommand: 'claude mcp add latelier -- YOUR_TOKEN',
-  tokens: [{ id: 't1', name: 'Claude Code', createdAt: '2026-11-18T00:00:00.000Z', sessionCount: 0, emptySessionCount: 0 }],
+  tokens: [{ id: 't1', name: 'Claude Code', createdAt: '2026-11-18T00:00:00.000Z', sessionCount: 0, emptySessionCount: 0, saveNotesUnreviewed: false, unreviewedNoteCount: 0 }],
 };
 
 function settings(onClose: () => void) {
@@ -53,6 +53,19 @@ describe('Settings: Agent Access', () => {
     expect(requestEnable).toHaveBeenCalledTimes(1);
     // A cancelled dialog leaves it off: the switch follows the state, not the click.
     expect((sw as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('offers the notification preference beside the switch, off by default', async () => {
+    mount(ON);
+    const sw = await screen.findByRole('switch', { name: "Notify me when an Agent needs me and L'Atelier is in the background" });
+    expect((sw as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('on but not listening: the same one-line reason shows beside the switch', async () => {
+    mount({ ...ON, listenError: 'permission was denied on the socket folder' });
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      "Agent Access is on, but L'Atelier could not start listening: permission was denied on the socket folder.",
+    );
   });
 
   it('on: one status line and nothing of what moved to Agents mode', async () => {

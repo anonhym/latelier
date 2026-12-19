@@ -1,10 +1,16 @@
 // The one Agents tab (X30 §4, W01 §15): renderer-only, never sent to tabs:*,
 // always last, counted last by ⌘1–⌘9 and ⌘⌥←/→, closed by ⌘W without
 // leaving the mode, and it never moves the stored tabs' focus.
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '../helpers/render';
 import { collectionTabFixture, uninstallAtelierMock } from '../helpers/atelierMock';
 import { agentState, liveSession, mountAgentsWorkspace, token } from '../helpers/agentsWorkspace';
+import { installAtelierMock } from '../helpers/atelierMock';
+import { render } from '../helpers/render';
+import { contentResized, installScrollClamp, setScrollLimit } from '../helpers/scrollClamp';
+import { callRow } from '../helpers/agentProposalFixture';
+import { AgentsTab } from '../../src/features/agents/AgentsTab';
+import { useAgentAccessRead } from '../../src/features/agentAccess/useAgentAccessState';
 import { requestAgentsPage, takeAgentsPageRequest } from '../../src/features/agents/agentsNav';
 import type { IpcApi } from '@shared/ipc';
 import type { WorkspaceTab } from '@shared/types';
@@ -77,6 +83,18 @@ describe('the Agents tab', () => {
     expect(screen.getByTestId('agents-breadcrumb').textContent).toBe('Agents›Home');
   });
 
+  it('draws its breadcrumb at the top of the page, and none in the title bar (W01 §16.5)', async () => {
+    await mountWithAgentsTab();
+    const panel = screen.getByTestId('agents-tab-panel');
+    const crumbs = within(panel).getByTestId('agents-breadcrumb');
+    expect(panel.contains(crumbs)).toBe(true);
+    // First thing in the page's content, ahead of the page itself.
+    expect(panel.querySelector('[data-testid]')).toBe(crumbs);
+    expect(within(screen.getByRole('banner')).queryByRole('navigation', { name: 'Location' })).toBeNull();
+    // Agents mode has no Switcher trigger: that row belongs to Databases mode.
+    expect(screen.queryByRole('button', { name: 'Open connection' })).toBeNull();
+  });
+
   it('makes every crumb but the last a link to its page, the last the current page (X30 §19.8)', async () => {
     await mountWithAgentsTab();
     fireEvent.click(screen.getByRole('button', { name: 'Setup & capabilities' }));
@@ -85,6 +103,7 @@ describe('the Agents tab', () => {
     expect(within(crumbs).getAllByRole('button').map((b) => b.textContent)).toEqual(['Agents']);
     expect(crumbs.querySelector('[aria-current="page"]')?.textContent).toBe('Setup & capabilities');
     expect(within(crumbs).queryByRole('button', { name: 'Setup & capabilities' })).toBeNull();
+    expect(within(screen.getByTestId('agents-tab-panel')).getByTestId('agents-breadcrumb')).toBe(crumbs);
     fireEvent.click(within(crumbs).getByRole('button', { name: 'Agents' }));
     await screen.findByTestId('agents-home');
     expect(screen.getByTestId('agents-breadcrumb').textContent).toBe('Agents›Home');
@@ -103,6 +122,10 @@ describe('the Agents tab', () => {
     await screen.findByTestId('agents-page-session');
     const crumbs = screen.getByTestId('agents-breadcrumb');
     expect(within(crumbs).getAllByRole('button').map((b) => b.textContent)).toEqual(['Agents', 'laptop-claude']);
+    // The strip names only the Agent; the full label is the accessible name.
+    const tab = screen.getByTestId('agents-tab');
+    expect(tab.textContent).toBe('Agents · laptop-claude');
+    expect(tab.getAttribute('aria-label')!.startsWith('Agents · laptop-claude · ')).toBe(true);
     fireEvent.click(within(crumbs).getByRole('button', { name: 'laptop-claude' }));
     await screen.findByTestId('agents-page-agent');
     expect(screen.getByTestId('agents-breadcrumb').textContent).toBe('Agents›laptop-claude');
@@ -266,3 +289,219 @@ function storedRows() {
     },
   };
 }
+
+describe('a failed read of Agent Access state (X30 §5)', () => {
+  /** The Agents tab fed the way the Workspace feeds it. */
+  function Fed() {
+    const { state, failed, retry } = useAgentAccessRead();
+    return (
+      <AgentsTab
+        page={{ kind: 'home' }}
+        state={state}
+        stateFailed={failed}
+        onRetryState={retry}
+        connections={[]}
+        onNavigate={() => {}}
+        onRefine={() => {}}
+        views={new Map()}
+        onViewChange={() => {}}
+        openConnection={() => {}}
+        connectDrafts={new Map()}
+        onConnectAction={() => {}}
+        activity={new Map()}
+        onRetryActivity={() => {}}
+        onOpenQuery={() => {}}
+        onOpenCollection={() => {}}
+      />
+    );
+  }
+
+  it('says so with a Retry, never "Loading…" forever, and reads again on Retry', async () => {
+    let failing = true;
+    const getState = vi.fn(async () => {
+      if (failing) throw new Error('ipc closed');
+      return agentState();
+    });
+    installAtelierMock({ agentAccess: { getState, onState: () => () => {}, listSessions: async () => [] } });
+    render(<Fed />);
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not read Agent Access state.');
+    expect(screen.queryByText('Loading…')).toBeNull();
+    failing = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await screen.findByTestId('agents-home');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(getState).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows Loading… while the first read is still out', async () => {
+    installAtelierMock({ agentAccess: { getState: () => new Promise(() => {}), onState: () => () => {} } });
+    render(<Fed />);
+    expect(screen.getByText('Loading…')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('the Agents pages keep how they were left (X30 §5)', () => {
+  const rows = ['k1', 'k2', 'k3'].map((id, i) => callRow({ id, ts: new Date(Date.now() - (i + 1) * 1000).toISOString() }));
+
+  /** The whole Workspace, so the tab's own state is the real `useAgentsTab`, a stateful holder of the views. */
+  async function mountWorkspace() {
+    const ws = mountAgentsWorkspace({
+      tabs: TABS,
+      state: agentState({ tokens: [token('t-a', 'laptop-claude')] }),
+      overrides: {
+        agentAccess: {
+          listCalls: async () => rows,
+          listCallFacets: async () => ({ connections: [], tools: [], agents: [] }),
+          onCall: () => () => {},
+        } as never,
+      },
+    });
+    await within(await strip()).findByRole('tab', { name: /users/ });
+    fireEvent.click(await agentsSegment());
+    await screen.findByTestId('agents-tab');
+    return ws;
+  }
+
+  /** Another tab comes forward and the Agents tab is chosen again: the tab's body unmounts and mounts anew. */
+  async function leaveAndReturn() {
+    mod('1');
+    await waitFor(() => expect(screen.queryByTestId('agents-tab-panel')).toBeNull());
+    mod('3');
+    await screen.findByTestId('agents-tab-panel');
+  }
+
+  const openActivity = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'All activity' }));
+    await screen.findByTestId('agents-page-activity');
+  };
+
+  it('brings back All activity\'s filter and its open call after another tab was in front', async () => {
+    await mountWorkspace();
+    await openActivity();
+    fireEvent.click(screen.getByRole('radio', { name: 'Failed' }));
+    fireEvent.click((await screen.findAllByTestId('activity-row')).find((r) => r.dataset.callId === 'k2')!);
+    await waitFor(() => expect(screen.getAllByTestId('activity-row').find((r) => r.dataset.callId === 'k2')!.getAttribute('aria-expanded')).toBe('true'));
+    await leaveAndReturn();
+    await screen.findByTestId('agents-page-activity');
+    expect((screen.getByRole('radio', { name: 'Failed' }) as HTMLInputElement).checked).toBe(true);
+    await waitFor(() => expect(screen.getAllByTestId('activity-row').find((r) => r.dataset.callId === 'k2')!.getAttribute('aria-expanded')).toBe('true'));
+    expect(screen.getAllByTestId('activity-row').find((r) => r.dataset.callId === 'k1')!.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('keeps All activity\'s filters across Home, and a cleared filter stays cleared', async () => {
+    await mountWorkspace();
+    await openActivity();
+    fireEvent.click(screen.getByRole('radio', { name: 'Refused' }));
+    fireEvent.click(screen.getByTestId('agents-sidebar-home'));
+    await screen.findByTestId('agents-home');
+    await openActivity();
+    expect((screen.getByRole('radio', { name: 'Refused' }) as HTMLInputElement).checked).toBe(true);
+    // Setting the filters back to nothing is the user's own change, not a bare link to restore over.
+    fireEvent.click(screen.getByRole('radio', { name: 'All' }));
+    fireEvent.click(screen.getByTestId('agents-sidebar-home'));
+    await screen.findByTestId('agents-home');
+    await openActivity();
+    expect((screen.getByRole('radio', { name: 'All' }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('brings back where All activity\'s list was scrolled to', async () => {
+    await mountWorkspace();
+    await openActivity();
+    await screen.findAllByTestId('activity-row');
+    const list = screen.getByTestId('activity-scroll');
+    list.scrollTop = 90;
+    fireEvent.scroll(list);
+    await leaveAndReturn();
+    await screen.findAllByTestId('activity-row');
+    await waitFor(() => expect(screen.getByTestId('activity-scroll').scrollTop).toBe(90));
+  });
+
+  it('brings back a session page\'s outcome filter', async () => {
+    mountAgentsWorkspace({
+      tabs: TABS,
+      state: agentState({ tokens: [token('t1', 'laptop-claude')], sessions: [liveSession({ id: 's1', tokenId: 't1', tokenName: 'laptop-claude' })] }),
+      overrides: { agentAccess: { listCalls: async () => rows, onCall: () => () => {} } as never },
+    });
+    await within(await strip()).findByRole('tab', { name: /users/ });
+    fireEvent.click(await agentsSegment());
+    fireEvent.click(await screen.findByTestId('agents-sidebar-live-session'));
+    await screen.findByTestId('agents-page-session');
+    fireEvent.click(within(screen.getByTestId('activity-outcome')).getByRole('radio', { name: 'Refused' }));
+    fireEvent.click(screen.getByTestId('agents-sidebar-home'));
+    await screen.findByTestId('agents-home');
+    fireEvent.click(screen.getByTestId('agents-sidebar-live-session'));
+    await screen.findByTestId('agents-page-session');
+    expect((within(screen.getByTestId('activity-outcome')).getByRole('radio', { name: 'Refused' }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('brings back an Agent page\'s sort and its scroll', async () => {
+    await mountWorkspace();
+    fireEvent.click(await screen.findByTestId('agents-sidebar-agent'));
+    await screen.findByTestId('agents-page-agent');
+    fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'calls' } });
+    const panel = screen.getByTestId('agents-tab-panel');
+    panel.scrollTop = 140;
+    fireEvent.scroll(panel);
+    fireEvent.click(screen.getByTestId('agents-sidebar-home'));
+    await screen.findByTestId('agents-home');
+    expect(screen.getByTestId('agents-tab-panel').scrollTop).toBe(0);
+    fireEvent.click(screen.getByTestId('agents-sidebar-agent'));
+    await screen.findByTestId('agents-page-agent');
+    expect((screen.getByLabelText('Sort by') as HTMLSelectElement).value).toBe('calls');
+    expect(screen.getByTestId('agents-tab-panel').scrollTop).toBe(140);
+  });
+});
+
+describe('a page whose content arrives after it mounts is scrolled back as it grows (X30 §5.0)', () => {
+  let restoreDom: () => void;
+  beforeEach(() => {
+    restoreDom = installScrollClamp();
+  });
+  afterEach(() => restoreDom());
+
+  async function mountOnAgentPage() {
+    mountAgentsWorkspace({ tabs: TABS, state: agentState({ tokens: [token('t-a', 'laptop-claude')] }) });
+    await within(await strip()).findByRole('tab', { name: /users/ });
+    fireEvent.click(await agentsSegment());
+    fireEvent.click(await screen.findByTestId('agents-sidebar-agent'));
+    await screen.findByTestId('agents-page-agent');
+    setScrollLimit('agents-tab-panel', 500);
+    const panel = () => screen.getByTestId('agents-tab-panel');
+    panel().scrollTop = 250;
+    fireEvent.scroll(panel());
+    fireEvent.click(screen.getByTestId('agents-sidebar-home'));
+    await screen.findByTestId('agents-home');
+    // The Agent's sessions are not read yet when the page comes back: the panel is still short.
+    setScrollLimit('agents-tab-panel', 0);
+    fireEvent.click(screen.getByTestId('agents-sidebar-agent'));
+    await screen.findByTestId('agents-page-agent');
+    expect(panel().scrollTop).toBe(0);
+    return panel;
+  }
+
+  it('tries again when the content grows, until the saved offset is reached', async () => {
+    const panel = await mountOnAgentPage();
+    setScrollLimit('agents-tab-panel', 120);
+    contentResized(panel().firstElementChild);
+    expect(panel().scrollTop).toBe(120);
+    setScrollLimit('agents-tab-panel', 500);
+    contentResized(panel().firstElementChild);
+    expect(panel().scrollTop).toBe(250);
+    // Reached: later growth does not move it again.
+    panel().scrollTop = 30;
+    fireEvent.scroll(panel());
+    contentResized(panel().firstElementChild);
+    expect(panel().scrollTop).toBe(30);
+  });
+
+  it('stops at the first scroll the user makes', async () => {
+    const panel = await mountOnAgentPage();
+    setScrollLimit('agents-tab-panel', 100);
+    panel().scrollTop = 40;
+    fireEvent.scroll(panel());
+    setScrollLimit('agents-tab-panel', 500);
+    contentResized(panel().firstElementChild);
+    expect(panel().scrollTop).toBe(40);
+  });
+});

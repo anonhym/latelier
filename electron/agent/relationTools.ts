@@ -3,10 +3,11 @@ import { z } from 'zod';
 import { detectCandidateFieldsFromDocs, matchCandidates } from '../services/referenceCandidates.ts';
 import { wrap } from './envelope.ts';
 import { AgentToolError } from './errorMap.ts';
+import { agentRuleView, ruleVisible } from './catalogView.ts';
 import { connectionIdField } from './findOptions.ts';
 import { assertTargetAllowed, cutName, filterCollections, isDeniedCollection, isDeniedDatabase } from './namespaceGuard.ts';
 import { checked, closeQuietly, LISTING_LIMIT, listingNote, MAX_SAMPLE_BYTES, readOptions, withLease } from './readOps.ts';
-import { takeWithinBudget } from './resultBudget.ts';
+import { DEFAULT_RESPONSE_BYTES, formatBudget, takeWithinBudget } from './resultBudget.ts';
 import type { ToolContext, ToolOutcome } from './tools.ts';
 
 /** X27 §16.7: the relation tools (X05 Reference Rules, X23 Family rules), read-only. */
@@ -39,8 +40,6 @@ export const suggestReferencesInputSchema = z.strictObject({
 export type ListReferencesInput = z.infer<typeof listReferencesInputSchema>;
 export type SuggestReferencesInput = z.infer<typeof suggestReferencesInputSchema>;
 
-const RULE_NOUN = { one: 'rule', many: 'rules' };
-
 /**
  * The Connection's effective rules: its own, then its Family's it does not
  * override. No Mongo call, but the gate still runs, so a closed Connection is
@@ -55,25 +54,11 @@ export async function runListReferences(input: ListReferencesInput, ctx: ToolCon
     .effective(input.connectionId)
     .filter((r) => input.database === undefined || r.sourceDb === input.database)
     .filter((r) => input.collection === undefined || r.sourceCollection === input.collection)
-    .filter(
-      (r) =>
-        !isDeniedDatabase(r.sourceDb) &&
-        !isDeniedCollection(r.sourceCollection) &&
-        !isDeniedDatabase(r.targetDb) &&
-        !isDeniedCollection(r.targetCollection),
-    )
-    .map((r) => ({
-      sourceDb: cutName(r.sourceDb),
-      sourceCollection: cutName(r.sourceCollection),
-      sourceField: cutName(r.sourceField),
-      targetDb: cutName(r.targetDb),
-      targetCollection: cutName(r.targetCollection),
-      targetField: cutName(r.targetField),
-      enabled: r.enabled,
-    }));
+    .filter(ruleVisible)
+    .map(agentRuleView);
   const result = await takeWithinBudget(rules, { limit: LISTING_LIMIT });
   return {
-    text: wrap(result.json, { truncationNote: listingNote(result.count, result.appliedLimits, RULE_NOUN) }),
+    text: wrap(result.json, { truncationNote: listingNote(result.appliedLimits) ?? undefined }),
     count: result.count,
     truncated: result.truncated,
     appliedLimits: result.appliedLimits,
@@ -135,7 +120,7 @@ export function runSuggestReferences(input: SuggestReferencesInput, ctx: ToolCon
     const cuts: string[] = [];
     if (cutByBytes) cuts.push('the sample hit its size limit');
     if (result.appliedLimits.includes('limit')) cuts.push('more candidates exist than are shown');
-    if (result.appliedLimits.includes('bytes')) cuts.push('the answer hit the 1 MiB size limit');
+    if (result.appliedLimits.includes('bytes')) cuts.push(`the answer hit the ${formatBudget(DEFAULT_RESPONSE_BYTES)} size limit`);
     const note =
       `Suggested from ${docs.length} sampled ${noun} (up to ${input.sampleSize} requested): ${result.count} candidate` +
       `${result.count === 1 ? '' : 's'}, matched by field name only. A candidate is not verified against the data.` +

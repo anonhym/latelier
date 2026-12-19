@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import type { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { createAgentHarness, type AgentHarness } from '../helpers/agentHarness';
 import { createReadFixture, docsIn, type ReadFixture } from '../helpers/agentFixture';
@@ -16,7 +17,7 @@ import {
 } from '../helpers/agentSocket';
 import { MAX_MESSAGE_BYTES } from '../../electron/agent/AgentSession';
 import { AGENT_TOOLS, SERVER_INSTRUCTIONS } from '../../electron/agent/tools';
-import { defaultAgentMessage, NOT_OPEN_DECLINED_MESSAGE } from '../../electron/agent/errorMap';
+import { NOT_OPEN_DECLINED_MESSAGE, notOpenAskedMessage } from '../../electron/agent/errorMap';
 
 const MODERN = '2026-07-28';
 const FORM = { elicitation: { form: {} } };
@@ -127,19 +128,37 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       expect(modern.client.getNegotiatedProtocolVersion()).toBe(MODERN);
       expect(legacy.client.getNegotiatedProtocolVersion()).not.toBe(MODERN);
       const modernTools = (await modern.client.listTools()).tools;
-      expect(modernTools).toHaveLength(17);
+      expect(modernTools).toHaveLength(23);
       expect(modernTools).toEqual((await legacy.client.listTools()).tools);
       expect(modern.client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
-      // X28 §4: the one tool that writes says so, in both eras; every other one reads only.
+      // X28 §4 and X31 §5.4: the three tools that write say so, in both eras; every other one reads only.
       expect(modernTools.find((t) => t.name === 'propose_reference_rule')!.annotations).toEqual({
+        title: 'Propose Reference Rule',
         readOnlyHint: false,
         destructiveHint: false,
         idempotentHint: true,
         openWorldHint: false,
       });
-      for (const tool of modernTools.filter((t) => t.name !== 'propose_reference_rule')) {
-        expect(tool.annotations, tool.name).toEqual({ readOnlyHint: true, openWorldHint: false });
+      expect(modernTools.find((t) => t.name === 'submit_notes')!.annotations).toEqual({
+        title: 'Submit Notes',
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      });
+      expect(modernTools.find((t) => t.name === 'show_query')!.annotations).toEqual({
+        title: 'Show Query',
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      });
+      const writers = new Set(['propose_reference_rule', 'submit_notes', 'show_query']);
+      for (const tool of modernTools.filter((t) => !writers.has(t.name))) {
+        expect(tool.annotations, tool.name).toEqual({ title: tool.title, readOnlyHint: true, idempotentHint: true, openWorldHint: false });
       }
+      // The same title on the tool and in its annotations: a client reads whichever its protocol version has.
+      for (const tool of modernTools) expect(tool.title, tool.name).toMatch(/^[A-Z]/);
     });
 
     it('returns the same tool result in both eras', async () => {
@@ -190,7 +209,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       s.write(oversized());
       expect(await ended).toBe('');
       expect(s.destroyed || s.readableEnded).toBe(true);
-      expect((await other.client.listTools()).tools).toHaveLength(17);
+      expect((await other.client.listTools()).tools).toHaveLength(23);
     });
 
     it.each([
@@ -203,7 +222,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       await a.client.listTools();
       a.socket.write(oversized());
       await a.closed;
-      expect((await other.client.listTools()).tools).toHaveLength(17);
+      expect((await other.client.listTools()).tools).toHaveLength(23);
       expect(h.log.warn).toHaveBeenCalledWith('agent', 'Agent session closed: a message exceeded 1 MiB', { session: expect.any(String) });
       expect(h.log.warn).not.toHaveBeenCalledWith('agent', 'session transport error', expect.anything());
     });
@@ -307,7 +326,7 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       h.addConnection(CLOSED_ID, 'prod', { shared: true });
       const { asked, onElicit } = answering('accept');
       const modern = await agentFor(socketPath, token, { modern: true, capabilities: FORM, onElicit });
-      expect(textOf(await modern.client.callTool(findOn(CLOSED_ID)))).toBe(`NOT_OPEN: ${defaultAgentMessage('NOT_OPEN')}`);
+      expect(textOf(await modern.client.callTool(findOn(CLOSED_ID)))).toBe(`NOT_OPEN: ${notOpenAskedMessage(CLOSED_ID)}`);
       expect(asked).toHaveLength(1);
       expect(rows().map((r) => r.outcome)).toEqual(['INPUT_REQUIRED', 'NOT_OPEN']);
     });
@@ -340,6 +359,23 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       expect(textOf(second)).toBe(`NOT_OPEN: ${NOT_OPEN_DECLINED_MESSAGE}`);
       expect(asked).toHaveLength(1);
       expect(rows().map((r) => r.outcome)).toEqual(['INPUT_REQUIRED', 'NOT_OPEN', 'NOT_OPEN']);
+    });
+
+    it('asks again after the user opened the Connection and closed it, once the host had declined', async () => {
+      const { socketPath, token } = await start();
+      h.addConnection(CLOSED_ID, 'prod', { shared: true });
+      const { asked, onElicit } = answering('decline');
+      const modern = await agentFor(socketPath, token, { modern: true, capabilities: FORM, onElicit });
+      await modern.client.callTool(findOn(CLOSED_ID));
+      // Quiet while nothing opened in between.
+      await modern.client.callTool(findOn(CLOSED_ID));
+      expect(asked).toHaveLength(1);
+      // The user opens the Connection, then closes it again.
+      (h.pool as unknown as EventEmitter).emit('status', { id: CLOSED_ID, status: 'connected' });
+      (h.pool as unknown as EventEmitter).emit('status', { id: CLOSED_ID, status: 'disconnected' });
+      const third = await modern.client.callTool(findOn(CLOSED_ID));
+      expect(textOf(third)).toBe(`NOT_OPEN: ${NOT_OPEN_DECLINED_MESSAGE}`);
+      expect(asked).toHaveLength(2);
     });
 
     it('tells an accepted retry the Connection is still opening while its status is connecting', async () => {
@@ -398,7 +434,6 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
 
     it.each<[string, ConnectAgentOptions]>([
       ['a modern client without elicitation', { modern: true }],
-      ['a modern client with URL elicitation only', { modern: true, capabilities: { elicitation: { url: {} } } }],
       ['a legacy client, even one that declares form elicitation', { capabilities: FORM }],
     ])('never asks %s', async (_label, options) => {
       const { socketPath, token } = await start();
@@ -409,6 +444,32 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
       expect(textOf(result)).toMatch(/^NOT_OPEN: /);
       expect(asked).toHaveLength(0);
       expect(rows().map((r) => r.outcome)).toEqual(['NOT_OPEN']);
+    });
+
+    it.each<[string, Record<string, unknown>, 'url' | 'form']>([
+      ['URL elicitation only', { url: {} }, 'url'],
+      ['both modes', { form: {}, url: {} }, 'url'],
+      ['form only', { form: {} }, 'form'],
+    ])("asks a modern client with %s, by the Connection's link when it takes a URL (X32 §8)", async (_label, elicitation, mode) => {
+      const { socketPath, token } = await start();
+      h.addConnection(CLOSED_ID, 'prod', { shared: true });
+      const seen: unknown[] = [];
+      const onElicit: ElicitAnswer = async (params) => {
+        seen.push(params);
+        return { action: 'accept' };
+      };
+      const modern = await agentFor(socketPath, token, { modern: true, capabilities: { elicitation }, onElicit });
+      // Accepting a link only means the user followed it: the retry reads the Connection's real state.
+      expect(textOf(await modern.client.callTool(findOn(CLOSED_ID)))).toBe(`NOT_OPEN: ${notOpenAskedMessage(CLOSED_ID)}`);
+      const formMessage = `The Connection "prod" is closed. Open it in L'Atelier, then accept to continue.`;
+      const urlMessage = `The Connection "prod" is closed. Follow the link to see it in L'Atelier, open it there, then accept to continue.`;
+      expect(seen).toEqual([
+        mode === 'url'
+          ? expect.objectContaining({ mode: 'url', message: urlMessage, url: `latelier://connection/${CLOSED_ID}` })
+          : expect.objectContaining({ message: formMessage, requestedSchema: expect.anything() }),
+      ]);
+      if (mode === 'form') expect(seen[0]).not.toHaveProperty('url');
+      expect(rows().map((r) => r.outcome)).toEqual(['INPUT_REQUIRED', 'NOT_OPEN']);
     });
 
     it('never asks about a Connection that is not shared', async () => {
@@ -473,6 +534,9 @@ describe('X29 pause on a real Connection', () => {
     const on = f.on('orders');
     const calls: Array<[string, Record<string, unknown>]> = [
       ['list_connections', {}],
+      ['describe_database', { connectionId: f.connectionId, database: f.dbName }],
+      ['describe_collection', on],
+      ['search_catalog', { connectionId: f.connectionId, query: 'orders', database: f.dbName }],
       ['list_databases', { connectionId: f.connectionId }],
       ['list_collections', { connectionId: f.connectionId, database: f.dbName }],
       ['list_indexes', on],
@@ -486,14 +550,18 @@ describe('X29 pause on a real Connection', () => {
       ['suggest_references', on],
       // The same token in both eras: the second call is a repeat and answers the same id (X28 §4.1 step 6).
       ['propose_reference_rule', { connectionId: f.connectionId, sourceDb: f.dbName, sourceCollection: 'orders', sourceField: 'g', targetDb: f.dbName, targetCollection: 'groups', reason: 'g names a group' }],
+      // The same token in both eras: the second call replaces the line it filed and answers the same Note Proposal.
+      ['submit_notes', { ...on, notes: [{ field: 'g', text: 'The group the order belongs to.' }] }],
+      // Each era is its own session, so each files its own Query request: only the request id and the session link differ.
+      ['show_query', { ...on, kind: 'find', filter: { n: 1 } }],
       ['distinct', { ...on, field: 'g' }],
       ['server_info', { connectionId: f.connectionId }],
       ['collection_stats', on],
     ];
-    // The last line carries the duration, the envelope tag is random per call, explain output carries the server's own timings, and storage sizes move as the server checkpoints. None is the era's doing.
+    // The first line carries the duration, the envelope tag is random per call, explain output carries the server's own timings, and storage sizes move as the server checkpoints. None is the era's doing.
     const stable = (result: { content?: unknown; isError?: boolean }) => ({
       isError: result.isError === true,
-      text: textOf(result).split('\n').slice(0, -1).join('\n').replaceAll(/untrusted-data-[0-9a-f]{32}/g, 'untrusted-data-TAG').replace(/"(executionTimeMillis\w*|millis|works|advanced|needTime|saveState|restoreState)":\s*\d+/g, '"$1":0').replace(/"(storageSize|totalIndexSize)":\s*\d+/g, '"$1":0').replace(/"indexSizes":\{[^}]*\}/g, '"indexSizes":{}'),
+      text: textOf(result).split('\n').slice(1).join('\n').replaceAll(/untrusted-data-[0-9a-f]{32}/g, 'untrusted-data-TAG').replace(/"requestId":"[0-9a-f-]{36}"/g, '"requestId":"ID"').replace(/latelier:\/\/session\/[0-9a-f-]{36}/g, 'latelier://session/ID').replace(/"(executionTimeMillis\w*|millis|works|advanced|needTime|saveState|restoreState)":\s*\d+/g, '"$1":0').replace(/"(storageSize|totalIndexSize)":\s*\d+/g, '"$1":0').replace(/"indexSizes":\{[^}]*\}/g, '"indexSizes":{}'),
     });
     // Other integration files create and drop databases on the same server
     // between the two calls, so for the two tools that list databases keep
@@ -509,7 +577,7 @@ describe('X29 pause on a real Connection', () => {
       return { ...listed, connections: listed.connections.map((c) => ({ ...c, databases: c.databases?.filter((db) => keep.has(db)) ?? null })) };
     };
     try {
-      expect(calls).toHaveLength(16);
+      expect(calls).toHaveLength(21);
       for (const [name, args] of calls) {
         const legacyRaw = await f.call(name, args);
         const currentRaw = await modern.client.callTool({ name, arguments: args });
@@ -536,6 +604,12 @@ describe('X29 pause on a real Connection', () => {
       const legacy = stable(await f.call('get_proposal', { proposalId }));
       expect(legacy).toEqual({ isError: false, text: JSON.stringify({ proposalId, status: 'pending' }) });
       expect(stable(await modern.client.callTool({ name: 'get_proposal', arguments: { proposalId } }))).toEqual(legacy);
+      // list_proposals reads the same Proposal back, in either era.
+      calls.push(['list_proposals', {}]);
+      const listedLegacy = stable(await f.call('list_proposals', {}));
+      expect(listedLegacy.isError).toBe(false);
+      expect(listedLegacy.text).toContain(proposalId);
+      expect(stable(await modern.client.callTool({ name: 'list_proposals', arguments: {} }))).toEqual(listedLegacy);
       expect(calls.map(([name]) => name)).toEqual(AGENT_TOOLS.map((t) => t.name));
     } finally {
       await modern.close();

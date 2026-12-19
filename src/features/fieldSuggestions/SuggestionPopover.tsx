@@ -246,6 +246,7 @@ export function SuggestionPopover({
     const words = s.kind === 'operator' ? s.label : undefined;
     const badge = badgeFor(s);
     const active = i === highlight;
+    const note = s.kind === 'field' ? s.note : undefined;
     const describedBy =
       active && showPanel && s.kind === 'operator' ? panelId : undefined;
     return (
@@ -274,6 +275,8 @@ export function SuggestionPopover({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          // A Note rides on a second line under the label.
+          flexWrap: note ? 'wrap' : 'nowrap',
           gap: T.gapSm,
           padding: '4px 10px',
           fontSize: T.fsXs,
@@ -326,6 +329,21 @@ export function SuggestionPopover({
             }}
           >
             {badge}
+          </span>
+        )}
+        {note && (
+          <span
+            data-testid="suggestion-note"
+            title={note}
+            style={{
+              flexBasis: '100%',
+              color: T.textMuted,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {note}
           </span>
         )}
       </div>

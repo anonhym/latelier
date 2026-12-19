@@ -4,6 +4,8 @@ import type { PrivilegeResult } from '@shared/types';
 export const AGENT_ACCESS_COPY = {
   switchLabel: 'Agent Access',
   removeBridge: 'Remove bridge',
+  retryBridge: 'Retry',
+  notifyOutside: "Notify me when an Agent needs me and L'Atelier is in the background",
   windowsCaveat: 'On Windows the Agent Bridge talks through a named pipe, which any process of your user account can open. The token is what keeps other programs out.',
   notChecked: 'Not checked this session',
   shareAction: 'Share with Agents…',
@@ -11,6 +13,16 @@ export const AGENT_ACCESS_COPY = {
   sharedBadge: 'Shared with Agents',
   openFirst: 'Open this Connection first',
 } as const;
+
+/** Setup's line when the bridge copy is missing; `reason` came from main's fixed list, and is null before main has tried. */
+export function bridgeNotInstalledText(reason: string | null): string {
+  return reason === null ? 'The Agent Bridge is not installed.' : `The Agent Bridge is not installed: ${reason}.`;
+}
+
+/** Shown beside the Agent Access switch when it is on and nothing listens (X30 §6); `reason` came from main's fixed list. */
+export function listenFailedText(reason: string): string {
+  return `Agent Access is on, but L'Atelier could not start listening: ${reason}.`;
+}
 
 export function privilegeText(result: PrivilegeResult | undefined): string {
   if (!result) return AGENT_ACCESS_COPY.notChecked;

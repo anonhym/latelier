@@ -1,10 +1,10 @@
 import { CloseButton, NativeSelect, SegmentedControl } from '@mantine/core';
 import { themeVars } from '../../theme/themeVars';
 import type { AgentAccessState, AgentCallOutcomeFilter, AgentCallRow, ConnectionSummary } from '@shared/types';
-import { connectionOptions, toolOptions } from './activityFilters';
+import { agentOptions, connectionOptions, toolOptions } from './activityFilters';
 import { shortId, type QuerySeed } from './activityRow';
 import { ActivityTable } from './ActivityTable';
-import type { AgentsPage } from './agentsPage';
+import type { AgentsPage, AgentsPageView } from './agentsPage';
 import { asSinceWindow, SINCE_OPTIONS } from './agentsTime';
 import { useCallFacets } from './useCallFacets';
 
@@ -29,19 +29,26 @@ export function AllActivityPage({
   state,
   connections,
   onNavigate,
+  onRefine,
   onOpenQuery,
+  view,
+  onViewChange,
 }: {
   page: ActivityPage;
   state: AgentAccessState;
   connections: ConnectionSummary[];
   onNavigate: (page: AgentsPage) => void;
+  /** A filter changed: the same page, changed in place. */
+  onRefine?: (page: AgentsPage) => void;
   onOpenQuery: (seed: QuerySeed) => void;
+  view?: AgentsPageView;
+  onViewChange?: (patch: Partial<AgentsPageView>) => void;
 }) {
   const outcome = page.outcome ?? 'all';
-  // The filters live in the page, so the tab keeps them for the run.
-  const set = (patch: Partial<ActivityPage>) => onNavigate({ ...page, ...patch });
-  const tokens = [...state.tokens].sort((a, b) => a.name.localeCompare(b.name));
+  // The filters live in the page, so the tab keeps them for the run. A filter changed is a new list: the linked call is let go.
+  const set = (patch: Partial<ActivityPage>) => (onRefine ?? onNavigate)({ ...page, ...patch, callId: undefined, seekNonce: undefined });
   const facets = useCallFacets();
+  const agentChoices = agentOptions(facets.agents, state.tokens, page.tokenId);
   const connectionChoices = connectionOptions(facets.connections, connections, page.connectionId);
   const toolChoices = toolOptions(facets.tools, page.tool);
   const openSession = (row: AgentCallRow) => {
@@ -57,7 +64,7 @@ export function AllActivityPage({
           size="xs"
           label="Agent"
           value={page.tokenId ?? ''}
-          data={[{ value: '', label: 'Every Agent' }, ...tokens.map((t) => ({ value: t.id, label: t.name }))]}
+          data={[{ value: '', label: 'Every Agent' }, ...agentChoices]}
           onChange={(e) => set({ tokenId: e.currentTarget.value || undefined })}
         />
         <NativeSelect
@@ -123,6 +130,11 @@ export function AllActivityPage({
             ...(page.tool ? { tool: page.tool } : {}),
             ...(page.since ? { within: page.since } : {}),
           }}
+          initialOpenRowId={view?.openRowId}
+          seekCallId={page.callId}
+          seekNonce={page.seekNonce}
+          initialScrollTop={view?.tableScrollTop}
+          onViewChange={onViewChange}
           onOpenQuery={onOpenQuery}
           onOpenSession={openSession}
           empty="No Agent call matches these filters."

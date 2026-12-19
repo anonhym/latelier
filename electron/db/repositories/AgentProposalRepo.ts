@@ -184,6 +184,31 @@ export class AgentProposalRepo {
     return this.backsStmt.get(proposalId, tokenId) !== undefined;
   }
 
+  /**
+   * The Proposals `tokenId` backs, newest first on `(created_at, id)`: only
+   * rows the token backs, so another Agent's Proposal never appears, even one
+   * on the same pair. A token that backs a Proposal twice still sees it once.
+   */
+  listBackedBy(tokenId: string, filters: { connectionId?: string; status?: AgentProposalStatus; limit: number }): StoredProposal[] {
+    const clauses = ['EXISTS (SELECT 1 FROM agent_proposal_backers b WHERE b.proposal_id = p.id AND b.token_id = @tokenId)'];
+    const params: Record<string, string | number> = { tokenId, limit: filters.limit };
+    if (filters.connectionId !== undefined) {
+      clauses.push('p.connection_id = @connectionId');
+      params.connectionId = filters.connectionId;
+    }
+    if (filters.status !== undefined) {
+      clauses.push('p.status = @status');
+      params.status = filters.status;
+    }
+    const where = `WHERE ${clauses.join(' AND ')}`;
+    let stmt = this.listStmts.get(`backed:${where}`);
+    if (!stmt) {
+      stmt = this.db.prepare(`SELECT p.* FROM agent_proposals p ${where} ORDER BY p.created_at DESC, p.id DESC LIMIT @limit`);
+      this.listStmts.set(`backed:${where}`, stmt);
+    }
+    return (stmt.all(params) as ProposalDbRow[]).map(toStored);
+  }
+
   /** How many open Proposals `tokenId` backs, created or joined. */
   countOpenBackedBy(tokenId: string): number {
     return (this.countOpenBackedStmt.get(tokenId) as { n: number }).n;

@@ -12,6 +12,23 @@ const NO_PROPOSALS = {
   statusFor: (): never => {
     throw new Error('no Proposals in this test');
   },
+  listForToken: (): never => {
+    throw new Error('no Proposals in this test');
+  },
+};
+
+/** No test here files or reads a Note Proposal: a call that reaches one is a bug in the test. */
+/** `show_query` is not under test here: filing a request is a test failure. */
+const NO_QUERY_REQUESTS = {
+  plan: () => {
+    throw new Error('not under test');
+  },
+};
+const NO_NOTE_PROPOSALS = {
+  submit: (): never => {
+    throw new Error('no Note Proposals in this test');
+  },
+  statusFor: () => null,
 };
 
 const session: AgentSessionIdentity = { sessionId: 's', tokenId: 't', tokenHash: 'h', tokenName: 'n', clientName: null, clientVersion: null };
@@ -30,7 +47,7 @@ function context(state: { revoked: boolean; released: number }, controller = new
       },
     }),
   };
-  return { gate: gate as unknown as AgentGate, session, signal: new AbortController().signal, log: { warn: () => undefined }, refs: { effective: () => [] }, proposals: NO_PROPOSALS };
+  return { gate: gate as unknown as AgentGate, session, signal: new AbortController().signal, log: { warn: () => undefined }, refs: { effective: () => [] }, notes: { effective: () => [] }, proposals: NO_PROPOSALS, noteProposals: NO_NOTE_PROPOSALS, queryRequests: NO_QUERY_REQUESTS };
 }
 
 describe('withLease', () => {

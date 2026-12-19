@@ -1,0 +1,313 @@
+// X32 §6: a `latelier://` link lands where it points, and only navigates: a
+// closed Connection stays closed, and a link to nothing says so.
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { act, fireEvent, screen, waitFor, within } from '../helpers/render';
+import { collectionTabFixture, connectionFixture, uninstallAtelierMock } from '../helpers/atelierMock';
+import { agentState, liveSession, mountAgentsWorkspace, token } from '../helpers/agentsWorkspace';
+import { backer, callRow, proposal } from '../helpers/agentProposalFixture';
+import { resetProposalStore } from '../../src/features/agents/proposalStore';
+import { notify } from '../../src/theme/notifications';
+import { NOWHERE_MESSAGE } from '../../src/features/appLinks/landAppLink';
+import type { AgentProposalsQuery, AgentSessionDetail, ReceivedAppLink, ServerTab, WorkspaceTab } from '@shared/types';
+
+const OPEN_ID = '11111111-1111-4111-8111-111111111111';
+const CLOSED_ID = '22222222-2222-4222-8222-222222222222';
+const UNKNOWN_ID = '33333333-3333-4333-8333-333333333333';
+const SESSION_ID = '44444444-4444-4444-8444-444444444444';
+const CALL_ID = '55555555-5555-4555-8555-555555555555';
+const PROPOSAL_ID = '66666666-6666-4666-8666-666666666666';
+
+const OPEN = connectionFixture({ id: OPEN_ID, name: 'Shop', status: 'connected' });
+const CLOSED = connectionFixture({ id: CLOSED_ID, name: 'Archive', status: 'disconnected' });
+
+afterEach(() => {
+  uninstallAtelierMock();
+  resetProposalStore();
+  vi.restoreAllMocks();
+});
+
+/**
+ * Mounts the Workspace with `link` held in main. No tab is open, so nothing
+ * connects at launch, and `mongo.connect` is a spy any connect would hit.
+ */
+function mountWithLink(link: ReceivedAppLink, overrides: Parameters<typeof mountAgentsWorkspace>[0] = {}) {
+  let held: ReceivedAppLink | null = link;
+  const pings = new Set<() => void>();
+  const takePendingLink = vi.fn(async () => {
+    const out = held;
+    held = null;
+    return out;
+  });
+  const connect = vi.fn(async (id: string) => ({ id, status: 'connected' as const }));
+  // The tab list main answers from: a server tab opened by a landing joins it.
+  const tabs: WorkspaceTab[] = [];
+  const openCollection = vi.fn(async (input: { connectionId: string; dbName: string; collection: string }) => {
+    const tab = collectionTabFixture({
+      id: 'tab-new',
+      connectionId: input.connectionId,
+      dbName: input.dbName,
+      collection: input.collection,
+      position: tabs.length,
+      isActive: true,
+    });
+    tabs.push(tab);
+    return tab;
+  });
+  const openServer = vi.fn(async ({ connectionId }: { connectionId: string }) => {
+    const tab: ServerTab = {
+      id: `server-${connectionId}`,
+      kind: 'server',
+      connectionId,
+      dbName: '',
+      collection: '',
+      position: tabs.length,
+      isActive: true,
+      openedAt: '2026-12-18T10:00:00.000Z',
+      pinned: false,
+      state: { section: 'overview' },
+    };
+    tabs.push(tab);
+    return tab;
+  });
+  const info = vi.spyOn(notify, 'info').mockImplementation(() => undefined as never);
+  const error = vi.spyOn(notify, 'error').mockImplementation(() => undefined as never);
+  const ws = mountAgentsWorkspace({
+    connections: [OPEN, CLOSED],
+    tabs,
+    ...overrides,
+    overrides: {
+      ...overrides.overrides,
+      app: {
+        takePendingLink,
+        onOpenLink: (cb: () => void) => {
+          pings.add(cb);
+          return () => pings.delete(cb);
+        },
+      } as never,
+      mongo: { connect, ...(overrides.overrides?.mongo ?? {}) } as never,
+      tabs: { openCollection, openServer, ...(overrides.overrides?.tabs ?? {}) } as never,
+    },
+  });
+  /** A link that reaches a running app: main holds it and pings. */
+  const send = async (next: ReceivedAppLink) => {
+    held = next;
+    await act(async () => {
+      for (const cb of pings) cb();
+    });
+  };
+  return { ...ws, takePendingLink, connect, openCollection, openServer, info, error, send };
+}
+
+describe('a latelier:// link on the Workspace', () => {
+  it('reveals a closed Connection in the navigator without connecting it', async () => {
+    const m = mountWithLink({ kind: 'connection', connectionId: CLOSED_ID });
+    await waitFor(() => expect(m.takePendingLink).toHaveBeenCalled());
+    // A Saved Connection has no navigator root until it has a tab: its server overview gives it one.
+    await waitFor(() => expect(m.openServer).toHaveBeenCalledWith({ connectionId: CLOSED_ID }));
+    const item = await screen.findByRole('treeitem', { name: /Archive/ });
+    await waitFor(() => expect(item.getAttribute('aria-expanded')).toBe('true'));
+    expect(screen.getByRole('tab', { name: 'Databases', selected: true })).toBeTruthy();
+    expect(m.connect).not.toHaveBeenCalled();
+    expect(m.error).not.toHaveBeenCalled();
+  });
+
+  it('reveals an open Connection in the navigator, with no tab opened for it', async () => {
+    const m = mountWithLink({ kind: 'connection', connectionId: OPEN_ID });
+    const item = await screen.findByRole('treeitem', { name: /Shop/ });
+    await waitFor(() => expect(item.getAttribute('aria-expanded')).toBe('true'));
+    expect(m.openServer).not.toHaveBeenCalled();
+    expect(m.connect).not.toHaveBeenCalled();
+  });
+
+  it('reveals the Connection of a collection link on a closed Connection, says to open it, and does not connect', async () => {
+    const m = mountWithLink({ kind: 'collection', connectionId: CLOSED_ID, database: 'old', collection: 'orders' });
+    await waitFor(() => expect(m.info).toHaveBeenCalledWith('Open the Connection to see old.orders.'));
+    const item = await screen.findByRole('treeitem', { name: /Archive/ });
+    await waitFor(() => expect(item.getAttribute('aria-expanded')).toBe('true'));
+    expect(m.openCollection).not.toHaveBeenCalled();
+    expect(m.connect).not.toHaveBeenCalled();
+  });
+
+  it("opens a collection link's tab on an open Connection, unrun, without connecting anything", async () => {
+    const find = vi.fn(async () => ({ docs: [], count: 0 }));
+    const m = mountWithLink({ kind: 'collection', connectionId: OPEN_ID, database: 'shop', collection: 'orders' }, { overrides: { query: { find } as never } });
+    await waitFor(() =>
+      expect(m.openCollection).toHaveBeenCalledWith(expect.objectContaining({ connectionId: OPEN_ID, dbName: 'shop', collection: 'orders' })),
+    );
+    // The tab is on screen: the landing is done, and the link carried no query to run.
+    expect(await screen.findByRole('tab', { name: /orders/ })).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(find).not.toHaveBeenCalled();
+    expect(m.connect).not.toHaveBeenCalled();
+    expect(m.error).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['admin', 'users'],
+    ['local', 'startup_log'],
+    ['config', 'settings'],
+    ['shop', 'system.profile'],
+  ])('says a collection link to %s.%s points nowhere and opens no tab', async (database, collection) => {
+    const find = vi.fn(async () => ({ docs: [], count: 0 }));
+    const m = mountWithLink({ kind: 'collection', connectionId: OPEN_ID, database, collection }, { overrides: { query: { find } as never } });
+    await waitFor(() => expect(m.error).toHaveBeenCalledWith(NOWHERE_MESSAGE));
+    expect(m.openCollection).not.toHaveBeenCalled();
+    expect(find).not.toHaveBeenCalled();
+    expect(m.connect).not.toHaveBeenCalled();
+  });
+
+  it('opens a session link on its page', async () => {
+    const detail: AgentSessionDetail = {
+      session: {
+        id: SESSION_ID,
+        tokenId: 't1',
+        tokenName: 'laptop-claude',
+        clientName: 'claude-code',
+        clientVersion: '2.0.1',
+        folder: '~/shop',
+        startedAt: '2026-12-18T09:00:00.000Z',
+        endedAt: '2026-12-18T09:30:00.000Z',
+        endReason: 'client-closed',
+        callCount: 0,
+        refusedCount: 0,
+        failedCount: 0,
+        lastCallAt: null,
+      },
+      olderId: null,
+      newerId: null,
+    } as AgentSessionDetail;
+    const getSession = vi.fn(async () => detail);
+    const m = mountWithLink(
+      { kind: 'session', sessionId: SESSION_ID },
+      { state: agentState({ tokens: [token('t1', 'laptop-claude')] }), overrides: { agentAccess: { getSession } as never } },
+    );
+    expect(await screen.findByTestId('agents-page-session')).toBeTruthy();
+    expect(getSession).toHaveBeenCalledWith({ id: SESSION_ID });
+    expect(m.error).not.toHaveBeenCalled();
+  });
+
+  it('opens a Proposal link in Needs you', async () => {
+    const list = vi.fn(async (q: AgentProposalsQuery) =>
+      q.before ? [] : [proposal({ id: PROPOSAL_ID, connectionId: OPEN_ID, backers: [backer({ sessionId: null })] })],
+    );
+    const m = mountWithLink(
+      { kind: 'proposal', proposalId: PROPOSAL_ID },
+      { state: agentState({ tokens: [token('t1', 'laptop-claude')] }), overrides: { agentProposals: { list, onChanged: () => () => {} } as never } },
+    );
+    const row = await screen.findByTestId('needs-you-proposal');
+    expect(row.dataset.proposalId).toBe(PROPOSAL_ID);
+    expect(within(row).getByRole('button', { name: 'Review' }).getAttribute('aria-expanded')).toBe('true');
+    expect(m.error).not.toHaveBeenCalled();
+  });
+
+  it('opens a call link on All activity with its detail open', async () => {
+    const listCalls = vi.fn(async () => [callRow({ id: CALL_ID, connectionId: OPEN_ID, sessionId: null })]);
+    mountWithLink(
+      { kind: 'call', callId: CALL_ID },
+      { state: agentState({ sessions: [liveSession()], sessionCount: 1 }), overrides: { agentAccess: { listCalls } as never } },
+    );
+    const page = await screen.findByTestId('agents-page-activity');
+    expect(await within(page).findByTestId('activity-detail')).toBeTruthy();
+  });
+
+  describe('a call link that lands while All activity is showing', () => {
+    const CALL_B = '77777777-7777-4777-8777-777777777777';
+    const rowsAB = () => [
+      callRow({ id: CALL_ID, connectionId: OPEN_ID, sessionId: null, ts: '2026-12-18T10:00:00.000Z' }),
+      callRow({ id: CALL_B, connectionId: OPEN_ID, sessionId: null, ts: '2026-12-18T09:00:00.000Z' }),
+    ];
+    const mountOnActivity = (first: string) =>
+      mountWithLink(
+        { kind: 'call', callId: first },
+        { state: agentState({ sessions: [liveSession()], sessionCount: 1 }), overrides: { agentAccess: { listCalls: async () => rowsAB() } as never } },
+      );
+    const rowOf = (id: string) => screen.getAllByTestId('activity-row').find((r) => r.dataset.callId === id)!;
+    const expanded = (id: string) => rowOf(id).getAttribute('aria-expanded');
+
+    it('opens a different call, and closes the one the first link opened', async () => {
+      const m = mountOnActivity(CALL_ID);
+      await screen.findAllByTestId('activity-row');
+      await waitFor(() => expect(expanded(CALL_ID)).toBe('true'));
+      await m.send({ kind: 'call', callId: CALL_B });
+      await waitFor(() => expect(expanded(CALL_B)).toBe('true'));
+      expect(expanded(CALL_ID)).toBe('false');
+      // The list's highlight moves to the new call too, as it did for the first link.
+      const active = () => document.getElementById(screen.getByRole('grid').getAttribute('aria-activedescendant')!)?.dataset.callId;
+      await waitFor(() => expect(active()).toBe(CALL_B));
+      expect(m.error).not.toHaveBeenCalled();
+    });
+
+    it('opens the same call again when its link lands a second time after the user closed it', async () => {
+      const m = mountOnActivity(CALL_ID);
+      await screen.findAllByTestId('activity-row');
+      await waitFor(() => expect(expanded(CALL_ID)).toBe('true'));
+      fireEvent.click(rowOf(CALL_ID));
+      await waitFor(() => expect(expanded(CALL_ID)).toBe('false'));
+      await m.send({ kind: 'call', callId: CALL_ID });
+      await waitFor(() => expect(expanded(CALL_ID)).toBe('true'));
+      expect(m.error).not.toHaveBeenCalled();
+    });
+
+    it('opens the call of a second link after the user filtered the list', async () => {
+      const m = mountOnActivity(CALL_ID);
+      await screen.findAllByTestId('activity-row');
+      await waitFor(() => expect(expanded(CALL_ID)).toBe('true'));
+      fireEvent.click(screen.getByRole('radio', { name: 'Failed' }));
+      await waitFor(() => expect((screen.getByRole('radio', { name: 'Failed' }) as HTMLInputElement).checked).toBe(true));
+      await m.send({ kind: 'call', callId: CALL_B });
+      // The link names no filter: none may hide the call.
+      await waitFor(() => expect((screen.getByRole('radio', { name: 'All' }) as HTMLInputElement).checked).toBe(true));
+      await waitFor(() => expect(expanded(CALL_B)).toBe('true'));
+    });
+
+    it('does not forget the filters the user had, when a call link passes through', async () => {
+      const m = mountOnActivity(CALL_ID);
+      await screen.findAllByTestId('activity-row');
+      fireEvent.click(screen.getByRole('radio', { name: 'Refused' }));
+      await m.send({ kind: 'call', callId: CALL_B });
+      await waitFor(() => expect(expanded(CALL_B)).toBe('true'));
+      expect((screen.getByRole('radio', { name: 'All' }) as HTMLInputElement).checked).toBe(true);
+      // A bare visit to All activity brings back where the user left it.
+      fireEvent.click(screen.getByTestId('agents-sidebar-home'));
+      await screen.findByTestId('agents-home');
+      fireEvent.click(await screen.findByRole('button', { name: 'All activity' }));
+      await screen.findByTestId('agents-page-activity');
+      expect((screen.getByRole('radio', { name: 'Refused' }) as HTMLInputElement).checked).toBe(true);
+    });
+  });
+
+  it('says a call link names a call that is not among the loaded rows', async () => {
+    const listCalls = vi.fn(async () => [callRow({ id: 'k-other', sessionId: null })]);
+    mountWithLink({ kind: 'call', callId: CALL_ID }, { overrides: { agentAccess: { listCalls } as never } });
+    const page = await screen.findByTestId('agents-page-activity');
+    expect((await within(page).findByTestId('activity-seek-missing')).textContent).toMatch(/not in the/);
+  });
+
+  it.each([
+    ['an invalid link', { kind: 'invalid' }],
+    ['a Connection id that matches no Connection', { kind: 'connection', connectionId: UNKNOWN_ID }],
+    ['a collection on no Connection', { kind: 'collection', connectionId: UNKNOWN_ID, database: 'd', collection: 'c' }],
+  ] as Array<[string, ReceivedAppLink]>)('says %s points nowhere, and does nothing else', async (_label, link) => {
+    const m = mountWithLink(link);
+    await waitFor(() => expect(m.error).toHaveBeenCalledWith(NOWHERE_MESSAGE));
+    expect(m.connect).not.toHaveBeenCalled();
+    expect(m.openCollection).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('agents-page-session')).toBeNull();
+  });
+
+  it('says a session the Read Log does not have points nowhere', async () => {
+    const m = mountWithLink({ kind: 'session', sessionId: UNKNOWN_ID }, { overrides: { agentAccess: { getSession: async () => null } as never } });
+    await waitFor(() => expect(m.error).toHaveBeenCalledWith(NOWHERE_MESSAGE));
+    expect(screen.queryByTestId('agents-page-session')).toBeNull();
+  });
+
+  it('takes a link sent to the running app on its ping, once', async () => {
+    const m = mountWithLink({ kind: 'invalid' });
+    await waitFor(() => expect(m.error).toHaveBeenCalledTimes(1));
+    await m.send({ kind: 'connection', connectionId: CLOSED_ID });
+    const item = await screen.findByRole('treeitem', { name: /Archive/ });
+    await waitFor(() => expect(item.getAttribute('aria-expanded')).toBe('true'));
+    expect(m.error).toHaveBeenCalledTimes(1);
+    expect(m.connect).not.toHaveBeenCalled();
+  });
+});

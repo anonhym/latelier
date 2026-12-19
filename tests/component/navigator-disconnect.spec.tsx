@@ -34,7 +34,6 @@ const STAGING = connectionFixture({
 
 function mount(props: Partial<DbCollectionNavigatorProps> = {}) {
   const baseProps: DbCollectionNavigatorProps = {
-    connectionsWithTabs: new Set(),
     connections: [PROD, STAGING],
     focusedConnectionId: null,
     activeDbName: null,

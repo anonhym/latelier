@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentToolError } from './errorMap.ts';
+import { invalidInput } from './errorMap.ts';
 import { assertPipelineNamespaces, assertTargetAllowed } from './namespaceGuard.ts';
 import { assertDepth, assertNoServerJs, assertPipeline, isRecord } from './pipelineGuard.ts';
 
@@ -18,13 +18,16 @@ export const LIMITS = {
   fieldMax: 256,
   distinctDefault: 100,
   distinctMax: 1_000,
+  /** `maxKiB` on `find` and `aggregate`: the default result budget, and the most a call may ask for (1 MiB). */
+  resultKiBDefault: 64,
+  resultKiBMax: 1_024,
 } as const;
 
 /**
  * A JSON object, kept exactly as sent. Not `z.record`, which copies into a new
  * object and drops an own `__proto__` key; the guards must see every key.
  */
-const jsonObject = (description: string) =>
+export const jsonObject = (description: string) =>
   z.custom<Record<string, unknown>>((value) => isRecord(value)).meta({ type: 'object', additionalProperties: true, description });
 
 const name = (description: string) => z.string().min(1).max(256).meta({ description });
@@ -51,6 +54,16 @@ const limit = z
   .default(LIMITS.limitDefault)
   .meta({ description: `The most documents to return; at most ${LIMITS.limitMax}, ${LIMITS.limitDefault} when omitted.` });
 
+const maxKiB = z
+  .number()
+  .int()
+  .min(1)
+  .max(LIMITS.resultKiBMax)
+  .default(LIMITS.resultKiBDefault)
+  .meta({
+    description: `Most KiB of results to return; ${LIMITS.resultKiBDefault} when omitted, at most ${LIMITS.resultKiBMax} (1 MiB). Ask for more only when you need it.`,
+  });
+
 const PIPELINE = `The stages, as Extended JSON objects with one operator each; at most ${LIMITS.pipelineStages} stages and 64 KiB. $out, $merge and server-side JavaScript are not allowed.`;
 
 /** X27 §7.1: `find` takes these and nothing else; `hint`, `let`, `collation`, `readConcern`, `comment`, `allowDiskUse`, `maxTimeMS`, `batchSize` and `tailable` are rejected, not ignored. */
@@ -67,6 +80,7 @@ export const findInputSchema = z.strictObject({
     .max(LIMITS.skip)
     .default(0)
     .meta({ description: `How many documents to skip; at most ${LIMITS.skip}. For later pages, sort on _id and filter on _id greater than the last one returned.` }),
+  maxKiB,
 });
 
 export const countInputSchema = z.strictObject({
@@ -78,10 +92,11 @@ export const aggregateInputSchema = z.strictObject({
   ...targetShape,
   pipeline: z.array(jsonObject('One stage: an object with a single $-operator.')).max(LIMITS.pipelineStages).meta({ description: PIPELINE }),
   limit,
+  maxKiB,
 });
 
-/** `explain_find` takes exactly what `find` does (X27 §8). */
-export const explainFindInputSchema = findInputSchema;
+/** `explain_find` takes what `find` does, bar `maxKiB`: a plan is one item, and is never cut to a budget the Agent could raise (X27 §8). */
+export const explainFindInputSchema = findInputSchema.omit({ maxKiB: true });
 
 /** `explain_aggregate` runs the Agent's pipeline as written: no `$limit` is appended to a plan. */
 export const explainAggregateInputSchema = z.strictObject({
@@ -138,6 +153,7 @@ export type DistinctInput = z.infer<typeof distinctInputSchema>;
 export type ServerInfoInput = z.infer<typeof serverInfoInputSchema>;
 export type CollectionStatsInput = z.infer<typeof collectionStatsInputSchema>;
 export type FindInput = z.infer<typeof findInputSchema>;
+export type ExplainFindInput = z.infer<typeof explainFindInputSchema>;
 export type CountInput = z.infer<typeof countInputSchema>;
 export type AggregateInput = z.infer<typeof aggregateInputSchema>;
 export type ExplainAggregateInput = z.infer<typeof explainAggregateInputSchema>;
@@ -149,13 +165,13 @@ export type CollectionSchemaInput = z.infer<typeof collectionSchemaInputSchema>;
 function assertWithin(field: string, value: unknown, maxBytes: number): void {
   if (value === undefined) return;
   if (Buffer.byteLength(JSON.stringify(value)) > maxBytes) {
-    throw new AgentToolError('INVALID_INPUT', `${field} is larger than ${maxBytes / 1024} KiB.`);
+    throw invalidInput(field, `is larger than ${maxBytes / 1024} KiB`, `At most ${maxBytes / 1024} KiB of Extended JSON is accepted`);
   }
 }
 
 /** Depth first, so the walks and the `JSON.stringify` below never meet a value that could exhaust the stack. */
 function assertShape(fields: Array<[string, unknown, number]>): void {
-  for (const [, value] of fields) assertDepth(value);
+  for (const [field, value] of fields) assertDepth(value, undefined, field);
   for (const [field, value, maxBytes] of fields) assertWithin(field, value, maxBytes);
 }
 
@@ -176,6 +192,9 @@ export function guardFilterShape(input: {
   assertTargetAllowed(input.database, input.collection);
 }
 
+/** What a `distinct` field may be, said once for each refusal of one. */
+const DISTINCT_FIELD_ACCEPTED = `A dotted path of 1 to ${LIMITS.fieldMax} characters, with no empty segment and none that starts with $, is accepted`;
+
 /**
  * A `distinct` field is a path: no NUL and no empty segment (the server refuses
  * both with a code that says nothing of why), and no segment starting with `$`,
@@ -183,11 +202,11 @@ export function guardFilterShape(input: {
  * text names the rule, never the field the Agent sent.
  */
 export function assertDistinctField(field: string): void {
-  if (field.includes('\u0000')) throw new AgentToolError('INVALID_INPUT', 'field: must not contain a null character');
+  if (field.includes('\u0000')) throw invalidInput('field', 'must not contain a null character', DISTINCT_FIELD_ACCEPTED);
   const segments = field.split('.');
-  if (segments.some((segment) => segment === '')) throw new AgentToolError('INVALID_INPUT', 'field: no path segment may be empty');
+  if (segments.some((segment) => segment === '')) throw invalidInput('field', 'must not have an empty path segment', DISTINCT_FIELD_ACCEPTED);
   if (segments.some((segment) => segment.startsWith('$'))) {
-    throw new AgentToolError('INVALID_INPUT', 'field: no path segment may start with $');
+    throw invalidInput('field', 'must not have a path segment that starts with $', DISTINCT_FIELD_ACCEPTED);
   }
 }
 

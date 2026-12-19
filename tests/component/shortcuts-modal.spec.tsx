@@ -207,18 +207,7 @@ describe('shortcut hints in tooltips', () => {
     const open = (platform: string) => {
       setPlatform(platform);
       const view = render(
-        <TitleBar
-          sidebarCollapsed={false}
-          onToggleSidebar={() => {}}
-          onOpenSettings={() => {}}
-          onOpenPalette={() => {}}
-          shellOpen={false}
-          shellAvailable={false}
-          onToggleShell={() => {}}
-          builderOpen={false}
-          builderAvailable={false}
-          onToggleBuilder={() => {}}
-        />,
+        <TitleBar onOpenSettings={() => {}} onOpenPalette={() => {}} />,
       );
       const text = screen.getByRole('button', { name: 'Search collections and actions' }).textContent;
       view.unmount();

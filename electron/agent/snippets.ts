@@ -3,8 +3,79 @@ import { TOKEN_RE } from './token.ts';
 
 export type { SnippetClient };
 
-/** The MCP server name every snippet registers, and the one `claude mcp` commands refer to. */
+/** The MCP server name the first Agent registers, and the prefix of every later Agent's. */
 export const MCP_SERVER_NAME = 'latelier';
+
+/** What stands for the slug in a setup shown before the Agent has a name: it is derived from the name typed. */
+export const NEW_AGENT_SLUG = 'AGENT_NAME';
+
+/** Longest slug a derived server name carries after `latelier-`. */
+const SLUG_MAX = 40;
+
+/**
+ * The Agent's name as a server-name slug: lowercase ASCII letters and digits,
+ * with every run of anything else folded to one `-`, trimmed of `-`. A loop,
+ * not a regex with a nested quantifier, since the name is typed by a user.
+ */
+export function slugOf(agentName: string): string {
+  let out = '';
+  for (const ch of agentName.toLowerCase()) {
+    const plain = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9');
+    if (plain) out += ch;
+    else if (!out.endsWith('-')) out += '-';
+  }
+  let cut = out.slice(0, SLUG_MAX);
+  while (cut.startsWith('-')) cut = cut.slice(1);
+  while (cut.endsWith('-')) cut = cut.slice(0, -1);
+  return cut;
+}
+
+/** What names an Agent for its server: the id, the name it shows and when it was made. */
+export interface ServerNameAgent {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
+/**
+ * The MCP server name of each Agent. `claude mcp add` refuses a name that
+ * already exists in its scope, so a second Agent on one machine needs its own.
+ * A name is fixed at an Agent's first copy and then kept (`stored`): a
+ * setup already pasted must keep matching what the app says to check or
+ * remove. An Agent with none yet takes `latelier` when no live Agent holds it,
+ * else `latelier-<slug>` (the first characters of its id when its name leaves
+ * no slug), with `-2`, `-3` and so on past every name a live Agent holds.
+ * Agents are taken oldest first, so on a first run with nothing stored the
+ * oldest keeps `latelier`. Names stay inside letters, digits, `-` and `_`.
+ */
+export function assignServerNames(
+  agents: ReadonlyArray<ServerNameAgent>,
+  stored: Readonly<Record<string, string>> = {},
+): Map<string, string> {
+  const ordered = [...agents].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  const out = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const agent of ordered) {
+    const keep = Object.hasOwn(stored, agent.id) ? stored[agent.id] : undefined;
+    if (keep !== undefined) {
+      out.set(agent.id, keep);
+      taken.add(keep);
+    }
+  }
+  for (const agent of ordered) {
+    if (out.has(agent.id)) continue;
+    let name = MCP_SERVER_NAME;
+    if (taken.has(name)) {
+      const slug = slugOf(agent.name) || agent.id.replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
+      const base = `${MCP_SERVER_NAME}-${slug}`;
+      name = base;
+      for (let n = 2; taken.has(name); n += 1) name = `${base}-${n}`;
+    }
+    taken.add(name);
+    out.set(agent.id, name);
+  }
+  return out;
+}
 
 /** The token placeholder in the command Settings shows. Inside the token class, so it never reads as shell syntax. */
 export const TOKEN_PLACEHOLDER = 'YOUR_TOKEN';
@@ -45,13 +116,13 @@ export function shellQuotePath(path: string, platform: NodeJS.Platform): string 
  * values, so anything after it up to `--` would be read as another variable.
  * `--scope user` makes the server available in every project.
  */
-function claudeCodeCommand(bridgePath: string, token: string, platform: NodeJS.Platform): string {
-  return `claude mcp add ${MCP_SERVER_NAME} --scope user -e LATELIER_AGENT_TOKEN=${token} -- ${shellQuotePath(bridgePath, platform)}`;
+function claudeCodeCommand(bridgePath: string, token: string, platform: NodeJS.Platform, serverName: string): string {
+  return `claude mcp add ${serverName} --scope user -e LATELIER_AGENT_TOKEN=${token} -- ${shellQuotePath(bridgePath, platform)}`;
 }
 
 /** The command Settings shows as an example. It carries the placeholder, never a token. */
-export function claudeCodeCommandTemplate(bridgePath: string, platform: NodeJS.Platform): string {
-  return claudeCodeCommand(bridgePath, TOKEN_PLACEHOLDER, platform);
+export function claudeCodeCommandTemplate(bridgePath: string, platform: NodeJS.Platform, serverName: string = MCP_SERVER_NAME): string {
+  return claudeCodeCommand(bridgePath, TOKEN_PLACEHOLDER, platform, serverName);
 }
 
 /**
@@ -60,22 +131,32 @@ export function claudeCodeCommandTemplate(bridgePath: string, platform: NodeJS.P
  * Claude Code it is either the `claude mcp add` command or the JSON, which
  * also names the transport.
  */
-export function configSnippet(client: SnippetClient, bridgePath: string, token: string, platform: NodeJS.Platform): string {
+export function configSnippet(
+  client: SnippetClient,
+  bridgePath: string,
+  token: string,
+  platform: NodeJS.Platform,
+  serverName: string = MCP_SERVER_NAME,
+): string {
   // The bridge refuses any other character, so a token outside the class could never connect: say so now.
   if (!TOKEN_RE.test(token)) throw new Error('refusing to write a configuration for a malformed Agent Token');
-  if (client === 'claude-code-cli') return claudeCodeCommand(bridgePath, token, platform);
+  if (client === 'claude-code-cli') return claudeCodeCommand(bridgePath, token, platform, serverName);
   const server = {
     ...(client === 'claude-code' ? { type: 'stdio' } : {}),
     command: bridgePath,
     args: [] as string[],
     env: { LATELIER_AGENT_TOKEN: token },
   };
-  return JSON.stringify({ mcpServers: { [MCP_SERVER_NAME]: server } }, null, 2);
+  return JSON.stringify({ mcpServers: { [serverName]: server } }, null, 2);
 }
 
 /** One setup per client with the placeholder where the token goes, for Settings to show. Never holds a token. */
-export function snippetTemplates(bridgePath: string, platform: NodeJS.Platform): Record<SnippetClient, string> {
+export function snippetTemplates(
+  bridgePath: string,
+  platform: NodeJS.Platform,
+  serverName: string = MCP_SERVER_NAME,
+): Record<SnippetClient, string> {
   const out = {} as Record<SnippetClient, string>;
-  for (const { client } of SNIPPET_CLIENTS) out[client] = configSnippet(client, bridgePath, TOKEN_PLACEHOLDER, platform);
+  for (const { client } of SNIPPET_CLIENTS) out[client] = configSnippet(client, bridgePath, TOKEN_PLACEHOLDER, platform, serverName);
   return out;
 }

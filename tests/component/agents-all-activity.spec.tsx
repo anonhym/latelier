@@ -1,15 +1,16 @@
 // X30 §19.6, §19.8: All activity names the Agent and Connection of every row,
 // filters by Agent, Connection, tool, outcome, session and time, opens a row's
 // session, and is a virtualized grid a keyboard can use.
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '../helpers/render';
 import { connectionFixture, installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
+import { installScrollClamp, setScrollLimit } from '../helpers/scrollClamp';
 import { agentState, token } from '../helpers/agentsWorkspace';
 import { callRow } from '../helpers/agentProposalFixture';
 import type { ComponentProps } from 'react';
 import { AgentsTab } from '../../src/features/agents/AgentsTab';
 import { AllActivityPage } from '../../src/features/agents/AllActivityPage';
-import type { AgentsPage } from '../../src/features/agents/agentsPage';
+import type { AgentsPage, AgentsPageView } from '../../src/features/agents/agentsPage';
 import type { AgentCallFacets, AgentCallRow, AgentCallsQuery, AgentCallSummary, ConnectionSummary } from '@shared/types';
 
 afterEach(() => {
@@ -41,10 +42,12 @@ function mount(
     gate?: (q: AgentCallsQuery) => Promise<void> | undefined;
     /** The rows a read answers from, when they depend on the filter. */
     rowsFor?: (q: AgentCallsQuery) => AgentCallRow[];
+    view?: AgentsPageView;
+    onViewChange?: (patch: Partial<AgentsPageView>) => void;
   } = {},
 ) {
   const rows = opts.rows ?? [];
-  let facets = opts.facets ?? { connections: [], tools: [] };
+  let facets = opts.facets ?? { connections: [], tools: [], agents: [] };
   const queries: AgentCallsQuery[] = [];
   const listeners = new Set<(c: AgentCallSummary) => void>();
   const listCalls = vi.fn(async (q: AgentCallsQuery) => {
@@ -78,6 +81,8 @@ function mount(
       connections={opts.connections ?? [SHOP, CRM]}
       onNavigate={onNavigate}
       onOpenQuery={onOpenQuery}
+      view={opts.view}
+      onViewChange={opts.onViewChange}
     />
   );
   const view = render(element(opts.page ?? { kind: 'activity' }));
@@ -105,7 +110,7 @@ describe('All activity: the table', () => {
     const grid = screen.getByRole('grid');
     expect(within(grid).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Time', 'Agent', 'Tool', 'Target', 'Result']);
     const cells = within(rowOf('a')).getAllByRole('gridcell').map((c) => c.textContent);
-    expect(cells.slice(1)).toEqual(['laptop-claude · claude-code', 'find', 'Shop (prod) › shop.orders', '50 docs · 38 ms']);
+    expect(cells.slice(1)).toEqual(['laptop-claude · claude-code', 'find', 'Shop (prod) › shop.orders', '50 documents · 38 ms']);
   });
 
   it('reads a row whose Connection is gone as "(deleted Connection <short id>)", and one with no token as an unknown Agent', async () => {
@@ -168,7 +173,7 @@ describe('All activity: the filters', () => {
   it('offers the Connections and tools of the log, a Connection deleted since by its last name', async () => {
     mount({
       connections: [SHOP],
-      facets: { connections: [{ id: 'c-shop', name: 'Shop (old name)' }, { id: 'c-gone', name: 'Legacy' }, { id: 'c-nameless', name: null }], tools: ['find', 'aggregate'] },
+      facets: { connections: [{ id: 'c-shop', name: 'Shop (old name)' }, { id: 'c-gone', name: 'Legacy' }, { id: 'c-nameless', name: null }], tools: ['find', 'aggregate'], agents: [] },
     });
     await waitFor(() => expect((screen.getByLabelText('Tool') as HTMLSelectElement).options.length).toBe(3));
     const labels = (name: string) => [...(screen.getByLabelText(name) as HTMLSelectElement).options].map((o) => o.textContent);
@@ -190,8 +195,17 @@ describe('All activity: the filters', () => {
     expect(select.selectedOptions[0]!.textContent).toBe('(deleted Connection c-elsewh)');
   });
 
+  it('offers an Agent the log holds and the app no longer does, marked revoked, and filters on it', async () => {
+    const m = mount({ facets: { connections: [], tools: [], agents: [{ id: 't-gone', name: 'ci-bot', revoked: true }] } });
+    await waitFor(() => expect((screen.getByLabelText('Agent') as HTMLSelectElement).options.length).toBeGreaterThan(1));
+    const agentSelect = screen.getByLabelText('Agent') as HTMLSelectElement;
+    expect([...agentSelect.options].map((o) => o.textContent)).toContain('ci-bot (revoked)');
+    fireEvent.change(agentSelect, { target: { value: 't-gone' } });
+    expect(m.onNavigate).toHaveBeenLastCalledWith({ kind: 'activity', tokenId: 't-gone' });
+  });
+
   it('puts the tool, the session and the time into the page, and each is read through the log', async () => {
-    const m = mount({ facets: { connections: [], tools: ['count', 'find'] } });
+    const m = mount({ facets: { connections: [], tools: ['count', 'find'], agents: [] } });
     await waitFor(() => expect((screen.getByLabelText('Tool') as HTMLSelectElement).options.length).toBe(3));
     fireEvent.change(screen.getByLabelText('Tool'), { target: { value: 'count' } });
     expect(m.onNavigate).toHaveBeenLastCalledWith({ kind: 'activity', tool: 'count' });
@@ -302,7 +316,7 @@ describe('All activity: the Time window moves with the clock', () => {
 });
 
 describe('All activity: facets that move', () => {
-  const FACETS = { connections: [{ id: 'c-shop', name: 'Shop' }], tools: ['find'] };
+  const FACETS = { connections: [{ id: 'c-shop', name: 'Shop' }], tools: ['find'], agents: [{ id: 't1', name: 'laptop-claude', revoked: false }] };
   const toolLabels = () => [...(screen.getByLabelText('Tool') as HTMLSelectElement).options].map((o) => o.textContent);
 
   async function mountWithClock() {
@@ -328,11 +342,20 @@ describe('All activity: facets that move', () => {
 
   it('reads them again for a Connection the options lack, and offers it', async () => {
     const m = await mountWithClock();
-    m.setFacets({ connections: [...FACETS.connections, { id: 'c-new', name: 'Brand new' }], tools: ['find'] });
+    m.setFacets({ connections: [...FACETS.connections, { id: 'c-new', name: 'Brand new' }], tools: ['find'], agents: FACETS.agents });
     m.push(callRow({ id: 'n1', connectionId: 'c-new', connectionName: 'Brand new' }));
     await advance(600);
     expect(m.listCallFacets).toHaveBeenCalledTimes(2);
     await waitFor(() => expect([...(screen.getByLabelText('Connection') as HTMLSelectElement).options].map((o) => o.textContent)).toContain('Brand new (deleted)'));
+  });
+
+  it('reads them again for an Agent the options lack, and offers it', async () => {
+    const m = await mountWithClock();
+    m.setFacets({ ...FACETS, agents: [...FACETS.agents, { id: 't-new', name: 'fresh-agent', revoked: false }] });
+    m.push(callRow({ id: 'n1', tokenId: 't-new', tokenName: 'fresh-agent' }));
+    await advance(600);
+    expect(m.listCallFacets).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect([...(screen.getByLabelText('Agent') as HTMLSelectElement).options].map((o) => o.textContent)).toContain('fresh-agent'));
   });
 
   it('does not read again for a call that names a tool and a Connection it already lists, or no Connection', async () => {
@@ -725,6 +748,21 @@ describe('All activity: older rows', () => {
     expect(m.queries[1]).toMatchObject({ before: { id: 'k0049' } });
   });
 
+  it('says it could not load older calls, keeps what is shown, and Retry reads them again', async () => {
+    let failing = true;
+    const m = mount({ rows: log, gate: (q) => (q.before && failing ? Promise.reject(new Error('database is locked')) : undefined) });
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51'));
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Could not load older calls.');
+    // The rows already read stay, and the failure is no empty page: the log is not taken for exhausted.
+    expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51');
+    failing = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('101'));
+    expect(screen.queryByText('Could not load older calls.')).toBeNull();
+    expect(m.queries.filter((q) => q.before)).toHaveLength(2);
+  });
+
   it('stops reading older rows once a page comes back empty', async () => {
     const m = mount({ rows: calls(3) });
     await waitFor(() => expect(gridRows()).toHaveLength(3));
@@ -742,6 +780,9 @@ describe('All activity: the Agents tab around it', () => {
       state: agentState(),
       connections: [],
       onNavigate: () => {},
+      onRefine: () => {},
+      views: new Map(),
+      onViewChange: () => {},
       openConnection: () => {},
       connectDrafts: new Map(),
       onConnectAction: () => {},
@@ -821,5 +862,52 @@ describe('All activity: the filter row', () => {
     for (let i = 1; i < order.length; i++) {
       expect(order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
+  });
+});
+
+describe('All activity: put back where it was left, as older rows arrive (X30 §5.0)', () => {
+  let restoreDom: () => void;
+  beforeEach(() => {
+    restoreDom = installScrollClamp();
+    // The list is as tall as the rows it holds, ten pixels each.
+    setScrollLimit('activity-scroll', () => (Number(screen.queryByRole('grid')?.getAttribute('aria-rowcount') ?? 1) - 1) * 10);
+  });
+  afterEach(() => restoreDom());
+
+  const rowCount = () => screen.getByRole('grid').getAttribute('aria-rowcount');
+  const saved = { tableScrollTop: 1000 };
+
+  it('reads older rows until the saved offset is within the list', async () => {
+    mount({ rows: calls(120), view: saved });
+    await waitFor(() => expect(screen.getByTestId('activity-scroll').scrollTop).toBe(500));
+    expect(rowCount()).toBe('51');
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+    await waitFor(() => expect(screen.getByTestId('activity-scroll').scrollTop).toBe(1000));
+    expect(rowCount()).toBe('101');
+  });
+
+  it('stops when a read of older rows fails, and a live call then does not move the list', async () => {
+    const m = mount({ rows: calls(120), view: saved, gate: (q) => (q.before ? Promise.reject(new Error('older')) : undefined) });
+    await waitFor(() => expect(screen.getByTestId('activity-scroll').scrollTop).toBe(500));
+    fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+    await screen.findByText('Could not load older calls.');
+    expect(screen.getByTestId('activity-scroll').scrollTop).toBe(500);
+    setScrollLimit('activity-scroll', 100000);
+    m.push(callRow({ id: 'live1', ts: new Date().toISOString() }));
+    await waitFor(() => expect(rowCount()).toBe('52'));
+    // A live call pushed above moves the list down by its row, as it does for any list that is scrolled.
+    expect(screen.getByTestId('activity-scroll').scrollTop).toBe(500 + 34);
+  });
+
+  it('stops at the first scroll the user makes', async () => {
+    const m = mount({ rows: calls(120), view: saved });
+    await waitFor(() => expect(screen.getByTestId('activity-scroll').scrollTop).toBe(500));
+    const list = screen.getByTestId('activity-scroll');
+    list.scrollTop = 200;
+    fireEvent.scroll(list);
+    setScrollLimit('activity-scroll', 100000);
+    m.push(callRow({ id: 'live2', ts: new Date().toISOString() }));
+    await waitFor(() => expect(rowCount()).toBe('52'));
+    expect(screen.getByTestId('activity-scroll').scrollTop).toBe(200 + 34);
   });
 });

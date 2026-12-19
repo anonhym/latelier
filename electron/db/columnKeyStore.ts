@@ -40,6 +40,13 @@ const PROTECTED_TABLES = [
   // reset never leaves a Proposal nobody proposed.
   'agent_proposal_backers',
   'agent_proposals',
+  // A Note's body is born sealed, so it cannot be read without the key and a
+  // reset removes every Note with it. The `notes` table has no other cell.
+  'notes',
+  // A proposed Note's body is born sealed. The Note Proposals go with their
+  // lines, as X28's Proposals go with their backers.
+  'agent_note_proposal_lines',
+  'agent_note_proposals',
   'column_keys',
 ] as const;
 
@@ -59,7 +66,7 @@ export interface ColumnKeyDialogCopy {
  * away from Reset, which would wipe data over a condition that fixes itself.
  */
 export function columnKeyDialogCopy(encryptionAvailable: boolean, platform: NodeJS.Platform): ColumnKeyDialogCopy {
-  const what = 'It encrypts your saved queries, query history, value suggestions, audit log and open tabs.';
+  const what = 'It encrypts your saved queries, query history, value suggestions, audit log, open tabs, notes, and what Agents read, proposed and ran.';
   const reset =
     'Reset protected data deletes all of those and creates a new key. Connections are kept; a saved password the keychain can no longer read will need re-entering.';
   if (!encryptionAvailable) {

@@ -7,6 +7,7 @@ import { RecentFieldValueRepo } from '../../electron/db/repositories/RecentField
 import { AgentReadLogRepo } from '../../electron/db/repositories/AgentReadLogRepo';
 import { AgentSessionRepo } from '../../electron/db/repositories/AgentSessionRepo';
 import { AgentProposalRepo } from '../../electron/db/repositories/AgentProposalRepo';
+import { AgentNoteProposalRepo } from '../../electron/db/repositories/AgentNoteProposalRepo';
 import { AuditRepo } from '../../electron/db/repositories/AuditRepo';
 import { MaintenanceService } from '../../electron/services/MaintenanceService';
 import os from 'node:os';
@@ -51,6 +52,7 @@ describe('secure_delete and WAL truncation', () => {
       agentReadLogRepo: new AgentReadLogRepo(tmp.db, createTempCipher()),
       agentSessionRepo: new AgentSessionRepo(tmp.db, createTempCipher()),
       agentProposalRepo: new AgentProposalRepo(tmp.db, createTempCipher()),
+      agentNoteProposalRepo: new AgentNoteProposalRepo(tmp.db, createTempCipher()),
       checkpoint: () => void truncateWal(tmp.db),
     }).runIfNeeded({
       get: <T>(key: string) => (store.get(key) ?? null) as T | null,

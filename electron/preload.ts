@@ -86,6 +86,12 @@ const api: IpcApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.appFlushRequestEvent, listener);
     },
     flushDone: () => call(IPC_CHANNELS.appFlushDone, {}),
+    onOpenLink: (cb) => {
+      const listener = () => cb();
+      ipcRenderer.on(IPC_CHANNELS.appOpenLinkEvent, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.appOpenLinkEvent, listener);
+    },
+    takePendingLink: () => call(IPC_CHANNELS.appTakePendingLink, {}),
     log: (input) => call(IPC_CHANNELS.appLog, input),
   },
 
@@ -185,6 +191,12 @@ const api: IpcApi = {
     setShared: (input) => call(IPC_CHANNELS.agentAccessSetShared, input),
     revokeToken: (input) => call(IPC_CHANNELS.agentAccessRevokeToken, input),
     removeBridge: () => call(IPC_CHANNELS.agentAccessRemoveBridge, {}),
+    installBridge: () => call(IPC_CHANNELS.agentAccessInstallBridge, {}),
+    onFocusNeedsYou: (cb) => {
+      const listener = () => cb();
+      ipcRenderer.on(IPC_CHANNELS.agentAccessFocusNeedsYouEvent, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.agentAccessFocusNeedsYouEvent, listener);
+    },
     onState: (cb) => {
       const listener = (_evt: unknown, state: unknown) => cb(state as Parameters<typeof cb>[0]);
       ipcRenderer.on(IPC_CHANNELS.agentAccessStateEvent, listener);
@@ -203,9 +215,12 @@ const api: IpcApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.agentAccessCallEvent, listener);
     },
     dismissRequest: (input) => call(IPC_CHANNELS.agentAccessDismissRequest, input),
+    openQueryRequest: (input) => call(IPC_CHANNELS.agentAccessOpenQueryRequest, input),
+    declineQueryRequest: (input) => call(IPC_CHANNELS.agentAccessDeclineQueryRequest, input),
     connectClient: (input) => call(IPC_CHANNELS.agentAccessConnectClient, input),
     copySetup: (input) => call(IPC_CHANNELS.agentAccessCopySetup, input),
     renameToken: (input) => call(IPC_CHANNELS.agentAccessRenameToken, input),
+    setNoteTrust: (input) => call(IPC_CHANNELS.agentAccessSetNoteTrust, input),
   },
 
   agentProposals: {
@@ -219,6 +234,18 @@ const api: IpcApi = {
       const listener = (_evt: unknown, event: unknown) => cb(event as Parameters<typeof cb>[0]);
       ipcRenderer.on(IPC_CHANNELS.agentProposalsChangedEvent, listener);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.agentProposalsChangedEvent, listener);
+    },
+  },
+
+  agentNoteProposals: {
+    list: (input) => call(IPC_CHANNELS.agentNoteProposalsList, input),
+    decide: (input) => call(IPC_CHANNELS.agentNoteProposalsDecide, input),
+    later: (input) => call(IPC_CHANNELS.agentNoteProposalsLater, input),
+    reopen: (input) => call(IPC_CHANNELS.agentNoteProposalsReopen, input),
+    onChanged: (cb) => {
+      const listener = (_evt: unknown, event: unknown) => cb(event as Parameters<typeof cb>[0]);
+      ipcRenderer.on(IPC_CHANNELS.agentNoteProposalsChangedEvent, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.agentNoteProposalsChangedEvent, listener);
     },
   },
 
@@ -305,6 +332,23 @@ const api: IpcApi = {
     autodetect: (input) => call(IPC_CHANNELS.refsAutodetect, input),
     override: (input) => call(IPC_CHANNELS.refsOverride, input),
     resetToShared: (input) => call(IPC_CHANNELS.refsResetToShared, input),
+  },
+
+  notes: {
+    list: (input) => call(IPC_CHANNELS.notesList, input),
+    set: (input) => call(IPC_CHANNELS.notesSet, input),
+    override: (input) => call(IPC_CHANNELS.notesOverride, input),
+    resetToShared: (input) => call(IPC_CHANNELS.notesResetToShared, input),
+    delete: (input) => call(IPC_CHANNELS.notesDelete, input),
+    review: (input) => call(IPC_CHANNELS.notesReview, input),
+    listUnreviewed: (input) => call(IPC_CHANNELS.notesListUnreviewed, input),
+    deleteUnreviewed: (input) => call(IPC_CHANNELS.notesDeleteUnreviewed, input),
+    copyToCollection: (input) => call(IPC_CHANNELS.notesCopyToCollection, input),
+    onChanged: (cb) => {
+      const listener = (_evt: unknown, event: unknown) => cb(event as Parameters<typeof cb>[0]);
+      ipcRenderer.on(IPC_CHANNELS.notesChangedEvent, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.notesChangedEvent, listener);
+    },
   },
 
   families: {

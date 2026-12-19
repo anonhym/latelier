@@ -710,6 +710,61 @@ describe('useQueryRunner', () => {
     expect(emptyCall).toBeDefined();
   });
 
+  describe('the Skip option', () => {
+    const run = async (stateOverrides: Partial<CollectionTabState>, countResult: number, found = { documents: [] as unknown[], hasMore: false }) => {
+      const findSpy = vi.fn<IpcApi['query']['find']>(async () => ({ documents: found.documents as never, durationMs: 1, hasMore: found.hasMore }));
+      installAtelierMock({ query: { find: findSpy, count: async () => ({ count: countResult }) } });
+      const patch = vi.fn();
+      const { result } = renderHook(() =>
+        useQueryRunner({ active: makeTarget(stateOverrides), patchCollectionState: patch, loadingDelayMs: 0 }),
+      );
+      await act(async () => {
+        await result.current.run();
+      });
+      return { findSpy, patch };
+    };
+    const builderWith = (skip: string, limit = '') => ({ projection: [], sort: '', limit, skip });
+
+    it('starts the first page at the skip, and the pager adds its pages to it', async () => {
+      const first = await run({ builder: builderWith('30') }, 500);
+      expect(first.findSpy.mock.calls[0]![0]).toMatchObject({ skip: 30, limit: 50 });
+      uninstallAtelierMock();
+      const third = await run({ builder: builderWith('30'), page: 2 }, 500);
+      expect(third.findSpy.mock.calls[0]![0]).toMatchObject({ skip: 130, limit: 50 });
+    });
+
+    it('counts a limit from the skip, so the pages alone spend it', async () => {
+      const { findSpy } = await run({ builder: builderWith('30', '120'), page: 2 }, 500);
+      expect(findSpy.mock.calls[0]![0]).toMatchObject({ skip: 130, limit: 20 });
+    });
+
+    it('ends the pager where the limit does, counted from the skip', async () => {
+      const { patch } = await run({ builder: builderWith('30', '120') }, 500);
+      await waitFor(() => expect(patch.mock.calls.some((c) => c[1].totalCount === 150)).toBe(true));
+    });
+
+    it('does not offer more once the limit is spent, whatever the skip', async () => {
+      const { patch } = await run({ builder: builderWith('30', '100'), page: 1 }, 500, { documents: new Array(50).fill({}), hasMore: true });
+      const done = patch.mock.calls.find((c) => c[1].lastRunHasMore !== undefined);
+      expect(done?.[1].lastRunHasMore).toBe(false);
+      uninstallAtelierMock();
+      const more = await run({ builder: builderWith('30', '120'), page: 1 }, 500, { documents: new Array(50).fill({}), hasMore: true });
+      expect(more.patch.mock.calls.find((c) => c[1].lastRunHasMore !== undefined)?.[1].lastRunHasMore).toBe(true);
+    });
+
+    it('moves a page the results no longer reach to the last page that has any, counting from the skip', async () => {
+      // 100 matches, skip 60: 40 reachable, one page. Page 1 is past them, though the 100 alone would reach it.
+      const { patch } = await run({ builder: builderWith('60'), page: 1 }, 100);
+      await waitFor(() => expect(patch.mock.calls.some((c) => c[1].page === 0)).toBe(true));
+    });
+
+    it('refuses a skip that cannot run, and sends nothing', async () => {
+      const { findSpy, patch } = await run({ builder: builderWith('-3') }, 0);
+      expect(findSpy).not.toHaveBeenCalled();
+      expect(patch.mock.calls.some((c) => c[1].lastRun?.error?.message === 'Skip must be a whole number, 0 or more.')).toBe(true);
+    });
+  });
+
   describe('plan side-fire (plan badge)', () => {
     const plan = { queryPlanner: { winningPlan: { stage: 'IXSCAN', indexName: 'a_1' } } };
 

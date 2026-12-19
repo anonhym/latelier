@@ -76,6 +76,7 @@ function mount(
   const endSession = vi.fn(async () => ({ ok: true as const }));
   const revokeToken = vi.fn(async () => ({ ok: true as const }));
   const dismissRequest = vi.fn(async () => ({ ok: true as const }));
+  const openQueryRequest = vi.fn(async () => ({ kind: 'find' as const, connectionId: 'c1', database: 'shop', collection: 'orders', request: '{}' }));
   const getSession = vi.fn(async ({ id }: { id: string }) => {
     const hit = (opts.stored ?? []).find((r) => r.id === id);
     return hit ? { session: hit, olderId: opts.olderId ?? null, newerId: opts.newerId ?? null } : null;
@@ -93,6 +94,7 @@ function mount(
       endSession,
       revokeToken,
       dismissRequest,
+      openQueryRequest,
       onCall: (cb) => {
         listeners.add(cb);
         return () => listeners.delete(cb);
@@ -126,6 +128,28 @@ function mount(
 }
 
 describe('the session page', () => {
+  it("lists this session's Query requests under Needs you, and Open fills a tab from there (X30 §20.2)", async () => {
+    const query = (id: string, sessionId: string) => ({
+      id,
+      sessionId,
+      tokenName: 'laptop-claude',
+      clientName: 'claude-code',
+      folder: null,
+      connectionId: 'c1',
+      connectionName: 'Shop',
+      database: 'shop',
+      collection: id === 'mine' ? 'orders' : 'users',
+      kind: 'find' as const,
+      reason: null,
+      createdAt: ago(1),
+    });
+    const m = mount({ state: { ...STATE, queryRequests: [query('mine', 's1'), query('theirs', 's2')] } });
+    const rows = await screen.findAllByTestId('needs-you-query');
+    expect(rows.map((r) => r.dataset.requestId)).toEqual(['mine']);
+    fireEvent.click(within(rows[0]!).getByRole('button', { name: /^Open: / }));
+    await waitFor(() => expect(m.onOpenQuery).toHaveBeenCalledWith(expect.objectContaining({ kind: 'find', collection: 'orders' })));
+  });
+
   it('shows each identity value with where it comes from', async () => {
     mount();
     const identity = await screen.findByTestId('session-identity');
@@ -400,7 +424,7 @@ describe('the session page', () => {
     });
     await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(4));
     const results = screen.getAllByTestId('activity-result').map((r) => r.textContent);
-    expect(results).toEqual(['asked you to open Shop (prod)', 'failed · timed out', 'refused · not open', '50 docs · 38 ms']);
+    expect(results).toEqual(['asked you to open Shop (prod)', 'failed · timed out', 'refused · not open', '50 documents · 38 ms']);
     const rows = screen.getAllByTestId('activity-row');
     expect(rows.map((r) => r.dataset.refused ?? null)).toEqual([null, null, 'true', null]);
     expect(rows.map((r) => r.dataset.failed ?? null)).toEqual([null, 'true', null, null]);
@@ -658,6 +682,24 @@ describe('the session page', () => {
     });
     await screen.findByTestId('session-identity');
     expect(m.onNavigate).not.toHaveBeenCalled();
+  });
+
+  it('enables Next session when a newer session of the Agent starts while the page is open', async () => {
+    let newerId: string | null = null;
+    const getSession = vi.fn(async () => ({ session: storedRow(), olderId: null, newerId }));
+    installAtelierMock({ agentAccess: { getSession } });
+    const view = (state: AgentAccessState) => (
+      <SessionPage page={{ kind: 'session', sessionId: 's1', tokenId: 't1' }} state={state} openConnection={() => {}} onOpenQuery={() => {}} onNavigate={() => {}} />
+    );
+    const before = agentState({ tokens: [token('t1', 'laptop-claude')] });
+    const { rerender } = render(view(before));
+    await screen.findByTestId('session-identity');
+    expect((screen.getByRole('button', { name: 'Next session' }) as HTMLButtonElement).disabled).toBe(true);
+    // The newer session starts: the state gains it and the read now knows its id.
+    newerId = 's2';
+    rerender(view(agentState({ tokens: [token('t1', 'laptop-claude')], sessions: [{ ...LIVE, id: 's2' }] })));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Next session' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(getSession).toHaveBeenCalledTimes(2);
   });
 
   it('says it could not load the session on a failed read, and Retry reads it again', async () => {

@@ -1,6 +1,6 @@
 # W01 — Workspace shell + tab management
 
-> **Status: Implemented.** §1–§13 shipped, with Aggregation as a sub-view of the collection tab (§5), not the separate tab kind §2 lists. §14, the One Spine shell, shipped; where §14 names a part of §7, §10 or §11, §14 is what ships. §15, Agents mode, shipped with X30.
+> **Status: Implemented.** §1–§13 shipped, with Aggregation as a sub-view of the collection tab (§5), not the separate tab kind §2 lists. §14, the One Spine shell, shipped; where §14 names a part of §7, §10 or §11, §14 is what ships. §15, Agents mode, shipped with X30. §16, the B3 top chrome, shipped (2026-12-18); where it names a part of §14.1–§14.4, §16 is what ships.
 
 ## Purpose
 
@@ -124,7 +124,7 @@ Tab state lives in the renderer for responsiveness but is mirrored to main on ev
 └───────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Icons**: none for collection tabs, Σ for aggregation tabs (use SVG from `icons.tsx`).
+- **Icons**: none for collection tabs, whichever view they show (use SVG from `icons.tsx`).
 - **Close (×)** on hover; always visible on active tab.
 - **Drag to reorder** — HTML5 drag events, snap into new position on drop. Debounced `tabs:reorder` call.
 - **Overflow**: horizontal scroll with subtle gradient fade. Never wrap.
@@ -245,6 +245,8 @@ Format: `{connection.name} / {dbName} / {collection}  [· kind]` where kind is r
 
 ### 14.1 Why, and the bands
 
+> The band table is superseded by [§16.7](#167-the-window-chrome-the-navigator-runs-full-height): the location bar is gone and the tab strip is the window's top row.
+
 A review of the shipped shell found the location stated in six places (Switcher pill, group chip, tab, navigator root, navigator row, sub-tab breadcrumb) while the database, the one thing that tells two `orders` tabs apart, showed once in small muted text. Six stacked bands took about 220px above the first document. The shell is rebuilt around one rule: one place per job, read top to bottom.
 
 | Band | Height | Holds |
@@ -259,6 +261,8 @@ A review of the shipped shell found the location stated in six places (Switcher 
 The navigator's default width is 240px. Above the first row that is 180px instead of about 220, with no hint row.
 
 ### 14.2 Location bar
+
+> Its control placement is superseded by [§16.7](#167-the-window-chrome-the-navigator-runs-full-height): the sidebar toggle sits in the navigator's top row, the rest at the tab strip's right. Its breadcrumb is superseded by [§16.5](#165-the-title-bar-and-the-switchers-one-trigger): the title bar draws none.
 
 Supersedes §10.
 
@@ -276,19 +280,25 @@ Supersedes §10.
 
 ### 14.3 Search field
 
+> Its width is superseded by [§16.7](#167-the-window-chrome-the-navigator-runs-full-height): 200px in the tab strip, folding to an icon on a narrow window; 320px stays on the welcome canvas's bar.
+
 A 320×26 button drawn as an input: a magnifier, the placeholder `Search collections and actions`, a `⌘K` key cap at the right. Its accessible name is the placeholder. A click or ⌘K opens the palette, centred over the window ([X07 §14.1](./X07-command-palette.md)). It replaces the two-glyph `⌘ K` button, which advertised the app's fastest path with the least text, and keeps that button's `palette.discover` hint anchor.
 
 ### 14.4 Tab strip
 
 Supersedes §7's "Tab Groups" and "No + button" bullets.
 
-- A tab is: a 3px left stripe in its Connection's colour, a kind icon (collection; Σ while the tab shows Aggregation; script; server), the label, the dirty dot, the read-only marker, close.
-- **Label.** The collection name. When two open tabs would show the same label, each shows `database.collection` instead. A tab's tooltip always gives `connection · database.collection`.
+- **Connection header.** Every group of tabs opens with a header, even with one Connection: a dot in the Connection's colour, its name, the read-only marker and the Family name where there is one, and a chevron. It is one button: a click, or `Enter` or `Space`, collapses and expands the group. It stays pinned at the left edge of its group while the group's tabs scroll under it. There is no environment tag: the name and the colour say which Connection it is.
+- **Group rule.** The group's colour is one 2px rule under the header and all of its tabs, not a stripe on each tab; the active tab carries the same colour as a 2px line on its top edge and sits on the page background. In the dark theme the strip lightens the colour by the `--atelier-conn-lift` token so that a deep colour still reads. The header and the tabs share one baseline.
+- A tab is: the kind icon where there is one (the eye for a view; script; server; the unplugged glyph for a Dormant Connection), the label, the Agent tag, the read-only marker, close. **A plain collection has no icon, and switching its view to Aggregation or Schema does not add one: the label never shifts.** Text is 13px at weight 500, 600 on the active tab, and a Dormant tab's text stays at 4.5:1 or more: it says "Dormant" with the glyph, not with opacity.
+- **State on the tab.** An amber dot stands in the close button while the tab holds unsaved pipeline changes; the × returns on hover and on focus, and the button keeps its name. An `Agent` tag marks a tab an Agent seeded with Open as query ([X30 §5.2](./X30-agents-mode.md)), find or pipeline, until the user's first Run in it.
+- **Label.** The collection name. When two open tabs of the *same Connection* would show the same label, each adds the database as a quiet suffix (`customers shop`) and its accessible name reads `database.collection`; the same name under two Connections is not a clash, the header answers there. A name is capped at 24 characters with the middle cut (`audit_events…oned_by_day`), and a tab at 200px (240px while active); the whole name stays in the tooltip and the accessible name. A tab's tooltip always gives `connection · database.collection`.
 - **Script tabs** are titled `Script 1`, `Script 2`, … at open: one more than the highest number among the open scripts still carrying a default title. The title is stored like any other, so it stays put when another script closes, and the user can still rename it.
-- **Group chip.** Shown only while tabs of two or more Connections are open ([X16 §13](./X16-multi-connection.md)). With one Connection the stripe carries the colour and the chip's 90px go back to the tabs.
-- **`+ ▾`** at the end of the strip (accessible name `New tab`): `Open collection… ⌘T`, `New script`, `New aggregation on {collection}` (disabled without a collection tab in front). It replaces the `+ Script` text button, which was the strip's only way to make a tab and offered one kind of three.
+- **Tab list.** At the right edge, beside `+ ▾`, a button names how many tabs are open (`9 tabs`) and opens every one of them grouped by Connection, the Agents tab last, the Focused Tab marked. It lists the tabs of a collapsed group and any the strip has scrolled out of sight; choosing one makes it the Focused Tab. It is drawn whenever a tab is open, not only on overflow.
+- **`+ ▾`** at the right edge of the strip (accessible name `New tab`): `Open collection… ⌘T`, `New script`, `New aggregation on {collection}` (disabled without a collection tab in front). It replaces the `+ Script` text button, which was the strip's only way to make a tab and offered one kind of three.
 - The tab menu gains `Reopen closed tab` (§14.8).
 - The close control has a tooltip, `Close tab ⌘W`.
+- **Keyboard.** The strip is one tab stop (roving `tabindex`): the Focused Tab, or the first tab while none is focused. `←` and `→` move focus to the neighbouring tab and wrap at the ends, `Home` and `End` jump to the first and last, the Agents tab included at the end. Focus moves without activating, so arrowing past a Dormant tab does not connect it; `Enter` or `Space` activates. A modified arrow (⌘⌥←/→) is not the strip's. A tab that becomes the Focused Tab scrolls into view, and when it sits in a collapsed group the group opens. The focused tab has a visible ring.
 
 ### 14.5 View header
 
@@ -300,7 +310,7 @@ Keeps the tablist semantics of §7's "Collection view strip" (`aria-label="Colle
 
 ### 14.6 Status bar
 
-A 24px band along the bottom of the window (`aria-label="Status bar"`), hidden on the welcome canvas. It holds the Focused Tab's Connection and nothing else: `● {connection} · {host} · v{version}`, with a `Read-only` badge when set. The version shows only while connected.
+A 24px band along the bottom of the window (`aria-label="Status bar"`), hidden on the welcome canvas. It holds the Focused Tab's Connection: `● {connection} · {host} · v{version}`, with a `Read-only` badge when set. The version shows only while connected. Beside it, while an Agent is connected, one button: "{n} Agent(s) connected", with " · reading" for 5 seconds after a call ([X30 §10.3](./X30-agents-mode.md)).
 
 The last run's count, the plan badge and the pager are not here. They sit on the result bar (§14.5, [W06 §8.1](./W06-result-views.md)), the 28px row right above the rows they describe, between the view switch and the right-hand controls:
 
@@ -367,15 +377,19 @@ A fourth tab kind, `server`, hosts a Connection's Overview, Monitor, Collections
 
 ### 14.13 Acceptance criteria
 
+> The breadcrumb criteria below (the title-bar segments, `Choose a collection…`) are superseded by [§16.5](#165-the-title-bar-and-the-switchers-one-trigger).
+
 - The Focused Tab's Connection, database and collection each appear once in the title bar, as breadcrumb segments, and nowhere in the view header.
 - Each breadcrumb segment opens its list: the Switcher, the Connection's databases, the sibling collections.
 - With a Connection open and no tab, the bar reads `{connection} › Choose a collection…` and the canvas lists that Connection's collections.
 - With no saved Connection, the breadcrumb, tab strip, navigator and status bar are absent.
 - The search field opens the palette, by click and by ⌘K.
 - The title bar has no theme toggle.
-- Two open tabs on collections of the same name show `database.collection`; closing one returns the other to the bare name.
+- Two open tabs on collections of the same name in one Connection add the database as a suffix and read `database.collection` to a screen reader; closing one returns the other to the bare name. The same name under two Connections stays bare.
 - New script tabs are titled `Script 1`, `Script 2`; closing `Script 1` leaves `Script 2` named as it was.
-- The group chip is absent with one Connection's tabs open and present with two.
+- The Connection header is present with one Connection's tabs open, and with two; collapsing it hides the group's tabs, and a tab that becomes the Focused Tab opens its collapsed group.
+- Left, Right, Home and End move focus along the strip, wrapping, without activating; the strip is one tab stop.
+- The tab list names the tab count and lists every tab grouped by Connection, the Agents tab last.
 - `+ ▾` offers Open collection, New script and New aggregation; the last is disabled without a collection tab.
 - The view tabs read Documents, Aggregation, Schema & indexes; a tab stored with `activeView: 'structure'` opens on Schema & indexes.
 - The status bar shows the Connection. The result bar shows the last run with its duration and the pager, and `Running · {elapsed}` during a run.
@@ -387,7 +401,7 @@ A fourth tab kind, `server`, hosts a Connection's Overview, Monitor, Collections
 ### 14.14 Test cases
 
 - **Unit**: the tab label rule (bare name, `database.collection` on a clash, back again); the next script title; the closed-tab list (cap of ten, newest first, entries of a deleted Connection dropped); the breadcrumb model for each state (collection, script, server, no tab, no open Connection, none saved).
-- **Component**: breadcrumb segments and their dropdowns; the no-tab canvas; the group chip appearing with a second Connection; `+ ▾`; the view header labels and ⌥1–3 (ignored in a text field); the status bar's Connection, and the result bar's count, pager and running state; reopen from the menu, the key and the toast; the preview tab being replaced, and kept by an edit; ⌘B and ⌘⇧B, each inert under a dialog.
+- **Component**: breadcrumb segments and their dropdowns; the no-tab canvas; the Connection header for one Connection and two; the unsaved dot, the Agent tag, the database suffix, the middle cut, Dormant, the tab list and the arrow keys (`tab-strip`); `+ ▾`; the view header labels and ⌥1–3 (ignored in a text field); the status bar's Connection, and the result bar's count, pager and running state; reopen from the menu, the key and the toast; the preview tab being replaced, and kept by an edit; ⌘B and ⌘⇧B, each inert under a dialog.
 - **E2E**: connect, open two same-named collections from two databases and read both tab labels; browse three collections by single click and end with one tab; close a script tab and reopen it with its source; relaunch and find the Focused Tab run and the filter focused.
 
 ## 15. Amendment — Agents mode
@@ -397,5 +411,112 @@ A fourth tab kind, `server`, hosts a Connection's Overview, Monitor, Collections
 - **Sidebar.** A two-segment switch, Databases | Agents, sits at the top of the sidebar above the navigator's filter ([X30 §2](./X30-agents-mode.md)). Databases is the navigator of [W02](./W02-db-collection-navigator.md).
 - **Tab strip.** A new tab kind, the **Agents tab**: at most one, renderer-only, never stored in `workspace_tabs` ([X30 §4](./X30-agents-mode.md)). Its breadcrumb reads `Agents › {page}`.
 - **Keyboard.** `⌘⇧A` toggles the Agents sidebar and is added to §14.11's table.
-- **Status bar.** §14.6 stands: it holds the Connection only. The X27 status-bar Agents control is removed ([X30 §10.2](./X30-agents-mode.md)).
+- **Status bar.** §14.6 stands, with one addition: a button saying how many Agents are connected, and whether one is reading ([X30 §10.3](./X30-agents-mode.md)). The X27 status-bar Agents control is removed ([X30 §10.2](./X30-agents-mode.md)).
 
+## 16. Amendment — B3 top chrome
+
+> **Implemented.** Every subsection below, §16.1 to §16.7, is built. This section records the B3 top-chrome redesign: the tab strip, the navigator, the title bar with its breadcrumb gone, and (§16.7) the title bar itself gone, the navigator running the window's full height. Where it names a part of §14.1–§14.4, it is what ships.
+
+### 16.1 Why
+
+The strip spent a header button on every Connection group, a colour rule under it, and a different "active" cue on each surface (a top line on a tab, a heavy bottom line on the view tabs, a fill on the Agents tab). Three signals said the same thing and two cues said different things. The Connection is now a dot on each tab, and one cue says "selected" everywhere.
+
+### 16.2 The tab strip, this slice
+
+- **No Connection header.** The header button of §14.4, its collapse, its sticky position and the group colour rule are removed. A group keeps its `role="group"` wrapper named for the Connection (with "(read-only)" when it is), so tabs stay gathered by Connection, group order is unchanged and a drag reorders only inside a group. Groups are 6px apart. This supersedes the header and the group rule of §14.4, and the 2026-12-17 decision of [X16 §13.1](./X16-multi-connection.md) that the header is always drawn: the dot on every tab and the navigator replace it.
+- **A dot on every tab.** An 8px dot in the Connection's colour (lightened in the dark theme as before) comes before the kind icon; a tab whose Connection has not resolved wears the border colour. The pin marker is a 12px pin icon, so it is never read as the dot.
+- **One active style.** The selected tab, the Agents tab and the collection view tabs draw an inset 2px accent underline, weight 600, with no fill. The drag-over cue is a 2px accent-border bar at the tab's left edge, so it cannot be read as the underline.
+- **Naming a clash.** After the database suffix, a tab whose label equals another Connection's tab label names its Connection as ` · {name}`, muted and hidden from assistive technology (the accessible name already carries the Connection). It goes away when the clash does.
+- **Tooltip.** A tab's tooltip reads `{Connection} ({Family}) · {database.collection}`; the Family moves here from the header. The share marker no longer sits in the strip; it stays on the navigator root and the Switcher rows.
+- **Agents tab.** It shows a short label, `Agents · {page}` (a session shows only its Agent), and a tooltip carries the full label. Its accessible name stays the full label, of which the visible text is a prefix. The tab list keeps the full label. The tab stays neutral: no dot, the plug icon, last.
+
+### 16.3 The navigator, this slice
+
+- **A root for every saved Connection.** A Saved Connection (no client, no tab) is no longer left out; the navigator is the one list of every Connection. This supersedes the "no root for Saved" rule of [X16 §2 and §4.2](./X16-multi-connection.md).
+- **Two sections.** Open roots (connected, connecting, failed) come first in today's order. Below them, Dormant and Saved roots, pinned ones first (the Switcher's pins) and then today's order. When both sections have a root, a 1px rule separates them; it is inert, hidden from assistive technology and skipped by the arrow keys and `aria-activedescendant`. There is no cap: the tree is virtualized.
+- **Dimmed, not faded.** A closed root's text is the muted text colour, never reduced opacity, so it keeps its 4.5:1 contrast. Its status word and muted spine stay.
+- **Dot and Family.** An 8px dot in the Connection's colour (lightened in the dark theme as on the tabs) comes before the name; a closed root shows a hollow ghost ring instead. The Family name follows the name, muted.
+- **One click opens it.** Clicking a closed root connects it and expands it, and stamps its last-used time as the Switcher does.
+- **Filtering hides them.** While the collection Filter has text, the closed roots and the rule are hidden: a filter searches collections, and a closed root has none to match.
+
+### 16.4 Acceptance criteria
+
+- No button in the strip carries a Connection's name; each Connection's tabs are one named group.
+- Every tab has a dot in its Connection's colour, or the border colour while unresolved.
+- Only the selected tab, and no other, draws the accent underline; a drag-over tab draws a left bar instead.
+- `accounts` open on two Connections reads `accounts · {name}` on each, and the suffix is gone once one closes.
+- The Agents tab's visible text is a prefix of its accessible name.
+- A Saved Connection has a dimmed root below every open root, with one rule between the sections when both exist.
+- Pinned closed roots sort ahead of the other closed roots; Dormant roots sit in the same section.
+- One click on a closed root connects it, expands it and updates its last-used time.
+- The arrow keys never land on the rule, and typing in the collection Filter hides every closed root.
+
+### 16.5 The title bar, and the Switcher's one trigger
+
+Supersedes the breadcrumb bullets of §14.2 and §10, and the breadcrumb criteria of §14.13.
+
+- **No breadcrumb in the title bar.** Left to right the bar is: the 70px traffic-light inset, the sidebar toggle, a drag spacer, the search field (§14.3), **Console**, Settings, and the Query Builder toggle. There is no `<nav aria-label="Location">` in the banner, in Databases mode or in Agents mode. The Focused Tab's identity is stated where it already is: the tab names the collection, its dot and the status bar (§14.6) name the Connection, and the view header (§14.5) carries the figures.
+- **`+ Open connection`.** The Switcher's one trigger is a full-width row above the navigator tree: `+ Open connection` on the left, a magnifier on the right. Its accessible name is exactly `Open connection`, whatever Connection is focused or open, so a query for the trigger resolves to one button. It is drawn in Databases mode only, never in Agents mode, and not on the welcome canvas. It opens the same popover as before ([X16 §13](./X16-multi-connection.md), [ADR 0001](../docs/adr/0001-data-view-home-connection-switcher.md)); Escape or an outside click closes it and returns focus to the row. The navigator's footer `+ Add connection` stays, and ⌘E still opens the Connections table.
+- **Choosing a row.** ↵ or a click on a row connects it and opens no tab (§4.6 of [X16](./X16-multi-connection.md)), then reveals that Connection's root in the navigator: the root expands, scrolls into view, and the tree takes focus so the next keys walk its databases, as after a palette connect. Focus therefore goes to the tree rather than back to the row in that one path.
+- **The empty state keeps its own trigger.** With saved Connections, none open and no tab, the canvas still shows `Select a connection`, a second entry to the same popover with a different name.
+- **The Agents breadcrumb moves into the page.** `Agents › {page}` is the first thing in the Agents tab's content (a header above the page), each crumb but the last opening its page ([X30 §19.8](./X30-agents-mode.md)).
+
+#### Acceptance criteria
+
+- The banner contains no `navigation` named `Location`, with a tab in front, with none, and with the Agents tab in front.
+- `Open connection` is one button above the navigator tree in Databases mode, and absent in Agents mode and on the welcome canvas.
+- Escape on the open popover returns focus to `Open connection`.
+- Enter on a closed Connection's row connects it and expands its root in the navigator.
+- The status bar names the Focused Tab's Connection; with no tab in front it names none, and the canvas names the Connection that is open.
+- The Agents breadcrumb is inside the Agents tab's panel, first in its content, and each crumb but the last opens its page by keyboard and click.
+
+#### Test cases
+
+- **Unit**: `mostRecentlyConnected` (the canvas's subject).
+- **Component**: the trigger's name and its popover; ↵ connects and reveals the root; Escape returns focus; the status bar's Connection and Read-only badge; no `Location` navigation in the banner; the Agents crumbs in the page.
+- **E2E**: the keyboard contract of the Switcher from the new trigger; focus return after the Connections table closes; the status dot read from Agents mode and from a collapsed sidebar.
+
+### 16.6 The mode switch is compact
+
+The Databases | Agents switch of [X30 §2](./X30-agents-mode.md) is two 24px icon tabs, right-aligned in a 36px row at the top of the sidebar, with the shared accent underline on the selected one and the Needs you badge over the Agents icon. Its roles, names, keys and tooltip are unchanged. The component assumes no placement; §16.7 put it at the right of the navigator's 44px top row.
+
+### 16.7 The window chrome: the navigator runs full height
+
+Supersedes §14.1's band table, §14.2's control placement and §14.3's width, and the "title bar" of §16.5. The location bar is gone. Like the Claude desktop app, the navigator takes the window's full height, title-bar row included, and the tab strip is the top of everything to its right.
+
+| Band | Height | Holds |
+| --- | --- | --- |
+| Navigator top row | 44 | traffic-light inset, sidebar toggle, Databases \| Agents switch |
+| Tab strip | 44 | tabs, then at the right `+ ▾`, the tab list, search, Console, Settings, Query Builder toggle |
+| View header | 36 | §14.5 |
+| Filter Bar row | 44 | [W05 §9](./W05-query-bar.md) |
+| Canvas header | 28 | [W06 §8](./W06-result-views.md) |
+| Status bar | 24 | §14.6, under the main column only |
+
+- **The navigator.** It spans the window from top to bottom. Its top row, level with the tab strip, is the 70px traffic-light inset, the sidebar toggle, a drag spacer, and the compact mode switch (§16.6) at the right. Below it come `+ Open connection` (§16.5) and the navigator tree, or the Agents sidebar in Agents mode. The trigger row takes its own height and the tree the rest, so nothing in the navigator runs past its bottom.
+- **The tab strip.** The window's top header to the right of the navigator, 44px. The tablist comes first, as wide as its tabs and no wider than the row leaves it; its tabs are the row's full height, the selected one with the accent underline at the bottom edge. The rest of the row up to the controls is a drag spacer. The controls, left to right: `+ ▾` (`New tab`, §14.4), the tab list (§14.4), the search field (§14.3), **Console** ([W11 §8](./W11-mongo-shell.md)), Settings, and the Query Builder toggle at the window's right edge (§14.2). `+ ▾` and the tab list sit beside the tablist, not inside it, so a tab scrolled into view only has to clear the tablist's own edge.
+- **The search field** is 200px. When the tablist would have less than 240px, it folds to a 28px magnifier with the same name, `Search collections and actions`, and the same `palette.discover` hint anchor; its tooltip carries `⌘K`. The room is counted with the field at full size, so folding it cannot unfold it again.
+- **The status bar** runs under the main column only, from the navigator's right edge.
+- **A collapsed sidebar.** The navigator is gone, and the tab strip starts at the window's left edge. Its lead is the traffic-light inset and the sidebar toggle. The mode switch is not drawn; `⌘⇧A` opens the sidebar on the mode it asks for.
+- **One sidebar toggle.** Exactly one `Toggle sidebar` button exists at a time: in the navigator's top row, or in the strip's lead while collapsed. Its accessible name is `Toggle sidebar`, its tooltip `Toggle sidebar ⌘B`, and it is `aria-pressed` while the sidebar is open. Whenever the toggle held focus as the sidebar opened or closed (it was pressed, or `⌘B` came while it was focused), focus moves to the one that replaces it; focus anywhere else stays where it was.
+- **Window dragging.** The navigator's top row, the tab strip and the welcome bar each drag the window. Every control in them opts out, and so does the tablist as a whole: nothing inside it drags, so a tab drag reorders tabs and the wheel scrolls them. A flexible box is never marked no-drag; the spacers stay draggable.
+- **Order.** The navigator comes first in the document, then the strip, then the page, so Tab walks them in that order.
+- **The welcome canvas** keeps its 40px bar: the inset, a drag spacer, the 320px search field and Settings.
+- **The traffic lights.** On macOS the window sets `trafficLightPosition: { x: 16, y: 15 }`, which centres the lights in the 44px row, and every top row (the navigator's, the strip's collapsed lead, the welcome bar) leaves the 84px inset for them (the lights end near x=68, so the first control sits 16px clear). Off macOS no inset is drawn: the row starts after a 10px pad. The platform comes from the preload's `__atelierEnv__`, as for the shortcut labels.
+- **Windows and Linux.** The window-control overlay on Windows and Linux is unchanged and unverified: `titleBarStyle: 'hiddenInset'` is passed there as before, and what it draws, and whether it clears the top row's controls, has not been checked.
+- **The narrowest row.** At the 900px minimum window width the navigator's width floor is 184px. On macOS the row is the 84px inset, the 28px toggle and the compact mode switch (two 24px tabs, a 4px gap, an 8px right pad: 60px), 172px in all, so the switch is not clipped and nothing wraps. Off macOS, with the 10px pad, it is 98px.
+
+#### Acceptance criteria
+
+- The navigator's top edge is the window's, and it runs the window's height; the strip header and the status bar start at its right edge.
+- With the sidebar collapsed, the strip header and the status bar start at the window's left edge.
+- No box inside the navigator ends below the navigator, and none in the main column ends below the status bar's top.
+- One `Toggle sidebar` exists, expanded or collapsed; pressing it from the keyboard leaves focus on the toggle that replaces it.
+- `+ ▾` and the tab list are not inside the tablist.
+- Below 240px of room for the tablist the search field is an icon named `Search collections and actions`.
+- The rows drag; every button, the tablist and the right-hand cluster do not; nothing inside the tablist drags.
+
+#### Test cases
+
+- **Component** (`window-chrome-drag-region`, `strip-controls`, `workspace-panel-prefs`): the drag regions of the navigator top row, the strip header and the welcome bar; the tab list and `+ ▾` in the controls; the search field folding under a narrow row; one sidebar toggle, and focus following it.
+- **E2E** (`sidebar-above-status-bar`, `results-toolbar-no-clip`): the geometry above, in Databases mode, Agents mode and collapsed; focus staying on the toggle as it moves. Native window dragging is not observable from Playwright.

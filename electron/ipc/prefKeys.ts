@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { NOTIFY_OUTSIDE_WINDOW_KEY } from '@shared/ipc';
 
 /**
  * Keys the renderer may read or write through `prefs:get` / `prefs:set`.
@@ -20,6 +21,14 @@ export const PLAINTEXT_FALLBACK_KEY = 'secrets.allowPlaintextFallback';
  * confirmed main-process dialog sets it.
  */
 export const AGENT_ACCESS_KEY = 'agentAccess.enabled';
+
+/**
+ * Each Agent's MCP server name, `{ [tokenId]: name }`, fixed at its first
+ * copy (X27 §16.8). Main-only, like the switch above.
+ */
+export const AGENT_SERVER_NAMES_KEY = 'agentAccess.serverNames';
+
+export { NOTIFY_OUTSIDE_WINDOW_KEY };
 
 const finite = z.number().finite();
 
@@ -58,6 +67,8 @@ const SET_SCHEMAS = new Map<string, z.ZodType>([
   ['refs.discovery.never', z.array(z.string().max(1024)).max(500)],
   // What the sidebar shows (X30 §2): the navigator, or Agents and their sessions. X30 names the key, so it has no `ui.` prefix.
   ['sidebar.mode', z.enum(['databases', 'agents'])],
+  // Off by default (X30 §8): an absent key reads as off.
+  [NOTIFY_OUTSIDE_WINDOW_KEY, z.boolean()],
 ]);
 
 // Connection ids are `crypto.randomUUID()`. One bounded character class and an

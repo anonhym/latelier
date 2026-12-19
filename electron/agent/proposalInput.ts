@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { pairKey, type RulePair } from '../../src/utils/referenceDiscovery.ts';
 import { MAX_NAME } from '../services/familyExportFormat.ts';
-import { AgentToolError, defaultAgentMessage } from './errorMap.ts';
+import { invalidInput } from './errorMap.ts';
 import { connectionIdField } from './findOptions.ts';
 import { hasUnsafeChars } from './safeText.ts';
 
@@ -37,9 +37,26 @@ export const proposeInputSchema = z.strictObject({
 });
 
 export const getProposalInputSchema = z.strictObject({
-  proposalId: z.uuid().meta({ description: 'The proposalId that propose_reference_rule returned.' }),
+  proposalId: z.uuid().meta({ description: 'The proposalId that propose_reference_rule or submit_notes returned.' }),
 });
 
+export const PROPOSAL_STATUSES = ['pending', 'later', 'accepted', 'declined', 'expired', 'obsolete'] as const;
+export const LIST_PROPOSALS_DEFAULT = 50;
+export const LIST_PROPOSALS_MAX = 200;
+
+export const listProposalsInputSchema = z.strictObject({
+  connectionId: connectionIdField().optional(),
+  status: z.enum(PROPOSAL_STATUSES).optional().meta({ description: 'Only the Proposals in this status.' }),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(LIST_PROPOSALS_MAX)
+    .default(LIST_PROPOSALS_DEFAULT)
+    .meta({ description: `The most Proposals to return; at most ${LIST_PROPOSALS_MAX}, ${LIST_PROPOSALS_DEFAULT} when omitted.` }),
+});
+
+export type ListProposalsInput = z.infer<typeof listProposalsInputSchema>;
 export type ProposeInput = z.infer<typeof proposeInputSchema>;
 export type GetProposalInput = z.infer<typeof getProposalInputSchema>;
 
@@ -57,8 +74,13 @@ export function fieldPathProblem(path: string): string | null {
   return null;
 }
 
-function refuse(key: string, problem: string): never {
-  throw new AgentToolError('INVALID_INPUT', `${defaultAgentMessage('INVALID_INPUT')} ${key}: ${problem}`);
+/** What a field path may be, said once for every refusal of one. */
+const FIELD_PATH_ACCEPTED = `A dotted field path of 1 to ${MAX_FIELD_PATH} characters, with no empty segment, no segment that starts with $ and no all-digit segment, is accepted`;
+const PLAIN_TEXT_ACCEPTED = 'Text without control, format or separator characters is accepted';
+const REASON_ACCEPTED = 'Text without control, format or separator characters, other than line feeds and tabs, is accepted';
+
+function refuse(key: string, problem: string, accepted: string): never {
+  throw invalidInput(key, problem, accepted);
 }
 
 /**
@@ -70,20 +92,20 @@ function refuse(key: string, problem: string): never {
 export function assertProposalFields(input: PairFields & Pick<ProposeInput, 'reason'>): void {
   for (const key of ['sourceField', 'targetField'] as const) {
     const problem = fieldPathProblem(input[key]);
-    if (problem !== null) refuse(key, problem);
+    if (problem !== null) refuse(key, problem, FIELD_PATH_ACCEPTED);
   }
   // Every one of these is shown to the user: a bidi override or a line separator would let the Agent reorder or forge what they read.
   for (const key of ['sourceDb', 'sourceCollection', 'sourceField', 'targetDb', 'targetCollection', 'targetField'] as const) {
-    if (hasUnsafeChars(input[key])) refuse(key, 'has a control, format or separator character');
+    if (hasUnsafeChars(input[key])) refuse(key, 'has a control, format or separator character', PLAIN_TEXT_ACCEPTED);
   }
   // The reason is plain text that may span lines, shown as such: a line feed and a tab are its only control characters.
-  if (hasUnsafeChars(input.reason.replace(REASON_LAYOUT, ''))) refuse('reason', 'has a control, format or separator character');
+  if (hasUnsafeChars(input.reason.replace(REASON_LAYOUT, ''))) refuse('reason', 'has a control, format or separator character', REASON_ACCEPTED);
   if (
     input.sourceDb === input.targetDb &&
     input.sourceCollection === input.targetCollection &&
     input.sourceField === input.targetField
   ) {
-    throw new AgentToolError('INVALID_INPUT', `${defaultAgentMessage('INVALID_INPUT')} the source and target are the same field`);
+    throw invalidInput('targetField', 'is the same field as sourceField', 'A target that differs from the source in database, collection or field is accepted');
   }
 }
 

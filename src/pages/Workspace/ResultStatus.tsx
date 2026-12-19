@@ -8,7 +8,7 @@ import { notify } from '../../theme/notifications';
 import { DEFAULT_PAGE_SIZE_PREF_KEY, PAGE_SIZE_OPTIONS } from '../../state/workspaceTabs';
 import { useCollectionWorkspace } from './context';
 import { summarizeExplain } from '../../utils/explainSummary';
-import { compileFindOptions } from './builder';
+import { compileFindOptions, reachableCount } from './builder';
 import { formatElapsed, runProblem, stripText } from './optionPills';
 import { isResultStale } from './resultPaneState';
 import { useRunClock } from './runClock';
@@ -59,11 +59,14 @@ export function ResultStatus({ layout: bar }: { layout: CanvasHeaderLayout }) {
   const layout = statusCountLayout(countWidth);
 
   // The limit that actually applies (a coerced one shows as what it runs as).
-  const limitChip = limitChipText(compileFindOptions(state.builder).limit);
+  const compiled = compileFindOptions(state.builder);
+  const limitChip = limitChipText(compiled.limit);
 
-  const start = docCount !== null ? page * pageSize + 1 : null;
-  const end = docCount !== null ? page * pageSize + docCount : null;
-  const totalPages = totalCount !== undefined ? Math.max(1, Math.ceil(totalCount / pageSize)) : null;
+  // Positions count from the start of the results, so the Skip option is in them.
+  const offset = compiled.skip + page * pageSize;
+  const start = docCount !== null ? offset + 1 : null;
+  const end = docCount !== null ? offset + docCount : null;
+  const totalPages = totalCount !== undefined ? Math.max(1, Math.ceil(reachableCount(totalCount, compiled.skip) / pageSize)) : null;
 
   const canPrev = page > 0 && !isLoading;
   // Prefer totalPages when it's known: the find's `hasMore` is `docs.length ===

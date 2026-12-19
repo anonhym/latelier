@@ -1,15 +1,37 @@
 import React from 'react';
 import { Button, CloseButton } from '@mantine/core';
-import { IconLink, IconPlugConnectedX } from '@tabler/icons-react';
+import { IconCode, IconLink, IconNotes, IconPlugConnectedX } from '@tabler/icons-react';
 import { themeVars } from '../../theme/themeVars';
-import type { AgentAccessState, AgentProposal } from '@shared/types';
-import { INITIAL_TOASTS, foldTitle, hideRequestToasts, hideToast, stepToasts, toastCards, type ToastState } from './agentToasts';
-import { needsYouItems, type ConnectionRequestItem, type ProposalItem } from './needsYou';
-import { ProposalSentence, RequestSentence } from './NeedsYouList';
+import type { AgentAccessState, AgentNoteProposal, AgentProposal } from '@shared/types';
+import { DECLINE, NOT_NOW, OPEN, REVIEW } from './actionWords';
+import type { QuerySeed } from './activityRow';
+import {
+  INITIAL_TOASTS,
+  foldTitle,
+  hideNoteProposalToasts,
+  hideProposalToasts,
+  hideQueryToasts,
+  hideRequestToasts,
+  hideToast,
+  noteProposalFoldTitle,
+  proposalFoldTitle,
+  queryFoldTitle,
+  stepToasts,
+  toastCards,
+  type ToastState,
+} from './agentToasts';
+import { needsYouItems, type ConnectionRequestItem, type NoteProposalItem, type ProposalItem, type QueryRequestItem } from './needsYou';
+import { NoteProposalSentence, ProposalSentence, QueryRequestReason, QueryRequestSentence, RequestSentence } from './NeedsYouList';
+import { NoteProposalReviewDialog } from './NoteProposalReviewDialog';
+import { declineQueryRequest, openQueryRequest } from './queryRequestActions';
+import { useNoteProposalActions } from './useNoteProposalActions';
 import { useProposalActions } from './useProposalActions';
 import { useNow } from './useNow';
 
 const T = themeVars;
+
+/** A Query toast shows this many lines of the Agent's reason; Needs you shows the rest. */
+const QUERY_REASON_LINES = 3;
 
 export interface AgentToastHandlers {
   /** The user's ordinary connect action. */
@@ -18,6 +40,8 @@ export interface AgentToastHandlers {
   /** Switches to Agents mode on the Proposal. */
   onReview: (item: ProposalItem) => void;
   onOpenAgents: () => void;
+  /** Fills a tab with a Query request's query, never run (X30 §20). */
+  onOpenQuery: (seed: QuerySeed) => void | Promise<boolean | void>;
 }
 
 function Card({
@@ -26,6 +50,7 @@ function Card({
   title,
   sub,
   onDismiss,
+  dismissLabel,
   children,
   testId,
 }: {
@@ -34,12 +59,13 @@ function Card({
   title: React.ReactNode;
   sub: React.ReactNode;
   onDismiss: () => void;
+  /** Names what the ✕ closes, so a screen reader hears which toast it is. */
+  dismissLabel: string;
   children: React.ReactNode;
   testId: string;
 }) {
   return (
     <div
-      role="status"
       data-testid={testId}
       style={{
         pointerEvents: 'auto',
@@ -73,7 +99,7 @@ function Card({
           <div style={{ fontSize: T.fsMd, overflowWrap: 'anywhere' }}>{title}</div>
           <div style={{ fontSize: T.fsSm, color: T.textMuted, marginTop: 2, overflowWrap: 'anywhere' }}>{sub}</div>
         </div>
-        <CloseButton size="sm" aria-label="Dismiss" onClick={onDismiss} />
+        <CloseButton size="sm" aria-label={dismissLabel} onClick={onDismiss} />
       </div>
       <div style={{ display: 'flex', gap: themeVars.gapXs, paddingLeft: 32, flexWrap: 'wrap' }}>{children}</div>
     </div>
@@ -83,7 +109,11 @@ function Card({
 function ProposalToast({ item, hide, onReview }: { item: ProposalItem; hide: () => void; onReview: (item: ProposalItem) => void }) {
   const actions = useProposalActions(item.proposal);
   return (
-    <Card tone="accent" icon={<IconLink size={13} />} title={<ProposalSentence item={item} />} sub={item.meta} onDismiss={hide} testId="agent-toast-proposal">
+    <Card tone="accent" icon={<IconLink size={13} />} title={<ProposalSentence item={item} />} sub={item.meta}
+      onDismiss={hide}
+      dismissLabel={`Dismiss Proposal from ${item.agent}`}
+      testId="agent-toast-proposal"
+    >
       <Button
         size="compact-sm"
         onClick={() => {
@@ -91,9 +121,9 @@ function ProposalToast({ item, hide, onReview }: { item: ProposalItem; hide: () 
           onReview(item);
         }}
       >
-        Review
+        {REVIEW}
       </Button>
-      {/* Later: the toast goes at once, like Review and the ✕; the Proposal then waits under Later in Needs you. A failure says so in an error toast. */}
+      {/* Not now: the toast goes at once, like Review and the ✕; the Proposal then waits under Not now in Needs you. A failure says so in an error toast. */}
       <Button
         size="compact-sm"
         variant="subtle"
@@ -104,7 +134,94 @@ function ProposalToast({ item, hide, onReview }: { item: ProposalItem; hide: () 
           void actions.later();
         }}
       >
-        Later
+        {NOT_NOW}
+      </Button>
+    </Card>
+  );
+}
+
+function NoteProposalToast({ item, hide, onReview }: { item: NoteProposalItem; hide: () => void; onReview: () => void }) {
+  const actions = useNoteProposalActions(item.proposal);
+  return (
+    <Card
+      tone="accent"
+      icon={<IconNotes size={13} />}
+      title={<NoteProposalSentence item={item} />}
+      sub={item.meta}
+      onDismiss={hide}
+      dismissLabel={`Dismiss Note Proposal from ${item.agent}`}
+      testId="agent-toast-note-proposal"
+    >
+      <Button
+        size="compact-sm"
+        onClick={() => {
+          hide();
+          onReview();
+        }}
+      >
+        {REVIEW}
+      </Button>
+      <Button
+        size="compact-sm"
+        variant="subtle"
+        color="gray"
+        disabled={actions.busy}
+        onClick={() => {
+          hide();
+          void actions.later();
+        }}
+      >
+        {NOT_NOW}
+      </Button>
+    </Card>
+  );
+}
+
+/**
+ * A Query request's toast (X30 §20.3): Open fills an unrun tab, Not now hides
+ * the toast only, Decline refuses the query. Each hides the toast at once.
+ */
+function QueryToast({ item, hide, onOpenQuery }: { item: QueryRequestItem; hide: () => void; onOpenQuery: (seed: QuerySeed) => void | Promise<boolean | void> }) {
+  const label = `${item.agent} ${item.what} on ${item.namespace}`;
+  return (
+    <Card
+      tone="accent"
+      icon={<IconCode size={13} />}
+      title={
+        <>
+          <QueryRequestSentence item={item} />
+          <QueryRequestReason item={item} clampLines={QUERY_REASON_LINES} />
+        </>
+      }
+      sub={item.meta}
+      onDismiss={hide}
+      dismissLabel={`Dismiss query from ${item.agent}`}
+      testId="agent-toast-query"
+    >
+      <Button
+        size="compact-sm"
+        aria-label={`${OPEN}: ${label}`}
+        onClick={() => {
+          hide();
+          void openQueryRequest(item, onOpenQuery);
+        }}
+      >
+        {OPEN}
+      </Button>
+      <Button size="compact-sm" variant="subtle" color="gray" onClick={hide}>
+        {NOT_NOW}
+      </Button>
+      <Button
+        size="compact-sm"
+        variant="subtle"
+        color="gray"
+        aria-label={`${DECLINE}: ${label}`}
+        onClick={() => {
+          hide();
+          void declineQueryRequest(item);
+        }}
+      >
+        {DECLINE}
       </Button>
     </Card>
   );
@@ -114,35 +231,50 @@ function ProposalToast({ item, hide, onReview }: { item: ProposalItem; hide: () 
  * Agent toasts in Databases mode (X30 §10.1): one per new Needs you item,
  * newest on top, bottom right above the status bar. A request toast stays
  * until it is acted on or dismissed; dismissing hides it only, the badge
- * keeps it. From the fourth request they fold into one. Nothing shows in
- * Agents mode. Each toast is a status line and never takes the focus.
+ * keeps it. From the fourth toast of a kind they fold into one. Nothing
+ * shows in Agents mode. The stack is one polite live region, so a new toast
+ * is announced, and no toast takes the focus.
  */
 export function AgentToastStack({
   state,
   proposals,
   proposalsLoaded,
+  noteProposals = [],
+  noteProposalsLoaded,
   needsYouVisible,
   handlers,
 }: {
   state: AgentAccessState | null;
   proposals: readonly AgentProposal[];
   proposalsLoaded: boolean;
+  /** The open Note Proposals; a new one toasts like a Proposal. */
+  noteProposals?: readonly AgentNoteProposal[];
+  noteProposalsLoaded?: boolean;
   needsYouVisible: boolean;
   handlers: AgentToastHandlers;
 }) {
   const now = useNow();
-  const items = needsYouItems(state, now, proposals, state?.sessions ?? []);
+  // No Unreviewed group here: it is saved already, and never toasts.
+  const items = needsYouItems(state, now, proposals, state?.sessions ?? [], { noteProposals });
   const [toasts, setToasts] = React.useState<ToastState>(INITIAL_TOASTS);
+  const [reviewingNote, setReviewingNote] = React.useState<string | null>(null);
+  // The toast that opened a review is gone once it opens: focus goes back to the region it stood in.
+  const [region, setRegion] = React.useState<HTMLDivElement | null>(null);
+  const reviewedNote = items.find((i): i is NoteProposalItem => i.kind === 'note-proposal' && i.proposal.id === reviewingNote);
   // Stepped while rendering: the step returns the same state when nothing changed, so this settles.
-  const next = stepToasts(toasts, { items, needsYouVisible, proposalsLoaded });
+  const next = stepToasts(toasts, { items, needsYouVisible, proposalsLoaded, noteProposalsLoaded });
   if (next !== toasts) setToasts(next);
   const cards = toastCards(next, items, needsYouVisible);
   const hide = (key: string) => setToasts((s) => hideToast(s, key));
 
   return (
     <div
+      ref={setRegion}
+      tabIndex={-1}
       role="region"
       aria-label="Agent requests"
+      aria-live="polite"
+      aria-relevant="additions"
       data-testid="agent-toasts"
       style={{
         position: 'fixed',
@@ -167,6 +299,7 @@ export function AgentToastStack({
               title={<b>{foldTitle(card.count)}</b>}
               sub="Agents asked for Connections that are shared but not open."
               onDismiss={() => setToasts((s) => hideRequestToasts(s, items))}
+              dismissLabel={`Dismiss ${card.count} Agent requests`}
               testId="agent-toast-fold"
             >
               <Button
@@ -181,8 +314,89 @@ export function AgentToastStack({
             </Card>
           );
         }
+        if (card.kind === 'proposal-fold') {
+          const title = proposalFoldTitle(card.count, card.agent);
+          return (
+            <Card
+              key={card.key}
+              tone="accent"
+              icon={<IconLink size={13} />}
+              title={<b>{title}</b>}
+              sub="Reference Rules waiting for your decision."
+              onDismiss={() => setToasts((s) => hideProposalToasts(s, items))}
+              dismissLabel={`Dismiss ${title}`}
+              testId="agent-toast-proposal-fold"
+            >
+              <Button
+                size="compact-sm"
+                onClick={() => {
+                  setToasts((s) => hideProposalToasts(s, items));
+                  handlers.onOpenAgents();
+                }}
+              >
+                {OPEN}
+              </Button>
+            </Card>
+          );
+        }
+        if (card.kind === 'note-proposal-fold') {
+          const title = noteProposalFoldTitle(card.count, card.agent);
+          return (
+            <Card
+              key={card.key}
+              tone="accent"
+              icon={<IconNotes size={13} />}
+              title={<b>{title}</b>}
+              sub="Notes waiting for your decision."
+              onDismiss={() => setToasts((s) => hideNoteProposalToasts(s, items, card.tokenId))}
+              dismissLabel={`Dismiss ${title}`}
+              testId="agent-toast-note-proposal-fold"
+            >
+              <Button
+                size="compact-sm"
+                onClick={() => {
+                  setToasts((s) => hideNoteProposalToasts(s, items, card.tokenId));
+                  handlers.onOpenAgents();
+                }}
+              >
+                {OPEN}
+              </Button>
+            </Card>
+          );
+        }
+        if (card.kind === 'note-proposal') {
+          return <NoteProposalToast key={card.key} item={card.item} hide={() => hide(card.key)} onReview={() => setReviewingNote(card.item.proposal.id)} />;
+        }
+        if (card.kind === 'query-fold') {
+          const title = queryFoldTitle(card.count, card.agent);
+          return (
+            <Card
+              key={card.key}
+              tone="accent"
+              icon={<IconCode size={13} />}
+              title={<b>{title}</b>}
+              sub="Queries an Agent wants you to look at. Nothing ran."
+              onDismiss={() => setToasts((s) => hideQueryToasts(s, items))}
+              dismissLabel={`Dismiss ${title}`}
+              testId="agent-toast-query-fold"
+            >
+              <Button
+                size="compact-sm"
+                onClick={() => {
+                  setToasts((s) => hideQueryToasts(s, items));
+                  handlers.onOpenAgents();
+                }}
+              >
+                {OPEN}
+              </Button>
+            </Card>
+          );
+        }
         if (card.kind === 'proposal') {
           return <ProposalToast key={card.key} item={card.item} hide={() => hide(card.key)} onReview={handlers.onReview} />;
+        }
+        if (card.kind === 'query') {
+          return <QueryToast key={card.key} item={card.item} hide={() => hide(card.key)} onOpenQuery={handlers.onOpenQuery} />;
         }
         const item = card.item;
         return (
@@ -193,6 +407,7 @@ export function AgentToastStack({
             title={<RequestSentence item={item} />}
             sub={item.meta}
             onDismiss={() => hide(card.key)}
+            dismissLabel={`Dismiss request for ${item.connectionName}`}
             testId="agent-toast-request"
           >
             <Button
@@ -218,6 +433,7 @@ export function AgentToastStack({
           </Card>
         );
       })}
+      {reviewedNote && <NoteProposalReviewDialog proposal={reviewedNote.proposal} onClose={() => setReviewingNote(null)} returnFocusTo={region} />}
     </div>
   );
 }

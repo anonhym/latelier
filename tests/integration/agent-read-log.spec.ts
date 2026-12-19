@@ -334,13 +334,45 @@ describe('AgentReadLogRepo.listCalls', () => {
         serverCode: null,
         codeName: null,
         truncated: true,
+        appliedLimits: null,
         errorMessage: null,
         request: '{"filter":{"ssn":"123-45-6789"}}',
         requestTruncated: false,
+        resultSummary: null,
       },
     ]);
     // Still sealed at rest: only the answer holds the text.
     expect(cellType(tmp.db, 'agent_read_log', 'request_json', id)).toBe('blob');
+  });
+
+  it.each([
+    [['limit'], 'limit'],
+    [['bytes'], 'bytes'],
+    [['limit', 'bytes'], 'limit,bytes'],
+    [['bytes', 'limit'], 'limit,bytes'],
+  ] as const)('stores the limits %j that cut a result as %s and reads them back in the list', (limits, stored) => {
+    const id = repo.insert(entry({ truncated: true, appliedLimits: [...limits] }));
+    const row = tmp.db.prepare('SELECT applied_limits FROM agent_read_log WHERE id = ?').get(id) as { applied_limits: string };
+    expect(row.applied_limits).toBe(stored);
+    expect(all()[0]!.appliedLimits).toEqual(stored.split(','));
+  });
+
+  it('stores null, and reads null, for a result that was not cut or whose reason is not known', () => {
+    repo.insert(entry({ truncated: false, appliedLimits: [] }));
+    repo.insert(entry({ truncated: true }));
+    repo.insert(entry({ truncated: true, appliedLimits: null }));
+    expect(tmp.db.prepare('SELECT applied_limits FROM agent_read_log').all()).toEqual([
+      { applied_limits: null },
+      { applied_limits: null },
+      { applied_limits: null },
+    ]);
+    expect(all().map((r) => r.appliedLimits)).toEqual([null, null, null]);
+  });
+
+  it('reads the reason on a summary read too, which leaves out the sealed cells', () => {
+    repo.insert(entry({ truncated: true, appliedLimits: ['bytes'] }));
+    const [row] = repo.listCalls({ outcome: 'all', fields: 'summary', limit: 10 });
+    expect(row).toMatchObject({ appliedLimits: ['bytes'], request: null, errorMessage: null });
   });
 
   it('gives a row written outside a session a null session, and a null request as null', () => {
@@ -536,7 +568,7 @@ describe('AgentReadLogRepo.callFacets', () => {
   afterEach(() => tmp.cleanup());
 
   it('is empty for an empty log', () => {
-    expect(repo.callFacets()).toEqual({ connections: [], tools: [] });
+    expect(repo.callFacets()).toEqual({ connections: [], tools: [], agents: [] });
   });
 
   it('lists each Connection once with the name on its newest row, so a renamed or deleted one reads as it last did', () => {
@@ -566,6 +598,41 @@ describe('AgentReadLogRepo.callFacets', () => {
     repo.insert(entry({ tool: 'aggregate', outcome: 'NOT_OPEN' }));
     repo.insert(entry({ tool: 'count', outcome: 'TIMEOUT' }));
     expect(repo.callFacets().tools).toEqual(['aggregate', 'count', 'find']);
+  });
+
+  it('lists each Agent once with the name on its newest row, marking one whose token is gone as revoked', () => {
+    const addToken = tmp.db.prepare('INSERT INTO agent_tokens (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)');
+    addToken.run('t-live', 'laptop', 'hash-live', '2026-11-27T09:00:00.000Z');
+    repo.insert(entry({ ts: '2026-11-27T10:00:00.000Z', tokenId: 't-live', tokenName: 'laptop (old name)' }));
+    repo.insert(entry({ ts: '2026-11-27T10:00:02.000Z', tokenId: 't-live', tokenName: 'laptop' }));
+    repo.insert(entry({ ts: '2026-11-27T10:00:03.000Z', tokenId: 't-gone', tokenName: 'ci-bot' }));
+    // A refusal before any token was known names no Agent.
+    repo.insert(entry({ ts: '2026-11-27T10:00:04.000Z', tokenId: null, tokenName: null }));
+    expect(repo.callFacets().agents).toEqual([
+      { id: 't-gone', name: 'ci-bot', revoked: true },
+      { id: 't-live', name: 'laptop', revoked: false },
+    ]);
+  });
+
+  it('reads the Agents through the token index, with no scan or temp sort for the grouping', () => {
+    const plan = (
+      tmp.db
+        .prepare(`EXPLAIN QUERY PLAN SELECT token_id, MAX(ts) FROM agent_read_log WHERE token_id IS NOT NULL GROUP BY token_id`)
+        .all() as Array<{ detail: string }>
+    )
+      .map((r) => r.detail)
+      .join('\n');
+    expect(plan).toContain('idx_agent_read_log_token');
+    expect(plan).not.toContain('TEMP B-TREE');
+    const nameLookup = (
+      tmp.db
+        .prepare(`EXPLAIN QUERY PLAN SELECT token_name FROM agent_read_log WHERE token_id = 't1' ORDER BY ts DESC, id DESC LIMIT 1`)
+        .all() as Array<{ detail: string }>
+    )
+      .map((r) => r.detail)
+      .join('\n');
+    expect(nameLookup).toContain('idx_agent_read_log_token');
+    expect(nameLookup).not.toContain('TEMP B-TREE');
   });
 
   it('answers at most 500 Connections, the most recently active ones, and at most 64 tools', () => {

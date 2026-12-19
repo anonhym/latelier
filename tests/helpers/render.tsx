@@ -72,23 +72,33 @@ export function renderHook<Result, Props>(
 }
 
 /**
- * Queries scoped to the TitleBar — the first row of the AppShell header.
- *
- * The row and not the whole banner: since X16.2 the tab strip lives in
- * the same header and carries a chip naming each Connection, so a banner-wide
- * query for a Connection name matches a chip as readily as the TitleBar, and a
- * negative assertion ("this Connection is not the one we are browsing") would
- * pass or fail for the wrong reason.
+ * Queries scoped to the TitleBar, the first row of the AppShell header, for
+ * the welcome screen's bar only. The Focused Connection is the status bar's to
+ * state (W01 §16.5), and the one Switcher trigger is the navigator's `+ Open
+ * connection`; use `statusBar()` and `openConnectionTrigger()` for those.
  */
-export function titleBar(): ReturnType<typeof within> {
+export function welcomeBar(): ReturnType<typeof within> {
   const row = screen.getByRole('banner').firstElementChild;
   if (!(row instanceof HTMLElement)) {
     throw new Error(
-      'titleBar(): the AppShell header has no first-row element. If a row was ' +
+      'welcomeBar(): the AppShell header has no first-row element. If a row was ' +
         'added above TitleBar, scope to that row instead.',
     );
   }
   return within(row);
+}
+
+/**
+ * Queries scoped to the status bar (W01 §14.6): where the Focused Tab's
+ * Connection is named, with its status dot and Read-only badge.
+ */
+export function statusBar(): ReturnType<typeof within> {
+  return within(screen.getByTestId('status-bar'));
+}
+
+/** The navigator's `+ Open connection` button: the Switcher's one trigger (W01 §16.5). */
+export function openConnectionTrigger(): HTMLElement {
+  return screen.getByRole('button', { name: 'Open connection' });
 }
 
 /**

@@ -4,6 +4,8 @@ import { themeVars } from '../../theme/themeVars';
 import { copyToClipboard } from '../../utils/clipboard';
 import { humanBytes } from '../../utils/humanBytes';
 import type { AgentCallRow } from '@shared/types';
+import { NoteSubmitSummary } from './NoteSubmitSummary';
+import { OpenCollectionLink } from './OpenCollectionLink';
 import { outcomeTint, outcomeWords, querySeed, requestText, rowKind, toldDetail, type QuerySeed } from './activityRow';
 
 const T = themeVars;
@@ -65,6 +67,7 @@ export function ActivityDetail({
         <dt style={{ color: T.textGhost }}>Limits</dt>
         <dd style={{ margin: 0 }}>{limits.join(' · ')}</dd>
       </dl>
+      {row.tool === 'submit_notes' && row.resultSummary && <NoteSubmitSummary summary={row.resultSummary} collection={row.collection ?? ''} />}
       {told && (
         <>
           <div style={{ fontSize: T.fsXs, color: T.textGhost }}>What the Agent was told</div>
@@ -117,6 +120,14 @@ export function ActivityDetail({
           <Button size="compact-sm" leftSection={<IconExternalLink size={12} aria-hidden="true" />} onClick={() => onOpenQuery(seed)}>
             Open as query
           </Button>
+        )}
+        {row.connectionId && row.database && row.collection && (
+          <OpenCollectionLink
+            target={{ connectionId: row.connectionId, database: row.database, collection: row.collection }}
+            label="Open collection"
+            title={`Open ${row.database}.${row.collection}`}
+            look="button"
+          />
         )}
         {onOpenSession && (
           <Button size="compact-sm" variant="default" onClick={onOpenSession}>

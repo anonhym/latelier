@@ -17,6 +17,7 @@ import {
   outcomeTint,
   outcomeWords,
   querySeed,
+  queryRequestSeed,
   requestText,
   resultText,
   rowKind,
@@ -36,13 +37,89 @@ const req = (args: Record<string, unknown>) =>
   ejsonStringify({ connectionId: 'c-shop', database: 'shop', collection: 'orders', ...args });
 
 describe('result text', () => {
-  it('reads docs and time for an ok call, one doc singular', () => {
-    expect(resultText(callRow())).toBe('50 docs · 38 ms');
-    expect(resultText(callRow({ docCount: 1, durationMs: 2 }))).toBe('1 doc · 2 ms');
+  it('reads documents and time for an ok call, one document singular', () => {
+    expect(resultText(callRow())).toBe('50 documents · 38 ms');
+    expect(resultText(callRow({ docCount: 1, durationMs: 2 }))).toBe('1 document · 2 ms');
   });
 
-  it('reads a cut result by its bytes', () => {
-    expect(resultText(callRow({ truncated: true, bytes: 1_048_576 }))).toMatch(/^truncated · 1(\.0)? ?MB$/);
+  it.each([
+    ['find', 'documents'],
+    ['aggregate', 'documents'],
+    ['distinct', 'values'],
+    ['collection_schema', 'documents sampled'],
+    ['describe_collection', 'documents sampled'],
+    ['describe_database', 'collections'],
+    ['search_catalog', 'matches'],
+    ['list_connections', 'Connections'],
+    ['list_databases', 'databases'],
+    ['list_collections', 'collections'],
+    ['list_indexes', 'indexes'],
+    ['list_references', 'rules'],
+    ['suggest_references', 'documents sampled'],
+    ['propose_reference_rule', 'Proposals'],
+    ['server_info', 'items'],
+  ])('counts what %s returns as %s', (tool, noun) => {
+    expect(resultText(callRow({ tool, docCount: 3 }))).toBe(`3 ${noun} · 38 ms`);
+  });
+
+  it.each([
+    ['find', 'document'],
+    ['aggregate', 'document'],
+    ['distinct', 'value'],
+    ['collection_schema', 'document sampled'],
+    ['describe_collection', 'document sampled'],
+    ['describe_database', 'collection'],
+    ['search_catalog', 'match'],
+    ['list_connections', 'Connection'],
+    ['list_databases', 'database'],
+    ['list_collections', 'collection'],
+    ['list_indexes', 'index'],
+    ['list_references', 'rule'],
+    ['suggest_references', 'document sampled'],
+    ['propose_reference_rule', 'Proposal'],
+    ['server_info', 'item'],
+  ])('reads one result of %s as one %s', (tool, noun) => {
+    expect(resultText(callRow({ tool, docCount: 1 }))).toBe(`1 ${noun} · 38 ms`);
+  });
+
+  it('reads a count as one count, whatever number it holds', () => {
+    expect(resultText(callRow({ tool: 'count', docCount: 18_204 }))).toBe('1 count · 38 ms');
+    // show_query reads nothing: its row says what it did, never "0 items" (X30 §20).
+    expect(resultText(callRow({ tool: 'show_query', docCount: 0 }))).toBe('filed a query request · 38 ms');
+    expect(resultText(callRow({ tool: 'show_query', outcome: 'QUERY_LIMIT' }))).toBe('refused · too many queries waiting');
+  });
+
+  it('says a result was cut at the limit, with the limit', () => {
+    expect(resultText(callRow({ truncated: true, docCount: 50, appliedLimits: ['limit'] }))).toBe('50 documents · cut at the limit (50)');
+  });
+
+  it('says a size cut without a number, whatever the stored size or cap', () => {
+    for (const bytes of [60_000, 65_536, 65_537, 1_048_576, 1_049_600]) {
+      expect(resultText(callRow({ truncated: true, docCount: 12, bytes, appliedLimits: ['bytes'] }))).toBe('12 documents · cut at the size limit');
+    }
+  });
+
+  it.each(['collection_schema', 'describe_collection', 'suggest_references', 'list_connections'])(
+    'words a limit cut of %s as the limit alone, since its count is not the cap',
+    (tool) => {
+      expect(resultText(callRow({ tool, truncated: true, docCount: 37, appliedLimits: ['limit'] }))).toMatch(/ · cut at the limit$/);
+      expect(resultText(callRow({ tool, truncated: true, docCount: 37, appliedLimits: ['limit', 'bytes'] }))).toMatch(/ · cut at the limit and the size limit$/);
+    },
+  );
+
+  it('names both causes when both hit, limit first', () => {
+    expect(resultText(callRow({ truncated: true, docCount: 200, bytes: 70_000, appliedLimits: ['limit', 'bytes'] }))).toBe(
+      '200 documents · cut at the limit (200) and the size limit',
+    );
+  });
+
+  it('says only "cut" for a legacy row that stored no reason, and keeps the count word', () => {
+    expect(resultText(callRow({ truncated: true, docCount: 7, appliedLimits: null }))).toBe('7 documents · cut');
+    expect(resultText(callRow({ truncated: true, tool: 'count', appliedLimits: null }))).toBe('1 count · cut');
+  });
+
+  it('ignores a stored reason on a row that was not cut', () => {
+    expect(resultText(callRow({ truncated: false, appliedLimits: ['limit'] }))).toBe('50 documents · 38 ms');
   });
 
   it('reads a refusal in words', () => {
@@ -85,6 +162,9 @@ describe('result text', () => {
       PROPOSAL_DECLINED: 'pair declined',
       ALREADY_CONFIGURED: 'already configured',
       PROPOSAL_LIMIT: 'too many open Proposals',
+      NOTE_HAS_VALUE: 'Note holds a value',
+      QUERY_DECLINED: 'query declined',
+      QUERY_LIMIT: 'too many queries waiting',
     };
     for (const [code, text] of Object.entries(words)) expect(outcomeWords(code)).toBe(text);
     expect(outcomeWords('SOMETHING_NEW')).toBe('SOMETHING_NEW');
@@ -174,6 +254,38 @@ describe('requestText', () => {
   });
 });
 
+describe('queryRequestSeed (X30 §20)', () => {
+  const target = { connectionId: 'c-shop', database: 'shop', collection: 'orders' };
+
+  it('fills a find tab from what main held, as Open as query reads a call', () => {
+    expect(queryRequestSeed({ kind: 'find', ...target, request: '{"filter":{"status":"open"},"sort":{"at":-1},"projection":{"_id":0},"limit":20,"skip":40}' })).toEqual({
+      kind: 'find',
+      ...target,
+      queryRaw: '{"status":"open"}',
+      sort: '{"at":-1}',
+      projectionRaw: '{"_id":0}',
+      limit: '20',
+      skip: '40',
+    });
+  });
+
+  it('fills an empty filter for a find sent without one', () => {
+    expect(queryRequestSeed({ kind: 'find', ...target, request: '{}' })).toMatchObject({ kind: 'find', queryRaw: '{}', sort: '', projectionRaw: '', limit: '', skip: '' });
+  });
+
+  it('fills an aggregation tab with its stages', () => {
+    const seed = queryRequestSeed({ kind: 'aggregate', ...target, request: '{"pipeline":[{"$match":{"a":1}},{"$limit":5}]}' });
+    expect(seed?.kind).toBe('aggregate');
+    expect(seed?.kind === 'aggregate' && seed.stages.map((s) => s.op)).toEqual(['$match', '$limit']);
+  });
+
+  it('opens nothing it cannot read, or a stage that writes', () => {
+    expect(queryRequestSeed({ kind: 'find', ...target, request: 'not json' })).toBeNull();
+    expect(queryRequestSeed({ kind: 'find', ...target, request: '[]' })).toBeNull();
+    expect(queryRequestSeed({ kind: 'aggregate', ...target, request: '{"pipeline":[{"$out":"x"}]}' })).toBeNull();
+  });
+});
+
 describe('querySeed', () => {
   it('seeds a find with its filter, sort and projection as Filter Bar text', () => {
     const seed = querySeed(callRow({ request: req({ filter: { status: 'shipped' }, sort: { at: -1 }, projection: { _id: 0 }, limit: 5 }) }));
@@ -186,7 +298,30 @@ describe('querySeed', () => {
       sort: '{"at":-1}',
       projectionRaw: '{"_id":0}',
       limit: '5',
+      skip: '',
     });
+  });
+
+  it('carries the skip the Agent sent, from 1 to the 10,000 X27 allows, and none otherwise', () => {
+    const skipOf = (skip: unknown) => (querySeed(callRow({ request: req(skip === undefined ? {} : { skip }) })) as { skip: string }).skip;
+    expect(skipOf(1)).toBe('1');
+    expect(skipOf(10_000)).toBe('10000');
+    expect(skipOf(10_001)).toBe('');
+    expect(skipOf(0)).toBe('');
+    expect(skipOf(-5)).toBe('');
+    expect(skipOf(2.5)).toBe('');
+    expect(skipOf('30')).toBe('');
+    expect(skipOf(undefined)).toBe('');
+  });
+
+  it('reads a skip however the request wrote the number', () => {
+    const skipOf = (token: string) =>
+      (querySeed(callRow({ request: `{"connectionId":"c-shop","database":"shop","collection":"orders","skip":${token}}` })) as { skip: string }).skip;
+    expect(skipOf('50')).toBe('50');
+    expect(skipOf('{"$numberInt":"50"}')).toBe('50');
+    expect(skipOf('{"$numberLong":"7"}')).toBe('7');
+    expect(skipOf('{"$numberDouble":"7.0"}')).toBe('7');
+    expect(skipOf('{"$numberDouble":"2.5"}')).toBe('');
   });
 
   it('carries the limit the Agent sent, and none when it sent none or something that is not a positive integer', () => {
@@ -219,10 +354,9 @@ describe('querySeed', () => {
     expect(querySeed(callRow({ request: plain }))).toMatchObject({ limit: '9' });
   });
 
-  it('gives a count no limit, and drops a skip the tab has no field for', () => {
+  it('gives a count no limit and no skip: it takes a filter only', () => {
     const seed = querySeed(callRow({ tool: 'count', request: req({ filter: { a: 1 }, limit: 9, skip: 30 }) }));
-    expect(seed).toMatchObject({ kind: 'find', limit: '' });
-    expect(seed).not.toHaveProperty('skip');
+    expect(seed).toMatchObject({ kind: 'find', limit: '', skip: '' });
   });
 
   it('seeds an empty filter and blank sort and projection when the Agent sent none', () => {
@@ -325,6 +459,17 @@ describe('the seed loads into the tab the runner then sends unchanged', () => {
     expect(compiled.collation).toBeUndefined();
   });
 
+  it('runs a find from the skip the Agent sent, and from none otherwise', () => {
+    const skipOf = (request: Record<string, unknown>, current = '') => {
+      const seed = querySeed(callRow({ request: req(request) }));
+      if (seed?.kind !== 'find') throw new Error('expected a find seed');
+      return compileFindOptions(hydrateFindPayload(findSeedPayload(seed), { ...emptyBuilder(), skip: current }).builder).skip;
+    };
+    expect(skipOf({ filter: { a: 1 }, skip: 50 })).toBe(50);
+    // The tab's own skip is not the Agent's.
+    expect(skipOf({ filter: { a: 1 } }, '200')).toBe(0);
+  });
+
   it('runs a find with the limit the Agent sent', () => {
     const seed = querySeed(callRow({ request: req({ filter: { a: 1 }, limit: 5 }) }));
     if (seed?.kind !== 'find') throw new Error('expected a find seed');
@@ -344,11 +489,11 @@ describe('the seed loads into the tab the runner then sends unchanged', () => {
 
   it('writes the payload as a saved find with a blank builder around the seed', () => {
     expect(
-      findSeedPayload({ kind: 'find', connectionId: 'c', database: 'd', collection: 'e', queryRaw: '{"a":1}', sort: '{"b":1}', projectionRaw: '{"c":1}', limit: '7' }),
+      findSeedPayload({ kind: 'find', connectionId: 'c', database: 'd', collection: 'e', queryRaw: '{"a":1}', sort: '{"b":1}', projectionRaw: '{"c":1}', limit: '7', skip: '40' }),
     ).toEqual({
       kind: 'find',
       queryRaw: '{"a":1}',
-      builder: { conditions: [], logic: 'AND', sort: '{"b":1}', limit: '7', projection: [], projectionRaw: '{"c":1}' },
+      builder: { conditions: [], logic: 'AND', sort: '{"b":1}', limit: '7', projection: [], projectionRaw: '{"c":1}', skip: '40' },
     });
   });
 });

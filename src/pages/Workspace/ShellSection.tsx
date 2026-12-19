@@ -6,14 +6,12 @@ import { getErrorMessage } from '../../api/atelier';
 import { notify } from '../../theme/notifications';
 import type { WorkspaceTab, ConnectionSummary } from '@shared/types';
 import type { WorkspaceTabsState } from '../../state/workspaceTabs';
-import type { ConnectionSwitcherProps } from '../../features/connections/ConnectionSwitcher';
+import { ConnectionSwitcher, type ConnectionSwitcherProps } from '../../features/connections/ConnectionSwitcher';
 import { TitleBar } from './TitleBar';
-import { LocationBreadcrumb } from './LocationBreadcrumb';
-import { locationModel } from './locationModel';
 import { TabStrip, type AgentsTabProps } from './TabStrip';
-import { AgentsModeSwitch } from '../../features/agents/AgentsModeSwitch';
-import { AgentsBreadcrumb } from '../../features/agents/AgentsBreadcrumb';
-import type { AgentsCrumb, AgentsPage } from '../../features/agents/agentsPage';
+import { StripHeader } from './StripControls';
+import { NavTopRow, SidebarToggle, TrafficLightInset } from './NavTopRow';
+import { NO_DRAG } from './appRegion';
 import type { SidebarMode } from '../../features/agents/useSidebarMode';
 import { reopenClosedTab } from './reopenClosedTab';
 import { activateTab, closeTabGuarded } from './tabActions';
@@ -30,6 +28,7 @@ import { useHints } from '../../hints/HintsContext';
 import { useWorkspacePanelPrefs } from './useWorkspacePanelPrefs';
 import { useConnectionDialogs } from './useConnectionDialogs';
 import type { NavigatorData } from './useNavigatorData';
+import { isViewCollection } from './isViewCollection';
 
 // Returns a fragment: AppShell places .Header/.Navbar/.Main by CSS grid on direct children, so a wrapper here would break layout.
 export interface ShellSectionProps {
@@ -43,7 +42,6 @@ export interface ShellSectionProps {
   connections: ConnectionSummary[];
   /** True until the first Connections list arrives: an empty list then is not "none saved". */
   connectionsLoading: boolean;
-  connectionsWithTabs: Set<string>;
   active: WorkspaceTab | null;
   scratchConnectionId: string | null;
   /** The §8 "Open collection" picker, from the strip's `+ ▾`. */
@@ -65,9 +63,9 @@ export interface ShellSectionProps {
    */
   navigatorRevealRequest: NavigatorRevealInput | null;
   setNavigatorRevealRequest: (request: NavigatorRevealInput | null) => void;
-  /** The title bar's Inspector toggle, the right-hand twin of the sidebar toggle. */
+  /** The strip's Inspector toggle, the right-hand twin of the sidebar toggle. */
   builderToggle: { open: boolean; available: boolean; onToggle: () => void };
-  /** Agents mode (X30 §2–§4): the switch, the Agents sidebar, the Agents tab and its breadcrumb. */
+  /** Agents mode (X30 §2–§4): the switch, the Agents sidebar and the Agents tab. */
   agents: {
     mode: SidebarMode;
     onMode: (mode: SidebarMode) => void;
@@ -75,10 +73,6 @@ export interface ShellSectionProps {
     sidebar: React.ReactNode;
     /** The Agents tab in the strip, or null while it is closed. */
     tab: AgentsTabProps | null;
-    /** The breadcrumb while the Agents tab is in front, else null. */
-    breadcrumb: AgentsCrumb[] | null;
-    /** A crumb opens its page. */
-    onNavigate: (page: AgentsPage) => void;
     /** A stored tab is coming forward: the Agents tab steps back. */
     onStoredTabFocus: () => void;
   };
@@ -94,7 +88,6 @@ export function ShellSection({
   tabs,
   connections,
   connectionsLoading,
-  connectionsWithTabs,
   active,
   scratchConnectionId,
   onOpenCollectionPicker,
@@ -114,6 +107,7 @@ export function ShellSection({
   const T = themeVars;
   const { sidebarCollapsed, toggleSidebar, leftWidth, setLeftWidth, commitLeftWidth } = panelPrefs;
   const { openEditConnectionModal, requestDisconnect } = connectionDialogs;
+  const sidebarToggleRef = useSidebarToggleFocus(sidebarCollapsed);
 
   const activate = (id: string) => {
     agents.onStoredTabFocus();
@@ -183,94 +177,29 @@ export function ShellSection({
     setNavigatorRevealRequest({ connectionId: t.connectionId, dbName: t.dbName, collection: t.collection });
   };
 
-  const location = locationModel(active, connections);
   const openCollections = React.useMemo(() => tabs.tabs.filter((t) => t.kind === 'collection'), [tabs.tabs]);
-  const titleBarProps = {
-    sidebarCollapsed,
-    onToggleSidebar: toggleSidebar,
-    onOpenSettings: () => settings.open(),
-    onOpenPalette: palette.toggle,
-    shellOpen,
-    shellAvailable: !!focusedConnection,
-    onToggleShell: () => setShellOpen((v) => !v),
-    builderOpen: builderToggle.open,
-    builderAvailable: builderToggle.available,
-    onToggleBuilder: builderToggle.onToggle,
-  };
-
-  // Nothing saved: the welcome canvas fills the window (C03 §13.1). The title
-  // bar keeps the search field and Settings; there is no breadcrumb, tab strip
-  // or navigator around nothing.
+  // Nothing saved: the welcome canvas fills the window (C03 §13.1). Its bar
+  // keeps the search field and Settings; there is no tab strip or navigator
+  // around nothing.
   if (!connectionsLoading && connections.length === 0) {
     return (
       <AppShell.Header withBorder={false} style={{ background: 'transparent' }}>
-        <TitleBar bare {...titleBarProps} />
+        <TitleBar onOpenSettings={() => settings.open()} onOpenPalette={palette.toggle} />
       </AppShell.Header>
     );
   }
 
+  // While the Agents tab is in front no stored tab is selected, though `tabs.activeId` keeps its id.
+  const stripActiveId = agents.tab?.focused ? null : tabs.activeId;
+  const agentsTab = agents.tab ? { ...agents.tab, needsYou: agents.needsYou } : null;
+  const toggle = (
+    <SidebarToggle ref={sidebarToggleRef} sidebarCollapsed={sidebarCollapsed} onToggle={toggleSidebar} />
+  );
+
+  // The navigator comes first in the DOM, so Tab walks the sidebar, then the
+  // strip, then the page. AppShell places the parts by grid, not by order.
   return (
     <>
-      <AppShell.Header
-        withBorder={false}
-        style={{ display: 'flex', flexDirection: 'column', background: 'transparent' }}
-      >
-        <TitleBar
-          breadcrumb={
-            agents.breadcrumb ? (
-              <AgentsBreadcrumb crumbs={agents.breadcrumb} onNavigate={agents.onNavigate} />
-            ) : (
-            // No breadcrumb until the first list arrives, or with no Connection to name.
-            location && (
-              <LocationBreadcrumb
-                model={location}
-                active={active}
-                switcherProps={switcherProps}
-                caches={navigatorData.tree.caches}
-                loadDbs={(id) => void navigatorData.loadDbs(id)}
-                loadColls={(id, db) => void navigatorData.loadColls(id, db)}
-                onOpenCollection={(input, { newTab }) =>
-                  void tabs.openCollection({ ...input, reuseExisting: !newTab })
-                }
-                onChooseCollection={palette.openCollections}
-              />
-            ))
-          }
-          {...titleBarProps}
-        />
-        <TabStrip
-          tabs={tabs.tabs}
-          connections={connections}
-          // While the Agents tab is in front no stored tab is selected, though `tabs.activeId` keeps its id.
-          activeId={agents.tab?.focused ? null : tabs.activeId}
-          previewId={tabs.previewId}
-          onKeep={tabs.keepTab}
-          onOpenCollectionPicker={onOpenCollectionPicker}
-          onNewAggregation={(id) => {
-            const t = tabs.tabs.find((x) => x.id === id);
-            if (t?.kind === 'collection') {
-              void tabs.openAggregation({ connectionId: t.connectionId, dbName: t.dbName, collection: t.collection });
-            }
-          }}
-          onOpenNewScript={() => {
-            if (!scratchConnectionId) return;
-            void tabs.openScript({ connectionId: scratchConnectionId });
-          }}
-          canReopen={tabs.closedCount > 0}
-          onReopen={() => void reopenClosedTab(tabs, connections, connectionsLoading)}
-          onActivate={activate}
-          onClose={(id) => void closeTabGuarded(tabs, id)}
-          onReorder={(ids) => void tabs.reorder(ids)}
-          onTogglePin={(id) => {
-            const t = tabs.tabs.find((x) => x.id === id);
-            if (t) void tabs.setPinned(id, !t.pinned);
-          }}
-          onCloseMany={(ids, keepId) => void closeMany(ids, keepId)}
-          onReveal={reveal}
-          agentsTab={agents.tab}
-        />
-      </AppShell.Header>
-
       {/* DO NOT set `position` on AppShell.Navbar — Mantine's fixed-mode `top` offset becomes a layout shift under `position: relative`. Wrap the resize handle in an inner relative div instead. */}
       {/* `minHeight: 0` is load-bearing: without it the row inflates to the tree's full min-content height instead of scrolling internally. */}
       <AppShell.Navbar withBorder={false} style={{ minHeight: 0, minWidth: 0 }}>
@@ -278,6 +207,7 @@ export function ShellSection({
           style={{
             position: 'relative',
             height: '100%',
+            minHeight: 0,
             display: 'flex',
             flexDirection: 'column',
             overflow: 'visible',
@@ -287,16 +217,42 @@ export function ShellSection({
         >
           {!sidebarCollapsed && (
             <>
-              <AgentsModeSwitch mode={agents.mode} onChange={agents.onMode} needsYou={agents.needsYou} />
+              <NavTopRow toggle={toggle} mode={agents.mode} onMode={agents.onMode} needsYou={agents.needsYou} />
               {agents.mode === 'agents' ? (
                 agents.sidebar
               ) : (
-              // Fills what the mode switch leaves: the navigator's own `height: 100%`
-              // would take the whole column and run over the status bar.
+              // Fills what the top row leaves; the trigger row takes its own
+              // height and the navigator the rest, so neither runs past the
+              // navbar's bottom.
+              <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+              {/* The one trigger of the Switcher in the chrome (W01 §16.5): above the tree, Databases mode only. */}
+              {/* 34px with a rule under it: the same row height and line as the collection's sub-tab strip beside it. */}
+              <div
+                style={{
+                  height: 34,
+                  boxSizing: 'border-box',
+                  padding: '0 8px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  borderBottom: `1px solid ${themeVars.border}`,
+                  flexShrink: 0,
+                }}
+              >
+                <ConnectionSwitcher
+                  {...switcherProps}
+                  variant="nav"
+                  // Connect, then land on that Connection's root so the next keys walk its databases.
+                  onSwitch={(id) => {
+                    switcherProps.onSwitch(id);
+                    navigatorData.dispatch({ type: 'expandedConnSet', id });
+                    setNavigatorRevealRequest({ connectionId: id });
+                  }}
+                />
+              </div>
+              {/* The navigator sizes itself to `height: 100%`: this box is what that resolves against. */}
               <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
               <DbCollectionNavigator
                 connections={connections}
-                connectionsWithTabs={connectionsWithTabs}
                 focusedConnectionId={focusedConnection?.id ?? null}
                 activeDbName={active?.dbName ?? null}
                 activeCollection={active?.collection ?? null}
@@ -335,6 +291,7 @@ export function ShellSection({
                 onDialogRequestHandled={onNavigatorDialogHandled}
               />
               </div>
+              </div>
               )}
               <div
                 style={{
@@ -345,12 +302,14 @@ export function ShellSection({
                   width: 4,
                   zIndex: 3,
                   display: 'flex',
+                  // It runs up through the drag row: opt out, or its top drags the window instead of resizing.
+                  ...NO_DRAG,
                 }}
               >
                 <ResizeHandle
                   edge="left"
                   value={leftWidth}
-                  min={160}
+                  min={184}
                   max={560}
                   onChange={setLeftWidth}
                   onCommit={commitLeftWidth}
@@ -361,6 +320,98 @@ export function ShellSection({
           )}
         </div>
       </AppShell.Navbar>
+
+      <AppShell.Header withBorder={false} style={{ display: 'flex', flexDirection: 'column', background: 'transparent' }}>
+        <StripHeader
+          // Collapsed, the navigator's top row is gone: its inset and toggle lead the strip instead.
+          lead={
+            sidebarCollapsed ? (
+              <>
+                <TrafficLightInset />
+                {toggle}
+              </>
+            ) : null
+          }
+          controls={{
+            tabs: tabs.tabs,
+            connections,
+            activeId: stripActiveId,
+            agentsTab,
+            onActivate: activate,
+            onOpenCollectionPicker,
+            onOpenNewScript: () => {
+              if (!scratchConnectionId) return;
+              void tabs.openScript({ connectionId: scratchConnectionId });
+            },
+            onNewAggregation: (id) => {
+              const t = tabs.tabs.find((x) => x.id === id);
+              if (t?.kind === 'collection') {
+                void tabs.openAggregation({ connectionId: t.connectionId, dbName: t.dbName, collection: t.collection });
+              }
+            },
+            onOpenPalette: palette.toggle,
+            shellOpen,
+            shellAvailable: !!focusedConnection,
+            onToggleShell: () => setShellOpen((v) => !v),
+            onOpenSettings: () => settings.open(),
+            builderOpen: builderToggle.open,
+            builderAvailable: builderToggle.available,
+            onToggleBuilder: builderToggle.onToggle,
+          }}
+        >
+        <TabStrip
+          tabs={tabs.tabs}
+          connections={connections}
+          activeId={stripActiveId}
+          previewId={tabs.previewId}
+          onKeep={tabs.keepTab}
+          canReopen={tabs.closedCount > 0}
+          onReopen={() => void reopenClosedTab(tabs, connections, connectionsLoading)}
+          onActivate={activate}
+          onClose={(id) => void closeTabGuarded(tabs, id)}
+          onReorder={(ids) => void tabs.reorder(ids)}
+          onTogglePin={(id) => {
+            const t = tabs.tabs.find((x) => x.id === id);
+            if (t) void tabs.setPinned(id, !t.pinned);
+          }}
+          onCloseMany={(ids, keepId) => void closeMany(ids, keepId)}
+          onReveal={reveal}
+          agentsTab={agentsTab}
+          isView={(t) =>
+            t.kind === 'collection' && isViewCollection(navigatorData.tree, t.connectionId, t.dbName, t.collection)
+          }
+        />
+        </StripHeader>
+      </AppShell.Header>
+
     </>
   );
+}
+
+/**
+ * The sidebar toggle swaps places whenever the sidebar opens or closes:
+ * collapsing it unmounts the navigator's top row and mounts the toggle in the
+ * strip's lead, and expanding does the reverse. When the toggle held focus (it
+ * was pressed, or ⌘B came while it was focused), focus follows to its
+ * replacement rather than falling to `<body>`. Focus anywhere else stays put.
+ *
+ * Holding focus is tracked by `focusin`, not blur: removing a focused node
+ * fires no `focusin`, so the mark survives the unmount it is needed for.
+ */
+function useSidebarToggleFocus(sidebarCollapsed: boolean) {
+  const toggleRef = React.useRef<HTMLButtonElement>(null);
+  const toggleHeldFocus = React.useRef(false);
+  React.useEffect(() => {
+    const onFocusIn = (e: FocusEvent) => {
+      toggleHeldFocus.current = e.target !== null && e.target === toggleRef.current;
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
+  }, []);
+  React.useLayoutEffect(() => {
+    if (!toggleHeldFocus.current) return;
+    const lost = document.activeElement === null || document.activeElement === document.body;
+    if (lost) toggleRef.current?.focus();
+  }, [sidebarCollapsed]);
+  return toggleRef;
 }

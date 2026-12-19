@@ -1,13 +1,19 @@
 import React from 'react';
-import { ActionIcon, Button, Checkbox, Menu, NativeSelect, TextInput, UnstyledButton } from '@mantine/core';
+import { ActionIcon, Button, Checkbox, Menu, NativeSelect, Switch, TextInput, UnstyledButton } from '@mantine/core';
 import { IconDots } from '@tabler/icons-react';
+import { api, getErrorMessage } from '../../api/atelier';
+import { notify } from '../../theme/notifications';
 import { themeVars } from '../../theme/themeVars';
 import type { AgentAccessState, AgentSessionRow, AgentSessionSort } from '@shared/types';
 import { endReasonWords, shortId } from './activityRow';
 import { AgentTokenDialogs } from './AgentTokenDialogs';
-import { sessionWhere, type AgentsPage } from './agentsPage';
+import { sessionWhere, type AgentsPage, type AgentsPageView } from './agentsPage';
 import { ago, clock, dayAndClock, dayWord, ranFor } from './agentsTime';
 import { ClearSessionsDialog } from './ClearSessionsDialog';
+import { deleteUnreviewedLabel } from './noteProposalView';
+import { UnreviewedNotesDialog } from './UnreviewedNotesDialog';
+import { unreviewedTotal, useUnreviewedNotes } from './unreviewedNotesStore';
+import { useDeleteUnreviewed } from './useDeleteUnreviewed';
 import { callCountParts, overlayLive, sessionsHeader } from './sessionList';
 import { useAgentSessions } from './useAgentSessions';
 import { useAgentTokenActions } from './useAgentTokenActions';
@@ -42,20 +48,28 @@ export function AgentPage({
   page,
   state,
   onNavigate,
+  view,
+  onViewChange,
 }: {
   page: Extract<AgentsPage, { kind: 'agent' }>;
   state: AgentAccessState;
   onNavigate: (page: AgentsPage) => void;
+  /** How the page was left, and where it records that (X30 §5). */
+  view?: AgentsPageView;
+  onViewChange?: (patch: Partial<AgentsPageView>) => void;
 }) {
   const now = useNow();
   const token = state.tokens.find((t) => t.id === page.tokenId);
   const liveSessions = state.sessions.filter((s) => s.tokenId === page.tokenId);
   const liveIds = liveSessions.map((s) => s.id);
-  const [sort, setSort] = React.useState<AgentSessionSort>('started');
-  const [hideEmpty, setHideEmpty] = React.useState(true);
-  const [hasProblems, setHasProblems] = React.useState(false);
-  const [folderInput, setFolderInput] = React.useState('');
-  const [folder, setFolder] = React.useState('');
+  const kept = view?.sessionFilters;
+  const [sort, setSort] = React.useState<AgentSessionSort>(view?.sort ?? 'started');
+  const [hideEmpty, setHideEmpty] = React.useState(kept?.hideEmpty ?? true);
+  const [hasProblems, setHasProblems] = React.useState(kept?.hasProblems ?? false);
+  const [folderInput, setFolderInput] = React.useState(kept?.folder ?? '');
+  const [folder, setFolder] = React.useState(kept?.folder ?? '');
+  // The sort and filters outlive the page, so coming back finds them as they were left.
+  React.useEffect(() => onViewChange?.({ sort, sessionFilters: { hideEmpty, hasProblems, folder } }), [sort, hideEmpty, hasProblems, folder, onViewChange]);
   const [clearing, setClearing] = React.useState(false);
   React.useEffect(() => {
     const timer = setTimeout(() => setFolder(folderInput.trim()), FOLDER_DEBOUNCE_MS);
@@ -63,6 +77,20 @@ export function AgentPage({
   }, [folderInput]);
   const sessions = useAgentSessions(page.tokenId, liveSessions, { sort, hideEmpty, hasProblems, folder });
   const actions = useAgentTokenActions();
+  const unreviewed = useUnreviewedNotes();
+  const [reviewingNotes, setReviewingNotes] = React.useState(false);
+  const [trusting, setTrusting] = React.useState(false);
+  // The shared list moves with each Keep and Delete; the count the state carries is the fallback until it is read.
+  const unreviewedCount = unreviewed.loaded ? unreviewedTotal(unreviewed, page.tokenId) : (token?.unreviewedNoteCount ?? 0);
+  const deleteUnreviewed = useDeleteUnreviewed(page.tokenId, token?.name ?? 'This Agent', unreviewedCount);
+  // Turning it on asks in main's own dialog; a cancelled dialog leaves it off.
+  const setTrust = (allow: boolean) => {
+    setTrusting(true);
+    api.agentAccess
+      .setNoteTrust({ tokenId: page.tokenId, allow })
+      .catch((err: unknown) => notify.error(getErrorMessage(err, 'Could not change this setting.')))
+      .finally(() => setTrusting(false));
+  };
 
   if (!token) {
     return (
@@ -85,7 +113,7 @@ export function AgentPage({
           </div>
         </div>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: themeVars.gapXs, flexWrap: 'wrap' }}>
-          <Button size="xs" variant="default" onClick={() => actions.askCopySetup(token)}>
+          <Button size="xs" variant="default" onClick={() => onNavigate({ kind: 'connect', tokenId: token.id })}>
             Copy setup again…
           </Button>
           <Button size="xs" variant="default" onClick={() => actions.askRename(token)}>
@@ -96,6 +124,36 @@ export function AgentPage({
           </Button>
         </div>
       </div>
+
+      <section aria-labelledby="agent-notes-heading" data-testid="agent-notes" style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: T.r, padding: '12px 16px' }}>
+        <h2 id="agent-notes-heading" style={{ margin: 0, fontSize: T.fsMd, fontWeight: 600 }}>
+          Notes
+        </h2>
+        <div style={{ marginTop: themeVars.gapSm }}>
+          <Switch
+            label="Save Notes without asking"
+            description="Its Notes are saved marked Unreviewed, only where no Note exists. You can keep, edit or delete each one."
+            checked={token.saveNotesUnreviewed}
+            disabled={trusting}
+            onChange={(e) => setTrust(e.currentTarget.checked)}
+          />
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: themeVars.gapSm, flexWrap: 'wrap', marginTop: themeVars.gapSm, fontSize: T.fsSm, color: T.textMuted }}>
+          <span data-testid="agent-unreviewed-count">{unreviewedCount} unreviewed {unreviewedCount === 1 ? 'note' : 'notes'}</span>
+          <Button size="compact-xs" variant="default" disabled={unreviewedCount === 0} onClick={() => setReviewingNotes(true)}>
+            Review
+          </Button>
+          <Button
+            size="compact-xs"
+            variant="outline"
+            color="red"
+            disabled={unreviewedCount === 0 || deleteUnreviewed.busy}
+            onClick={() => void deleteUnreviewed.run()}
+          >
+            {deleteUnreviewedLabel(unreviewedCount)}
+          </Button>
+        </div>
+      </section>
 
       <section aria-labelledby="agent-sessions-heading" style={{ background: T.surface, border: `1px solid ${T.border}`, borderRadius: T.r }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: themeVars.gapSm, padding: '12px 16px 6px', flexWrap: 'wrap' }}>
@@ -245,6 +303,7 @@ export function AgentPage({
           </div>
         )}
       </section>
+      {reviewingNotes && <UnreviewedNotesDialog tokenId={token.id} agent={token.name} onClose={() => setReviewingNotes(false)} />}
       {clearing && <ClearSessionsDialog tokenId={token.id} onClose={() => setClearing(false)} onCleared={sessions.reload} />}
       <AgentTokenDialogs actions={actions} />
     </div>

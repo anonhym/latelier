@@ -4,6 +4,7 @@ import type { AuditRepo } from '../db/repositories/AuditRepo.ts';
 import type { AgentReadLogRepo } from '../db/repositories/AgentReadLogRepo.ts';
 import type { AgentSessionRepo } from '../db/repositories/AgentSessionRepo.ts';
 import type { AgentProposalRepo } from '../db/repositories/AgentProposalRepo.ts';
+import type { AgentNoteProposalRepo } from '../db/repositories/AgentNoteProposalRepo.ts';
 import type { AppStateService } from './AppStateService.ts';
 
 const MAINTENANCE_KEY = 'maintenance.lastRunAt';
@@ -15,6 +16,8 @@ const AGENT_READ_LOG_RETENTION_DAYS = 90;
 const AGENT_SESSION_RETENTION_DAYS = 90;
 /** Decided Proposals are kept as long as the log that explains them (X28 §2). */
 const AGENT_PROPOSAL_RETENTION_DAYS = 90;
+/** Decided and expired Note Proposals go 90 days after `decided_at`, as X28's do; Notes themselves are never pruned (X31 §2). */
+const AGENT_NOTE_PROPOSAL_RETENTION_DAYS = 90;
 
 export class MaintenanceService {
   private recentRepo: RecentQueryRepo;
@@ -23,6 +26,7 @@ export class MaintenanceService {
   private agentReadLogRepo: AgentReadLogRepo;
   private agentSessionRepo: Pick<AgentSessionRepo, 'deleteEndedOlderThan'>;
   private agentProposalRepo: Pick<AgentProposalRepo, 'expireDue' | 'deleteDecidedOlderThan'>;
+  private agentNoteProposalRepo: Pick<AgentNoteProposalRepo, 'expireDue' | 'deleteDecidedOlderThan'>;
   private checkpoint: () => void;
   constructor(deps: {
     recentRepo: RecentQueryRepo;
@@ -31,6 +35,7 @@ export class MaintenanceService {
     agentReadLogRepo: AgentReadLogRepo;
     agentSessionRepo: Pick<AgentSessionRepo, 'deleteEndedOlderThan'>;
     agentProposalRepo: Pick<AgentProposalRepo, 'expireDue' | 'deleteDecidedOlderThan'>;
+    agentNoteProposalRepo: Pick<AgentNoteProposalRepo, 'expireDue' | 'deleteDecidedOlderThan'>;
     /** Flushes purged pages out of the WAL; owns reporting a blocked checkpoint. */
     checkpoint: () => void;
   }) {
@@ -40,6 +45,7 @@ export class MaintenanceService {
     this.agentReadLogRepo = deps.agentReadLogRepo;
     this.agentSessionRepo = deps.agentSessionRepo;
     this.agentProposalRepo = deps.agentProposalRepo;
+    this.agentNoteProposalRepo = deps.agentNoteProposalRepo;
     this.checkpoint = deps.checkpoint;
   }
 
@@ -66,5 +72,8 @@ export class MaintenanceService {
     // Expired first, so a Proposal past its 30 days starts its 90 from today rather than lingering open.
     this.agentProposalRepo.expireDue(new Date(now).toISOString());
     this.agentProposalRepo.deleteDecidedOlderThan(AGENT_PROPOSAL_RETENTION_DAYS);
+    // The same order for Note Proposals: one past its 30 days is expired today, then counts its 90.
+    this.agentNoteProposalRepo.expireDue(new Date(now).toISOString());
+    this.agentNoteProposalRepo.deleteDecidedOlderThan(AGENT_NOTE_PROPOSAL_RETENTION_DAYS);
   }
 }

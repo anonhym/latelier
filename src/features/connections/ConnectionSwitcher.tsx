@@ -64,15 +64,6 @@ import type { ConnectionSummary } from '@shared/types';
  */
 export interface ConnectionSwitcherProps {
   connections: ConnectionSummary[];
-  /**
-   * X16.4 — the trigger's subject alone: the Focused Tab's Connection, or
-   * with no tab in front the most recently connected Open Connection (§13.2),
-   * so the trigger reads "Select a connection" only when none is open. It is
-   * deliberately *not* what marks the rows: several Connections
-   * can be open at once (§4.6), so "is this one connected" is a per-row fact
-   * the row reads off its own `status`.
-   */
-  focusedConnectionId: string | null;
   /** Connects the Connection. Opens no tab — §4.6. */
   onSwitch: (id: string) => void;
   /** ⌘↵ / the management screen for one Connection. Closes the popover. */
@@ -97,19 +88,19 @@ export interface ConnectionSwitcherProps {
    *
    * Also carries this instance's own trigger element, so the table can
    * return focus to the trigger that actually opened it when it closes.
-   * Both variants (`title` in the TitleBar, `cta` in the Data View's empty
+   * Both variants (`nav` over the navigator, `cta` in the Data View's empty
    * state) can be mounted at once — a selector matching "the Switcher
    * trigger" can't tell which one a keyboard user actually used.
    */
   onExpand: (query: string, trigger: HTMLElement | null) => void;
   /**
-   * `'title'` (default) is the first segment of the title-bar breadcrumb
-   * (§13.2). `'cta'` renders the same popover behind a full-size
-   * call-to-action button; the Data View's empty state uses it so the
-   * Switcher is reachable from there too (ADR 0001: "both open the
-   * switcher").
+   * `'nav'` (default) is the navigator's own `+ Open connection` row, a
+   * full-width button over the tree with a search icon on its right: the one
+   * trigger in the chrome (W01 §16.5). `'cta'` renders the same popover behind
+   * a full-size call-to-action button; the Data View's empty state uses it so the Switcher is reachable
+   * from there too (ADR 0001: "both open the switcher").
    */
-  variant?: 'title' | 'cta';
+  variant?: 'cta' | 'nav';
   /** Opens the add-connection form, from the footer's `+ New connection`. */
   onAdd?: () => void;
 }
@@ -330,14 +321,13 @@ function ConnectionRow({
 
 export function ConnectionSwitcher({
   connections,
-  focusedConnectionId,
   onSwitch,
   onManage,
   onDisconnect,
   onEdit,
   onDelete,
   onExpand,
-  variant = 'title',
+  variant = 'nav',
   onAdd,
 }: ConnectionSwitcherProps) {
   const T = themeVars;
@@ -351,13 +341,6 @@ export function ConnectionSwitcher({
   const searchRef = React.useRef<HTMLInputElement>(null);
   const wasOpenRef = React.useRef(false);
   const keyboardMoveRef = React.useRef(false);
-
-  const focusedConnection = connections.find((c) => c.id === focusedConnectionId) ?? null;
-  // the title trigger's status ring + accessible-name suffix. `null`
-  // when no tab is open: there is no Connection to show or announce.
-  const focusedPresentation = focusedConnection
-    ? STATUS_PRESENTATION[focusedConnection.status]
-    : null;
 
   const { pinnedIds } = usePinnedConnections(connections);
   const filtered = React.useMemo(
@@ -635,21 +618,39 @@ export function ConnectionSwitcher({
       width={380}
     >
       <Popover.Target>
-        {variant === 'cta' ? (
+        {variant === 'nav' ? (
+          // The navigator's row: a fixed name, as with the cta variant, so a
+          // query for the trigger resolves to exactly one match. The Focused
+          // Connection is the status bar's to state, not this control's.
+          <Button
+            ref={triggerRef}
+            variant="subtle"
+            color="gray"
+            size="compact-sm"
+            fullWidth
+            justify="space-between"
+            aria-label="Open connection"
+            onClick={() => handleOpenChange(!opened)}
+            rightSection={
+              <span aria-hidden style={{ display: 'flex', color: T.textMuted }}>
+                {I.search}
+              </span>
+            }
+            styles={{ root: { color: T.text }, label: { fontWeight: 500 } }}
+          >
+            + Open connection
+          </Button>
+        ) : (
           // the Data View's empty-state trigger (ADR 0001: "the
           // Switcher [is reachable] from both the empty state and the
-          // TitleBar"). Same popover, same handlers as the title variant —
+          // navigator"). Same popover, same handlers as the nav variant —
           // only the button chrome differs, so the two entry points can never
           // disagree about what opening "the Switcher" means.
           //
           // The caller only ever mounts this variant inside the empty state,
           // which itself only renders when no tab is open and nothing is
-          // connected — so unlike the title variant, there is no
-          // "Connection: <name>" case to announce here. A fixed name (rather
-          // than deriving one from `focusedConnection`, which would collide
-          // with the title variant's own accessible name whenever both are on
-          // screen) is what lets a query for either trigger resolve to
-          // exactly one match.
+          // connected. Its fixed name, unlike the nav row's, is what lets a
+          // query for either trigger resolve to exactly one match.
           <Button
             ref={triggerRef}
             variant="light"
@@ -663,66 +664,6 @@ export function ConnectionSwitcher({
             }
           >
             Select a connection
-          </Button>
-        ) : (
-          <Button
-            ref={triggerRef}
-            // Drawn as a breadcrumb segment, not a pill: it is part of the
-            // location, the same popover on the same anchor.
-            variant="subtle"
-            color="gray"
-            size="compact-xs"
-            // Without this the accessible name is bare user data — a screen
-            // reader announces "Prod, button" with no hint that it opens a
-            // Connection picker, and with nothing selected it announces just
-            // "none selected". The Focused Tab's Connection stays in the
-            // name because it is this control's value, the way a combobox
-            // announces its selection. The status sentence is folded in here
-            // rather than left to a visually-hidden child: once `aria-label`
-            // is set, an element's accessible name comes from that attribute
-            // alone — assistive tech never falls back to reading its content
-            // — so status has to ride the label itself to reach anyone who
-            // can't see the ring. Still starts with "Connection: <name>", so
-            // the `/^Connection:/` and `Connection: ${name}` e2e locators
-            // (Playwright's string match is "contains", not "equals") match
-            // unchanged.
-            aria-label={
-              focusedConnection
-                ? `Connection: ${focusedConnection.name}. ${focusedPresentation!.spoken}${
-                    focusedConnection.readOnly ? '. Read-only connection' : ''
-                  }`
-                : 'Connection: none selected'
-            }
-            onClick={() => handleOpenChange(!opened)}
-            leftSection={
-              focusedConnection ? (
-                <span
-                  aria-hidden
-                  style={{
-                    width: 9,
-                    height: 9,
-                    borderRadius: '50%',
-                    background: focusedConnection.color,
-                    // Status rides the ring, not a second dot — same
-                    // reasoning as the row-edge band: one dot per row,
-                    // status is its halo.
-                    boxShadow: `0 0 0 2px color-mix(in srgb, ${focusedPresentation!.band} 30%, transparent)`,
-                  }}
-                />
-              ) : undefined
-            }
-            rightSection={
-              focusedConnection?.readOnly ? (
-                <span aria-hidden title="Read-only connection" style={{ display: 'flex', color: T.textMuted }}>
-                  {I.lock}
-                </span>
-              ) : undefined
-            }
-            styles={{ root: { color: T.text }, label: { fontWeight: 500 } }}
-          >
-            {/* ADR 0001's "Select a connection" copy: only for the state it
-                describes, saved Connections with none open. */}
-            {focusedConnection?.name ?? 'Select a connection'}
           </Button>
         )}
       </Popover.Target>

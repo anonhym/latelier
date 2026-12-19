@@ -1,19 +1,26 @@
 // X30 §10.1: a toast per new Needs you item in Databases mode, updated in
-// place, folded from the fourth request, none in Agents mode.
+// place, folded from the fourth request or Proposal, none in Agents mode.
 import { describe, expect, it } from 'vitest';
-import type { AgentConnectionRequest } from '@shared/types';
+import type { AgentConnectionRequest, AgentQueryRequest } from '@shared/types';
 import {
   FOLD_AT,
   INITIAL_TOASTS,
   foldTitle,
+  noteProposalFoldTitle,
+  hideNoteProposalToasts,
+  hideProposalToasts,
+  hideQueryToasts,
   hideRequestToasts,
   hideToast,
+  proposalFoldTitle,
+  queryFoldTitle,
   stepToasts,
   toastCards,
   type ToastState,
 } from '../../src/features/agents/agentToasts';
 import { needsYouItems, type NeedsYouItem } from '../../src/features/agents/needsYou';
 import { proposal } from '../helpers/agentProposalFixture';
+import { noteProposal, unreviewedNote } from '../helpers/noteProposalFixture';
 
 const NOW = Date.parse('2026-11-27T12:00:00.000Z');
 const at = (m: number) => new Date(NOW - m * 60_000).toISOString();
@@ -35,8 +42,24 @@ const request = (sessionId: string, over: Partial<AgentConnectionRequest> = {}):
   ...over,
 });
 
-const items = (requests: AgentConnectionRequest[], proposals = [] as ReturnType<typeof proposal>[]): NeedsYouItem[] =>
-  needsYouItems({ connectionRequests: requests }, NOW, proposals, []);
+const queryRequest = (id: string, over: Partial<AgentQueryRequest> = {}): AgentQueryRequest => ({
+  id,
+  sessionId: 's1',
+  tokenName: 'laptop-claude',
+  clientName: 'claude-code',
+  folder: null,
+  connectionId: 'c-shop',
+  connectionName: 'Shop (prod)',
+  database: 'shop',
+  collection: 'orders',
+  kind: 'find',
+  reason: null,
+  createdAt: at(5),
+  ...over,
+});
+
+const items = (requests: AgentConnectionRequest[], proposals = [] as ReturnType<typeof proposal>[], queries: AgentQueryRequest[] = []): NeedsYouItem[] =>
+  needsYouItems({ connectionRequests: requests, queryRequests: queries }, NOW, proposals, []);
 
 const step = (prev: ToastState, list: NeedsYouItem[], over: { needsYouVisible?: boolean; proposalsLoaded?: boolean } = {}) =>
   stepToasts(prev, { items: list, needsYouVisible: over.needsYouVisible ?? false, proposalsLoaded: over.proposalsLoaded ?? true });
@@ -197,6 +220,110 @@ describe('toastCards', () => {
     expect(toastCards(s, all, false)).toEqual([expect.objectContaining({ kind: 'proposal' }), { kind: 'fold', key: 'fold', count: 4 }]);
   });
 
+  describe('Proposal toasts', () => {
+    const proposals = (n: number, agent: (i: number) => string = () => 'laptop-claude') =>
+      Array.from({ length: n }, (_, i) =>
+        proposal({ id: `p${i}`, createdAt: at(30 - i), backers: [{ ...proposal().backers[0]!, tokenName: agent(i) }] }),
+      );
+    const opened = (list: ReturnType<typeof proposal>[], requests: AgentConnectionRequest[] = []) => {
+      const empty = step(INITIAL_TOASTS, [], { proposalsLoaded: true });
+      const all = items(requests, list);
+      return { state: step(empty, all), all };
+    };
+
+    it('folds from the fourth into one card counting them, from one Agent', () => {
+      const three = opened(proposals(3));
+      expect(toastCards(three.state, three.all, false).map((c) => c.kind)).toEqual(['proposal', 'proposal', 'proposal']);
+      const four = opened(proposals(4));
+      expect(toastCards(four.state, four.all, false)).toEqual([{ kind: 'proposal-fold', key: 'proposal-fold', count: 4, agent: 'laptop-claude' }]);
+    });
+
+    it('names no Agent when the burst spans several', () => {
+      const { state, all } = opened(proposals(4, (i) => (i === 0 ? 'ci-bot' : 'laptop-claude')));
+      expect(toastCards(state, all, false)).toEqual([{ kind: 'proposal-fold', key: 'proposal-fold', count: 4, agent: null }]);
+    });
+
+    it('titles the fold by Agent, or by count alone when mixed', () => {
+      expect(proposalFoldTitle(4, 'laptop-claude')).toBe('4 Proposals from laptop-claude');
+      expect(proposalFoldTitle(5, null)).toBe('5 Agent Proposals');
+    });
+
+    it('folds apart from requests: three requests and four Proposals fold only the Proposals', () => {
+      const { state, all } = opened(proposals(4), ['s1', 's2', 's3'].map((id) => request(id)));
+      expect(toastCards(state, all, false).map((c) => c.kind).sort((a, b) => a.localeCompare(b))).toEqual(['proposal-fold', 'request', 'request', 'request']);
+    });
+
+    it('folds each kind at its own threshold when both are over it', () => {
+      const { state, all } = opened(proposals(4), ['s1', 's2', 's3', 's4'].map((id) => request(id)));
+      const kinds = toastCards(state, all, false).map((c) => c.kind);
+      expect(kinds.sort((a, b) => a.localeCompare(b))).toEqual(['fold', 'proposal-fold']);
+    });
+
+    it('puts the fold where the newest Proposal toast stood', () => {
+      let s = step(INITIAL_TOASTS, [], { proposalsLoaded: true });
+      const requests = [request('s1')];
+      const first = items(requests, proposals(4));
+      s = step(s, first);
+      // The Proposals are older than both requests, so the fold sits below them.
+      const later = items([request('s1'), request('s2', { lastAt: at(0) })], proposals(4));
+      s = step(s, later);
+      expect(toastCards(s, later, false).map((c) => c.kind)).toEqual(['request', 'request', 'proposal-fold']);
+    });
+
+    it('hides only the Proposal toasts when the fold is opened or dismissed', () => {
+      const { state, all } = opened(proposals(4), [request('s1')]);
+      const hidden = hideProposalToasts(state, all);
+      expect(hidden.open).toEqual(['s1\u0000c-shop']);
+      expect(hideProposalToasts(hidden, all)).toBe(hidden);
+      expect(hideRequestToasts(state, all).open.every((k) => k.startsWith('proposal:'))).toBe(true);
+    });
+  });
+
+  describe('Query request toasts (X30 §20.3)', () => {
+    const queries = (n: number, agent: (i: number) => string = () => 'laptop-claude') =>
+      Array.from({ length: n }, (_, i) => queryRequest(`q${i}`, { createdAt: at(30 - i), tokenName: agent(i) }));
+    const opened = (list: AgentQueryRequest[], requests: AgentConnectionRequest[] = []) => {
+      const empty = step(INITIAL_TOASTS, [], { proposalsLoaded: true });
+      const all = items(requests, [], list);
+      return { state: step(empty, all), all };
+    };
+
+    it('toasts each one as a card of its own, drawn from its item', () => {
+      const { state, all } = opened(queries(1));
+      const [card] = toastCards(state, all, false);
+      expect(card).toMatchObject({ kind: 'query', key: 'query:q0' });
+      expect(card?.kind === 'query' && card.item.namespace).toBe('shop.orders');
+    });
+
+    it('folds from the fourth into one card, from one Agent or from several', () => {
+      const three = opened(queries(3));
+      expect(toastCards(three.state, three.all, false).map((c) => c.kind)).toEqual(['query', 'query', 'query']);
+      const four = opened(queries(4));
+      expect(toastCards(four.state, four.all, false)).toEqual([{ kind: 'query-fold', key: 'query-fold', count: 4, agent: 'laptop-claude' }]);
+      const mixed = opened(queries(4, (i) => (i === 0 ? 'ci-bot' : 'laptop-claude')));
+      expect(toastCards(mixed.state, mixed.all, false)).toEqual([{ kind: 'query-fold', key: 'query-fold', count: 4, agent: null }]);
+    });
+
+    it('titles the fold by Agent, or by count alone when mixed', () => {
+      expect(queryFoldTitle(4, 'laptop-claude')).toBe('4 queries from laptop-claude');
+      expect(queryFoldTitle(5, null)).toBe('5 Agent queries');
+    });
+
+    it('folds apart from requests: three requests and four queries fold only the queries', () => {
+      const { state, all } = opened(queries(4), ['s1', 's2', 's3'].map((id) => request(id)));
+      expect(toastCards(state, all, false).map((c) => c.kind).sort((a, b) => a.localeCompare(b))).toEqual(['query-fold', 'request', 'request', 'request']);
+    });
+
+    it('hides only the query toasts when the fold is opened or dismissed', () => {
+      const { state, all } = opened(queries(4), [request('s1')]);
+      const hidden = hideQueryToasts(state, all);
+      expect(hidden.open).toEqual(['s1\u0000c-shop']);
+      expect(hideQueryToasts(hidden, all)).toBe(hidden);
+      expect(hideRequestToasts(state, all).open.every((k) => k.startsWith('query:'))).toBe(true);
+      expect(hideProposalToasts(state, all)).toBe(state);
+    });
+  });
+
   it('skips a toast whose item is gone', () => {
     const one = items([request('s1')]);
     const s = step(INITIAL_TOASTS, one);
@@ -222,5 +349,125 @@ describe('hideRequestToasts', () => {
     const hidden = hideRequestToasts(s, all);
     expect(keysOf(hidden, all)).toEqual(['proposal:p']);
     expect(hideRequestToasts(hidden, all)).toBe(hidden);
+  });
+});
+
+describe('Note Proposal toasts', () => {
+  const notes = (...ids: string[]) =>
+    needsYouItems(null, NOW, [], [], { noteProposals: ids.map((id, i) => noteProposal({ id, createdAt: at(i + 1) })) });
+  const stepNotes = (prev: ToastState, list: NeedsYouItem[], over: { notesLoaded?: boolean; needsYouVisible?: boolean } = {}) =>
+    stepToasts(prev, { items: list, needsYouVisible: over.needsYouVisible ?? false, proposalsLoaded: true, noteProposalsLoaded: over.notesLoaded });
+
+  it('baselines the ones open at launch, and toasts a new one after', () => {
+    let s = stepNotes(INITIAL_TOASTS, notes('old'));
+    expect(s.open).toEqual([]);
+    expect(s.noteProposalsBaselined).toBe(true);
+    s = stepNotes(s, notes('new', 'old'));
+    expect(s.open).toEqual(['note-proposal:new']);
+    expect(toastCards(s, notes('new', 'old'), false).map((c) => c.kind)).toEqual(['note-proposal']);
+  });
+
+  it('waits for the Note Proposals list, whatever the Proposals list did', () => {
+    // The Proposals landed; the Note Proposals did not: the one in the list is not yet a new one.
+    let s = stepNotes(INITIAL_TOASTS, notes('old'), { notesLoaded: false });
+    expect(s.open).toEqual([]);
+    expect(s.noteProposalsBaselined).toBe(false);
+    s = stepNotes(s, notes('old'), { notesLoaded: true });
+    expect(s.open).toEqual([]);
+    expect(s.noteProposalsBaselined).toBe(true);
+  });
+
+  it('does not wait when no Note Proposal list is kept', () => {
+    const s = stepToasts(INITIAL_TOASTS, { items: [], needsYouVisible: false, proposalsLoaded: true });
+    expect(s.noteProposalsBaselined).toBe(true);
+  });
+
+  it('is seen, never toasted, while Needs you is on screen', () => {
+    const base = stepNotes(INITIAL_TOASTS, []);
+    const s = stepNotes(base, notes('n1'), { needsYouVisible: true });
+    expect(s.open).toEqual([]);
+    expect(s.seen.has('note-proposal:n1')).toBe(true);
+  });
+
+  it('never toasts an Unreviewed group, nor keeps it as seen', () => {
+    const base = stepNotes(INITIAL_TOASTS, []);
+    const list = needsYouItems(null, NOW, [], [], { unreviewedNotes: [unreviewedNote()] });
+    const s = stepNotes(base, list);
+    expect(s.open).toEqual([]);
+    expect(s.seen.size).toBe(0);
+    expect(toastCards({ ...s, open: ['unreviewed:t1'] }, list, false)).toEqual([]);
+  });
+
+  it('shows one Note Proposal as its own toast, and folds two or more from one Agent into one card', () => {
+    const one = notes('n1');
+    expect(toastCards(stepNotes(stepNotes(INITIAL_TOASTS, []), one), one, false).map((c) => c.kind)).toEqual(['note-proposal']);
+    const two = notes('n2', 'n1');
+    const cards = toastCards(stepNotes(stepNotes(INITIAL_TOASTS, []), two), two, false);
+    expect(cards).toEqual([{ kind: 'note-proposal-fold', key: 'note-proposal-fold:t1', count: 2, agent: 'laptop-claude', tokenId: 't1' }]);
+  });
+
+  it('folds each Agent apart, so a lone Agent keeps its own toast beside another\'s fold', () => {
+    const list = needsYouItems(null, NOW, [], [], {
+      noteProposals: [
+        noteProposal({ id: 'a', tokenId: 'tA', tokenName: 'alpha', createdAt: at(1) }),
+        noteProposal({ id: 'b', tokenId: 'tB', tokenName: 'beta', createdAt: at(2) }),
+        noteProposal({ id: 'c', tokenId: 'tA', tokenName: 'alpha', createdAt: at(3) }),
+      ],
+    });
+    const s = stepNotes(stepNotes(INITIAL_TOASTS, []), list);
+    expect(toastCards(s, list, false).map((c) => (c.kind === 'note-proposal-fold' ? `fold:${c.tokenId}:${c.count}` : c.kind))).toEqual(['fold:tA:2', 'note-proposal']);
+  });
+
+  it('leaves requests and Proposals alone beside a Note Proposal fold', () => {
+    const list = [...items([request('s1')]), ...notes('n2', 'n1')];
+    const s = stepNotes(stepNotes(INITIAL_TOASTS, []), list);
+    expect(toastCards(s, list, false).map((c) => c.kind).sort((x, y) => x.localeCompare(y))).toEqual(['note-proposal-fold', 'request']);
+  });
+
+  it('titles the fold, and hides only that Agent\'s Note Proposal toasts', () => {
+    expect(noteProposalFoldTitle(4, 'laptop-claude')).toBe('4 Note Proposals from laptop-claude');
+    const list = [
+      ...items([request('s1')]),
+      ...needsYouItems(null, NOW, [], [], {
+        noteProposals: [
+          noteProposal({ id: 'a', tokenId: 'tA', createdAt: at(1) }),
+          noteProposal({ id: 'b', tokenId: 'tB', createdAt: at(2) }),
+        ],
+      }),
+    ];
+    let s = stepNotes(INITIAL_TOASTS, []);
+    s = stepNotes(s, list);
+    expect(s.open).toHaveLength(3);
+    expect(hideNoteProposalToasts(s, list, 'tA').open).toEqual(['s1\u0000c-shop', 'note-proposal:b']);
+    const none = stepNotes(INITIAL_TOASTS, []);
+    expect(hideNoteProposalToasts(none, list, 'tA')).toBe(none);
+  });
+});
+
+describe('Query request and Note Proposal toasts together', () => {
+  const both = () => [
+    ...items(
+      [],
+      [],
+      ['q1', 'q2', 'q3', 'q4'].map((id, i) => queryRequest(id, { createdAt: at(i + 1) })),
+    ),
+    ...needsYouItems(null, NOW, [], [], { noteProposals: [noteProposal({ id: 'n1', createdAt: at(6) }), noteProposal({ id: 'n2', createdAt: at(7) })] }),
+  ];
+  const stepBoth = (prev: ToastState, list: NeedsYouItem[]) => stepToasts(prev, { items: list, needsYouVisible: false, proposalsLoaded: true, noteProposalsLoaded: true });
+
+  it('folds each kind by its own rule, side by side', () => {
+    const list = both();
+    const s = stepBoth(stepBoth(INITIAL_TOASTS, []), list);
+    expect(toastCards(s, list, false)).toEqual([
+      { kind: 'query-fold', key: 'query-fold', count: 4, agent: 'laptop-claude' },
+      { kind: 'note-proposal-fold', key: 'note-proposal-fold:t1', count: 2, agent: 'laptop-claude', tokenId: 't1' },
+    ]);
+  });
+
+  it('hides one kind without the other', () => {
+    const list = both();
+    const s = stepBoth(stepBoth(INITIAL_TOASTS, []), list);
+    expect(hideQueryToasts(s, list).open).toEqual(['note-proposal:n1', 'note-proposal:n2']);
+    expect(hideNoteProposalToasts(s, list, 't1').open).toEqual(['query:q1', 'query:q2', 'query:q3', 'query:q4']);
   });
 });

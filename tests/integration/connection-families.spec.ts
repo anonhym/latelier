@@ -15,6 +15,7 @@ import { ReferenceRulesService } from '../../electron/services/ReferenceRulesSer
 import { ConflictError, NotFoundError, ValidationError } from '../../electron/errors';
 import { createTempDb, loadMigrationsFromDisk, type TempDb } from '../helpers/db';
 import type { MongoPool } from '../../electron/mongo/MongoPool';
+import { createNotes } from '../helpers/notes';
 
 function addConnection(db: Database, id: string, name: string): void {
   const now = new Date().toISOString();
@@ -148,7 +149,7 @@ describe('FamilyService and RowSummaryService', () => {
     familyRepo = new FamilyRepo(tmp.db);
     rulesRepo = new ReferenceRulesRepo(tmp.db);
     summaryRepo = new RowSummaryRepo(tmp.db);
-    families = new FamilyService(familyRepo, rulesRepo, summaryRepo);
+    families = new FamilyService(familyRepo, rulesRepo, summaryRepo, createNotes(tmp.db).svc);
     rowSummaries = new RowSummaryService(summaryRepo, familyRepo);
     rules = new ReferenceRulesService(rulesRepo, {} as MongoPool);
   });
@@ -389,6 +390,7 @@ describe('FamilyService and RowSummaryService', () => {
       expect(families.overrides(f.id)).toEqual({
         rules: [{ ruleId: r1.id, connectionIds: ['c-a', 'c-b'] }],
         rowSummaries: [{ summaryId: s.id, connectionIds: ['c-c'] }],
+        notes: [],
       });
     });
   });

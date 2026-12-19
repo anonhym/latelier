@@ -42,7 +42,6 @@ function mount(props: Partial<DbCollectionNavigatorProps> = {}) {
   const baseProps: DbCollectionNavigatorProps = {
     // Staging is Dormant, not Saved: no live client, but a tab still open on
     // it. That is what earns it a root at all.
-    connectionsWithTabs: new Set(['c2']),
     connections: [PROD, STAGING],
     focusedConnectionId: null,
     activeDbName: null,

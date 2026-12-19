@@ -435,6 +435,12 @@ export interface BuilderState {
   hint?: string;
   maxTimeMS?: string;
   readPreference?: string;
+  /**
+   * Where the first page starts, as the Skip field holds it (blank = 0).
+   * Optional and additive like the options above. The pager's page times
+   * the page size is added to it.
+   */
+  skip?: string;
 }
 
 // ─── Query runner types (W03) ────────────────────────────────────────────────
@@ -519,6 +525,8 @@ export interface QueryExportInput extends FindMatchOptions {
   projection?: string;
   /** Builder's own `limit`, if set — capped server-side at the export hard cap. */
   limit?: number;
+  /** Builder's own Skip, if set: the export starts where the table does, and `limit` counts from there. */
+  skip?: number;
   format: 'json' | 'jsonl' | 'csv';
   relaxed?: boolean;
   /** Required when `format === 'csv'` — the Fields control's visible columns. */
@@ -984,6 +992,14 @@ export interface AggregationTabState {
   /** Never persisted (rows and stage samples are user documents). */
   lastRun?: AggregationLastRun;
   dirty?: boolean;
+  /**
+   * The pipeline came from an Agent's call, by Open as query (X30 §5.2), and
+   * the user has not run it since; the tab strip tags it. Kept apart from
+   * `CollectionTabState.agentSeeded`, which holds the find's auto-run back:
+   * a seeded pipeline must not hold back the tab's own find. The pipeline's
+   * first Run clears it.
+   */
+  agentSeeded?: boolean;
 }
 
 /**
@@ -1194,6 +1210,87 @@ export type SettingOwner = { connectionId: string } | { familyId: string };
 /** How a rule or Row Summary reached the Connection that is reading it. */
 export type SettingOrigin = 'local' | 'shared' | 'override';
 
+/** Who wrote a Note: the user, or an Agent (X31 §2). */
+export type NoteAuthorKind = 'user' | 'agent';
+/** What the value scan can find in Note text (X31 §3). */
+export type NoteValueKind = 'email' | 'objectId' | 'uuid' | 'digits';
+
+/** A Note as stored. `collection` and `field` are '' for "not this level"; `text` is '' on a hidden Override. */
+export interface Note {
+  id: string;
+  owner: SettingOwner;
+  dbName: string;
+  collection: string;
+  field: string;
+  text: string;
+  hidden: boolean;
+  reviewed: boolean;
+  authorKind: NoteAuthorKind;
+  authorTokenId: string | null;
+  authorName: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** How many of an Agent's Unreviewed Notes are stored but cannot be opened. They are deleted with the rest. */
+export interface UnreadableUnreviewed {
+  tokenId: string;
+  count: number;
+}
+
+/** Unreviewed Notes whose text opens, and the ones that do not, per Agent. */
+export interface UnreviewedNotesList {
+  notes: Note[];
+  unreadable: UnreadableUnreviewed[];
+}
+
+/** A Note as a Connection sees it once its own Notes and its Family's are resolved. */
+export interface EffectiveNote extends Note {
+  origin: SettingOrigin;
+  /** On an `override`, the shared Note it replaces. */
+  sharedNoteId?: string;
+}
+
+export interface NotesListInput {
+  connectionId: string;
+  dbName?: string;
+  collection?: string;
+}
+export interface NotesSetInput {
+  owner: SettingOwner;
+  dbName: string;
+  collection?: string;
+  field?: string;
+  text: string;
+  /** The user saw the value warning and chose Save anyway. */
+  allowDetected?: boolean;
+}
+export type NotesOverridePatch = { text: string; allowDetected?: boolean } | { hidden: true };
+export interface NotesOverrideInput {
+  connectionId: string;
+  sharedNoteId: string;
+  patch: NotesOverridePatch;
+}
+export interface NotesCopyToCollectionInput {
+  connectionId: string;
+  dbName: string;
+  from: string;
+  to: string;
+}
+export interface NotesCopyResult {
+  copied: number;
+  skipped: number;
+}
+/** `notes:changed-event`: a hint to list again, never the text. */
+export interface NotesChangedEvent {
+  connectionId?: string;
+  familyId?: string;
+}
+/** `details` of the VALIDATION a value-scan hit raises on `notes:set` and `notes:override`. */
+export interface NoteValueDetails {
+  kinds: NoteValueKind[];
+}
+
 /** What a Connection actually uses once its own rules and its Family's are resolved. */
 export interface EffectiveReferenceRule extends ReferenceRule {
   origin: SettingOrigin;
@@ -1253,20 +1350,28 @@ export interface FamilyRowSummaryOverride {
   connectionIds: string[];
 }
 
+export interface FamilyNoteOverride {
+  noteId: string;
+  /** Members holding their own row for the Note's target, a hidden Override included. */
+  connectionIds: string[];
+}
+
 export interface FamilyOverrides {
   rules: FamilyRuleOverride[];
   rowSummaries: FamilyRowSummaryOverride[];
+  notes: FamilyNoteOverride[];
 }
 
-/** What a Family itself owns: the shared Reference Rules and Row Summaries, whoever overrides them. */
+/** What a Family itself owns: the shared Reference Rules, Row Summaries and Notes, whoever overrides them. */
 export interface FamilySettings {
   rules: ReferenceRule[];
   rowSummaries: RowSummary[];
+  notes: Note[];
 }
 
 // ─── Family Export (X24) ─────────────────────────────────────────────────────
 
-export type FamilyExportItemKind = 'rule' | 'rowSummary';
+export type FamilyExportItemKind = 'rule' | 'rowSummary' | 'note';
 
 /** One shared setting as the Apply flow shows it. `key` is its natural key and what a resolution is filed under. */
 export interface FamilyExportItem {
@@ -1286,11 +1391,11 @@ export interface FamilyExportInput {
 
 export type FamilyExportResult =
   | { saved: false }
-  | { saved: true; path: string; ruleCount: number; rowSummaryCount: number };
+  | { saved: true; path: string; ruleCount: number; rowSummaryCount: number; noteCount: number };
 
 export type FamilyReadExportResult =
   | { cancelled: true }
-  | { cancelled?: undefined; token: string; familyName: string; ruleCount: number; rowSummaryCount: number };
+  | { cancelled?: undefined; token: string; familyName: string; ruleCount: number; rowSummaryCount: number; noteCount: number };
 
 /** Where an Apply lands: any existing Family, or a new one made with this name. */
 export type FamilyApplyTarget = { familyId: string } | { newName: string };
@@ -1334,6 +1439,9 @@ export interface FamilyApplyResult {
   replaced: number;
   kept: number;
   unchanged: number;
+  /** Notes written by this Apply, and how many of those look like they hold a value (an email, an id). */
+  notesAdded: number;
+  notesFlagged: number;
   overriddenBy: FamilyApplyOverriddenBy[];
 }
 
@@ -1798,6 +1906,10 @@ export interface AgentTokenInfo {
   sessionCount: number;
   /** Of those, the ended ones with no call. */
   emptySessionCount: number;
+  /** "Save Notes without asking" (X31 §6.1): set only after main's own dialog. */
+  saveNotesUnreviewed: boolean;
+  /** The Unreviewed Notes this Agent saved that are still in place. */
+  unreviewedNoteCount: number;
 }
 
 /**
@@ -1880,6 +1992,11 @@ export interface AgentCallSummary {
   /** The server's validated code name on a `DB_ERROR` row, else null. Untrusted text. */
   codeName: string | null;
   truncated: boolean;
+  /**
+   * Which limits cut the answer: `limit` (the row cap), `bytes` (the size cap) or both. Null when it was not cut,
+   * and on a row written before the reason was stored, where `truncated` alone says it was cut (X27 §11.1).
+   */
+  appliedLimits: Array<'limit' | 'bytes'> | null;
 }
 
 /** A row from `agentAccess:list-calls`: the summary plus the request, decrypted in main for that call only. */
@@ -1894,6 +2011,12 @@ export interface AgentCallRow extends AgentCallSummary {
   request: string | null;
   /** The request was over the size cap and `request` holds only its start. */
   requestTruncated: boolean;
+  /**
+   * What a `submit_notes` call did per item (X31 §7), opened in main for this
+   * answer only; null on every other tool's row, on a refused call and on a
+   * `summary` read. Field paths are the Agent's text: untrusted.
+   */
+  resultSummary: AgentNoteSubmitSummary | null;
 }
 
 /**
@@ -1911,7 +2034,10 @@ export type AgentRefusedCode =
   | 'INVALID_INPUT'
   | 'PROPOSAL_DECLINED'
   | 'ALREADY_CONFIGURED'
-  | 'PROPOSAL_LIMIT';
+  | 'PROPOSAL_LIMIT'
+  | 'NOTE_HAS_VALUE'
+  | 'QUERY_DECLINED'
+  | 'QUERY_LIMIT';
 
 /** Outcomes that are a runtime fault (X27 §17.5). An outcome a later version adds that is not listed as refused is failed. */
 export type AgentFailedCode = 'TIMEOUT' | 'DB_ERROR' | 'UNREACHABLE' | 'INTERNAL' | 'BUSY' | 'CANCELLED';
@@ -1941,14 +2067,21 @@ export interface AgentCallsQuery {
 }
 
 /**
- * What `agentAccess:list-call-facets` answers (X27 §17.7): every Connection and
- * tool in the Agent Read Log, so a filter can offer a Connection deleted since.
+ * What `agentAccess:list-call-facets` answers (X27 §17.7): every Connection,
+ * tool and Agent in the Agent Read Log, so a filter can offer a Connection
+ * deleted since and an Agent revoked since.
  */
 export interface AgentCallFacets {
   /** At most 500, each with the name on its newest row: null when that row held none. Untrusted text. */
   connections: Array<{ id: string; name: string | null }>;
   /** At most 64. Untrusted text. */
   tools: string[];
+  /**
+   * At most 500: every Agent with a call in the log, newest first, with the name on its newest row.
+   * `revoked` is true when no Agent Token has that id any more, so a revoked Agent's calls can still be isolated.
+   * Untrusted text.
+   */
+  agents: Array<{ id: string; name: string | null; revoked: boolean }>;
 }
 
 /** How `agentAccess:list-sessions` orders: all descending, `id` descending breaking ties (X27 §17.7). */
@@ -2031,6 +2164,42 @@ export interface AgentConnectionRequest {
   lastOutcome: 'refused' | 'waiting';
 }
 
+/** What a Query request opens as: a find in its collection's tab, or a pipeline in an Aggregation tab. */
+export type AgentQueryKind = 'find' | 'aggregate';
+
+/**
+ * A Query request (X30 §20, X28 §4.4): an Agent asked the user to look at a
+ * query in a pre-filled, unrun tab. In main's memory only, per session. Token,
+ * client, folder, database, collection and reason came from the Agent's side:
+ * text only, never markup or a link.
+ */
+export interface AgentQueryRequest {
+  id: string;
+  sessionId: string;
+  tokenName: string | null;
+  clientName: string | null;
+  /** The session's folder in display form, or null. Reported by the bridge, not proven. */
+  folder: string | null;
+  connectionId: string;
+  connectionName: string;
+  database: string;
+  collection: string;
+  kind: AgentQueryKind;
+  /** The Agent's own words, or null when it gave none. */
+  reason: string | null;
+  createdAt: string;
+}
+
+/** What Open on a Query request answers: the target and the query parts as the Agent sent them, as JSON text. */
+export interface AgentQueryRequestSeed {
+  kind: AgentQueryKind;
+  connectionId: string;
+  database: string;
+  collection: string;
+  /** For a find, its `filter`, `projection`, `sort`, `limit` and `skip` when sent; for an aggregate, its `pipeline`. */
+  request: string;
+}
+
 /** The MCP clients a setup can be copied for (X27 §16.8). */
 export type SnippetClient = 'claude-code-cli' | 'claude-code' | 'claude-desktop' | 'cursor';
 
@@ -2041,6 +2210,11 @@ export interface AgentAccessState {
   enabled: boolean;
   /** The socket or pipe path, for troubleshooting; empty while the server is not listening. */
   socketPath: string;
+  /**
+   * Why Agent Access is on but nothing is listening, as a short phrase for
+   * "could not start listening: {reason}"; null when it listens or the switch is off.
+   */
+  listenError: string | null;
   /** Tool calls logged since the app started, refusals included. */
   sessionReadCount: number;
   /** Live Agent sessions; always `sessions.length`. */
@@ -2049,16 +2223,34 @@ export interface AgentAccessState {
   sessions: AgentSessionInfo[];
   tokens: AgentTokenInfo[];
   bridgeInstalled: boolean;
+  /**
+   * Why the bridge copy is missing, as a short phrase from main's fixed list (X30 §7); null when it is installed,
+   * and before main has tried. Never a path or an OS message.
+   */
+  bridgeError: string | null;
   bridgePath: string;
   /** The `claude mcp add` command for this bridge, with a placeholder where the token goes. Never holds a token. */
   claudeCodeCommand: string;
   /** Each client's setup with `YOUR_TOKEN` where the token goes. Never holds a token. */
   snippetTemplates: Record<SnippetClient, string>;
+  /**
+   * Per Agent, the MCP server name its setup registers (`latelier` for the
+   * oldest, `latelier-<slug>` for the others) and its setup with the
+   * placeholder. Never holds a token.
+   */
+  agentSetups: Record<string, { serverName: string; templates: Record<SnippetClient, string> }>;
+  /**
+   * The setup of an Agent not yet created: `latelier` while no live Agent holds
+   * it, else `latelier-AGENT_NAME`, standing for the name derived from the name typed.
+   */
+  newAgentSetup: { serverName: string; templates: Record<SnippetClient, string> };
   platformCaveat: 'windows-pipe' | null;
   /** Last privilege result per Connection id, this app run only; display only, never consulted before sharing. */
   privilege: Record<string, PrivilegeResult>;
   /** Shared Connections an Agent asked for while they were closed, newest first (X27 §16.6). */
   connectionRequests: AgentConnectionRequest[];
+  /** Queries Agents asked the user to look at, oldest first (X30 §20). Without the query itself. */
+  queryRequests: AgentQueryRequest[];
 }
 
 // ─── Agent Proposals (X28) ───────────────────────────────────────────────────
@@ -2150,3 +2342,114 @@ export interface AgentProposalEvent {
   id: string;
   status: AgentProposalStatus;
 }
+
+// ─── Note Proposals (X31 §5.4, §5.5) ─────────────────────────────────────────
+
+/** What `submit_notes` answered for one item. */
+export type AgentNoteSubmitStatus = 'saved' | 'waiting for the user' | 'unchanged';
+
+/** What one `submit_notes` call did, stored sealed on its Agent Read Log row. `field` is '' for the Collection's or Database's Note. */
+export interface AgentNoteSubmitSummary {
+  items: Array<{ field: string; status: AgentNoteSubmitStatus }>;
+  proposalId: string | null;
+}
+
+/** Where a Note Proposal is in its life. `pending` and `later` are open. */
+export type AgentNoteProposalStatus = 'pending' | 'later' | 'decided' | 'expired';
+export type AgentNoteLineStatus = 'pending' | 'accepted' | 'declined' | 'obsolete';
+
+/** One proposed Note. `field` is '' for the Note on the Collection, or on the Database. Text and field came from an Agent: untrusted. */
+export interface AgentNoteProposalLine {
+  id: string;
+  field: string;
+  /** The Agent's text, opened in main for this answer; null when the cell cannot be opened. */
+  text: string | null;
+  status: AgentNoteLineStatus;
+  noteId: string | null;
+  /** The effective Note on this Connection now, for "Now" beside "Proposed"; null when there is none. Hidden Notes read as null. */
+  current: { text: string; origin: SettingOrigin; reviewed: boolean } | null;
+  /**
+   * The Family's own Note on this target, shown beside `current` when they
+   * differ: set only when the Connection holds its own row for the target
+   * (its own Note, an Override, or a hidden Note) and the Family holds a
+   * readable Note there. Saving for the Family replaces this text, not
+   * `current`. null otherwise.
+   */
+  familyCurrent: { text: string; reviewed: boolean } | null;
+  /** Who this line is best saved for: `connection` when the Connection is in no Family or holds its own row for the target. */
+  suggestedSavedFor: AgentProposalSavedFor;
+}
+
+/**
+ * A set of Notes one Agent proposed for one Database or Collection (X31 §5.5).
+ * Names came from an Agent: untrusted text. `collection` is '' for a
+ * Database's Notes.
+ */
+export interface AgentNoteProposal {
+  id: string;
+  status: AgentNoteProposalStatus;
+  connectionId: string;
+  /** The Connection's name when the Proposal was filed. */
+  connectionName: string;
+  dbName: string;
+  collection: string;
+  tokenId: string;
+  tokenName: string | null;
+  sessionId: string | null;
+  clientName: string | null;
+  createdAt: string;
+  updatedAt: string;
+  decidedAt: string | null;
+  expiresAt: string;
+  /** The Connection's Family id now; null when it is in none. */
+  familyId: string | null;
+  /** The default for Save ticked: `family` only when the Connection is in a Family and every pending line suggests it. */
+  suggestedSavedFor: AgentProposalSavedFor;
+  lines: AgentNoteProposalLine[];
+}
+
+export interface AgentNoteProposalsQuery {
+  /** `open`: pending or later. `decided`: decided or expired. Absent or `all`: both. */
+  status?: 'open' | 'decided' | 'all';
+  sessionId?: string;
+  tokenId?: string;
+}
+
+/** Save ticked: the lines whose field is in `acceptFields` are saved for `savedFor`, every other pending line is declined. */
+export interface AgentNoteProposalDecideInput {
+  id: string;
+  /** The Proposal's `updatedAt` as the user was shown it: a decide on a Proposal changed since answers CONFLICT and writes nothing. */
+  updatedAt: string;
+  acceptFields: string[];
+  savedFor: AgentProposalSavedFor;
+}
+
+export interface AgentNoteProposalDecideResult {
+  accepted: number;
+  declined: number;
+}
+
+/** What `agentNoteProposals:changed-event` pushes: a Note Proposal was added, changed or moved. The renderer lists again. */
+export interface AgentNoteProposalEvent {
+  id: string;
+  status: AgentNoteProposalStatus;
+}
+
+/**
+ * A place a `latelier://` link points at (X32 §2). Ids are the app's own
+ * UUIDs; a collection is named by its database and collection names.
+ */
+export type AppLink =
+  | { kind: 'connection'; connectionId: string }
+  | { kind: 'collection'; connectionId: string; database: string; collection: string }
+  | { kind: 'proposal'; proposalId: string }
+  | { kind: 'session'; sessionId: string }
+  | { kind: 'call'; callId: string };
+
+/** A link that names no target this app has, or that broke a parsing rule (X32 §3). */
+export interface InvalidAppLink {
+  kind: 'invalid';
+}
+
+/** What main hands the renderer for one link it received. */
+export type ReceivedAppLink = AppLink | InvalidAppLink;

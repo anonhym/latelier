@@ -247,6 +247,28 @@ test('below 1100 px one side panel shows, and focus cannot scroll the pane sidew
   });
 });
 
+test('pressing the sidebar toggle keeps focus on the toggle as it moves between the navigator and the strip', async () => {
+  await withApp(async (app) => {
+    const win = await app.firstWindow();
+    await win.waitForLoadState('domcontentloaded');
+    await expectConsoleClean(win, async () => {
+      await open(win);
+      const toggle = win.getByRole('button', { name: 'Toggle sidebar', exact: true });
+      await expect(toggle).toHaveCount(1);
+      await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+      await expect(toggle).toHaveCount(1);
+      await expect(toggle).toBeFocused();
+
+      await win.keyboard.press('Enter');
+      await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+      await expect(toggle).toBeFocused();
+    });
+  });
+});
+
 test('filter status line holds its height, whatever the state', async () => {
   await withApp(async (app) => {
     const win = await app.firstWindow();

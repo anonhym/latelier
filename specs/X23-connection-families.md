@@ -101,7 +101,7 @@ No channel carries a secret, so nothing is added to `scripts/ipc-secret-allowlis
 | `families:rename` | `{id, name}` | `ConnectionFamily` |
 | `families:setMembership` | `{connectionIds, familyId \| null, keepAsLocal?: boolean}` | `ConnectionFamily[]` |
 | `families:delete` | `{id, keepAsLocal: boolean}` | `void` |
-| `families:overrides` | `{id}` | `{ruleId: string, connectionIds: string[]}[]` and the same for Row Summaries |
+| `families:overrides` | `{id}` | `{ruleId: string, connectionIds: string[]}[]` and the same for Row Summaries and, as `notes`, for Notes (`{noteId, connectionIds}`; a hidden Override counts) |
 | `refs:list` | as X05, plus `effective?: boolean` | `ReferenceRule[]`, or `EffectiveReferenceRule[]` with `effective` |
 | `refs:create` | X05 input with `owner` in place of `connectionId` | `ReferenceRule` |
 | `refs:override` | `{connectionId, sharedRuleId, patch}` (`patch: {enabled: false}` switches it off) | `ReferenceRule` |
@@ -143,6 +143,10 @@ Editing a shared rule from a member's editor asks **Change for the whole family*
 
 From the Family view, type-to-confirm with the Family name (ADR 0013). The dialog lists the members and offers **Keep the shared settings on every member as local settings**, ticked by default. When kept, the same copying as Leaving runs for each member before the Family's rows cascade away. Members are left with no Family.
 
+### Notes
+
+Notes ([X31](./X31-catalog.md)) follow the same rule as Reference Rules: joining turns a local Note that has a shared counterpart into an Override, and leaving or deleting with the keep choice copies every shared Note the Connection has no row for, as a local Note that keeps its reviewed mark and author. A hidden Override goes with the membership, so a kept Connection ends with no Note where it had hidden the shared one. Joining and leaving tell each Connection moved, after the change has committed.
+
 ### Row Summary
 
 Chosen from the Tree view: a **Row summary…** item in the view's menu opens a picker of the Collection's field paths (from the same field suggestions the Filter Bar uses), with at most 4 fields and a reorder control. Clearing it falls back to today's behaviour. It is independent of the Fields list: it hides no column and changes no projection, and a Fields list change never edits it.
@@ -153,9 +157,11 @@ Chosen from the Tree view: a **Row summary…** item in the view's menu opens a 
 - **Family view**: selecting a Family's name in the table opens a panel with:
   - its name (editable) and its members;
   - its shared Reference Rules and Row Summaries, each with the members that override it;
+  - its shared Notes ([X31](./X31-catalog.md)), each with its target and text as plain text and, under it, "Overridden on" the members that override it; when there are none, "This family shares no notes.";
   - **Export…** ([X24](./X24-family-export.md)), **Apply a family export…** ([X24](./X24-family-export.md)) and **Delete family…**.
 - **Reference Rules editor**: each rule shows a badge, **Shared**, **Overridden here** or **Local**. An Overridden rule has **Reset to shared**, which deletes the Override through `refs:resetToShared` without a confirm, since the shared rule takes over again at once.
 - **Connection Switcher** rows and **Tab Group** headers show the Family name in a muted style after the Connection name. It is read-only, and clicking it does nothing beyond what the row or header already does.
+  - Amended on 2026-12-18 by [W01 §16](./W01-workspace-shell.md): the tab strip has no header, so a tab's Family name is in its tooltip and on the navigator root.
 - Every new control is a native button or menu item, reachable by keyboard (X19).
 
 ## 7. Error handling

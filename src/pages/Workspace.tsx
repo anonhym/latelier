@@ -67,11 +67,12 @@ import { usePaletteApi } from '../commands/CommandPalette';
 import { HINTS_SUPPRESSED, useFeatureHint } from '../hints/useFeatureHint';
 import { useHints } from '../hints/HintsContext';
 import { FeatureHint } from '../hints/FeatureHint';
-import { useAgentAccessState } from '../features/agentAccess/useAgentAccessState';
+import { useAgentAccessRead } from '../features/agentAccess/useAgentAccessState';
 import { useSidebarMode, type SidebarMode } from '../features/agents/useSidebarMode';
+import type { CollectionTarget } from '../features/agents/collectionLinks';
 import { useAgentsTab } from '../features/agents/useAgentsTab';
 import { useNow } from '../features/agents/useNow';
-import { agentsBreadcrumb, agentsTabLabel, HOME_PAGE, needsYouOnScreen, type AgentsPage } from '../features/agents/agentsPage';
+import { agentsBreadcrumb, agentsTabLabel, agentsTabShortLabel, HOME_PAGE, needsYouOnScreen, type AgentsPage } from '../features/agents/agentsPage';
 import { AGENTS_TAB_ID, nthTab, steppedTab, stripOrder } from '../features/agents/tabOrder';
 import { needsYouCount } from '../features/agents/needsYou';
 import { onAgentsPageRequest, takeAgentsPageRequest } from '../features/agents/agentsNav';
@@ -80,7 +81,12 @@ import { AgentsTab } from '../features/agents/AgentsTab';
 import { AgentToastStack } from '../features/agents/AgentToastStack';
 import { useStoredTabsFront } from '../features/agents/useStoredTabsFront';
 import { useConnectionActivity } from '../features/agents/useConnectionActivity';
-import { useOpenProposals, useProposalSync } from '../features/agents/proposalStore';
+import { useAgentReading } from '../features/agents/useAgentReading';
+import { agentsStatusText } from '../features/agents/homeModel';
+import { readOpenProposals, useOpenProposals, useProposalSync } from '../features/agents/proposalStore';
+import { landAppLink, type AppLinkLanding } from '../features/appLinks/landAppLink';
+import { useNoteProposalSync, useOpenNoteProposals } from '../features/agents/noteProposalStore';
+import { useUnreviewedNotesSync } from '../features/agents/unreviewedNotesStore';
 import { findSeedPayload, type QuerySeed } from '../features/agents/activityRow';
 import { consumeLaunchRestore, isLaunchRestoreConsumed, readLaunchTabCount, settleRestoreHint } from '../hints/launchRestore';
 import { queryRunKey } from '../utils/queryRunKey';
@@ -359,16 +365,21 @@ function WorkspaceInner() {
   // Agent Access (X30 §12, X06 §4): offered once a collection is open on a live
   // Connection, while Agent Access is off and nothing is shared yet, pointing at
   // the sidebar's Agents switch, so only while the sidebar is drawn.
-  const agentAccess = useAgentAccessState();
+  const { state: agentAccess, failed: agentAccessFailed, retry: retryAgentAccess } = useAgentAccessRead();
   // Home's per-Connection Agent activity, read once the Agents tab first opens
   // and kept for the run, so coming back to Home never re-reads the log.
   const [agentsSeen, setAgentsSeen] = React.useState(false);
   if (agentsTab.open && !agentsSeen) setAgentsSeen(true);
   const connectionIds = React.useMemo(() => connections.map((c) => c.id), [connections]);
-  const connectionActivity = useConnectionActivity(connectionIds, agentsSeen);
+  const { activity: connectionActivity, retry: retryConnectionActivity } = useConnectionActivity(connectionIds, agentsSeen);
+  // The status bar's "reading": any call in the last few seconds, from the live push alone.
+  const agentReading = useAgentReading();
   // X28: the open Proposals, read once here for every surface that shows one.
   useProposalSync();
+  useNoteProposalSync();
+  useUnreviewedNotesSync();
   const openProposals = useOpenProposals();
+  const openNoteProposals = useOpenNoteProposals();
   const agentsShareHint = useFeatureHint(
     'agents.share',
     activeCollection !== null &&
@@ -410,6 +421,7 @@ function WorkspaceInner() {
       compiled.limit,
       activeCollection.state.page,
       activeCollection.state.pageSize,
+      compiled.skip,
     );
     return queryRunKey({
       connectionId: activeCollection.connectionId,
@@ -494,6 +506,8 @@ function WorkspaceInner() {
     | { kind: 'saved'; tabId: string; payload: LegacySavedFindPayload; run: boolean; agentSeeded?: true }
     | { kind: 'filter'; tabId: string; request: FilterRequest }
     | { kind: 'rename'; tabId: string; savedId: string }
+    // A tab a `latelier://` link opened (X32 §6): it shows and does not run, since a link carries no query.
+    | { kind: 'hold'; tabId: string }
     // `before` is the tab list the open was asked against: the run waits for a newer one.
     | { kind: 'runPipeline'; tabId: string; savedId: string; before: WorkspaceTab[] }
     | null
@@ -1796,6 +1810,11 @@ function WorkspaceInner() {
       return;
     }
     pendingSavedRef.current = null;
+    if (pending.kind === 'hold') {
+      // The auto-run above re-fires once after this clears; it must not run the default find.
+      skipAutoRunRef.current = tab.id;
+      return;
+    }
     if (pending.kind === 'rename') {
       // The Saved list's own inline rename, in the Filter Bar row's popover,
       // which opens on the request.
@@ -1840,20 +1859,81 @@ function WorkspaceInner() {
       const target = { connectionId: seed.connectionId, dbName: seed.database, collection: seed.collection };
       try {
         if (seed.kind === 'aggregate') {
-          await t.openAggregation({ ...target, initialState: { stages: seed.stages, activeStageId: null, dirty: true } });
-          return;
+          const opened = await t.openAggregation({ ...target, initialState: { stages: seed.stages, activeStageId: null, dirty: true } });
+          // Marks the pipeline for the strip's Agent tag; its first Run clears it.
+          if (opened) t.patchAggregationState(opened.id, { agentSeeded: true });
+          return true;
         }
         const tab = await t.openCollection({ ...target, reuseExisting: true });
         // From here on the tab runs only on the user's Run; the load below marks it so for good.
         if (restoredTabRef.current === tab.id) restoredTabRef.current = null;
         pendingSavedRef.current = { kind: 'saved', tabId: tab.id, payload: findSeedPayload(seed), run: false, agentSeeded: true };
         setPendingSavedTick((n) => n + 1);
+        return true;
       } catch (e) {
         notify.error(getErrorMessage(e, String(e)), { title: 'Could not open the query' });
+        return false;
       }
     },
     [tabsRef, setPendingSavedTick],
   );
+  // A collection opened from an Agent surface (X30 §5.2) or from a link (X32 §6): its tab, reused when it
+  // has one, held back from the automatic first find: neither carries a query.
+  const openLinkedCollection = React.useCallback(
+    (target: CollectionTarget) => {
+      tabsRef.current
+        .openCollection({ connectionId: target.connectionId, dbName: target.database, collection: target.collection, reuseExisting: true })
+        .then((tab) => {
+          pendingSavedRef.current = { kind: 'hold', tabId: tab.id };
+          setPendingSavedTick((n) => n + 1);
+        })
+        .catch((e: unknown) => notify.error(getErrorMessage(e, String(e)), { title: 'Could not open the collection' }));
+    },
+    [tabsRef, setPendingSavedTick],
+  );
+  // X32 §6: a `latelier://` link lands once Connections and tabs have loaded.
+  // Main holds the link; the mount and each ping take it, so it lands once.
+  // Landing only navigates: no path here connects, runs or changes anything.
+  const linkLanding = useLatest<AppLinkLanding>({
+    connections,
+    revealConnection: (id) => {
+      changeSidebarMode('databases');
+      // A Saved Connection (closed, no tab) has no root to reveal (X16 §4.2): its server
+      // overview tab gives it one, and shows it as not connected with its own Connect.
+      const status = connectionsRef.current.find((c) => c.id === id)?.status;
+      const hasRoot = status === 'connected' || status === 'connecting' || status === 'error' || connectionsWithTabs.has(id);
+      if (hasRoot) {
+        revealConnectionRoot(id);
+        return;
+      }
+      tabsRef.current.openServer({ connectionId: id }).then(
+        () => revealConnectionRoot(id),
+        (err: unknown) => notify.error(getErrorMessage(err, String(err)), { title: 'Could not open the server overview' }),
+      );
+    },
+    openCollection: (target) => {
+      changeSidebarMode('databases');
+      openLinkedCollection(target);
+    },
+    showAgentsPage,
+    findSession: async (id) => {
+      const detail = await api.agentAccess.getSession({ id });
+      return detail === null ? null : { tokenId: detail.session.tokenId, tokenName: detail.session.tokenName };
+    },
+    proposalIsOpen: async (id) => (await readOpenProposals()).some((p) => p.id === id),
+    info: (message) => notify.info(message),
+    error: (message) => notify.error(message),
+  });
+  const [linkPings, setLinkPings] = React.useState(0);
+  React.useEffect(() => api.app.onOpenLink(() => setLinkPings((n) => n + 1)), []);
+  React.useEffect(() => {
+    if (connectionsLoading || tabs.loading) return;
+    api.app
+      .takePendingLink()
+      .then((link) => (link === null ? undefined : landAppLink(link, linkLanding.current)))
+      .catch((err: unknown) => notify.error(getErrorMessage(err, 'The link could not be followed.'), { title: "Could not follow the L'Atelier link" }));
+  }, [linkPings, connectionsLoading, tabs.loading, linkLanding]);
+
   // Rename… opens the collection's Saved list with the entry in its rename
   // input. A Connection that is not connected shows its Connect pane instead.
   const renameSaved = React.useCallback(
@@ -1989,7 +2069,6 @@ function WorkspaceInner() {
   // Shared by both ConnectionSwitcher instances so they can't drift apart.
   const switcherProps = {
     connections,
-    focusedConnectionId,
     onSwitch: openConnection,
     onManage: openConnectionScreen,
     onDisconnect: requestDisconnect,
@@ -2005,33 +2084,40 @@ function WorkspaceInner() {
   const agentsShell = {
     mode: sidebarMode,
     onMode: (mode: SidebarMode) => changeSidebarMode(mode),
-    needsYou: needsYouCount(agentAccess, openProposals.list),
+    needsYou: needsYouCount(agentAccess, openProposals.list, openNoteProposals.list),
     sidebar: (
       <AgentsSidebar state={agentAccess} page={agentsTab.open ? agentsTab.page : null} onNavigate={agentsTab.show} />
     ),
     tab: agentsTab.open
       ? {
           label: agentsTabLabel(agentsTab.page, agentsNames),
+          shortLabel: agentsTabShortLabel(agentsTab.page, agentsNames),
           focused: agentsTab.focused,
           onActivate: () => agentsTab.show(),
           onClose: agentsTab.close,
         }
       : null,
-    breadcrumb: agentsFocused ? agentsBreadcrumb(agentsTab.page, agentsNames) : null,
-    onNavigate: agentsTab.show,
     onStoredTabFocus: agentsTab.unfocus,
   };
   const agentsView = agentsFocused ? (
     <AgentsTab
       page={agentsTab.page}
       state={agentAccess}
+      stateFailed={agentAccessFailed}
+      onRetryState={retryAgentAccess}
       connections={connections}
       onNavigate={agentsTab.show}
+      onRefine={agentsTab.refine}
+      views={agentsTab.views}
+      onViewChange={agentsTab.setView}
       openConnection={openConnectionFromAgents}
       connectDrafts={agentsTab.connectDrafts}
       onConnectAction={agentsTab.connectAction}
       activity={connectionActivity}
-      onOpenQuery={(seed) => void openAgentQuery(seed)}
+      onRetryActivity={retryConnectionActivity}
+      onOpenQuery={openAgentQuery}
+      onOpenCollection={openLinkedCollection}
+      breadcrumb={agentsFocused ? agentsBreadcrumb(agentsTab.page, agentsNames) : null}
     />
   ) : null;
 
@@ -2041,13 +2127,17 @@ function WorkspaceInner() {
   return (
     <AppShell
       mode="static"
-      // Nothing saved is the welcome canvas: a title bar, and no tab strip, navigator or status bar.
-      header={{ height: welcome ? 40 : 72 }}
+      // The navigator runs the window's full height, title-bar row included;
+      // the header (the tab strip) and the footer (the status bar) take only
+      // the main column (W01 §16.7).
+      layout="alt"
+      // Nothing saved is the welcome canvas: its 40px bar, and no tab strip, navigator or status bar.
+      header={{ height: welcome ? 40 : 44 }}
       // The status bar (W01 §14.6), drawn after PanelBody under the same condition.
       footer={connections.length > 0 ? { height: 24 } : undefined}
       navbar={{
-        // Manual width, not Mantine's `collapsed` flag: the title bar's
-        // sidebar toggle is the expand affordance, so collapsed is no width.
+        // Manual width, not Mantine's `collapsed` flag: the strip's sidebar
+        // toggle is the expand affordance, so collapsed is no width.
         width: welcome || sidebarCollapsed ? 0 : leftWidth,
         // Must be truthy or Mantine's static-mode navbar CSS vars never emit,
         // pushing the navbar below Main in grid auto-placement.
@@ -2074,7 +2164,6 @@ function WorkspaceInner() {
         tabs={tabs}
         connections={connections}
         connectionsLoading={connectionsLoading}
-        connectionsWithTabs={connectionsWithTabs}
         active={active}
         scratchConnectionId={scratchConnectionId}
         onOpenCollectionPicker={() => setNewTabOpen(true)}
@@ -2139,7 +2228,10 @@ function WorkspaceInner() {
           on the welcome canvas: with nothing saved there is nothing to state. */}
       {connections.length > 0 && (
         <AppShell.Footer aria-label="Status bar">
-          <StatusBar connection={focusedConnection} />
+          <StatusBar
+            connection={focusedConnection}
+            agents={{ text: agentsStatusText(agentAccess?.sessions ?? [], agentReading), onOpen: () => showAgentsPage(HOME_PAGE) }}
+          />
         </AppShell.Footer>
       )}
 
@@ -2148,6 +2240,8 @@ function WorkspaceInner() {
         state={agentAccess}
         proposals={openProposals.list}
         proposalsLoaded={openProposals.loaded}
+        noteProposals={openNoteProposals.list}
+        noteProposalsLoaded={openNoteProposals.loaded}
         needsYouVisible={needsYouOnScreen(agentsFocused, agentsTab.page)}
         handlers={{
           onOpenConnection: openConnectionFromAgents,
@@ -2166,6 +2260,7 @@ function WorkspaceInner() {
                 : { kind: 'home', proposalId: item.proposal.id },
             ),
           onOpenAgents: () => showAgentsPage(HOME_PAGE),
+          onOpenQuery: openAgentQuery,
         }}
       />
 

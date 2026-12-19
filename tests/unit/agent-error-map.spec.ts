@@ -17,6 +17,7 @@ import {
   defaultAgentMessage,
   errorText,
   NOT_OPEN_DECLINED_MESSAGE,
+  notOpenAskedMessage,
   RECORD_FAILED_MESSAGE,
   stackFrames,
   toAgentError,
@@ -80,7 +81,8 @@ describe('toAgentError', () => {
     const mapped = toAgentError(refused);
     expect(mapped).toEqual({
       code: 'INVALID_INPUT',
-      message: 'The input holds a name or value the database cannot store or query, such as a field name that contains a null byte.',
+      message:
+        'input: holds a name or value the database cannot store or query, such as a field name that contains a null byte. Names and values the database can store are accepted.',
     });
     expect(JSON.stringify(mapped)).not.toContain('LEAK');
     expect(toAgentError(new Error('plain')).code).toBe('INTERNAL');
@@ -104,7 +106,6 @@ describe('toAgentError', () => {
 
   describe('UNREACHABLE', () => {
     it.each([
-      ['a server selection error', () => selectionError('x')],
       ['a network error', () => new MongoNetworkError('x')],
       ['a network timeout', () => new MongoNetworkTimeoutError('x')],
       ['a closed topology', () => new MongoTopologyClosedError()],
@@ -117,6 +118,14 @@ describe('toAgentError', () => {
       expect(errorText(mapped)).toBe(
         "UNREACHABLE: L'Atelier could not reach this Connection's server. Ask the user to check the Connection in L'Atelier.",
       );
+    });
+
+    it('says how long the agent client waited when the server could not be selected', () => {
+      const mapped = toAgentError(selectionError('x'));
+      expect(mapped).toEqual({
+        code: 'UNREACHABLE',
+        message: "L'Atelier could not reach this Connection's server within 5 s. Ask the user to check the Connection in L'Atelier.",
+      });
     });
 
     it('wins over a numeric code on a network error', () => {
@@ -189,6 +198,57 @@ describe('toAgentError', () => {
       expect(errorText(mapped)).toBe('DB_ERROR: The database rejected the operation.');
     });
 
+    describe('a misspelt operator or stage the Agent itself sent', () => {
+      const SYNTAX_HINT = "Hint: The server rejected the query's syntax: check operator names and value types.";
+
+      it('names a misspelt operator before the hint', () => {
+        const mapped = toAgentError(serverError('unknown operator: $gte2', 2, 'BadValue'), undefined, { filter: { age: { $gte2: 3 } } });
+        expect(mapped.operator).toEqual({ token: '$gte2', kind: 'operator' });
+        expect(errorText(mapped)).toBe(`DB_ERROR: The database rejected the operation. (server code 2 BadValue) Unknown operator $gte2. ${SYNTAX_HINT}`);
+      });
+
+      it('names a misspelt stage before the hint', () => {
+        const mapped = toAgentError(serverError("Unrecognized pipeline stage name: '$macth'", 40324, 'Location40324'), undefined, { pipeline: [{ $macth: {} }] });
+        expect(errorText(mapped)).toBe(
+          'DB_ERROR: The database rejected the operation. (server code 40324 Location40324) Unknown stage $macth. Hint: This stage is unknown to this server version: $setWindowFields needs 5.0, $densify and $fill 5.1.',
+        );
+      });
+
+      it('names a misspelt expression operator on code 168', () => {
+        const mapped = toAgentError(serverError("Unrecognized expression '$multply'", 168, 'InvalidPipelineOperator'), undefined, {
+          pipeline: [{ $project: { a: { $multply: [1, 2] } } }],
+        });
+        expect(errorText(mapped)).toContain(' Unknown operator $multply. Hint: An operator is unknown to this server version.');
+      });
+
+      it('gives the generic text for a reply that names a token absent from the Agent input', () => {
+        const mapped = toAgentError(serverError('unknown operator: $secretOp', 2, 'BadValue'), undefined, { filter: { age: { $gte2: 3 } } });
+        expect(mapped.operator).toBeUndefined();
+        expect(errorText(mapped)).toBe(`DB_ERROR: The database rejected the operation. (server code 2 BadValue) ${SYNTAX_HINT}`);
+      });
+
+      it('gives the generic text for a reply that carries a field value', () => {
+        const mapped = toAgentError(serverError('unknown operator: ada@example.com has value $price', 2, 'BadValue'), undefined, { filter: { age: '$price' } });
+        expect(mapped.operator).toBeUndefined();
+        expect(errorText(mapped)).not.toContain('ada@example.com');
+        expect(errorText(mapped)).not.toContain('Unknown');
+      });
+
+      it('gives the generic text when no input was passed', () => {
+        expect(toAgentError(serverError('unknown operator: $gte2', 2)).operator).toBeUndefined();
+      });
+
+      it('names nothing on a code that is not about an unknown operator', () => {
+        const mapped = toAgentError(serverError('Sort exceeded memory limit; $gte2', 292), undefined, { filter: { $gte2: 1 } });
+        expect(mapped.operator).toBeUndefined();
+      });
+
+      it('leaves the server message out of the text even when it names a token', () => {
+        const mapped = toAgentError(serverError('unknown operator: $gte2 in payroll.salaries', 2), undefined, { filter: { $gte2: 1 } });
+        expect(errorText(mapped)).not.toContain('payroll');
+      });
+    });
+
     it('ignores a code that is not an integer', () => {
       expect(toAgentError(Object.assign(new MongoParseError('x'), { code: 1.5 })).serverCode).toBeUndefined();
       expect(toAgentError(Object.assign(new MongoParseError('x'), { code: '13' })).serverCode).toBeUndefined();
@@ -204,14 +264,14 @@ describe('toAgentError', () => {
       const mapped = toAgentError(result.error, { input, allowedKeys: ['limit', 'mode'] });
       expect(mapped.code).toBe('INVALID_INPUT');
       expect(mapped.message).toBe(
-        'The input is invalid. limit: must be a number; mode: invalid_value; unknown field extra; allowed: limit, mode',
+        'limit: is a string. A number is accepted. mode: is not an accepted value. One of a, b is accepted. input: has the unknown field extra. The fields accepted are: limit, mode.',
       );
       expect(mapped.message).not.toContain('secret-value-42');
     });
 
     it('still maps without a context, naming no allowed fields', () => {
       const bad = z.strictObject({}).safeParse({ extra: 1 });
-      expect(toAgentError(bad.error).message).toBe('The input is invalid. unknown field extra');
+      expect(toAgentError(bad.error).message).toBe('input: has the unknown field extra. No fields are accepted.');
     });
   });
 });
@@ -307,6 +367,13 @@ describe('the default messages', () => {
       "This Connection is not open. L'Atelier has asked the user to open it. Call list_connections to see when its state is \"available\", or ask the user to tell you when it is open.",
     );
   });
+  it('ends the asked text with the Connection link, so the user can be pointed at it', () => {
+    const id = '2b1f6a3e-6f0e-4c1e-9b7a-0d6f7b5e9a11';
+    expect(notOpenAskedMessage(id)).toBe(`${defaultAgentMessage('NOT_OPEN')} The user can open it from latelier://connection/${id}.`);
+  });
+  it('keeps the asked text alone for an id that is not one of the app\'s own', () => {
+    expect(notOpenAskedMessage('conn-1')).toBe(defaultAgentMessage('NOT_OPEN'));
+  });
   it('tells the Agent not to retry once the user chose not to open it', () => {
     expect(NOT_OPEN_DECLINED_MESSAGE).toBe(
       'The Connection is shared but not open, and the user chose not to open it now. Do not retry unless the user asks you to.',
@@ -325,7 +392,7 @@ describe('the default messages', () => {
   });
   it('states the concurrency limits on BUSY', () => {
     expect(defaultAgentMessage('BUSY')).toBe(
-      'Too many Agent operations on this Connection: 2 run at once and up to 4 more wait. Try again shortly.',
+      'Too many Agent operations on this Connection: 2 run at once and up to 16 more wait. Try again in a few seconds.',
     );
   });
   it('gives the two CANCELLED texts', () => {
@@ -346,15 +413,20 @@ describe('the default messages', () => {
   it('states the cap of open Proposals', () => {
     expect(defaultAgentMessage('PROPOSAL_LIMIT')).toBe('This Agent already has 20 open Proposals. Wait until the user decides some of them.');
   });
+
+  it("words show_query's two refusals as X27 §17.2 gives them", () => {
+    expect(defaultAgentMessage('QUERY_DECLINED')).toBe('The user declined to look at this query. Do not show it again unless asked.');
+    expect(defaultAgentMessage('QUERY_LIMIT')).toBe('This session already has 5 queries waiting for the user. Wait until the user opens or declines some of them.');
+  });
 });
 
 describe('the code list', () => {
-  it('is the sixteen stable codes and every one has a default message', () => {
+  it('is the nineteen stable codes and every one has a default message', () => {
     expect([...AGENT_ERROR_CODES].sort((a, b) => a.localeCompare(b))).toEqual(
       [
         'ACCESS_OFF', 'ALREADY_CONFIGURED', 'BUSY', 'CANCELLED', 'DB_ERROR', 'INTERNAL', 'INVALID_INPUT', 'JS_NOT_ALLOWED',
-        'NAMESPACE_DENIED', 'NOT_OPEN', 'NOT_SHARED', 'PROPOSAL_DECLINED', 'PROPOSAL_LIMIT', 'STAGE_NOT_ALLOWED', 'TIMEOUT',
-        'UNREACHABLE',
+        'NAMESPACE_DENIED', 'NOT_OPEN', 'NOT_SHARED', 'NOTE_HAS_VALUE', 'PROPOSAL_DECLINED', 'PROPOSAL_LIMIT', 'QUERY_DECLINED', 'QUERY_LIMIT',
+        'STAGE_NOT_ALLOWED', 'TIMEOUT', 'UNREACHABLE',
       ],
     );
     for (const code of AGENT_ERROR_CODES) expect(defaultAgentMessage(code).length).toBeGreaterThan(5);
