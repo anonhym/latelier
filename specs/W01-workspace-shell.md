@@ -478,7 +478,7 @@ Supersedes the breadcrumb bullets of §14.2 and §10, and the breadcrumb criteri
 
 ### 16.6 The mode switch is compact
 
-The Databases | Agents switch of [X30 §2](./X30-agents-mode.md) is two 24px icon tabs, right-aligned in a 36px row at the top of the sidebar, with the shared accent underline on the selected one and the Needs you badge over the Agents icon. Its roles, names, keys and tooltip are unchanged. The component assumes no placement; the layout slice moves the row into the navigator's 44px top row.
+The Databases | Agents switch of [X30 §2](./X30-agents-mode.md) is two 24px icon tabs, right-aligned in a 36px row at the top of the sidebar, with the shared accent underline on the selected one and the Needs you badge over the Agents icon. Its roles, names, keys and tooltip are unchanged. The component assumes no placement; §16.7 put it at the right of the navigator's 44px top row.
 
 ### 16.7 The window chrome: the navigator runs full height
 
@@ -498,7 +498,7 @@ Supersedes §14.1's band table, §14.2's control placement and §14.3's width, a
 - **The search field** is 200px. When the tablist would have less than 240px, it folds to a 28px magnifier with the same name, `Search collections and actions`, and the same `palette.discover` hint anchor; its tooltip carries `⌘K`. The room is counted with the field at full size, so folding it cannot unfold it again.
 - **The status bar** runs under the main column only, from the navigator's right edge.
 - **A collapsed sidebar.** The navigator is gone, and the tab strip starts at the window's left edge. Its lead is the traffic-light inset and the sidebar toggle. The mode switch is not drawn; `⌘⇧A` opens the sidebar on the mode it asks for.
-- **One sidebar toggle.** Exactly one `Toggle sidebar` button exists at a time: in the navigator's top row, or in the strip's lead while collapsed. Its accessible name is `Toggle sidebar`, its tooltip `Toggle sidebar ⌘B`, and it is `aria-pressed` while the sidebar is open. When the toggle that was pressed held focus, focus moves to the one that replaces it; `⌘B` leaves focus where it was.
+- **One sidebar toggle.** Exactly one `Toggle sidebar` button exists at a time: in the navigator's top row, or in the strip's lead while collapsed. Its accessible name is `Toggle sidebar`, its tooltip `Toggle sidebar ⌘B`, and it is `aria-pressed` while the sidebar is open. Whenever the toggle held focus as the sidebar opened or closed (it was pressed, or `⌘B` came while it was focused), focus moves to the one that replaces it; focus anywhere else stays where it was.
 - **Window dragging.** The navigator's top row, the tab strip and the welcome bar each drag the window. Every control in them opts out, and so does the tablist as a whole: nothing inside it drags, so a tab drag reorders tabs and the wheel scrolls them. A flexible box is never marked no-drag; the spacers stay draggable.
 - **Order.** The navigator comes first in the document, then the strip, then the page, so Tab walks them in that order.
 - **The welcome canvas** keeps its 40px bar: the inset, a drag spacer, the 320px search field and Settings.

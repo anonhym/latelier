@@ -10,8 +10,7 @@ import { DRAG, NO_DRAG, TOP_ROW_HEIGHT, TRAFFIC_LIGHT_INSET } from './appRegion'
 
 export interface SidebarToggleProps {
   sidebarCollapsed: boolean;
-  /** `hadFocus`: the toggle held focus when it was pressed, so its twin takes focus after the swap. */
-  onToggle: (hadFocus: boolean) => void;
+  onToggle: () => void;
 }
 
 /**
@@ -29,7 +28,7 @@ export const SidebarToggle = React.forwardRef<HTMLButtonElement, SidebarTogglePr
         variant="subtle"
         color="gray"
         size="md"
-        onClick={(e) => onToggle(document.activeElement === e.currentTarget)}
+        onClick={onToggle}
         aria-label="Toggle sidebar"
         aria-pressed={!sidebarCollapsed}
         style={NO_DRAG}

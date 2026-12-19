@@ -109,7 +109,7 @@ export function ShellSection({
   const T = themeVars;
   const { sidebarCollapsed, toggleSidebar, leftWidth, setLeftWidth, commitLeftWidth } = panelPrefs;
   const { openEditConnectionModal, requestDisconnect } = connectionDialogs;
-  const { toggleRef: sidebarToggleRef, onToggle: onSidebarToggle } = useSidebarToggleFocus(sidebarCollapsed, toggleSidebar);
+  const sidebarToggleRef = useSidebarToggleFocus(sidebarCollapsed);
 
   const activate = (id: string) => {
     agents.onStoredTabFocus();
@@ -195,7 +195,7 @@ export function ShellSection({
   const stripActiveId = agents.tab?.focused ? null : tabs.activeId;
   const agentsTab = agents.tab ? { ...agents.tab, needsYou: agents.needsYou } : null;
   const toggle = (
-    <SidebarToggle ref={sidebarToggleRef} sidebarCollapsed={sidebarCollapsed} onToggle={onSidebarToggle} />
+    <SidebarToggle ref={sidebarToggleRef} sidebarCollapsed={sidebarCollapsed} onToggle={toggleSidebar} />
   );
 
   // The navigator comes first in the DOM, so Tab walks the sidebar, then the
@@ -381,26 +381,29 @@ export function ShellSection({
 }
 
 /**
- * The sidebar toggle swaps places when it is pressed: collapsing the sidebar
- * unmounts the navigator's top row and mounts the toggle in the strip's lead,
- * and expanding does the reverse. When the toggle that was pressed held focus,
- * focus follows to its replacement rather than falling to `<body>`. ⌘B and
- * ⌘⇧A toggle without it, so they leave focus where it is.
+ * The sidebar toggle swaps places whenever the sidebar opens or closes:
+ * collapsing it unmounts the navigator's top row and mounts the toggle in the
+ * strip's lead, and expanding does the reverse. When the toggle held focus (it
+ * was pressed, or ⌘B came while it was focused), focus follows to its
+ * replacement rather than falling to `<body>`. Focus anywhere else stays put.
+ *
+ * Holding focus is tracked by `focusin`, not blur: removing a focused node
+ * fires no `focusin`, so the mark survives the unmount it is needed for.
  */
-function useSidebarToggleFocus(sidebarCollapsed: boolean, toggleSidebar: () => void) {
+function useSidebarToggleFocus(sidebarCollapsed: boolean) {
   const toggleRef = React.useRef<HTMLButtonElement>(null);
-  const refocus = React.useRef(false);
+  const toggleHeldFocus = React.useRef(false);
+  React.useEffect(() => {
+    const onFocusIn = (e: FocusEvent) => {
+      toggleHeldFocus.current = e.target !== null && e.target === toggleRef.current;
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
+  }, []);
   React.useLayoutEffect(() => {
-    if (!refocus.current) return;
-    refocus.current = false;
-    toggleRef.current?.focus();
+    if (!toggleHeldFocus.current) return;
+    const lost = document.activeElement === null || document.activeElement === document.body;
+    if (lost) toggleRef.current?.focus();
   }, [sidebarCollapsed]);
-  const onToggle = React.useCallback(
-    (hadFocus: boolean) => {
-      refocus.current = hadFocus;
-      toggleSidebar();
-    },
-    [toggleSidebar],
-  );
-  return { toggleRef, onToggle };
+  return toggleRef;
 }

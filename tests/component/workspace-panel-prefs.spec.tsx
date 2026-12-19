@@ -114,6 +114,16 @@ describe('the sidebar toggle swaps places (W01 §16.7)', () => {
     expect(document.activeElement).toBe(toggles()[0]);
   });
 
+  it('hands focus over on ⌘B too, when the toggle held it', async () => {
+    mountWorkspace();
+    await waitFor(() => expect(screen.queryByText('Loading workspace…')).toBeNull());
+    toggles()[0]!.focus();
+    fireEvent.keyDown(window, { key: 'b', metaKey: true });
+    await waitFor(() => expect(toggles()[0]!.getAttribute('aria-pressed')).toBe('false'));
+    expect(screen.getByTestId('strip-header').contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(toggles()[0]);
+  });
+
   it('leaves focus alone when the toggle did not hold it', async () => {
     mountWorkspace();
     await waitFor(() => expect(screen.queryByText('Loading workspace…')).toBeNull());
