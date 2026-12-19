@@ -353,6 +353,13 @@ describe('Note Proposals and Unreviewed Notes in Needs you', () => {
     ]);
   });
 
+  it('lists an Agent whose Unreviewed Notes are all unreadable, with no time to show', () => {
+    const items = needsYouItems(null, NOW, [], [], { unreviewedNotes: [], unreadableUnreviewed: new Map([['t9', 2]]) });
+    expect(items).toEqual([
+      { kind: 'unreviewed-notes', key: 'unreviewed:t9', tokenId: 't9', agent: 'An Agent', count: 2, at: '', meta: '' },
+    ]);
+  });
+
   it('lists every kind newest first, each as its own entry rather than a Connection group', () => {
     const items = needsYouItems({ connectionRequests: [request({ lastAt: minutesAgo(4) })] }, NOW, [proposal({ createdAt: minutesAgo(3) })], [], {
       noteProposals: [noteProposal({ createdAt: minutesAgo(2) })],

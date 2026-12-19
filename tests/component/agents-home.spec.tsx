@@ -10,6 +10,7 @@ import { AgentsHome } from '../../src/features/agents/AgentsHome';
 import { useConnectionActivity } from '../../src/features/agents/useConnectionActivity';
 import { NEEDS_YOU_EMPTY } from '../../src/features/agents/NeedsYouList';
 import { resetProposalStore, setOpenProposals } from '../../src/features/agents/proposalStore';
+import { refreshUnreviewedNotes, resetUnreviewedNotesStore } from '../../src/features/agents/unreviewedNotesStore';
 import { backer, proposal } from '../helpers/agentProposalFixture';
 import type { IpcApi } from '@shared/ipc';
 import type { AgentAccessState, AgentCallSummary, AgentConnectionRequest, AgentSessionRow, ConnectionSummary } from '@shared/types';
@@ -18,6 +19,7 @@ afterEach(() => {
   notifications.clean();
   uninstallAtelierMock();
   resetProposalStore();
+  resetUnreviewedNotesStore();
   vi.restoreAllMocks();
 });
 
@@ -527,5 +529,22 @@ describe('Home: a Proposal in Needs you', () => {
     fireEvent.click(goneReview);
     expect(goneReview.getAttribute('aria-expanded')).toBe('true');
     expect(within(gone!).getByTestId('proposal-card')).toBeTruthy();
+  });
+});
+
+describe('Home: Unreviewed Notes in Needs you', () => {
+  it('lists an Agent whose Unreviewed Notes cannot be opened, and Review opens the dialog that deletes them', async () => {
+    mount();
+    installAtelierMock({
+      notes: { listUnreviewed: async () => ({ notes: [], unreadable: [{ tokenId: 'gone', count: 2 }] }) },
+    });
+    await act(async () => {
+      await refreshUnreviewedNotes();
+    });
+    const rows = await screen.findAllByTestId('needs-you-unreviewed');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.dataset.tokenId).toBe('gone');
+    fireEvent.click(within(rows[0]!).getByRole('button', { name: /Review/ }));
+    expect((await screen.findByTestId('unreadable-unreviewed')).textContent).toContain('2 notes cannot be opened');
   });
 });

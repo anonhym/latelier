@@ -134,6 +134,8 @@ export interface MoreNeedsYou {
   noteProposals?: readonly AgentNoteProposal[];
   /** Every Agent's Unreviewed Notes; grouped by author here. */
   unreviewedNotes?: readonly Note[];
+  /** Per Agent token, how many stored Unreviewed Notes cannot be opened; they still need the user. */
+  unreadableUnreviewed?: ReadonlyMap<string, number>;
 }
 
 /** `queryRequests` may be absent: a caller that has only Connection requests counts no Query request. */
@@ -264,8 +266,8 @@ function noteItems(proposals: readonly AgentNoteProposal[], status: OpenNoteProp
   return proposals.filter((p): p is OpenNoteProposal => p.status === status).map((p) => toNoteItem(p, now, sessions));
 }
 
-function unreviewedItems(notes: readonly Note[], now: number): UnreviewedNotesItem[] {
-  return unreviewedGroups(notes).map((g) => ({ kind: 'unreviewed-notes' as const, key: `unreviewed:${g.tokenId}`, ...g, meta: ago(g.at, now) }));
+function unreviewedItems(notes: readonly Note[], unreadable: ReadonlyMap<string, number>, now: number): UnreviewedNotesItem[] {
+  return unreviewedGroups(notes, unreadable).map((g) => ({ kind: 'unreviewed-notes' as const, key: `unreviewed:${g.tokenId}`, ...g, meta: ago(g.at, now) }));
 }
 
 function newestFirst<T extends { at: string; key: string }>(items: T[]): T[] {
@@ -284,7 +286,7 @@ export function needsYouItems(
     ...requestItems(state, now),
     ...withStatus(proposals, 'pending', now, sessions),
     ...noteItems(more.noteProposals ?? [], 'pending', now, sessions),
-    ...unreviewedItems(more.unreviewedNotes ?? [], now),
+    ...unreviewedItems(more.unreviewedNotes ?? [], more.unreadableUnreviewed ?? new Map(), now),
     ...queryItems(state, now),
   ]);
 }

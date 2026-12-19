@@ -294,8 +294,12 @@ export function AgentsHome({
   const rows = sortConnectionRows(filterConnectionRows(allRows, query), sort);
   const proposals = useOpenProposals().list;
   const noteProposals = useOpenNoteProposals().list;
-  const unreviewedNotes = useUnreviewedNotes().list;
-  const items = needsYouItems(state, now, proposals, state.sessions, { noteProposals, unreviewedNotes });
+  const unreviewed = useUnreviewedNotes();
+  const items = needsYouItems(state, now, proposals, state.sessions, {
+    noteProposals,
+    unreviewedNotes: unreviewed.list,
+    unreadableUnreviewed: unreviewed.unreadable,
+  });
   const later = laterItems(proposals, now, state.sessions, noteProposals);
   // Review opens a Proposal in its first backer's session page; one whose session was not kept opens here.
   const [reviewing, setReviewing] = React.useState<string | null>(reviewProposalId);

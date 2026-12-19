@@ -143,4 +143,18 @@ describe('unreviewedGroups', () => {
     const groups = unreviewedGroups([unreviewedNote({ updatedAt: '2026-11-27T11:00:00.000Z' }), unreviewedNote({ updatedAt: '2026-11-27T09:00:00.000Z' })]);
     expect(groups).toEqual([{ tokenId: 't1', agent: 'laptop-claude', count: 2, at: '2026-11-27T11:00:00.000Z' }]);
   });
+  it('counts the Notes that cannot be opened with the readable ones of the same Agent', () => {
+    const groups = unreviewedGroups([unreviewedNote()], new Map([['t1', 3]]));
+    expect(groups).toEqual([{ tokenId: 't1', agent: 'laptop-claude', count: 4, at: '2026-11-27T10:00:00.000Z' }]);
+  });
+  it('makes a group for an Agent with only unreadable Notes, after the groups that have a time', () => {
+    const groups = unreviewedGroups([unreviewedNote()], new Map([['gone', 2]]));
+    expect(groups).toEqual([
+      { tokenId: 't1', agent: 'laptop-claude', count: 1, at: '2026-11-27T10:00:00.000Z' },
+      { tokenId: 'gone', agent: 'An Agent', count: 2, at: '' },
+    ]);
+  });
+  it('ignores an unreadable count of zero', () => {
+    expect(unreviewedGroups([], new Map([['gone', 0]]))).toEqual([]);
+  });
 });

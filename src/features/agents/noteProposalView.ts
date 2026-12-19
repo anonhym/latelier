@@ -124,8 +124,17 @@ export interface UnreviewedGroup {
   at: string;
 }
 
-/** The Unreviewed Notes grouped by the Agent that saved them; newest group first. A Note with no author token is not an Agent's. */
-export function unreviewedGroups(notes: readonly Pick<Note, 'authorTokenId' | 'authorName' | 'reviewed' | 'updatedAt'>[]): UnreviewedGroup[] {
+/**
+ * The Unreviewed Notes grouped by the Agent that saved them; newest group first.
+ * A Note with no author token is not an Agent's. `unreadable` counts, per Agent,
+ * the stored Notes that cannot be opened: they join their Agent's group, and an
+ * Agent with none readable still gets one (no name and no time are known for it,
+ * so it sits last), so the dialog that deletes them stays reachable.
+ */
+export function unreviewedGroups(
+  notes: readonly Pick<Note, 'authorTokenId' | 'authorName' | 'reviewed' | 'updatedAt'>[],
+  unreadable: ReadonlyMap<string, number> = new Map(),
+): UnreviewedGroup[] {
   const groups = new Map<string, UnreviewedGroup>();
   for (const n of notes) {
     if (n.reviewed || n.authorTokenId === null) continue;
@@ -136,6 +145,12 @@ export function unreviewedGroups(notes: readonly Pick<Note, 'authorTokenId' | 'a
       continue;
     }
     groups.set(n.authorTokenId, { tokenId: n.authorTokenId, agent: n.authorName || 'An Agent', count: 1, at: n.updatedAt });
+  }
+  for (const [tokenId, count] of unreadable) {
+    if (count <= 0) continue;
+    const seen = groups.get(tokenId);
+    if (seen) seen.count += count;
+    else groups.set(tokenId, { tokenId, agent: 'An Agent', count, at: '' });
   }
   return [...groups.values()].sort((a, b) => compareCodeUnits(b.at, a.at) || compareCodeUnits(a.tokenId, b.tokenId));
 }
