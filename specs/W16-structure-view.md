@@ -875,10 +875,10 @@ twice over and neither `frequency` nor `avg` is weighted by a duplicate.
 ### 14.4 The sample-size bound
 
 The sample size selector offers 50, 100 and 200 — `SCHEMA_SAMPLE_MAX`
-(`shared/defaults.ts`), the bound `meta:sampleSchema` validates. Raising it is
-unsafe on its own: the `recent` and `random` branches (n documents each, before
-deduplication) share one `$facet` output document with BSON's 16 MB cap, and a breach fails open to
-an empty sample. A tab persisted with a larger size samples at the bound.
+(`shared/defaults.ts`), the bound `meta:sampleSchema` validates. The newest-first
+and random reads each return up to n documents through their own cursor, so no
+single 16 MB result document caps them, but every sampled document is still held
+in main and sent over IPC. A tab persisted with a larger size samples at the bound.
 
 The header states the sample on screen: `Sampled <count> of <size> documents`,
 where `<size>` is the size that sample ran at (`sampledOf`), never the selector,

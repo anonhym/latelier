@@ -12,8 +12,9 @@ focused commit unless noted.
   with optional `target` for future value routing.
 - Two field sources: `lastRunSource` (free, in-renderer) and
   `sampleSchemaSource` (async, one IPC per collection + 5 min cache).
-- IPC `meta:sampleSchema` runs `$facet { recent, random }` in one round
-  trip with `maxTimeMS: 3000` and fails open.
+- IPC `meta:sampleSchema` runs a newest-first read and a `$sample` read as
+  two parallel aggregates with `maxTimeMS: 3000` and fails open. (It began
+  as one `$facet`; a leading `$facet` scans the whole collection.)
 - Shared `useSuggestions` hook with race guards, dedupe, prefix-then-substring
   ranking. Sources captured once per mount.
 - `SuggestionPopover`: fixed-position listbox, keyboard nav (↑/↓/Enter/Tab/Esc);
@@ -392,7 +393,7 @@ or `DEFAULT_VALUE_SOURCES`. No consumer changes required.
 - **AI-generated suggestions.** Not a field suggestion problem.
 - **Typeahead for MQL operators** (`$eq`, `$gt`…). That's a separate
   dropdown; conflating with field suggestions would muddy both.
-- **Server-side sampling strategies beyond `$facet`.** If $facet is ever
+- **Server-side sampling strategies beyond the two reads.** If a read is ever
   rejected (e.g., a read-only role that can't run `$sample`), fall through
   to LastRun + future index/schema sources. Don't add workaround paths.
 

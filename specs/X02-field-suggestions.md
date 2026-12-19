@@ -96,7 +96,7 @@ blocking render. `useSuggestions` composes a fixed list per surface.
 | Source | Kind | Cost | Notes |
 |---|---|---|---|
 | `lastRunSource` | sync | free | Walks `ctx.recentDocs` for top-level + dotted paths with inferred `DisplayType` and frequency. |
-| `sampleSchemaSource` | async | 1 IPC | Runs `meta:sampleSchema` (`$facet { recent, random }` in one round trip). Requests `size: 100`. Caches per `(connId, db, coll)` with 5-min TTL. Fails open. |
+| `sampleSchemaSource` | async | 1 IPC | Runs `meta:sampleSchema` (two parallel aggregates: newest-first and `$sample`). Requests `size: 100`. Caches per `(connId, db, coll)` with 5-min TTL. Fails open. |
 | `operatorSource` *(X03)* | sync | free | Emits every catalog entry from `OPERATORS`. Not part of `DEFAULT_FIELD_SOURCES`; surfaces opt in explicitly (textarea hook uses `[...DEFAULT_FIELD_SOURCES, operatorSource]`, builder op input uses `[operatorSource]`). |
 
 ### Default value sources
@@ -137,16 +137,22 @@ one line in `DEFAULT_FIELD_SOURCES` or `DEFAULT_VALUE_SOURCES`.
 }
 ```
 
-- Main runs `db.coll.aggregate([{ $facet: { recent: [{$sort:{_id:-1}},{$limit: size}], random: [{$sample:{size}}] } }])`
-  under a fixed 3 s server-side budget (`STATS_TIMEOUT_MS`; the caller
-  cannot set it) and returns the branches blended, taking turns, up to
-  `size` documents. A document both branches pick counts once, by `_id`.
+- Main runs two aggregates in parallel, `[{$sort:{_id:-1}},{$limit: size}]`
+  and `[{$sample:{size}}]`, each under a fixed 3 s server-side budget
+  (`STATS_TIMEOUT_MS`; the caller cannot set it), and returns them blended,
+  taking turns, up to `size` documents. A document both reads pick counts
+  once. They are separate pipelines, not one `$facet`: a leading `$facet`
+  scans the whole collection to feed its branches, while `$sample` first in
+  its own pipeline can use the server's random cursor and read next to
+  nothing.
 - Main does not derive paths. The renderer's `sampleSchemaSource` walks
   `docs` once with `lastRunSource` (one row per dotted path with
   `DisplayType` + frequency) and digests the same sample with
   `summarizeSchema`.
 - A failed aggregate (unauthorized, read-only role that can't run
-  `$sample`, timeout) fails open — the channel returns `{ docs: [] }`. The
+  `$sample`, timeout) fails open and is logged as a warning. When one of
+  the two reads fails, the sample is the other read's documents; when both
+  fail, the channel returns `{ docs: [] }`. The
   renderer doesn't surface the error; the user just sees fewer
   suggestions. An absent collection is not an error either: it samples to
   `{ docs: [] }`.
