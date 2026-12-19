@@ -286,7 +286,7 @@ describe('TabStrip Connection identity', () => {
 });
 
 describe('TabStrip tab content', () => {
-  it('shows no icon on a plain collection, and one on each other kind', () => {
+  it('shows no icon on a plain collection, even while it shows Aggregation, and one on each other kind', () => {
     const tabs: WorkspaceTab[] = [
       coll('a', 'c1', 'plain', 0),
       coll('p', 'c1', 'piped', 1, { state: { ...collectionTabFixture().state, activeView: 'aggregation' } } as never),
@@ -296,7 +296,7 @@ describe('TabStrip tab content', () => {
     ];
     mount({ tabs, activeId: 'a' });
     const hasIcon = (key: string) => within(tabByKey(key)).queryByTestId('tab-kind-icon') !== null;
-    expect([hasIcon('a'), hasIcon('p'), hasIcon('s'), hasIcon('v'), hasIcon('w')]).toEqual([false, true, true, true, false]);
+    expect([hasIcon('a'), hasIcon('p'), hasIcon('s'), hasIcon('v'), hasIcon('w')]).toEqual([false, false, true, true, false]);
   });
 
   it('gives a view its own glyph', () => {

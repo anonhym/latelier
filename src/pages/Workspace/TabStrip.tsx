@@ -241,7 +241,6 @@ function TabKindIcon({
   if (dormant) icon = <IconPlugOff size={13} stroke={1.5} />;
   else if (tab.kind === 'script') icon = I.code;
   else if (tab.kind === 'server') icon = I.server;
-  else if (tab.state.activeView === 'aggregation') icon = I.sum;
   else if (isView) icon = I.view;
   if (icon === null) return null;
   return (

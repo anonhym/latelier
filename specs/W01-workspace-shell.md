@@ -124,7 +124,7 @@ Tab state lives in the renderer for responsiveness but is mirrored to main on ev
 └───────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Icons**: none for collection tabs, Σ for aggregation tabs (use SVG from `icons.tsx`).
+- **Icons**: none for collection tabs, whichever view they show (use SVG from `icons.tsx`).
 - **Close (×)** on hover; always visible on active tab.
 - **Drag to reorder** — HTML5 drag events, snap into new position on drop. Debounced `tabs:reorder` call.
 - **Overflow**: horizontal scroll with subtle gradient fade. Never wrap.
@@ -290,7 +290,7 @@ Supersedes §7's "Tab Groups" and "No + button" bullets.
 
 - **Connection header.** Every group of tabs opens with a header, even with one Connection: a dot in the Connection's colour, its name, the read-only marker and the Family name where there is one, and a chevron. It is one button: a click, or `Enter` or `Space`, collapses and expands the group. It stays pinned at the left edge of its group while the group's tabs scroll under it. There is no environment tag: the name and the colour say which Connection it is.
 - **Group rule.** The group's colour is one 2px rule under the header and all of its tabs, not a stripe on each tab; the active tab carries the same colour as a 2px line on its top edge and sits on the page background. In the dark theme the strip lightens the colour by the `--atelier-conn-lift` token so that a deep colour still reads. The header and the tabs share one baseline.
-- A tab is: the kind icon where there is one (Σ while the tab shows Aggregation; the eye for a view; script; server; the unplugged glyph for a Dormant Connection), the label, the Agent tag, the read-only marker, close. **A plain collection has no icon.** Text is 13px at weight 500, 600 on the active tab, and a Dormant tab's text stays at 4.5:1 or more: it says "Dormant" with the glyph, not with opacity.
+- A tab is: the kind icon where there is one (the eye for a view; script; server; the unplugged glyph for a Dormant Connection), the label, the Agent tag, the read-only marker, close. **A plain collection has no icon, and switching its view to Aggregation or Schema does not add one: the label never shifts.** Text is 13px at weight 500, 600 on the active tab, and a Dormant tab's text stays at 4.5:1 or more: it says "Dormant" with the glyph, not with opacity.
 - **State on the tab.** An amber dot stands in the close button while the tab holds unsaved pipeline changes; the × returns on hover and on focus, and the button keeps its name. An `Agent` tag marks a tab an Agent seeded with Open as query ([X30 §5.2](./X30-agents-mode.md)), find or pipeline, until the user's first Run in it.
 - **Label.** The collection name. When two open tabs of the *same Connection* would show the same label, each adds the database as a quiet suffix (`customers shop`) and its accessible name reads `database.collection`; the same name under two Connections is not a clash, the header answers there. A name is capped at 24 characters with the middle cut (`audit_events…oned_by_day`), and a tab at 200px (240px while active); the whole name stays in the tooltip and the accessible name. A tab's tooltip always gives `connection · database.collection`.
 - **Script tabs** are titled `Script 1`, `Script 2`, … at open: one more than the highest number among the open scripts still carrying a default title. The title is stored like any other, so it stays put when another script closes, and the user can still rename it.
