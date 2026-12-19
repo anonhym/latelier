@@ -1,7 +1,7 @@
 import React from 'react';
 import { themeVars } from '../../theme/themeVars';
 import { I } from '../../icons';
-import { ActionIcon, Button, Tooltip } from '@mantine/core';
+import { ActionIcon, Button, Loader, Tooltip } from '@mantine/core';
 import { api, getErrorMessage, isIpcError } from '../../api/atelier';
 import type { SchemaSampleEntry, SchemaTabState } from '@shared/types';
 import { SCHEMA_SAMPLE_MAX } from '@shared/defaults';
@@ -40,7 +40,9 @@ export function SchemaView({
 }: Props) {
   const T = themeVars;
   const [menu, setMenu] = React.useState<ContextMenuState | null>(null);
-  const { notes, error: notesError } = useConnectionNotes(connectionId);
+  const { notes, loaded: notesLoaded, error: notesError, reload: reloadNotes } = useConnectionNotes(connectionId);
+  // An editor opened before the read settled would take an existing Note for a new one, and a save could then write a Family Note over the local row.
+  const notesReady = notesLoaded && notesError === null;
   const family = useConnectionFamily(connectionId);
   // A row's menu asks its Note editor to open by bumping that row's signal.
   const [openSignals, setOpenSignals] = React.useState<Record<string, number>>({});
@@ -145,16 +147,26 @@ export function SchemaView({
         <div style={{ fontSize: T.fsXs, fontWeight: 600, color: T.textMuted, marginBottom: 2 }}>
           {COLLECTION_NOTE_LABEL}
         </div>
-        <NoteEditor
-          connectionId={connectionId}
-          family={family}
-          target={{ dbName, collection }}
-          note={noteFor(notes, dbName, collection, '', true)}
-          subject={`${dbName}.${collection}`}
-        />
-        {notesError && (
+        {notesReady && (
+          <NoteEditor
+            connectionId={connectionId}
+            family={family}
+            target={{ dbName, collection }}
+            note={noteFor(notes, dbName, collection, '', true)}
+            subject={`${dbName}.${collection}`}
+          />
+        )}
+        {notesError !== null && (
           <div role="alert" style={{ color: T.warn, fontSize: T.fsXs }}>
-            {notesError}
+            {notesError}{' '}
+            <Button variant="subtle" size="compact-xs" onClick={() => void reloadNotes()}>
+              Try again
+            </Button>
+          </div>
+        )}
+        {!notesReady && notesError === null && (
+          <div role="status" aria-label="Loading notes">
+            <Loader size="xs" />
           </div>
         )}
       </div>
@@ -282,16 +294,18 @@ export function SchemaView({
                   entry={e}
                   onMenu={openMenu}
                   note={
-                    <NoteEditor
-                      connectionId={connectionId}
-                      family={family}
-                      target={{ dbName, collection, field: normalizeSamplePath(e.path) }}
-                      note={noteFor(notes, dbName, collection, normalizeSamplePath(e.path), true)}
-                      subject={e.path}
-                      addLabel="Add note"
-                      compact
-                      openSignal={openSignals[normalizeSamplePath(e.path)] ?? 0}
-                    />
+                    notesReady ? (
+                      <NoteEditor
+                        connectionId={connectionId}
+                        family={family}
+                        target={{ dbName, collection, field: normalizeSamplePath(e.path) }}
+                        note={noteFor(notes, dbName, collection, normalizeSamplePath(e.path), true)}
+                        subject={e.path}
+                        addLabel="Add note"
+                        compact
+                        openSignal={openSignals[normalizeSamplePath(e.path)] ?? 0}
+                      />
+                    ) : null
                   }
                 />
               ))}
@@ -299,7 +313,7 @@ export function SchemaView({
           </table>
         )}
       </div>
-      {leftover.length > 0 && (
+      {notesReady && leftover.length > 0 && (
         <div style={{ borderTop: `1px solid ${T.border}`, padding: '8px 14px' }}>
           <div style={{ fontSize: T.fsXs, fontWeight: 600, color: T.textMuted, marginBottom: 4 }}>
             {sampledAtAll ? NOT_SEEN_HEADING : NOTES_HEADING}

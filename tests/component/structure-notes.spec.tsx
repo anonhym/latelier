@@ -319,6 +319,47 @@ function installDetails() {
   });
 }
 
+describe('Structure — before the Notes have been read', () => {
+  it('offers no editor while the read is pending, and the Note appears once it settles', async () => {
+    const b = makeBackend({ family: false, rows: [stored({ owner: { connectionId: CONN }, text: 'Existing.' })] });
+    let release: (() => void) | undefined;
+    const list = window.atelier!.notes.list;
+    window.atelier!.notes.list = (async (input: Parameters<typeof list>[0]) => {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return list(input);
+    }) as typeof list;
+    render(<Stateful />);
+
+    expect(await screen.findByRole('status', { name: 'Loading notes' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Add a note: shop.orders' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add note: amount' })).toBeNull();
+
+    await act(async () => release?.());
+    expect(await screen.findByText('Existing.')).toBeTruthy();
+    expect(b.set).not.toHaveBeenCalled();
+  });
+
+  it('offers no editor after a failed read, and Try again lists the Notes again', async () => {
+    makeBackend({ family: false, rows: [stored({ owner: { connectionId: CONN }, text: 'Existing.' })] });
+    const list = window.atelier!.notes.list;
+    let calls = 0;
+    window.atelier!.notes.list = (async (input: Parameters<typeof list>[0]) => {
+      calls += 1;
+      if (calls === 1) throw { code: 'SYSTEM', message: 'disk unreadable' };
+      return list(input);
+    }) as typeof list;
+    render(<Stateful />);
+
+    expect((await screen.findByRole('alert')).textContent).toContain('disk unreadable');
+    expect(screen.queryByRole('button', { name: 'Add a note: shop.orders' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add note: amount' })).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Existing.')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
 describe('Structure — the Family default', () => {
   it('saves a new Note for the Family unless "This connection only" is ticked', async () => {
     const b = makeBackend({ family: true });
