@@ -55,11 +55,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **A clearer tab bar.** Each Connection's tabs sit behind a header with its
-  name and colour, even with one Connection open. The active tab stands out,
-  a dot marks a pipeline with unsaved changes, an Agent tag marks a query
-  from an Agent until your first Run, long names are cut in the middle, and
-  the Agents tab has a neutral look of its own.
+- **A new window layout.** The navigator runs the full height of the window
+  and lists every saved Connection, open ones first and closed ones dimmed
+  below, and one click opens one. Open connection sits above it, and
+  Databases and Agents switch with two icons at its top. The tab strip is the
+  window's top row, and the title bar no longer carries a breadcrumb.
+- **Tabs that say more.** Each tab carries a dot in its Connection's colour
+  and the active tab an accent underline. A pipeline with unsaved changes
+  shows a dot in place of the close button, and a query from an Agent shows
+  an Agent tag until your first Run. Long names are cut in the middle, a tab
+  list opens any tab, and the Agents tab has a neutral look with the Needs
+  you count.
 - **Agent results fit the Agent.** An answer is 64 KiB by default, and an
   Agent can ask for up to 1 MiB. What was returned and what was cut come
   first, before the data.
@@ -73,7 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Setup no longer says Agent Access is on when it could not start, and Copy
   setup again goes through the same guided steps as a first connect.
 - **Agents pages remember where you were.** Sort, filters, the open row and
-  the scroll come back when you return to the Agents tab.
+  the scroll come back when you return to the Agents tab. Home's Connection
+  list can be filtered by name and sorted by column.
 - **Agent mode polish.** A Connection you declined is not asked about again
   in that session, errors tell the Agent what to do next (a misspelt operator
   is named), Proposal toasts fold from the fourth, actions use one verb
