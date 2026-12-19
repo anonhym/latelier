@@ -118,6 +118,8 @@ Only links that hold ids alone go into a tool result, and they go outside the un
 - `NOT_OPEN`, when it says the user was asked to open the Connection: `The user can open it from latelier://connection/<connectionId>.` The runner adds it per call, because the default message is fixed text. The declined and still-opening messages do not carry it.
 - `show_query`: after the filed note, `Open the session in L'Atelier: latelier://session/<sessionId>`, where the session page lists the request.
 
+The server instructions ([X27](./X27-agent-access.md) §9) tell the Agent to show a link to the user with a label that says where it goes and never to open it itself: an Agent that opens it moves the user's window without a click. The wording is guidance only; the app cannot tell who opened a link, so the threat model above does not rely on it.
+
 ## 8. URL-mode elicitation
 
 When a modern-era request declares `elicitation.url`, the open-Connection question ([X29](./X29-agent-access-mcp-2026.md) §4.2) is a URL-mode elicitation instead of a form: `mode: "url"`, the same message, and `url: latelier://connection/<connectionId>`. SDK 2.4.0 builds it with `inputRequired.elicitUrl({ message, url })`, and its outbound check requires exactly `elicitation: { url: {} }` for it. A request that declares both modes gets the URL. One that declares only form gets the form, as before. The message words it for following the link: `The Connection "<name>" is closed. Follow the link to see it in L'Atelier, open it there, then accept to continue.` Accepting a URL-mode question means the user agreed to follow the link; the retry then reads the Connection's real state, as X29 §4.3 says. The link itself still only shows the Connection, so the user opens it with their own click.
