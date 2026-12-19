@@ -162,7 +162,7 @@ async function mountWithInspectorOpen() {
       <Workspace />
     </MemoryRouter>,
   );
-  await waitFor(() => expect(screen.getByRole('banner').textContent).toContain('Prod'));
+  await waitFor(() => expect(screen.getByTestId('status-bar').textContent).toContain('Prod'));
   await screen.findByRole('tablist', { name: 'Inspector view' });
 }
 

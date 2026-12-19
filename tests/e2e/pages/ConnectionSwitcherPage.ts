@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 
 /**
- * The Connection Switcher — the TitleBar popover, its per-row
+ * The Connection Switcher — the popover behind the navigator's `+ Open connection`, its per-row
  * actions, and its expanded Connections table. The one
  * canonical way to list, search, switch, and manage Connections since the
  * standalone `/connections` list screen retired (ADR 0001).
@@ -19,40 +19,44 @@ export class ConnectionSwitcherPage {
     this.win = win;
   }
 
-  // scoped to the TitleBar (`role="banner"`): when no Connection is
-  // Active, the Data View's empty state renders its own `variant="cta"`
-  // Switcher trigger with the same accessible name, so an unscoped query
-  // matches two buttons.
-  get trigger() { return this.win.getByRole('banner').getByRole('button', { name: /^Connection:/ }); }
+  // The navigator's `+ Open connection` row (W01 §16.5) is the one trigger.
+  // The Data View's empty state keeps its own `Select a connection` button,
+  // which has a different name, so this resolves to exactly one button.
+  get trigger() { return this.win.getByRole('button', { name: 'Open connection', exact: true }); }
   get listbox() { return this.win.locator('[role="listbox"][aria-label="Connections"]'); }
   get manageButton() { return this.win.getByRole('button', { name: 'Manage all' }); }
   // With no saved Connection the Data View is the welcome canvas (C03 §13.1):
-  // no title-bar Switcher, so its `Connection string` field is the anchor.
+  // no Switcher, so its `Connection string` field is the anchor.
   get welcomeField() { return this.win.getByTestId('welcome-canvas').getByRole('textbox', { name: 'Connection string', exact: true }); }
   // The search field renders role="combobox" (Mantine's Popover.Target
   // wrapper adds aria-haspopup="listbox"), not "textbox".
   get searchInput() { return this.win.getByRole('combobox', { name: 'Search connections' }); }
 
-  /**
-   * The trigger named for a specific Connection. Banner-scoped for the same
-   * reason `trigger` is (see its comment).
-   *
-   * X16.4 — this names the **Focused Tab's** Connection, so it only
-   * resolves when a tab on that Connection is open. It is no longer a way to
-   * wait for a connect to land: opening a Connection opens no tab (§4.6). Use
-   * `expectStatusDot(win, name, 'connected')` for that.
-   */
-  triggerNamed(connectionName: string) {
-    return this.win.getByRole('banner').getByRole('button', { name: `Connection: ${connectionName}` });
-  }
-
   item(name: string) {
     return this.listbox.locator(`[role="option"][aria-label="${name}"]`);
+  }
+
+  /**
+   * Brings the trigger on screen from wherever the shell is: the sidebar
+   * collapsed (its toggle is `aria-pressed=false`) or in Agents mode, where
+   * the Databases segment of the `Sidebar mode` switch is what shows it.
+   */
+  async revealTrigger() {
+    if (await this.trigger.isVisible()) return;
+    const toggle = this.win.getByRole('button', { name: 'Toggle sidebar', exact: true });
+    if ((await toggle.getAttribute('aria-pressed')) === 'false') await toggle.click();
+    if (await this.trigger.isVisible()) return;
+    await this.win
+      .getByRole('tablist', { name: 'Sidebar mode' })
+      .getByRole('tab', { name: /^Databases/ })
+      .click();
+    await expect(this.trigger).toBeVisible({ timeout: 10_000 });
   }
 
   /** Opens the Switcher popover if it isn't already open. */
   async ensureOpen() {
     if (await this.listbox.isVisible().catch(() => false)) return;
+    await this.revealTrigger();
     await this.trigger.click();
     await expect(this.listbox).toBeVisible({ timeout: 10_000 });
   }
@@ -99,8 +103,9 @@ export class ConnectionSwitcherPage {
     // popover is open, so warm runs are unaffected.
     //
     // Needs a saved Connection: with none the welcome canvas is shown and
-    // there is no title-bar trigger, so zero-connection starts use `waitWelcome`.
-    await expect(this.trigger).toBeVisible({ timeout: 10_000 });
+    // there is no trigger, so zero-connection starts use `waitWelcome`.
+    await expect(this.win.getByRole('button', { name: 'Toggle sidebar', exact: true })).toBeVisible({ timeout: 10_000 });
+    await this.revealTrigger();
     await this.ensureOpen();
   }
 
@@ -242,11 +247,11 @@ export class ConnectionSwitcherPage {
    * Opens the expanded table, opening the popover first if it isn't already
    * open. Expanding closes the popover — the two are never on screen together.
    *
-   * Opens off the generic `Connection:` trigger rather than one named for a
-   * Connection: with no tab open the trigger names the last one connected.
+   * Opens off the fixed-name trigger, so it needs no tab and no Connection.
    */
   async openExpandedTable() {
     if (!(await this.listbox.isVisible().catch(() => false))) {
+      await this.revealTrigger();
       await this.trigger.click();
     }
     // Same 10s as `ensureOpen` — kept in sync deliberately, not a typo.

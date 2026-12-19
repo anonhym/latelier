@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, titleBar, waitFor, act, fireEvent } from '../helpers/render';
+import { render, screen, statusBar, waitFor, act, fireEvent, within } from '../helpers/render';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import Workspace from '../../src/pages/Workspace';
 import ConnectionManager from '../../src/pages/ConnectionManager';
@@ -89,7 +89,7 @@ describe('"Open workspace" / openConnectionId nav-state', () => {
 
     render(app([{ pathname: '/workspace', state: { openConnectionId: 'c1' } }]));
 
-    await waitFor(() => expect(titleBar().getByText('Prod')).toBeTruthy());
+    await waitFor(() => expect(statusBar().getByText(/^Prod( ·|$)/)).toBeTruthy());
     // Give any (bugged) in-flight tab teardown a chance to actually run.
     await act(async () => {
       await Promise.resolve();
@@ -134,9 +134,9 @@ describe('"Open workspace" / openConnectionId nav-state', () => {
 
     expect(closeSpy).not.toHaveBeenCalled();
     expect(screen.getByLabelText('Close invoices')).toBeTruthy();
-    // The Focused Tab is still c9's, so the TitleBar still names it — the
+    // The Focused Tab is still c9's, so the status bar still names it — the
     // Connection just opened is not "where you are".
-    expect(titleBar().getByText('Legacy Reporting')).toBeTruthy();
+    expect(statusBar().getByText(/^Legacy Reporting( ·|$)/)).toBeTruthy();
   });
 
   it('a connect that FAILS closes no tabs — not its own, not the other Connection\'s', async () => {
@@ -301,7 +301,11 @@ describe('server tab (C05 §11)', () => {
       expect(screen.getByRole('button', { name })).toBeTruthy();
     }
     expect(screen.getByLabelText('Close Server')).toBeTruthy();
-    expect(titleBar().getByText('Server')).toBeTruthy();
+    expect(
+      within(screen.getByRole('tablist', { name: 'Open tabs' }))
+        .getByRole('tab', { selected: true })
+        .getAttribute('aria-label'),
+    ).toContain('Server');
     // Edit, Disconnect and Delete belong to Overview.
     expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
 

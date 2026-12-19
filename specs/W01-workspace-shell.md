@@ -260,6 +260,8 @@ The navigator's default width is 240px. Above the first row that is 180px instea
 
 ### 14.2 Location bar
 
+> Its breadcrumb is superseded by [§16.5](#165-the-title-bar-and-the-switchers-one-trigger): the title bar draws none.
+
 Supersedes §10.
 
 - Left to right: the 70px traffic-light inset, a sidebar toggle (tooltip `Toggle sidebar ⌘B`; it replaces the edge notch), the breadcrumb, a drag spacer, the search field (§14.3), **Console** ([W11 §8](./W11-mongo-shell.md)), Settings, and a Query Builder toggle at the right edge. The theme toggle is gone from the bar ([X01 §8](./X01-theme-window-state.md)).
@@ -371,6 +373,8 @@ A fourth tab kind, `server`, hosts a Connection's Overview, Monitor, Collections
 
 ### 14.13 Acceptance criteria
 
+> The breadcrumb criteria below (the title-bar segments, `Choose a collection…`) are superseded by [§16.5](#165-the-title-bar-and-the-switchers-one-trigger).
+
 - The Focused Tab's Connection, database and collection each appear once in the title bar, as breadcrumb segments, and nowhere in the view header.
 - Each breadcrumb segment opens its list: the Switcher, the Connection's databases, the sibling collections.
 - With a Connection open and no tab, the bar reads `{connection} › Choose a collection…` and the canvas lists that Connection's collections.
@@ -407,7 +411,7 @@ A fourth tab kind, `server`, hosts a Connection's Overview, Monitor, Collections
 
 ## 16. Amendment — B3 top chrome
 
-> **Accepted, partly built.** This section records the tab-strip and navigator parts of the B3 top-chrome redesign; the title bar follows in a later slice. Where it names a part of §14.4, it is what ships.
+> **Accepted, built.** This section records the B3 top-chrome redesign: the tab strip, the navigator, and the title bar with its breadcrumb gone. Where it names a part of §14.2 or §14.4, it is what ships.
 
 ### 16.1 Why
 
@@ -443,3 +447,27 @@ The strip spent a header button on every Connection group, a colour rule under i
 - One click on a closed root connects it, expands it and updates its last-used time.
 - The arrow keys never land on the rule, and typing in the collection Filter hides every closed root.
 
+### 16.5 The title bar, and the Switcher's one trigger
+
+Supersedes the breadcrumb bullets of §14.2 and §10, and the breadcrumb criteria of §14.13.
+
+- **No breadcrumb in the title bar.** Left to right the bar is: the 70px traffic-light inset, the sidebar toggle, a drag spacer, the search field (§14.3), **Console**, Settings, and the Query Builder toggle. There is no `<nav aria-label="Location">` in the banner, in Databases mode or in Agents mode. The Focused Tab's identity is stated where it already is: the tab names the collection, its dot and the status bar (§14.6) name the Connection, and the view header (§14.5) carries the figures.
+- **`+ Open connection`.** The Switcher's one trigger is a full-width row above the navigator tree: `+ Open connection` on the left, a magnifier on the right. Its accessible name is exactly `Open connection`, whatever Connection is focused or open, so a query for the trigger resolves to one button. It is drawn in Databases mode only, never in Agents mode, and not on the welcome canvas. It opens the same popover as before ([X16 §13](./X16-multi-connection.md), [ADR 0001](../docs/adr/0001-data-view-home-connection-switcher.md)); Escape or an outside click closes it and returns focus to the row. The navigator's footer `+ Add connection` stays, and ⌘E still opens the Connections table.
+- **Choosing a row.** ↵ or a click on a row connects it and opens no tab (§4.6 of [X16](./X16-multi-connection.md)), then reveals that Connection's root in the navigator: the root expands, scrolls into view, and the tree takes focus so the next keys walk its databases, as after a palette connect. Focus therefore goes to the tree rather than back to the row in that one path.
+- **The empty state keeps its own trigger.** With saved Connections, none open and no tab, the canvas still shows `Select a connection`, a second entry to the same popover with a different name.
+- **The Agents breadcrumb moves into the page.** `Agents › {page}` is the first thing in the Agents tab's content (a header above the page), each crumb but the last opening its page ([X30 §19.8](./X30-agents-mode.md)).
+
+#### Acceptance criteria
+
+- The banner contains no `navigation` named `Location`, with a tab in front, with none, and with the Agents tab in front.
+- `Open connection` is one button above the navigator tree in Databases mode, and absent in Agents mode and on the welcome canvas.
+- Escape on the open popover returns focus to `Open connection`.
+- Enter on a closed Connection's row connects it and expands its root in the navigator.
+- The status bar names the Focused Tab's Connection; with no tab in front it names none, and the canvas names the Connection that is open.
+- The Agents breadcrumb is inside the Agents tab's panel, first in its content, and each crumb but the last opens its page by keyboard and click.
+
+#### Test cases
+
+- **Unit**: `mostRecentlyConnected` (the canvas's subject).
+- **Component**: the trigger's name and its popover; ↵ connects and reveals the root; Escape returns focus; the status bar's Connection and Read-only badge; no `Location` navigation in the banner; the Agents crumbs in the page.
+- **E2E**: the keyboard contract of the Switcher from the new trigger; focus return after the Connections table closes; the status dot read from Agents mode and from a collapsed sidebar.

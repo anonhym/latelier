@@ -18,18 +18,16 @@ const baseProps = {
 const region = (el: HTMLElement) => (el.style as unknown as Record<string, string>).WebkitAppRegion;
 
 describe('TitleBar', () => {
-  it('the bar is the window drag area; only the breadcrumb wrapper opts out', () => {
-    render(<TitleBar {...baseProps} breadcrumb={<button type="button">Switch</button>} />);
-    const button = screen.getByRole('button', { name: 'Switch' });
-    expect(region(button.parentElement as HTMLElement)).toBe('no-drag');
-    expect(region(button.parentElement!.parentElement as HTMLElement)).toBe('drag');
+  it('the bar is the window drag area; its controls opt out', () => {
+    render(<TitleBar {...baseProps} />);
+    const field = screen.getByRole('button', { name: 'Search collections and actions' });
+    expect(region(field)).toBe('no-drag');
+    expect(region(field.parentElement as HTMLElement)).toBe('drag');
   });
 
-  it('the breadcrumb wrapper stays a shrinkable flex box so its segments can ellipsize', () => {
-    render(<TitleBar {...baseProps} breadcrumb={<button type="button">Switch</button>} />);
-    const wrapper = screen.getByRole('button', { name: 'Switch' }).parentElement as HTMLElement;
-    expect(wrapper.style.display).toBe('flex');
-    expect(wrapper.style.minWidth).toBe('0px');
+  it('carries no location breadcrumb', () => {
+    render(<TitleBar {...baseProps} />);
+    expect(screen.queryByRole('navigation', { name: 'Location' })).toBeNull();
   });
 
   it('has no theme toggle', () => {

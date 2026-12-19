@@ -670,7 +670,7 @@ describe('DbCollectionNavigator — a Saved Connection has a dimmed root', () =>
     expect(spineOf(root('Staging'))).toContain('var(--atelier-border)');
   });
 
-  // Spec §4.6 — Disconnect closes that Connection's tabs and removes its root.
+  // Spec §4.6 — Disconnect closes that Connection's tabs and leaves its root dimmed.
   // Deliberately a rerender of a live tree rather than a fresh mount: the row
   // list is memoized, and only an in-place prop change can catch a stale
   // dependency list. A remount rebuilds the memo and would pass either way.

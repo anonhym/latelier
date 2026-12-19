@@ -47,8 +47,8 @@ export function ConnectionDisconnectDialog({
       <Stack gap="md">
         <Text size="xs" c="dimmed" lh={1.5}>
           {tabCount === 0
-            ? `"${name}" has no open tabs. Disconnecting removes it from the navigator until you reconnect.`
-            : `This closes ${tabCount} open tab${tabCount === 1 ? '' : 's'} and removes "${name}" from the navigator until you reconnect.`}
+            ? `"${name}" has no open tabs. Disconnecting leaves it in the navigator as a dimmed root until you reconnect.`
+            : `This closes ${tabCount} open tab${tabCount === 1 ? '' : 's'}. "${name}" stays in the navigator as a dimmed root until you reconnect.`}
         </Text>
         {unsavedScripts.length > 0 && (
           <Text size="xs" lh={1.5} data-testid="disconnect-unsaved-scripts">

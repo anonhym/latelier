@@ -9,7 +9,7 @@
 // and pass vacuously.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { notifications } from '@mantine/notifications';
-import { render, renderHook, act, screen, fireEvent, waitFor, titleBar } from '../helpers/render';
+import { render, renderHook, act, screen, fireEvent, waitFor } from '../helpers/render';
 import { useWorkspacePanelPrefs } from '../../src/pages/Workspace/useWorkspacePanelPrefs';
 import { MemoryRouter } from 'react-router-dom';
 import Workspace from '../../src/pages/Workspace';
@@ -252,7 +252,7 @@ describe('workspace panel prefs (T4)', () => {
 
     // Open the shell pane so its own split handle renders (Workspace.tsx
     // only mounts it while `shellOpen && focusedConnection`).
-    fireEvent.click(titleBar().getByRole('button', { name: 'Console' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Console' }));
     const shellHandle = await screen.findByRole('separator', { name: 'Resize shell pane' });
     fireEvent.keyDown(shellHandle, { key: 'ArrowUp' });
     await waitFor(() =>

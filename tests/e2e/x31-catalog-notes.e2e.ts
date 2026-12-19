@@ -58,6 +58,8 @@ test('a Note written on one member of a Family shows in Structure on a second me
       await expect(table).toBeHidden();
 
       // --- the user notes orders.amount in Structure on A ---------------------
+      // Choosing B in the Switcher revealed B's root; both roots list a `shop`, so open A's first.
+      await ws.expandNavigatorRoot('Client A');
       await ws.openCollectionFromNavigator('shop', 'orders');
       await ws.tablist.getByRole('tab', { name: /Schema & indexes/ }).click();
       await win.getByRole('button', { name: 'Add note: amount' }).click();

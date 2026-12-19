@@ -103,13 +103,15 @@ export interface ConnectionSwitcherProps {
    */
   onExpand: (query: string, trigger: HTMLElement | null) => void;
   /**
-   * `'title'` (default) is the first segment of the title-bar breadcrumb
-   * (§13.2). `'cta'` renders the same popover behind a full-size
-   * call-to-action button; the Data View's empty state uses it so the
-   * Switcher is reachable from there too (ADR 0001: "both open the
-   * switcher").
+   * `'title'` (default) is a subtle button naming the Focused Connection.
+   * `'cta'` renders the same popover behind a full-size call-to-action
+   * button; the Data View's empty state uses it so the Switcher is reachable
+   * from there too (ADR 0001: "both open the switcher"). `'nav'` is the
+   * navigator's own `+ Open connection` row, a full-width button over the
+   * tree with a search icon on its right: the one trigger in the chrome
+   * (W01 §16.5).
    */
-  variant?: 'title' | 'cta';
+  variant?: 'title' | 'cta' | 'nav';
   /** Opens the add-connection form, from the footer's `+ New connection`. */
   onAdd?: () => void;
 }
@@ -635,7 +637,29 @@ export function ConnectionSwitcher({
       width={380}
     >
       <Popover.Target>
-        {variant === 'cta' ? (
+        {variant === 'nav' ? (
+          // The navigator's row: a fixed name, as with the cta variant, so a
+          // query for the trigger resolves to exactly one match. The Focused
+          // Connection is the status bar's to state, not this control's.
+          <Button
+            ref={triggerRef}
+            variant="subtle"
+            color="gray"
+            size="compact-sm"
+            fullWidth
+            justify="space-between"
+            aria-label="Open connection"
+            onClick={() => handleOpenChange(!opened)}
+            rightSection={
+              <span aria-hidden style={{ display: 'flex', color: T.textMuted }}>
+                {I.search}
+              </span>
+            }
+            styles={{ root: { color: T.text }, label: { fontWeight: 500 } }}
+          >
+            + Open connection
+          </Button>
+        ) : variant === 'cta' ? (
           // the Data View's empty-state trigger (ADR 0001: "the
           // Switcher [is reachable] from both the empty state and the
           // TitleBar"). Same popover, same handlers as the title variant —

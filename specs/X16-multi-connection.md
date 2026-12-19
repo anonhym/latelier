@@ -458,10 +458,13 @@ teardown.
 - A tab's Connection shows by the group rule in its colour and by the header; a tab carries its own read-only marker ([W01 §14.4](./W01-workspace-shell.md)).
 - Grouping, the group order, and drag constrained inside a group are unchanged.
 
-### 13.2 The Switcher opens from the breadcrumb
+### 13.2 The Switcher opens from the navigator's `+ Open connection`
 
-- The Switcher's trigger is the first segment of the title-bar breadcrumb ([W01 §14.2](./W01-workspace-shell.md)), not a separate pill. It is the same popover on the same anchor, drawn as part of the location.
-- With a Connection open and no tab in front, that segment names the most recently connected Open Connection. `Select a connection` remains only for the state it describes: saved Connections, none open.
+> Amended on 2026-12-18 by [W01 §16.5](./W01-workspace-shell.md): the breadcrumb is gone from the title bar, and the Switcher's trigger moves to the navigator.
+
+- The Switcher's one trigger is `+ Open connection`, a full-width row above the navigator tree in Databases mode (accessible name `Open connection`), with a magnifier at its right. It is the same popover as before, anchored there. It never names a Connection.
+- The Focused Tab's Connection is stated by the status bar ([W01 §14.6](./W01-workspace-shell.md)) and by the dot on each tab. With no tab in front the status bar names none; the canvas says which Connection is open. `Select a connection` remains only on the empty state's own button, for the state it describes: saved Connections, none open.
+- Choosing a row connects it and reveals its root in the navigator.
 
 ### 13.3 Switcher rows
 

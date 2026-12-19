@@ -79,6 +79,8 @@ test('a shared reference rule reaches a family member, can be overridden and res
       await expect(table).toBeHidden();
 
       // --- a rule saved on A is shared by default -----------------------------
+      // Choosing B in the Switcher revealed B's root; both roots list a `shop`, so open A's first.
+      await ws.expandNavigatorRoot('Client A');
       await ws.openCollectionFromNavigator('shop', 'orders');
       await win.getByRole('button', { name: /^References \(/ }).click();
       const refsA = win.getByRole('dialog', { name: /Reference rules/ });

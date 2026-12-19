@@ -5,7 +5,8 @@ import { themeVars } from '../../theme/themeVars';
 import type { AgentAccessState, ConnectionSummary } from '@shared/types';
 import type { QuerySeed } from './activityRow';
 import { AgentPage } from './AgentPage';
-import { viewKey, type AgentsPage, type AgentsPageView, type AgentsPageViews } from './agentsPage';
+import { AgentsBreadcrumb } from './AgentsBreadcrumb';
+import { viewKey, type AgentsCrumb, type AgentsPage, type AgentsPageView, type AgentsPageViews } from './agentsPage';
 import { AgentsHome } from './AgentsHome';
 import { AllActivityPage } from './AllActivityPage';
 import { ConnectAgentPanel } from './ConnectAgentPanel';
@@ -40,6 +41,7 @@ export function AgentsTab({
   onRetryActivity,
   onOpenQuery,
   onOpenCollection,
+  breadcrumb = null,
 }: {
   page: AgentsPage;
   /** Null until the first read of Agent Access lands. */
@@ -65,6 +67,8 @@ export function AgentsTab({
   onOpenQuery: (seed: QuerySeed) => void;
   /** Opens a collection's tab from a call or a Proposal; offered only on a Connection that is open. */
   onOpenCollection: (target: CollectionTarget) => void;
+  /** The page's own header: `Agents › {page}`, each crumb but the last opening its page (X30 §19.8). */
+  breadcrumb?: readonly AgentsCrumb[] | null;
 }) {
   const links = React.useMemo<CollectionLinks>(
     () => ({
@@ -194,6 +198,11 @@ export function AgentsTab({
       style={{ flex: 1, minHeight: 0, overflow: fills ? 'hidden' : 'auto', background: T.bg, ...(fills ? { display: 'flex', flexDirection: 'column' } : {}) }}
     >
       <div style={{ padding: '22px 28px', boxSizing: 'border-box', ...(fills ? { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } : {}) }}>
+        {breadcrumb && (
+          <div style={{ marginBottom: 16, flexShrink: 0 }}>
+            <AgentsBreadcrumb crumbs={breadcrumb} onNavigate={onNavigate} />
+          </div>
+        )}
         <CollectionLinksContext.Provider value={links}>{body}</CollectionLinksContext.Provider>
       </div>
     </div>

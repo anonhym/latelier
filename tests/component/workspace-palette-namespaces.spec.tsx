@@ -182,7 +182,12 @@ describe('palette namespace rows', () => {
     const { listCollections } = mount();
     await settled(listCollections);
     expect(listCollections.mock.calls.length).toBeGreaterThan(0);
-    for (const [input] of listCollections.mock.calls) expect(input.includeStats).toBe(false);
+    // The one listing that reads figures is the navigator's own, for the
+    // Focused Tab's database it expands; every sweep listing is names only.
+    for (const [input] of listCollections.mock.calls) {
+      if (input.dbName === 'shop' && input.includeStats !== false) continue;
+      expect(input.includeStats).toBe(false);
+    }
   });
 
   it('opens the typed namespace on Enter, reusing its tab', async () => {
@@ -305,11 +310,16 @@ describe('the palette shares the navigator’s cache', () => {
     });
 
     expect(listDatabases).toHaveBeenCalledTimes(1);
-    const perDb = listCollections.mock.calls.map(([a]) => `${a.connectionId}/${a.dbName}`);
-    // One listing per database for the navigator and the palette together.
-    // The open tab's header reads its counts through collectionDetails, not
-    // listCollections, so it adds no listing of its own.
-    expect(perDb.sort((a, b) => a.localeCompare(b))).toEqual(['c1/crm', 'c1/shop']);
+    // One names-only listing per database for the palette's sweep. The
+    // navigator adds one listing with figures for the database the Focused
+    // Tab is in, and only that one. The open tab's header reads its counts
+    // through collectionDetails, not listCollections, so it adds no listing of
+    // its own.
+    const key = ([a]: (typeof listCollections.mock.calls)[number]) => `${a.connectionId}/${a.dbName}`;
+    const names = listCollections.mock.calls.filter(([a]) => a.includeStats === false).map(key);
+    const figures = listCollections.mock.calls.filter(([a]) => a.includeStats !== false).map(key);
+    expect(names.sort((a, b) => a.localeCompare(b))).toEqual(['c1/crm', 'c1/shop']);
+    expect(figures).toEqual(['c1/shop']);
   });
 
   it('keeps the namespaces with the navigator collapsed, without fetching again', async () => {

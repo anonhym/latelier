@@ -83,6 +83,18 @@ describe('the Agents tab', () => {
     expect(screen.getByTestId('agents-breadcrumb').textContent).toBe('Agents›Home');
   });
 
+  it('draws its breadcrumb at the top of the page, and none in the title bar (W01 §16.5)', async () => {
+    await mountWithAgentsTab();
+    const panel = screen.getByTestId('agents-tab-panel');
+    const crumbs = within(panel).getByTestId('agents-breadcrumb');
+    expect(panel.contains(crumbs)).toBe(true);
+    // First thing in the page's content, ahead of the page itself.
+    expect(panel.querySelector('[data-testid]')).toBe(crumbs);
+    expect(within(screen.getByRole('banner')).queryByRole('navigation', { name: 'Location' })).toBeNull();
+    // Agents mode has no Switcher trigger: that row belongs to Databases mode.
+    expect(screen.queryByRole('button', { name: 'Open connection' })).toBeNull();
+  });
+
   it('makes every crumb but the last a link to its page, the last the current page (X30 §19.8)', async () => {
     await mountWithAgentsTab();
     fireEvent.click(screen.getByRole('button', { name: 'Setup & capabilities' }));
@@ -91,6 +103,7 @@ describe('the Agents tab', () => {
     expect(within(crumbs).getAllByRole('button').map((b) => b.textContent)).toEqual(['Agents']);
     expect(crumbs.querySelector('[aria-current="page"]')?.textContent).toBe('Setup & capabilities');
     expect(within(crumbs).queryByRole('button', { name: 'Setup & capabilities' })).toBeNull();
+    expect(within(screen.getByTestId('agents-tab-panel')).getByTestId('agents-breadcrumb')).toBe(crumbs);
     fireEvent.click(within(crumbs).getByRole('button', { name: 'Agents' }));
     await screen.findByTestId('agents-home');
     expect(screen.getByTestId('agents-breadcrumb').textContent).toBe('Agents›Home');

@@ -234,6 +234,18 @@ export class WorkspacePage {
     });
   }
 
+  /**
+   * Opens a Connection's navigator root if it is closed. Choosing a Connection
+   * in the Switcher reveals its root (W01 §16.5), and the roots are an
+   * accordion, so a spec that seeded two Connections and means to browse the
+   * first calls this before reaching for a database both list.
+   */
+  async expandNavigatorRoot(connectionName: string) {
+    const root = this.win.getByRole('treeitem', { name: new RegExp(`^${connectionName}\\.`) });
+    if ((await root.getAttribute('aria-expanded')) !== 'true') await root.click();
+    await expect(root).toHaveAttribute('aria-expanded', 'true');
+  }
+
   /** Click a DB row, then a collection row, and wait for its tab to be active. */
   async openCollectionFromNavigator(dbName: string, collection: string) {
     await this.waitForDb(dbName);

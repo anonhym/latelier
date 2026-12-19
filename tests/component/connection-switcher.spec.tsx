@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { act, fireEvent, render, screen, titleBar, waitFor, within } from '../helpers/render';
+import { act, fireEvent, navigatorRoot, render, screen, statusBar, waitFor, within } from '../helpers/render';
 import { itReturnsFocusToPopoverTrigger } from '../helpers/popoverFocusReturn';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -153,13 +153,11 @@ function deletableBacking(initial: ConnectionSummary[]) {
   return { backing, deleteSpy };
 }
 
-/** The TitleBar lives in the AppShell header; scope queries to it. */
 /**
- * X16.1 — this file's world is nine Connections and, by default, no
- * open tab, so the Data View has no Connection to name. Matching the
- * `Connection:` prefix of the trigger's own aria-label covers both that and
- * the specs that do focus a tab. The Main pane's empty state renders a second
- * trigger with the same name, hence the TitleBar scope.
+ * W01 §16.5 — the trigger is the navigator's `+ Open connection`, named the
+ * same whether or not a tab is focused. The Focused Tab's Connection is the
+ * status bar's to state, and the Main pane's empty state keeps its own
+ * `Select a connection` trigger.
  */
 /** Opens the `⋯` on a Connection's row (the Switcher's highlighted one, or the table's selected one). */
 async function openRowMenu(name: string): Promise<HTMLElement> {
@@ -173,8 +171,7 @@ async function rowAction(name: string, item: string): Promise<void> {
 }
 
 async function openSwitcher() {
-  const trigger = await titleBar().findByRole('button', { name: /^Connection: / });
-  await userEvent.click(trigger);
+  await userEvent.click(await screen.findByRole('button', { name: 'Open connection' }));
   return screen.findByRole('listbox', { name: 'Connections' });
 }
 
@@ -435,7 +432,7 @@ describe('ConnectionSwitcher', () => {
     // (The Inspector's own "Close inspector" button also starts with "Close ".)
     expect(screen.getAllByLabelText(/^Close (?!inspector$)/)).toHaveLength(2);
     // The Focused Tab did not move, so the TitleBar still names its Connection.
-    expect(titleBar().getByText('Prod — US East')).toBeTruthy();
+    expect(statusBar().getByText(/^Prod — US East( ·|$)/)).toBeTruthy();
   });
 
   it('clicking a row closes the popover', async () => {
@@ -773,9 +770,10 @@ describe('ConnectionSwitcher — add/edit', () => {
     await waitFor(() => expect(createSpy).toHaveBeenCalled());
     await waitFor(() => expect(connect).toHaveBeenCalledWith('new1'));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New Connection' })).toBeNull());
-    // Opening a Connection opens no tab: the breadcrumb still asks for a
+    // Opening a Connection opens no tab: the canvas still asks for a
     // collection.
-    expect(titleBar().getByRole('button', { name: 'Choose a collection…' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Search collections (⌘P|Ctrl\+P)/ })).toBeTruthy();
+    expect(screen.queryByTestId('status-connection')).toBeNull();
     expect(screen.getByTestId('pathname').textContent).toBe('/workspace');
   });
 
@@ -794,7 +792,7 @@ describe('ConnectionSwitcher — add/edit', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit Connection' })).toBeNull());
     expect(connect).not.toHaveBeenCalled();
     // Still Prod — editing Staging must not move where the user is.
-    expect(titleBar().getByText('Prod — US East')).toBeTruthy();
+    expect(statusBar().getByText(/^Prod — US East( ·|$)/)).toBeTruthy();
   });
 
   it('editing a Connection that is open reconnects it, without closing its tabs', async () => {
@@ -876,7 +874,7 @@ describe('ConnectionSwitcher — add/edit', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New Connection' })).toBeNull());
     expect(createSpy).not.toHaveBeenCalled();
     expect(screen.getByTestId('pathname').textContent).toBe('/workspace');
-    expect(titleBar().getByText('Prod — US East')).toBeTruthy();
+    expect(statusBar().getByText(/^Prod — US East( ·|$)/)).toBeTruthy();
   });
 });
 
@@ -1087,6 +1085,8 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Disconnect "Prod — US East"?' });
     // Zero-tabs case gets its own sentence, not "closes 0 open tabs".
     expect(within(dialog).getByText(/has no open tabs/)).toBeTruthy();
+    // The Connection stays in the navigator as a dimmed root: the copy never says it leaves.
+    expect(within(dialog).getByText(/dimmed root/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
 
     await waitFor(() => expect(disconnect).toHaveBeenCalledWith('c1'));
@@ -1259,7 +1259,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(deleteSpy).not.toHaveBeenCalled();
-    expect(titleBar().getByText('Prod — US East')).toBeTruthy();
+    expect(statusBar().getByText(/^Prod — US East( ·|$)/)).toBeTruthy();
   });
 
   it('confirming delete destroys that Connection and removes it from the Switcher, leaving the Focused Tab where it was', async () => {
@@ -1280,7 +1280,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('c3'));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(invalidateSchemaEnumCache).toHaveBeenCalledExactlyOnceWith('c3');
-    expect(titleBar().getByText('Prod — US East')).toBeTruthy();
+    expect(statusBar().getByText(/^Prod — US East( ·|$)/)).toBeTruthy();
 
     const reopened = await openSwitcher();
     expect(within(reopened).queryByRole('option', { name: 'Staging' })).toBeNull();
@@ -1328,9 +1328,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     const { backing, deleteSpy } = deletableBacking([conn({ id: 'c1', name: 'Solo', status: 'connected' })]);
     mount({ connections: backing, conn: { delete: deleteSpy as never } , focusedConnectionId: 'c1' });
 
-    // The only Connection is the Focused Tab's — not "Prod — US East", so
-    // this can't use the shared `openSwitcher()` helper.
-    await userEvent.click(await screen.findByRole('button', { name: /^Connection: Solo/i }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Open connection' }));
     await screen.findByRole('listbox', { name: 'Connections' });
     await rowAction('Solo', 'Delete…');
     await screen.findByRole('dialog', { name: 'Delete "Solo"?' });
@@ -1341,7 +1339,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
 
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('c1'));
     await screen.findByRole('heading', { name: 'Connect to MongoDB' });
-    expect(screen.queryByRole('button', { name: /^Connection: / })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open connection' })).toBeNull();
   });
 
   it('Esc still closes the popover while focus is on a row action button', async () => {
@@ -1466,7 +1464,7 @@ describe('ConnectionSwitcher — expanded table', () => {
     // time the table mounts, the popover's "Manage all" button it would have
     // captured as "previous focus" is already unmounted.
     mount({ focusedConnectionId: 'c1' });
-    const trigger = await screen.findByRole('button', { name: /Connection: Prod — US East/i });
+    const trigger = await screen.findByRole('button', { name: 'Open connection' });
     await openExpandedTable();
 
     await userEvent.keyboard('{Escape}');
@@ -1535,7 +1533,7 @@ describe('ConnectionSwitcher — expanded table', () => {
     // Regression: ⌘E used to work only inside the open Switcher, so after
     // the table closed (and with it the popover) the shortcut did nothing.
     mount();
-    await titleBar().findByRole('button', { name: /^Connection: / });
+    await screen.findByRole('button', { name: 'Open connection' });
     for (let i = 0; i < 2; i++) {
       fireEvent.keyDown(document.body, { key: 'e', metaKey: true });
       expect(await screen.findByRole('dialog', { name: 'Connections' })).toBeTruthy();
@@ -1546,7 +1544,7 @@ describe('ConnectionSwitcher — expanded table', () => {
 
   it('leaves ⌘E alone inside an open dialog, and with Shift or Alt held', async () => {
     mount();
-    await titleBar().findByRole('button', { name: /^Connection: / });
+    await screen.findByRole('button', { name: 'Open connection' });
     fireEvent.keyDown(document.body, { key: 'e', metaKey: true, shiftKey: true });
     fireEvent.keyDown(document.body, { key: 'e', ctrlKey: true, altKey: true });
     fireEvent.keyDown(document.body, { key: 'e' });
@@ -1565,7 +1563,7 @@ describe('ConnectionSwitcher — expanded table', () => {
 
   it('leaves Ctrl+E to a text field as end-of-line, while ⌘E there still opens the table', async () => {
     mount();
-    await titleBar().findByRole('button', { name: /^Connection: / });
+    await screen.findByRole('button', { name: 'Open connection' });
     const field = document.createElement('input');
     document.body.append(field);
     try {
@@ -1591,7 +1589,7 @@ describe('ConnectionSwitcher — expanded table', () => {
         ],
       },
     });
-    await titleBar().findByRole('button', { name: /^Connection: Prod/ });
+    await screen.findByRole('button', { name: 'Open connection' });
     fireEvent.keyDown(document.body, { key: 'e', metaKey: true });
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByRole('dialog', { name: 'Connections' })).toBeNull();
@@ -1857,7 +1855,7 @@ describe('ConnectionSwitcher — expanded table', () => {
     // race the form's own focus trap for a coin-flip winner; the trigger
     // must lose every time.
     expect(document.activeElement).not.toBe(
-      screen.getByRole('button', { name: /Connection: Prod — US East/i }),
+      screen.getByRole('button', { name: 'Open connection' }),
     );
   });
 
@@ -1906,7 +1904,7 @@ describe('ConnectionSwitcher — expanded table', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Connections' })).toBeNull());
     expect(connect).not.toHaveBeenCalled();
-    expect(titleBar().getByText('Prod — US East')).toBeTruthy();
+    expect(statusBar().getByText(/^Prod — US East( ·|$)/)).toBeTruthy();
   });
 });
 
@@ -2116,7 +2114,7 @@ describe('ConnectionSwitcher keyboard contract', () => {
     expect(connect).not.toHaveBeenCalled();
     expect(disconnect).not.toHaveBeenCalled();
     expect(screen.getByTestId('pathname').textContent).toBe('/workspace');
-    expect(titleBar().getByText('Prod — US East')).toBeTruthy();
+    expect(statusBar().getByText(/^Prod — US East( ·|$)/)).toBeTruthy();
   });
 
   // #79 — the Escape guard already passed before this fix, since the
@@ -2129,7 +2127,7 @@ describe('ConnectionSwitcher keyboard contract', () => {
   describe('focus return on close (#79)', () => {
     itReturnsFocusToPopoverTrigger(async () => {
       mount({ focusedConnectionId: 'c1' });
-      const trigger = await screen.findByRole('button', { name: /Connection: Prod — US East/i });
+      const trigger = await screen.findByRole('button', { name: 'Open connection' });
       await openSwitcher();
       return { trigger };
     });
@@ -2290,23 +2288,24 @@ describe('ConnectionSwitcher — read-only indicator', () => {
     expect(describedTextOf(ordinaryRow)).not.toMatch(/read-only connection/i);
   });
 
-  it('shows the lock indicator on the trigger and folds it into the aria-label when the Focused Tab\'s Connection is read-only', async () => {
+  it('marks the Focused Tab\'s Connection read-only in the status bar, and the nav trigger never names a Connection', async () => {
     const connections = NINE_CONNECTIONS.map((c) =>
       c.id === 'c1' ? { ...c, readOnly: true } : c,
     );
     mount({ connections , focusedConnectionId: 'c1' });
 
-    const trigger = await titleBar().findByRole('button', { name: /Connection: Prod — US East/i });
-    expect(within(trigger).getByTitle('Read-only connection')).toBeTruthy();
-    expect(trigger.getAttribute('aria-label')).toMatch(/Read-only connection/i);
+    const trigger = await screen.findByRole('button', { name: 'Open connection' });
+    expect(await statusBar().findByText('Read-only')).toBeTruthy();
+    expect(within(trigger).queryByTitle('Read-only connection')).toBeNull();
+    expect(trigger.getAttribute('aria-label')).toBe('Open connection');
   });
 
-  it('does not show a lock indicator on the trigger when the Focused Tab\'s Connection is not read-only', async () => {
+  it('shows no read-only marker in the status bar when the Focused Tab\'s Connection is writable', async () => {
     mount({ focusedConnectionId: 'c1' });
 
-    const trigger = await titleBar().findByRole('button', { name: /Connection: Prod — US East/i });
-    expect(within(trigger).queryByTitle('Read-only connection')).toBeNull();
-    expect(trigger.getAttribute('aria-label')).not.toMatch(/Read-only connection/i);
+    await screen.findByRole('button', { name: 'Open connection' });
+    await statusBar().findByText(/^Prod — US East( ·|$)/);
+    expect(statusBar().queryByText('Read-only')).toBeNull();
   });
 });
 
@@ -2334,5 +2333,49 @@ describe('ConnectionSwitcher — the shared marker (X30 §10.2)', () => {
     const marker = await within(row).findByTestId('share-marker');
     expect(precedes(marker, within(row).getByText('Staging'))).toBe(true);
     expect(within(dialog).getAllByTestId('share-marker')).toHaveLength(1);
+  });
+});
+
+describe('ConnectionSwitcher — the navigator’s + Open connection (W01 §16.5)', () => {
+  const trigger = () => screen.findByRole('button', { name: 'Open connection' });
+
+  it('is one full-width button named "Open connection", with the search icon on its right', async () => {
+    mount({ focusedConnectionId: 'c1' });
+    const button = await trigger();
+    expect(button.textContent).toContain('+ Open connection');
+    expect(button.getAttribute('aria-label')).toBe('Open connection');
+    expect(button.hasAttribute('data-block')).toBe(true);
+    // The Focused Connection is the status bar's to name, not this control's.
+    expect(within(button).queryByText('Prod — US East')).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Location' })).toBeNull();
+  });
+
+  it('opens the popover on click, and is the only trigger in Databases mode with a tab open', async () => {
+    mount({ focusedConnectionId: 'c1' });
+    expect(await screen.findAllByRole('button', { name: 'Open connection' })).toHaveLength(1);
+    await userEvent.click(await trigger());
+    expect(await screen.findByRole('listbox', { name: 'Connections' })).toBeTruthy();
+  });
+
+  it('Enter on a closed row connects it and reveals its root in the navigator', async () => {
+    const connect = vi.fn(async (id: string) => ({ id, status: 'connecting' as const }));
+    mount({ mongo: { connect }, focusedConnectionId: 'c1' });
+    await openSwitcher();
+    await userEvent.keyboard('Staging');
+    await userEvent.keyboard('{Enter}');
+
+    await waitFor(() => expect(connect).toHaveBeenCalledWith('c3'));
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Connections' })).toBeNull());
+    await waitFor(() => expect(navigatorRoot('Staging').getAttribute('aria-expanded')).toBe('true'));
+  });
+
+  it('Escape closes it and returns focus to the trigger', async () => {
+    mount({ focusedConnectionId: 'c1' });
+    const button = await trigger();
+    await openSwitcher();
+    await userEvent.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Connections' })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(button));
   });
 });

@@ -6,14 +6,10 @@ import { getErrorMessage } from '../../api/atelier';
 import { notify } from '../../theme/notifications';
 import type { WorkspaceTab, ConnectionSummary } from '@shared/types';
 import type { WorkspaceTabsState } from '../../state/workspaceTabs';
-import type { ConnectionSwitcherProps } from '../../features/connections/ConnectionSwitcher';
+import { ConnectionSwitcher, type ConnectionSwitcherProps } from '../../features/connections/ConnectionSwitcher';
 import { TitleBar } from './TitleBar';
-import { LocationBreadcrumb } from './LocationBreadcrumb';
-import { locationModel } from './locationModel';
 import { TabStrip, type AgentsTabProps } from './TabStrip';
 import { AgentsModeSwitch } from '../../features/agents/AgentsModeSwitch';
-import { AgentsBreadcrumb } from '../../features/agents/AgentsBreadcrumb';
-import type { AgentsCrumb, AgentsPage } from '../../features/agents/agentsPage';
 import type { SidebarMode } from '../../features/agents/useSidebarMode';
 import { reopenClosedTab } from './reopenClosedTab';
 import { activateTab, closeTabGuarded } from './tabActions';
@@ -68,7 +64,7 @@ export interface ShellSectionProps {
   setNavigatorRevealRequest: (request: NavigatorRevealInput | null) => void;
   /** The title bar's Inspector toggle, the right-hand twin of the sidebar toggle. */
   builderToggle: { open: boolean; available: boolean; onToggle: () => void };
-  /** Agents mode (X30 §2–§4): the switch, the Agents sidebar, the Agents tab and its breadcrumb. */
+  /** Agents mode (X30 §2–§4): the switch, the Agents sidebar and the Agents tab. */
   agents: {
     mode: SidebarMode;
     onMode: (mode: SidebarMode) => void;
@@ -76,10 +72,6 @@ export interface ShellSectionProps {
     sidebar: React.ReactNode;
     /** The Agents tab in the strip, or null while it is closed. */
     tab: AgentsTabProps | null;
-    /** The breadcrumb while the Agents tab is in front, else null. */
-    breadcrumb: AgentsCrumb[] | null;
-    /** A crumb opens its page. */
-    onNavigate: (page: AgentsPage) => void;
     /** A stored tab is coming forward: the Agents tab steps back. */
     onStoredTabFocus: () => void;
   };
@@ -184,7 +176,6 @@ export function ShellSection({
     setNavigatorRevealRequest({ connectionId: t.connectionId, dbName: t.dbName, collection: t.collection });
   };
 
-  const location = locationModel(active, connections);
   const openCollections = React.useMemo(() => tabs.tabs.filter((t) => t.kind === 'collection'), [tabs.tabs]);
   const titleBarProps = {
     sidebarCollapsed,
@@ -200,8 +191,8 @@ export function ShellSection({
   };
 
   // Nothing saved: the welcome canvas fills the window (C03 §13.1). The title
-  // bar keeps the search field and Settings; there is no breadcrumb, tab strip
-  // or navigator around nothing.
+  // bar keeps the search field and Settings; there is no tab strip or
+  // navigator around nothing.
   if (!connectionsLoading && connections.length === 0) {
     return (
       <AppShell.Header withBorder={false} style={{ background: 'transparent' }}>
@@ -217,26 +208,6 @@ export function ShellSection({
         style={{ display: 'flex', flexDirection: 'column', background: 'transparent' }}
       >
         <TitleBar
-          breadcrumb={
-            agents.breadcrumb ? (
-              <AgentsBreadcrumb crumbs={agents.breadcrumb} onNavigate={agents.onNavigate} />
-            ) : (
-            // No breadcrumb until the first list arrives, or with no Connection to name.
-            location && (
-              <LocationBreadcrumb
-                model={location}
-                active={active}
-                switcherProps={switcherProps}
-                caches={navigatorData.tree.caches}
-                loadDbs={(id) => void navigatorData.loadDbs(id)}
-                loadColls={(id, db) => void navigatorData.loadColls(id, db)}
-                onOpenCollection={(input, { newTab }) =>
-                  void tabs.openCollection({ ...input, reuseExisting: !newTab })
-                }
-                onChooseCollection={palette.openCollections}
-              />
-            ))
-          }
           {...titleBarProps}
         />
         <TabStrip
@@ -298,6 +269,19 @@ export function ShellSection({
               // Fills what the mode switch leaves: the navigator's own `height: 100%`
               // would take the whole column and run over the status bar.
               <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+              {/* The one trigger of the Switcher in the chrome (W01 §16.5): above the tree, Databases mode only. */}
+              <div style={{ padding: '6px 8px', flexShrink: 0 }}>
+                <ConnectionSwitcher
+                  {...switcherProps}
+                  variant="nav"
+                  // Connect, then land on that Connection's root so the next keys walk its databases.
+                  onSwitch={(id) => {
+                    switcherProps.onSwitch(id);
+                    navigatorData.dispatch({ type: 'expandedConnSet', id });
+                    setNavigatorRevealRequest({ connectionId: id });
+                  }}
+                />
+              </div>
               <DbCollectionNavigator
                 connections={connections}
                 connectionsWithTabs={connectionsWithTabs}

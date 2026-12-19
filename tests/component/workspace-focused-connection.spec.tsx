@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, titleBar, waitFor, within } from '../helpers/render';
+import { openConnectionTrigger, render, screen, statusBar, waitFor, within } from '../helpers/render';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import Workspace from '../../src/pages/Workspace';
@@ -83,9 +83,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** The status bar's Connection item, `{name} · {host}`; a name alone is not the node's whole text. */
+const focusedName = (name: string) => new RegExp(`^${name}( ·|$)`);
+
 describe('The Focused Tab’s Connection', () => {
-  it('with no tab open, the breadcrumb names the open Connection and asks for a collection', async () => {
-    // W01 §14.2 / X16 §13.2 — the bar never reads "Select a connection"
+  it('with no tab open, the canvas names the open Connection and asks for a collection', async () => {
+    // W01 §16.5 / X16 §13.2 — the chrome never reads "Select a connection"
     // while one is open: the navigator shows it connected, and the two must
     // not disagree.
     installAtelierMock({
@@ -100,15 +103,18 @@ describe('The Focused Tab’s Connection', () => {
     );
 
     await waitFor(() => expect(screen.getByText('Prod is connected')).toBeTruthy());
-    const location = within(titleBar().getByRole('navigation', { name: 'Location' }));
-    expect(location.getByRole('button', { name: /^Connection: Prod/ })).toBeTruthy();
-    expect(location.getByRole('button', { name: 'Choose a collection…' })).toBeTruthy();
-    expect(titleBar().queryByRole('button', { name: /Connection: none selected/ })).toBeNull();
+    // The status bar names the Focused Tab's Connection, and there is no tab: the canvas states the Connection instead.
+    expect(statusBar().queryByTestId('status-connection')).toBeNull();
+    expect(screen.getByRole('button', { name: /^Search collections ⌘P|^Search collections Ctrl\+P/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Select a connection' })).toBeNull();
+    // The one trigger is the navigator's, and it never names a Connection.
+    expect(openConnectionTrigger().textContent).toContain('Open connection');
+    expect(screen.queryByRole('navigation', { name: 'Location' })).toBeNull();
   });
 
-  it('drops the namespace from the breadcrumb once the last tab is closed', async () => {
-    // With no Focused Tab the breadcrumb keeps the most recently connected
-    // Open Connection and asks for a collection instead of naming one.
+  it('drops the namespace once the last tab is closed', async () => {
+    // With no Focused Tab the canvas names the most recently connected Open
+    // Connection and lists its collections instead of naming a namespace.
     const store = tabStore([collectionTab()]);
     installAtelierMock({
       tabs: store,
@@ -125,16 +131,14 @@ describe('The Focused Tab’s Connection', () => {
     await userEvent.click(close);
 
     await waitFor(() => expect(screen.queryByLabelText('Close coll')).toBeNull());
-    await waitFor(() =>
-      expect(titleBar().getByRole('button', { name: 'Choose a collection…' })).toBeTruthy(),
-    );
-    expect(titleBar().queryByRole('button', { name: /^Collection:/ })).toBeNull();
-    expect(titleBar().getByRole('button', { name: /^Connection: Prod/ })).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('Prod is connected')).toBeTruthy());
+    expect(screen.queryByRole('button', { name: /^Collection:/ })).toBeNull();
+    expect(statusBar().queryByTestId('status-connection')).toBeNull();
   });
 
-  it('states the Focused Tab\u2019s namespace once, in the breadcrumb', async () => {
-    // W01 §14.2 — the title bar's breadcrumb is the one place the database
-    // shows; the view header no longer repeats `{db} /` or the collection.
+  it('draws no location breadcrumb: the namespace is the tab’s own label', async () => {
+    // W01 §16.5 — the title bar carries no breadcrumb; the tab names the
+    // collection, and the view header does not repeat `{db} /`.
     const store = tabStore([collectionTab({ dbName: 'salesdb', collection: 'orders' })]);
     installAtelierMock({
       tabs: store,
@@ -147,9 +151,9 @@ describe('The Focused Tab’s Connection', () => {
       </MemoryRouter>,
     );
 
-    const location = within(await screen.findByRole('navigation', { name: 'Location' }));
-    await waitFor(() => expect(location.getByRole('button', { name: 'Collection: orders' })).toBeTruthy());
-    expect(location.getByRole('button', { name: 'Database: salesdb' })).toBeTruthy();
+    const selected = await within(await screen.findByRole('tablist', { name: 'Open tabs' })).findByRole('tab', { selected: true });
+    expect(selected.getAttribute('aria-label') ?? selected.textContent).toContain('orders');
+    expect(screen.queryByRole('navigation', { name: 'Location' })).toBeNull();
     expect(screen.queryByText('salesdb /')).toBeNull();
   });
 
@@ -179,13 +183,13 @@ describe('The Focused Tab’s Connection', () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => expect(titleBar().getByText('Prod')).toBeTruthy());
+    await waitFor(() => expect(statusBar().getByText(focusedName('Prod'))).toBeTruthy());
 
     window.dispatchEvent(new Event('focus'));
 
     await waitFor(() => expect(calls).toBeGreaterThan(1));
-    await waitFor(() => expect(titleBar().getByText('Prod')).toBeTruthy());
-    expect(titleBar().queryByText('Staging')).toBeNull();
+    await waitFor(() => expect(statusBar().getByText(focusedName('Prod'))).toBeTruthy());
+    expect(statusBar().queryByText(focusedName('Staging'))).toBeNull();
   });
 
   it('a Switcher row click connects and opens no tab (§4.6)', async () => {
@@ -209,7 +213,7 @@ describe('The Focused Tab’s Connection', () => {
     );
 
     await screen.findByLabelText('Close orders');
-    const trigger = titleBar().getByRole('button', { name: /Connection: Prod/i });
+    const trigger = openConnectionTrigger();
     await userEvent.click(trigger);
     const listbox = await screen.findByRole('listbox', { name: 'Connections' });
     await userEvent.click(within(listbox).getByRole('option', { name: 'Staging' }));
@@ -218,7 +222,7 @@ describe('The Focused Tab’s Connection', () => {
     expect(openCollection).not.toHaveBeenCalled();
     // The one open tab is untouched, and it still says where the user is.
     expect(screen.getByLabelText('Close orders')).toBeTruthy();
-    expect(titleBar().getByText('Prod')).toBeTruthy();
+    expect(statusBar().getByText(focusedName('Prod'))).toBeTruthy();
   });
 
   it('first run: zero Connections show the welcome canvas, whose manual link opens the add form', async () => {
@@ -235,7 +239,7 @@ describe('The Focused Tab’s Connection', () => {
 
     await screen.findByRole('heading', { name: 'Connect to MongoDB' });
     // No Switcher with nothing to switch between: the canvas is the way in.
-    expect(screen.queryByRole('button', { name: /^Connection: / })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open connection' })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Enter details manually' }));
 
     expect(await screen.findByRole('dialog', { name: 'New Connection' })).toBeTruthy();
@@ -284,11 +288,10 @@ describe('The Focused Tab’s Connection', () => {
     // points at is gone. (A dangling Connection gives that tab's pane a not-connected state;
     // here the point is that the shell survives a dangling id.)
     await screen.findByLabelText('Close coll');
-    await waitFor(() =>
-      expect(titleBar().getByRole('button', { name: 'Connection: none selected' })).toBeTruthy(),
-    );
+    await waitFor(() => expect(openConnectionTrigger()).toBeTruthy());
+    expect(statusBar().queryByTestId('status-connection')).toBeNull();
     // Not silently renamed to the Connection that does exist either.
-    expect(titleBar().queryByText('Staging')).toBeNull();
+    expect(statusBar().queryByText(focusedName('Staging'))).toBeNull();
   });
 
   it('disconnecting a Connection closes its tabs and leaves the other Connection\'s open', async () => {
@@ -314,7 +317,7 @@ describe('The Focused Tab’s Connection', () => {
     );
 
     await screen.findByLabelText('Close orders');
-    const trigger = titleBar().getByRole('button', { name: /Connection: Prod/i });
+    const trigger = openConnectionTrigger();
     await userEvent.click(trigger);
     const listbox = await screen.findByRole('listbox', { name: 'Connections' });
     await userEvent.hover(within(listbox).getByRole('option', { name: 'Staging' }));
@@ -329,7 +332,7 @@ describe('The Focused Tab’s Connection', () => {
     await waitFor(() => expect(screen.queryByLabelText('Close invoices')).toBeNull());
     expect(screen.getByLabelText('Close orders')).toBeTruthy();
     // Still in the Data View, still naming where the user is.
-    expect(titleBar().getByRole('button', { name: /Connection: Prod/i })).toBeTruthy();
+    expect(statusBar().getByText(focusedName('Prod'))).toBeTruthy();
   });
 
   // X16.4 — the strip's "New script" and its "+" picker each need one
@@ -433,12 +436,12 @@ describe('The Focused Tab’s Connection', () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => expect(titleBar().getByText('Prod')).toBeTruthy());
+    await waitFor(() => expect(statusBar().getByText(focusedName('Prod'))).toBeTruthy());
 
     await userEvent.click(await screen.findByText('events'));
 
-    await waitFor(() => expect(titleBar().getByText('Staging')).toBeTruthy());
-    expect(titleBar().queryByText('Prod')).toBeNull();
+    await waitFor(() => expect(statusBar().getByText(focusedName('Staging'))).toBeTruthy());
+    expect(statusBar().queryByText(focusedName('Prod'))).toBeNull();
   });
 
   // X16.1, spec §4.5 — the Focused Tab is `is_active`, not "the first
@@ -466,10 +469,10 @@ describe('The Focused Tab’s Connection', () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => expect(titleBar().getByText('Staging')).toBeTruthy());
-    expect(titleBar().queryByText('Prod')).toBeNull();
+    await waitFor(() => expect(statusBar().getByText(focusedName('Staging'))).toBeTruthy());
+    expect(statusBar().queryByText(focusedName('Prod'))).toBeNull();
     // The read-only marker describes the server the Focused Tab is talking to.
-    expect(titleBar().getByTitle('Read-only connection')).toBeTruthy();
+    expect(statusBar().getByText('Read-only')).toBeTruthy();
   });
 
   it('moves the read-only marker with the Focused Tab', async () => {
@@ -493,14 +496,14 @@ describe('The Focused Tab’s Connection', () => {
     );
 
     // Focused on the writable Connection: no marker.
-    await waitFor(() => expect(titleBar().getByText('Prod')).toBeTruthy());
-    expect(titleBar().queryByTitle('Read-only connection')).toBeNull();
+    await waitFor(() => expect(statusBar().getByText(focusedName('Prod'))).toBeTruthy());
+    expect(statusBar().queryByText('Read-only')).toBeNull();
 
     await userEvent.click(await screen.findByText('events'));
 
     // Focus moved to the read-only Connection, and the marker moved with it.
-    await waitFor(() => expect(titleBar().getByText('Staging')).toBeTruthy());
-    expect(titleBar().getByTitle('Read-only connection')).toBeTruthy();
+    await waitFor(() => expect(statusBar().getByText(focusedName('Staging'))).toBeTruthy());
+    expect(statusBar().getByText('Read-only')).toBeTruthy();
   });
 });
 

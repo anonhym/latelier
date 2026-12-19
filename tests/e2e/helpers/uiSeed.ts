@@ -60,9 +60,8 @@ export async function seedConnection(
  *
  * X16.4 — and the wait moved off the TitleBar trigger onto the row's
  * own status. A Switcher click opens **no** tab (§4.6), so with nothing else
- * open the trigger reads "Connection: none selected" forever and waiting on
- * it would hang every seed. The row going `connected` is what this actually
- * wanted all along.
+ * open nothing in the chrome names the Connection and waiting on it would hang
+ * every seed. The row going `connected` is what this actually wanted all along.
  */
 async function chooseInSwitcher(win: Page, name: string): Promise<void> {
   const switcher = new ConnectionSwitcherPage(win);

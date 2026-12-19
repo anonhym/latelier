@@ -50,6 +50,8 @@ test('a document id copied on one connection warns when pasted into a query on a
       };
 
       // --- copy the id of A's document from the Table view --------------------
+      // Choosing B in the Switcher revealed B's root; both roots list a `shop`, so open A's first.
+      await ws.expandNavigatorRoot('Client A');
       await ws.openCollectionFromNavigator('shop', 'orders');
       await ws.viewTableButton.click();
       await ws.queryBarRunButton.click();

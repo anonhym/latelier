@@ -6,12 +6,6 @@ import { formatShortcut } from '../../commands/shortcutLabel';
 import { isMacRenderer } from '../../utils/platform';
 
 interface TitleBarProps {
-  /**
-   * The location breadcrumb. A slot rather than threading the Switcher's and
-   * the navigator's props through TitleBar: the breadcrumb owns its dropdowns.
-   * Omitted when no Connection is saved.
-   */
-  breadcrumb?: React.ReactNode;
   /** The welcome canvas's bar: with nothing saved there is no sidebar to toggle and no Console to open. */
   bare?: boolean;
   sidebarCollapsed: boolean;
@@ -31,7 +25,6 @@ interface TitleBarProps {
 const NO_DRAG = { WebkitAppRegion: 'no-drag' } as React.CSSProperties;
 
 export function TitleBar({
-  breadcrumb,
   bare = false,
   sidebarCollapsed,
   onToggleSidebar,
@@ -80,11 +73,6 @@ export function TitleBar({
             {I.sidebar}
           </ActionIcon>
         </Tooltip>
-      )}
-      {breadcrumb && (
-        // Only the breadcrumb's own buttons opt out of dragging; the bar
-        // around them stays part of the window's drag area.
-        <div style={{ display: 'flex', flex: '0 1 auto', minWidth: 0, ...NO_DRAG }}>{breadcrumb}</div>
       )}
       {/* Plain drag spacer, not a no-drag Group — a flex:1 no-drag box
           made the whole middle of the bar undraggable. */}

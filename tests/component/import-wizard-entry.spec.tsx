@@ -54,8 +54,7 @@ function mountWorkspace(connections: ConnectionSummary[], conn: Omit<NonNullable
 }
 
 async function openTable() {
-  const titleBar = within(await screen.findByRole('banner'));
-  await userEvent.click(await titleBar.findByRole('button', { name: /^Connection: / }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Open connection' }));
   await userEvent.click(await screen.findByRole('button', { name: 'Manage all' }));
   return screen.findByRole('dialog', { name: 'Connections' });
 }

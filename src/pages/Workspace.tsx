@@ -2098,8 +2098,6 @@ function WorkspaceInner() {
           onClose: agentsTab.close,
         }
       : null,
-    breadcrumb: agentsFocused ? agentsBreadcrumb(agentsTab.page, agentsNames) : null,
-    onNavigate: agentsTab.show,
     onStoredTabFocus: agentsTab.unfocus,
   };
   const agentsView = agentsFocused ? (
@@ -2120,6 +2118,7 @@ function WorkspaceInner() {
       onRetryActivity={retryConnectionActivity}
       onOpenQuery={openAgentQuery}
       onOpenCollection={openLinkedCollection}
+      breadcrumb={agentsFocused ? agentsBreadcrumb(agentsTab.page, agentsNames) : null}
     />
   ) : null;
 

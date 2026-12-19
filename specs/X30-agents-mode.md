@@ -85,7 +85,9 @@ From top to bottom:
 
 > Amended on 2026-12-10 by §19.5 and §19.8: a session's label carries its start time, and the breadcrumb's crumbs open their pages.
 
-- One tab, labelled "Agents · {page}" (Home, the Agent's name, or "{Agent} · {folder or client}" for a session), with the plug as its kind icon and the Needs you count (§8) after the label, nothing at zero. It is neutral: a grey rule in place of a Connection colour, and no Connection header, so it cannot be taken for a Connection's group. The breadcrumb ([W01 §14.2](./W01-workspace-shell.md)) reads `Agents › {page}`, or `Agents › {Agent} › {session}`.
+> Amended on 2026-12-18 by [W01 §16.5](./W01-workspace-shell.md): the breadcrumb is the header at the top of the Agents page's content, no longer in the title bar.
+
+- One tab, labelled "Agents · {page}" (Home, the Agent's name, or "{Agent} · {folder or client}" for a session), with the plug as its kind icon and the Needs you count (§8) after the label, nothing at zero. It is neutral: a grey rule in place of a Connection colour, and no Connection header, so it cannot be taken for a Connection's group. The breadcrumb, a header at the top of the page ([W01 §16.5](./W01-workspace-shell.md)), reads `Agents › {page}`, or `Agents › {Agent} › {session}`.
 - Opening any sidebar item shows it in this tab. There is never a second Agents tab.
 - While the first read of Agent Access state is out the tab says "Loading…". If that read fails it says "Could not read Agent Access state." with a **Retry**, never "Loading…" for good.
 - It is a **renderer-only tab**. It is never sent to `tabs:*` or stored in `workspace_tabs`: every row there belongs to a Connection by foreign key, and the Agents tab has none. So:
@@ -422,6 +424,7 @@ A real profile had 61 sessions, 59 of them with no call. The Agent page blanked 
 
 ### 19.8 Navigation and time
 
+- The breadcrumb is drawn at the top of the Agents page, inside the tab, and not in the title bar.
 - Every crumb but the last is a link to its page, keyboard-reachable.
 - Home's **Last Agent call** cell opens All activity filtered to that Connection.
 - A relative time older than five weeks shows the local date, never a UTC one.

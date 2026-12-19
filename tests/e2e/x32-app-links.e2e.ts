@@ -91,7 +91,7 @@ test('a link reveals a closed Connection without connecting it, from a cold star
         const ws = new WorkspacePage(win);
         // Cold start: the link on the launch command line.
         await expect(ws.navigatorConnection(ids.first)).toHaveAttribute('aria-expanded', 'true', { timeout: 15_000 });
-        // A Saved Connection is given its server overview tab to have a root: checked once that tab is on screen, where a lazy connect would start.
+        // A Saved Connection has a dimmed root of its own; the landing also opens its server overview tab, checked once on screen, where a lazy connect would start.
         await expect.poll(() => activeTab(win)).toEqual({ kind: 'server', connectionId: ids.first });
         await expect(win.getByRole('tablist', { name: 'Open tabs' }).getByRole('tab', { selected: true })).toBeVisible();
         expect(await statusOf(win, ids.first)).toBe('disconnected');

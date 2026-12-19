@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { render, screen, titleBar, waitFor, within } from '../helpers/render';
+import { render, screen, welcomeBar, waitFor, within } from '../helpers/render';
 import Workspace from '../../src/pages/Workspace';
 import { ConnectionTransferProvider } from '../../src/features/connections/ConnectionTransferProvider';
 import { TroubleshootingProvider } from '../../src/troubleshooting/TroubleshootingProvider';
@@ -104,11 +104,12 @@ describe('Welcome canvas (C03 §13.1)', () => {
     expect(screen.queryByRole('textbox', { name: 'Filter collections' })).toBeNull();
     expect(screen.queryByLabelText('Status bar')).toBeNull();
     // The title bar keeps the search field and Settings, and nothing that acts on a workbench.
-    expect(titleBar().getByRole('button', { name: 'Search collections and actions' })).toBeTruthy();
-    expect(titleBar().getByRole('button', { name: 'Open settings' })).toBeTruthy();
-    expect(titleBar().queryByRole('button', { name: 'Toggle sidebar' })).toBeNull();
-    expect(titleBar().queryByRole('button', { name: 'Console' })).toBeNull();
-    expect(titleBar().queryByRole('button', { name: /^Connection: / })).toBeNull();
+    expect(welcomeBar().getByRole('button', { name: 'Search collections and actions' })).toBeTruthy();
+    expect(welcomeBar().getByRole('button', { name: 'Open settings' })).toBeTruthy();
+    expect(welcomeBar().queryByRole('button', { name: 'Toggle sidebar' })).toBeNull();
+    expect(welcomeBar().queryByRole('button', { name: 'Console' })).toBeNull();
+    // Nothing is saved, so no Switcher trigger anywhere on the canvas.
+    expect(screen.queryByRole('button', { name: 'Open connection' })).toBeNull();
   });
 
   it('with one saved Connection there is no canvas, and the workbench is back', async () => {
@@ -116,7 +117,7 @@ describe('Welcome canvas (C03 §13.1)', () => {
 
     await screen.findByRole('textbox', { name: 'Filter collections' });
     expect(screen.queryByRole('heading', { name: 'Connect to MongoDB' })).toBeNull();
-    expect(titleBar().getByRole('button', { name: 'Toggle sidebar' })).toBeTruthy();
+    expect(welcomeBar().getByRole('button', { name: 'Toggle sidebar' })).toBeTruthy();
     expect(screen.getByLabelText('Status bar')).toBeTruthy();
   });
 
