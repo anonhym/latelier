@@ -57,7 +57,7 @@
     "@modelcontextprotocol/server": "2.4.0",
     "better-sqlite3": "^13.0.3",
     "bson": "^7.3.1",
-    "electron-updater": "6.8.9",
+    "electron-updater": "6.8.11",
     "mongodb": "^7.10.0",
     "zod": "^4.6.7"
   },
@@ -94,7 +94,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "acorn": "^8.19.2",
     "electron": "^45.7.0",
-    "electron-builder": "^26.15.3",
+    "electron-builder": "^26.18.0",
     "eslint": "^10.15.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.7",
@@ -120,6 +120,15 @@
   },
   "overrides": {
     "minimatch@>=7.0.0 <11.0.1": "^11.0.9",
+    "semver@<5.7.3": "^5.7.3",
+    "semver@>=6.0.0 <6.3.2": "^6.3.2",
+    "semver@>=7.0.0 <7.8.6": "^7.8.6",
+    "app-builder-lib": {
+      "tar": "^8.1.10"
+    },
+    "@electron/rebuild": {
+      "node-gyp": "^13.2.0"
+    },
     "typed-rest-client": {
       "qs": "^6.16.0"
     }
