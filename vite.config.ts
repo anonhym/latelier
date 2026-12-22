@@ -93,7 +93,7 @@ export default defineConfig({
               // error a user's script raised.
               minify: false,
               rolldownOptions: {
-                external: ['mongodb', 'bson'],
+                external: ['mongodb', 'bson', '@mongosh/async-rewriter2'],
                 output: {
                   format: 'cjs',
                   entryFileNames: '[name].cjs',

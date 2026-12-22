@@ -1,16 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import {
-  CompletionContext as RealCompletionContext,
-  type CompletionContext,
-  type CompletionResult,
-} from '@codemirror/autocomplete';
+import { CompletionContext, type Completion, type CompletionResult } from '@codemirror/autocomplete';
 import { EditorState } from '@codemirror/state';
 import { javascriptLanguage } from '@codemirror/lang-javascript';
+import { mongoCompletionSource, mongoCompletions } from '../../src/components/scriptEditor/mongoCompletions';
+import { SURFACE } from '../../src/components/scriptEditor/scriptSurface';
 import {
-  mongoCompletionSource,
-  mongoCompletions,
-} from '../../src/components/scriptEditor/mongoCompletions';
-import {
+  invalidateRecentValuesCache,
   invalidateSampleSchemaCache,
   setSampleSchemaCacheTtl,
 } from '../../src/features/fieldSuggestions/sources';
@@ -22,589 +17,282 @@ vi.mock('../../src/api/atelier', () => ({
     meta: {
       sampleSchema: vi.fn(async () => ({
         docs: [
-          { name: 'alice', age: 30, address: { city: 'NYC' } },
-          { name: 'bob', age: 25, address: { city: 'SF' } },
+          { name: 'alice', age: 30, address: { city: 'NYC' }, 'zip-code': 'x' },
+          { name: 'bob', age: 25, address: { city: 'SF' }, 'zip-code': 'y' },
         ],
       })),
+      collectionDetails: vi.fn(async () => ({ options: {} })),
     },
+    recent: { valuesForField: vi.fn(async () => ({ values: [] })) },
   },
   isIpcError: () => false,
 }));
 
-/**
- * The source only reads `matchBefore`, `pos`, and `explicit` off
- * CompletionContext. Build the smallest stub that satisfies that surface
- * so we can exercise the four completion branches without spinning up an
- * EditorState in node.
- */
-function fakeCtx(line: string, opts: { explicit?: boolean } = {}): CompletionContext {
-  const pos = line.length;
-  return {
-    pos,
-    explicit: opts.explicit ?? false,
-    matchBefore(re: RegExp): { from: number; to: number; text: string } | null {
-      // Mirror CodeMirror's matchBefore: anchor regex at end-of-buffer.
-      const sticky = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
-      let match: RegExpExecArray | null = null;
-      let probe: RegExpExecArray | null;
-      sticky.lastIndex = 0;
-      while ((probe = sticky.exec(line))) {
-        if (probe.index + probe[0].length === pos) match = probe;
-        if (probe.index === sticky.lastIndex) sticky.lastIndex++;
-      }
-      if (!match || match[0].length === 0) return null;
-      return { from: match.index, to: match.index + match[0].length, text: match[0] };
-    },
-  } as unknown as CompletionContext;
+const OPTS = {
+  getCollections: () => ['users', 'orders', 'my-logs', 'stats'],
+  getFieldContext: () => ({ connectionId: 'c1', dbName: 'shop' }),
+};
+
+beforeEach(() => {
+  vi.mocked(api.meta.sampleSchema).mockClear();
+  invalidateSampleSchemaCache();
+  invalidateRecentValuesCache();
+  setSampleSchemaCacheTtl();
+});
+
+/** Complete at `|`. */
+async function complete(
+  marked: string,
+  { explicit = false, ...opts }: Partial<Parameters<typeof mongoCompletionSource>[0]> & { explicit?: boolean } = {},
+): Promise<CompletionResult | null> {
+  const pos = marked.indexOf('|');
+  const state = parsedJsState(marked.replace('|', ''));
+  return mongoCompletionSource({ ...OPTS, ...opts })(new CompletionContext(state, pos, explicit));
 }
 
-function labels(result: CompletionResult | null): string[] {
-  return result?.options.map((o) => o.label) ?? [];
-}
+const labels = (result: CompletionResult | null): string[] => result?.options.map((o) => o.label) ?? [];
+const option = (result: CompletionResult | null, label: string): Completion | undefined =>
+  result?.options.find((o) => o.label === label);
+const rank = (result: CompletionResult | null, label: string): number => option(result, label)?.boost ?? 0;
+const names = (type: keyof typeof SURFACE): string[] => SURFACE[type].map((e) => e.name);
 
-describe('mongoCompletionSource', () => {
-  const source = mongoCompletionSource({
-    getCollections: () => ['users', 'orders', 'sessions'],
-  });
-
-  it('suggests collection names after `db.`', () => {
-    const result = source(fakeCtx('db.')) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    expect(labels(result)).toEqual(['users', 'orders', 'sessions']);
-    expect(result!.from).toBe(3); // caret position; partial is empty
+describe('after a dot', () => {
+  it('`db.` offers the collections first, then the db methods', async () => {
+    const result = await complete('db.|');
+    expect(labels(result)).toEqual(['users', 'orders', 'my-logs', 'stats', ...names('db')]);
+    expect(rank(result, 'users')).toBeGreaterThan(rank(result, 'getCollection'));
+    expect(result!.from).toBe(3);
+    // `toMatchObject` does not compare a pattern.
     expect(result!.validFor).toEqual(/^[\w$]*$/);
+    expect(option(result, 'users')).toEqual({ label: 'users', type: 'class', boost: 1 });
   });
 
-  it('does not treat `dbx.` as a `db.<coll>` prefix', () => {
-    // The collMatch regex is anchored with `^db\.` — a longer identifier
-    // that merely starts with "db" must not match.
-    const result = source(fakeCtx('dbx.')) as CompletionResult | null;
-    expect(result).toBeNull();
+  it('a collection whose name cannot follow the dot is written with getCollection', async () => {
+    const result = await complete('db.|');
+    expect(option(result, 'users')!.apply).toBeUndefined();
+    expect(option(result, 'my-logs')!.apply).toBe('getCollection("my-logs")');
+    // `db.stats` is the method.
+    expect(option(result, 'stats')!.apply).toBe('getCollection("stats")');
   });
 
-  it('replaces the partial token after `db.us`', () => {
-    const result = source(fakeCtx('db.us')) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    expect(labels(result)).toContain('users');
-    expect(result!.from).toBe(3); // start of "us"
+  it.each([
+    ['db.users.|', 'collection'],
+    ['db.users.fi|', 'collection'],
+    ['db.getCollection("my-logs").|', 'collection'],
+    ['db.getSiblingDB("other").users.|', 'collection'],
+    ['db.users.find().|', 'cursor'],
+    ['db.users\n  .find({})\n  .sort({ age: 1 })\n  .|', 'cursor'],
+    ['db.admin().|', 'admin'],
+  ] as const)('%s offers the %s methods', async (marked, type) => {
+    expect(labels(await complete(marked))).toEqual(names(type));
   });
 
-  it('skips `db.<coll>` branch when the collection list is empty', () => {
-    const empty = mongoCompletionSource({ getCollections: () => [] });
-    const result = empty(fakeCtx('db.')) as CompletionResult | null;
-    expect(result).toBeNull();
+  it('replaces what is typed after the dot', async () => {
+    expect((await complete('db.users.fi|'))!.from).toBe('db.users.'.length);
   });
 
-  it('suggests collection methods after `db.users.`', () => {
-    const result = source(fakeCtx('db.users.')) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    const found = labels(result);
-    expect(found).toEqual(expect.arrayContaining(['find', 'findOne', 'aggregate', 'insertOne', 'updateMany']));
-    expect(result!.validFor).toEqual(/^[\w$]*$/);
+  it('shows the signature and what the method does', async () => {
+    expect(option(await complete('db.users.|'), 'findOne')).toEqual({
+      label: 'findOne',
+      type: 'method',
+      info: 'findOne(filter?, projection?, options?)\nThe first matching document, or null.',
+    });
   });
 
-  it('does not treat a single-segment `db.users` as a method position', () => {
-    // methodMatch requires two dots; one dot alone is the collection branch,
-    // not the method branch — those two branches must stay distinct.
-    const result = source(fakeCtx('db.users')) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    expect(labels(result)).toEqual(['users', 'orders', 'sessions']);
+  it('offers no collection of another database: their names are not known', async () => {
+    expect(labels(await complete('db.getSiblingDB("other").|'))).toEqual(names('db'));
+    expect(labels(await complete('db.getSiblingDB(name).|'))).toEqual(names('db'));
+    expect(labels(await complete('db.getSiblingDB("shop").|'))).toContain('users');
+    for (const getFieldContext of [undefined, () => null]) {
+      expect(labels(await complete('db.getSiblingDB("shop").|', { getFieldContext }))).toEqual(names('db'));
+    }
   });
 
-  it('narrows methods after `db.users.fin`', () => {
-    const result = source(fakeCtx('db.users.fin')) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    // Source returns the full list — CodeMirror filters by `validFor` /
-    // prefix matching on the renderer side. Our contract is just the `from`.
-    expect(result!.from).toBe('db.users.'.length);
-    expect(labels(result)).toContain('find');
-  });
-
-  it('suggests MQL operators after `$`', () => {
-    const result = source(fakeCtx('{ $')) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    const found = labels(result);
-    expect(found).toEqual(expect.arrayContaining(['$match', '$group', '$gte', '$in', '$or']));
-    expect(result!.from).toBe(2); // start of `$`
-    expect(result!.validFor).toEqual(/^\$[\w$]*$/);
-  });
-
-  it('does not treat a dotted `$op.sub` token as an operator position', () => {
-    // The `$<op>` branch only fires when the whole matched token is exactly
-    // `$…` with no dot path. Neither methodMatch/collMatch (no `db.`
-    // prefix) nor the bare-identifier branch (also dot-free only) match
-    // this token, so the result is null.
-    const result = source(fakeCtx('$op.sub')) as CompletionResult | null;
-    expect(result).toBeNull();
-  });
-
-  it('narrows operators after `$gr`', () => {
-    const result = source(fakeCtx('$gr')) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    expect(labels(result)).toContain('$group');
-    expect(result!.from).toBe(0);
-  });
-
-  it('suggests sandbox globals on a bare identifier', () => {
-    const result = source(fakeCtx('Obj')) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    const found = labels(result);
-    expect(found).toEqual(expect.arrayContaining(['db', 'ObjectId', 'EJSON', 'print', 'use', 'ISODate']));
-    expect(result!.validFor).toEqual(/^[\w$]*$/);
-  });
-
-  it('returns null on whitespace without explicit trigger', () => {
-    expect(source(fakeCtx('   '))).toBeNull();
-  });
-
-  it('returns globals on explicit Ctrl-Space at empty caret', () => {
-    const result = source(fakeCtx('', { explicit: true })) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    expect(labels(result)).toContain('db');
-    expect(result!.from).toBe(0);
-    expect(result!.validFor).toEqual(/^[\w$]*$/);
-  });
-
-  it('does not match methodMatch when "db." is not at the start of the token', () => {
-    // methodMatch is anchored with `^db\.` — a leading extra character must
-    // not let it match a `db.<coll>.<method>` substring anywhere inside.
-    const result = source(fakeCtx('xdb.users.find')) as CompletionResult | null;
-    expect(result).toBeNull();
-  });
-
-  it('does not match collMatch when "db." is not at the start of the token', () => {
-    // Same anchor requirement as methodMatch, one level up: `xdb.users`
-    // (single dot) must not be treated as `db.<partial coll>`.
-    const result = source(fakeCtx('xdb.users')) as CompletionResult | null;
-    expect(result).toBeNull();
-  });
-
-  it('does not match methodMatch or collMatch on a token with an extra path segment', () => {
-    // `db.a.b.c` has three segments after `db`; neither the two-segment
-    // methodMatch nor the one-segment collMatch may match a partial prefix
-    // of it (that would require dropping their trailing `$` anchor).
-    const result = source(fakeCtx('db.a.b.c')) as CompletionResult | null;
-    expect(result).toBeNull();
-  });
-
-  it('does not treat a bare identifier containing "$" as an operator position', () => {
-    // The `$<op>` branch requires the whole token to start with `$`
-    // (`^\$[\w$]*$`) — `a$foo` must fall through to the bare-identifier
-    // (globals) branch instead of the operator catalog.
-    const result = source(fakeCtx('a$foo')) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    expect(labels(result)).toContain('db');
-    expect(labels(result)).not.toContain('$match');
+  it.each(['foo.|', 'foo.ba|', 'db.users.findOne().|', 'dbx.|', 'db[name].|'])('offers nothing at %s', async (marked) => {
+    expect(await complete(marked)).toBeNull();
+    expect(await complete(marked, { explicit: true })).toBeNull();
   });
 });
 
-function realCtx(doc: string, cursor: string = '█'): CompletionContext {
-  const pos = doc.indexOf(cursor);
-  if (pos < 0) throw new Error(`cursor token ${cursor} not found in doc`);
-  const stripped = doc.slice(0, pos) + doc.slice(pos + cursor.length);
-  return new RealCompletionContext(parsedJsState(stripped), pos, false);
-}
-
-describe('mongoCompletionSource — field-position branch', () => {
-  const source = mongoCompletionSource({
-    getCollections: () => ['users', 'orders'],
-    getFieldContext: () => ({ connectionId: 'c1', dbName: 'mydb' }),
-  });
-
-  beforeEach(() => {
-    invalidateSampleSchemaCache();
-    setSampleSchemaCacheTtl();
-  });
-
-  it('suggests fields inside db.users.find({ █ })', async () => {
-    const result = (await source(realCtx('db.users.find({ █ })'))) as CompletionResult | null;
-    expect(result).not.toBeNull();
+describe('fields', () => {
+  it.each([
+    'db.users.find({ | })',
+    'db.users.find({ na| })',
+    'db.users.find({ $or: [{ | }] })',
+    'db.users.find({ tags: { $elemMatch: { | } } })',
+    'db.users.find({}, { | })',
+    'db.users.find().sort({ | })',
+    'db.users.find().projection({ | })',
+    'db.users.find().hint({ | })',
+    'db.users.createIndex({ | })',
+    'db.users.updateOne({ age: 1 }, { $set: { | } })',
+    'db.users.aggregate([{ $match: { | } }])',
+    'db.getCollection("users").find({ | })',
+  ])('at %s', async (marked) => {
+    const result = await complete(marked);
     expect(labels(result)).toEqual(expect.arrayContaining(['name', 'age', 'address.city']));
-    // Logical query operators are merged in alongside fields.
-    expect(labels(result)).toEqual(expect.arrayContaining(['$or', '$and', '$nor', '$expr']));
-    expect(result!.validFor).toEqual(/^[\w$.]*$/);
-    // The connection/db/collection context passed to sampleSchemaSource must
-    // be built from the caller's fieldCtx + the detected collection, not
-    // left empty.
-    expect(api.meta.sampleSchema).toHaveBeenCalledWith({
+    expect(option(result, 'name')).toMatchObject({ type: 'property', detail: 'string', boost: 2 / 50 });
+    expect(option(result, 'address.city')!.apply).toBe('"address.city"');
+    expect(api.meta.sampleSchema).toHaveBeenCalledExactlyOnceWith({
       connectionId: 'c1',
-      dbName: 'mydb',
+      dbName: 'shop',
       collection: 'users',
       size: 100,
     });
-    // FIELD_SLOT_OPERATOR_COMPLETIONS is filtered down to
-    // {$or,$and,$nor,$expr} — an operator outside that set (e.g. the
-    // aggregation-stage `$match`) must not leak into the field-position
-    // merge, or the filter would be a no-op.
-    expect(labels(result)).not.toContain('$match');
   });
 
-  it('suggests fields after a partial identifier', async () => {
-    const result = (await source(realCtx('db.users.find({ na█ })'))) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    // CodeMirror filters by `from`/`validFor` — our contract is the range.
-    const text = 'db.users.find({ ';
-    expect(result!.from).toBe(text.length);
-    expect(labels(result)).toContain('name');
+  it('a filter offers the logical operators beside them', async () => {
+    const result = await complete('db.users.find({ | })');
+    expect(rank(result, '$or')).toBeGreaterThan(rank(result, '$set'));
   });
 
-  it('suggests fields inside aggregate $match stage', async () => {
-    const result = (await source(
-      realCtx('db.orders.aggregate([{ $match: { █ } }])'),
-    )) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    expect(labels(result)).toEqual(expect.arrayContaining(['name', 'age']));
+  it('come from the database getSiblingDB names, and from nowhere when it is not written out', async () => {
+    await complete('db.getSiblingDB("other").users.find({ | })');
+    expect(api.meta.sampleSchema).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ dbName: 'other' }));
+    vi.mocked(api.meta.sampleSchema).mockClear();
+    await complete('db.getSiblingDB(name).users.find({ | })');
+    await complete('db.getCollection(name).find().sort({ | })');
+    expect(api.meta.sampleSchema).not.toHaveBeenCalled();
   });
 
-  it('suggests fields inside updateOne $set payload', async () => {
-    const result = (await source(
-      realCtx('db.users.updateOne({ a: 1 }, { $set: { █ } })'),
-    )) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    expect(labels(result)).toEqual(expect.arrayContaining(['name', 'age']));
-  });
-
-  it('suggests fields inside a nested $or array element', async () => {
-    const result = (await source(
-      realCtx('db.users.find({ $or: [{ █ }] })'),
-    )) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    expect(labels(result)).toEqual(expect.arrayContaining(['name', 'age']));
-  });
-
-  it('suggests fields inside an $elemMatch sub-filter', async () => {
-    const result = (await source(
-      realCtx('db.users.find({ tags: { $elemMatch: { █ } } })'),
-    )) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    expect(labels(result)).toEqual(expect.arrayContaining(['name', 'age']));
-  });
-
-  it('suggests fields inside $or nested under aggregate $match', async () => {
-    const result = (await source(
-      realCtx('db.orders.aggregate([{ $match: { $or: [{ █ }] } }])'),
-    )) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    expect(labels(result)).toEqual(expect.arrayContaining(['name', 'age']));
-  });
-
-  it('returns no field branch for the value slot', async () => {
-    const result = await source(realCtx('db.users.find({ name: █ })'));
-    // The field branch returns null; the source then falls through to other
-    // branches. With cursor right after `:`, no other branch matches either.
-    // Either way: no field suggestions.
-    if (result) {
-      expect(labels(result as CompletionResult)).not.toEqual(
-        expect.arrayContaining(['name', 'age']),
-      );
-    }
-  });
-
-  it('returns no field branch for the top-level update document', async () => {
-    // updateOne arg 1 keys are operators ($set/$inc/...), not field names.
-    const result = await source(realCtx('db.users.updateOne({}, { █ })'));
-    if (result) {
-      const found = labels(result as CompletionResult);
-      expect(found).not.toContain('name');
-      expect(found).not.toContain('age');
-    }
-  });
-
-  it('returns no field branch for the top-level aggregation stage object', async () => {
-    // The outer `{ █ }` here is a stage spec; its keys are stage operators.
-    const result = await source(realCtx('db.orders.aggregate([{ █ }])'));
-    if (result) {
-      const found = labels(result as CompletionResult);
-      expect(found).not.toContain('name');
-    }
-  });
-
-  it('skips field branch when there is no enclosing db.<coll> call', async () => {
-    const result = await source(realCtx('const x = { █ }'));
-    if (result) {
-      const found = labels(result as CompletionResult);
-      expect(found).not.toEqual(expect.arrayContaining(['name', 'age']));
-    }
-  });
-
-  it('skips field branch when getFieldContext returns null', async () => {
-    const noCtxSource = mongoCompletionSource({
-      getCollections: () => [],
-      getFieldContext: () => null,
-    });
-    const result = await noCtxSource(realCtx('db.users.find({ █ })'));
-    // No field branch fires; the regex-based branches don't match an empty
-    // slot either, so the source returns null.
-    expect(result).toBeNull();
-  });
-
-  it('handles a string-literal property key', async () => {
-    const result = (await source(
-      realCtx('db.users.find({ "na█" })'),
-    )) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    expect(labels(result)).toContain('name');
-    // Inside a string slot we don't merge operator suggestions.
-    expect(labels(result)).not.toContain('$or');
+  it('a quoted key keeps its quotes', async () => {
+    const result = await complete('db.users.find().sort({ "ad|" })');
+    expect(option(result, 'address.city')!.apply).toBeUndefined();
+    expect(result!.from).toBe('db.users.find().sort({ "'.length);
     expect(result!.validFor).toEqual(/^[^"'\n]*$/);
+    expect((await complete('db.users.find().sort({ ad| })'))!.validFor).toEqual(/^[\w$.]*$/);
+    expect((await complete('db.users.find({ ad| })'))!.validFor).toEqual(/^[\w$.]*$/);
+  });
+
+  it('an inserted document takes one level at a time', async () => {
+    const top = await complete('db.users.insertOne({ | })');
+    expect(labels(top)).toEqual(expect.arrayContaining(['name', 'age', 'address', 'zip-code']));
+    expect(labels(top)).not.toContain('address.city');
+    expect(labels(top).filter((label) => label === 'address')).toHaveLength(1);
+    expect(option(top, 'address')!.detail).toBe('object');
+    expect(option(top, 'name')!.detail).toBe('string');
+    expect(option(top, 'zip-code')!.apply).toBe('"zip-code"');
+    expect(labels(await complete('db.users.insertMany([{ address: { | } }])'))).toEqual(['city']);
+  });
+
+  it('an inserted document goes as deep as the sample does', async () => {
+    vi.mocked(api.meta.sampleSchema).mockResolvedValueOnce({ docs: [{ a: { b: { c: 1, d: { e: 1 } } }, bc: 1 }] } as never);
+    expect(labels(await complete('db.users.insertOne({ a: { b: { | } } })')).toSorted((a, b) => a.localeCompare(b))).toEqual(['c', 'd']);
+  });
+
+  it('without a connection there are none', async () => {
+    const result = await complete('db.users.find().sort({ | })', { getFieldContext: () => null });
+    expect(result).toBeNull();
+    expect(await complete('db.users.find({ | })', { getFieldContext: undefined })).toBeNull();
   });
 });
 
-// ─── Catalog data — exact-match golden tests ────────────────────────────────
-//
-// The branch-level tests above only check that expected labels are present
-// (`arrayContaining`), which proves the branches fire but never proves the
-// exact `info`/`type`/`apply` text on each catalog entry — a typo or a
-// deleted entry in COLLECTION_METHODS/GLOBALS wouldn't fail any of them.
-// These pin the full catalogs exactly, mirroring their source declarations.
-
-const EXPECTED_COLLECTION_METHOD_COMPLETIONS = [
-  { label: 'find', type: 'method', info: 'find(filter, options) — returns a cursor', apply: 'find' },
-  {
-    label: 'findOne',
-    type: 'method',
-    info: 'findOne(filter, options) — returns a single doc',
-    apply: 'findOne',
-  },
-  {
-    label: 'aggregate',
-    type: 'method',
-    info: 'aggregate(pipeline, options) — returns a cursor',
-    apply: 'aggregate',
-  },
-  {
-    label: 'countDocuments',
-    type: 'method',
-    info: 'countDocuments(filter, options)',
-    apply: 'countDocuments',
-  },
-  { label: 'count', type: 'method', info: 'alias for countDocuments', apply: 'count' },
-  {
-    label: 'estimatedDocumentCount',
-    type: 'method',
-    info: 'estimatedDocumentCount(options)',
-    apply: 'estimatedDocumentCount',
-  },
-  {
-    label: 'distinct',
-    type: 'method',
-    info: 'distinct(field, filter, options)',
-    apply: 'distinct',
-  },
-  { label: 'insertOne', type: 'method', info: 'insertOne(doc, options)', apply: 'insertOne' },
-  { label: 'insertMany', type: 'method', info: 'insertMany(docs, options)', apply: 'insertMany' },
-  {
-    label: 'updateOne',
-    type: 'method',
-    info: 'updateOne(filter, update, options)',
-    apply: 'updateOne',
-  },
-  {
-    label: 'updateMany',
-    type: 'method',
-    info: 'updateMany(filter, update, options)',
-    apply: 'updateMany',
-  },
-  {
-    label: 'replaceOne',
-    type: 'method',
-    info: 'replaceOne(filter, replacement, options)',
-    apply: 'replaceOne',
-  },
-  { label: 'deleteOne', type: 'method', info: 'deleteOne(filter, options)', apply: 'deleteOne' },
-  {
-    label: 'deleteMany',
-    type: 'method',
-    info: 'deleteMany(filter, options)',
-    apply: 'deleteMany',
-  },
-  {
-    label: 'findOneAndUpdate',
-    type: 'method',
-    info: 'findOneAndUpdate(filter, update, options)',
-    apply: 'findOneAndUpdate',
-  },
-  {
-    label: 'findOneAndReplace',
-    type: 'method',
-    info: 'findOneAndReplace(filter, replacement, options)',
-    apply: 'findOneAndReplace',
-  },
-  {
-    label: 'findOneAndDelete',
-    type: 'method',
-    info: 'findOneAndDelete(filter, options)',
-    apply: 'findOneAndDelete',
-  },
-  {
-    label: 'bulkWrite',
-    type: 'method',
-    info: 'bulkWrite(operations, options)',
-    apply: 'bulkWrite',
-  },
-  {
-    label: 'createIndex',
-    type: 'method',
-    info: 'createIndex(spec, options)',
-    apply: 'createIndex',
-  },
-  {
-    label: 'createIndexes',
-    type: 'method',
-    info: 'createIndexes(specs, options)',
-    apply: 'createIndexes',
-  },
-  { label: 'dropIndex', type: 'method', info: 'dropIndex(name, options)', apply: 'dropIndex' },
-  { label: 'dropIndexes', type: 'method', info: 'dropIndexes(options)', apply: 'dropIndexes' },
-  {
-    label: 'listIndexes',
-    type: 'method',
-    info: 'listIndexes(options) — returns a cursor',
-    apply: 'listIndexes',
-  },
-  {
-    label: 'indexes',
-    type: 'method',
-    info: 'indexes(options) — returns array of index info',
-    apply: 'indexes',
-  },
-  { label: 'indexExists', type: 'method', info: 'indexExists(name)', apply: 'indexExists' },
-  { label: 'rename', type: 'method', info: 'rename(newName, options)', apply: 'rename' },
-  {
-    label: 'drop',
-    type: 'method',
-    info: 'drop(options) — drop the collection',
-    apply: 'drop',
-  },
-  { label: 'stats', type: 'method', info: 'stats(options) — collection stats', apply: 'stats' },
-  {
-    label: 'watch',
-    type: 'method',
-    info: 'watch(pipeline, options) — change stream',
-    apply: 'watch',
-  },
-  {
-    label: 'mapReduce',
-    type: 'method',
-    info: 'mapReduce(map, reduce, options)',
-    apply: 'mapReduce',
-  },
-];
-
-const EXPECTED_GLOBAL_COMPLETIONS = [
-  {
-    label: 'db',
-    type: 'variable',
-    info: 'database proxy — `db.<collection>` to access a collection',
-  },
-  {
-    label: 'use',
-    type: 'function',
-    info: 'use(name) — switch the db proxy to a different database',
-  },
-  { label: 'print', type: 'function', info: 'print(...args) — append to the print buffer' },
-  { label: 'printjson', type: 'function', info: 'printjson(value) — print a value as EJSON' },
-  { label: 'signal', type: 'variable', info: 'AbortSignal bound to the cancel token' },
-  {
-    label: 'console',
-    type: 'variable',
-    info: 'console.log / .error / .warn — pipe into the print buffer',
-  },
-  { label: 'EJSON', type: 'namespace', info: 'EJSON — bson Extended JSON serializer' },
-  { label: 'ObjectId', type: 'class', info: 'new ObjectId(hexString?)' },
-  { label: 'ISODate', type: 'function', info: 'ISODate(s?) — Date constructor mongosh-style' },
-  { label: 'Long', type: 'class', info: 'bson Long (64-bit integer)' },
-  { label: 'Decimal128', type: 'class', info: 'bson Decimal128' },
-  { label: 'Double', type: 'class', info: 'bson Double' },
-  { label: 'Int32', type: 'class', info: 'bson Int32' },
-  { label: 'Binary', type: 'class', info: 'bson Binary' },
-  { label: 'Code', type: 'class', info: 'bson Code' },
-  { label: 'MaxKey', type: 'class', info: 'bson MaxKey' },
-  { label: 'MinKey', type: 'class', info: 'bson MinKey' },
-  { label: 'Timestamp', type: 'class', info: 'bson Timestamp' },
-  { label: 'UUID', type: 'class', info: 'bson UUID' },
-  { label: 'NumberLong', type: 'function', info: 'NumberLong(v) — Long.fromString' },
-  {
-    label: 'NumberDecimal',
-    type: 'function',
-    info: 'NumberDecimal(v) — Decimal128.fromString',
-  },
-  { label: 'NumberInt', type: 'function', info: 'NumberInt(v) — new Int32' },
-];
-
-describe('mongoCompletionSource — catalog exact match', () => {
-  const source = mongoCompletionSource({
-    getCollections: () => ['users'],
+describe('values', () => {
+  it('a filter offers values from the sample, and never reads the validator', async () => {
+    const result = await complete('db.users.find({ name: "a|" })');
+    expect(labels(result)).toEqual(['alice', 'bob']);
+    expect(api.meta.collectionDetails).not.toHaveBeenCalled();
   });
 
-  it('returns the exact COLLECTION_METHODS catalog after `db.users.`', () => {
-    const result = source(fakeCtx('db.users.')) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    expect(result!.options).toEqual(EXPECTED_COLLECTION_METHOD_COMPLETIONS);
+  it('a value typed without quotes can be a global', async () => {
+    expect(labels(await complete('db.users.find({ _id: Obj| })'))).toContain('ObjectId');
+  });
+});
+
+describe('operators follow their position', () => {
+  it.each([
+    ['db.users.updateOne({}, { $| })', '$set', '$match'],
+    ['db.users.updateOne({}, { | })', '$inc', '$gt'],
+    ['db.users.aggregate([{ $| }])', '$match', '$inc'],
+    ['db.users.aggregate([{ | }])', '$group', '$gt'],
+    ['db.users.find({ age: { $| } })', '$gt', '$group'],
+    ['db.users.aggregate([{ $group: { n: { $| } } }])', '$avg', '$elemMatch'],
+    ['db.users.updateOne({}, { $pull: { scores: { $| } } })', '$gte', '$set'],
+  ])('%s ranks %s above %s', async (marked, higher, lower) => {
+    const result = await complete(marked);
+    expect(labels(result)).toContain(higher);
+    expect(rank(result, higher)).toBeGreaterThan(rank(result, lower));
   });
 
-  it('returns the exact GLOBALS catalog on explicit Ctrl-Space at an empty caret', () => {
-    const result = source(fakeCtx('', { explicit: true })) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    expect(result!.options).toEqual(EXPECTED_GLOBAL_COMPLETIONS);
+  it('beside $each come its modifiers', async () => {
+    const result = await complete('db.users.updateOne({}, { $push: { tags: { | } } })');
+    expect(result!.options).toEqual(
+      ['$each', '$position', '$slice', '$sort'].map((label) => ({ label, type: 'keyword', info: expect.stringMatching(/\.$/) })),
+    );
   });
 
-  it('returns the exact GLOBALS catalog for a bare identifier', () => {
-    const result = source(fakeCtx('Obj')) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    expect(result!.options).toEqual(EXPECTED_GLOBAL_COMPLETIONS);
+  it('a built-up object gets the whole catalog, unranked', async () => {
+    const result = await complete('const q = { $ma| }');
+    expect(result).toMatchObject({ from: 'const q = { '.length });
+    expect(rank(result, '$match')).toBe(rank(result, '$set'));
+    expect(labels(await complete('const q = { "$ma|": 1 }'))).toContain('$match');
   });
 
-  it('returns collection-name completions with type "class" and boost 1', () => {
-    const result = source(fakeCtx('db.')) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    expect(result!.options).toEqual([
-      { label: 'users', type: 'class', boost: 1 },
-    ]);
+  it('text is not an operator', async () => {
+    expect(await complete('const s = "$ma|"')).toBeNull();
+    expect(await complete('const s = `$ma|`')).toBeNull();
+    for (const source of ['"$ma|"', '`$ma|`', '["$ma|"]', 'f("$ma|")', 'const q = { a: "$ma|" }']) {
+      expect(await complete(source), source).toBeNull();
+    }
+  });
+});
+
+describe('inside aggregate it agrees with the stage editor', () => {
+  it('offers the fields that reach the stage', async () => {
+    const result = await complete('db.users.aggregate([{ $group: { _id: "$name", total: { $sum: 1 } } }, { $sort: { | } }])');
+    expect(labels(result)).toEqual(expect.arrayContaining(['_id', 'total']));
+    expect(labels(result)).not.toContain('age');
+  });
+
+  it('completes a field reference, with offsets in the script', async () => {
+    const before = 'db.users.aggregate([{ $group: { _id: "';
+    const result = await complete(`${before}$na|me" } }])`);
+    expect(labels(result)).toContain('$name');
+    expect(result).toMatchObject({ from: before.length, to: `${before}$name`.length });
+  });
+});
+
+describe('a value that names a field, before its quotes', () => {
+  it('is offered on request, with the quotes', async () => {
+    const result = await complete('db.users.aggregate([{ $group: { _id: | } }])', { explicit: true });
+    expect(option(result, '$name')!.apply).toBe('"$name"');
+    expect(result!.validFor).toEqual(/^[\w$.]*$/);
+  });
+});
+
+describe('options', () => {
+  it.each([
+    ['db.users.updateOne({}, {}, { | })', 'upsert'],
+    ['db.users.find({}, {}, { ma| })', 'maxTimeMS'],
+    ['db.users.aggregate([], { | })', 'allowDiskUse'],
+    ['db.users.createIndex({ a: 1 }, { | })', 'unique'],
+  ])('%s offers %s', async (marked, name) => {
+    const result = await complete(marked);
+    expect(option(result, name)).toEqual({ label: name, type: 'property' });
+    expect(labels(result)).not.toContain('age');
+  });
+});
+
+describe('globals', () => {
+  it('on a bare word, and on request anywhere', async () => {
+    const result = await complete('Obj|');
+    expect(labels(result)).toEqual(expect.arrayContaining(['db', 'ObjectId', 'sleep', 'use']));
+    expect(result).toMatchObject({ from: 0, validFor: /^[\w$]*$/ });
+    expect(labels(await complete('|', { explicit: true }))).toContain('db');
+    expect(labels(await complete('1 + |', { explicit: true }))).toContain('db');
+  });
+
+  it.each(['|', '  |', '1 + 12|', '"Obj|"', '`Obj|`', '// Obj|', '/* Obj| */', '/Obj|/'])('not at %s', async (marked) => {
+    expect(await complete(marked)).toBeNull();
   });
 });
 
 describe('mongoCompletions extension', () => {
-  it('registers mongoCompletionSource on the JavaScript language data facet', () => {
-    // Use the bare `javascriptLanguage` (not the full `javascript()`
-    // support bundle, which also wires its own local-completion source) so
-    // the only 'autocomplete' provider active here is ours — an empty `{}`
-    // extension (the mutant this guards against) would leave `sources`
-    // empty.
-    const state = EditorState.create({
-      doc: 'db.',
-      extensions: [javascriptLanguage, mongoCompletions({ getCollections: () => ['users'] })],
-    });
-    const sources = state.languageDataAt<
-      (ctx: CompletionContext) => CompletionResult | Promise<CompletionResult | null> | null
-    >('autocomplete', 3);
+  it('registers the source on the JavaScript language', async () => {
+    // The bare language, without the local-names source `javascript()` adds.
+    const state = EditorState.create({ doc: 'db.', extensions: [javascriptLanguage, mongoCompletions(OPTS)] });
+    const sources = state.languageDataAt<ReturnType<typeof mongoCompletionSource>>('autocomplete', 3);
     expect(sources).toHaveLength(1);
-    const result = sources[0](fakeCtx('db.')) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    expect(labels(result)).toEqual(['users']);
-  });
-});
-
-describe('fieldSuggestionsToCompletions boost — via the field-position branch', () => {
-  const source = mongoCompletionSource({
-    getCollections: () => [],
-    getFieldContext: () => ({ connectionId: 'c1', dbName: 'mydb' }),
-  });
-
-  beforeEach(() => {
-    invalidateSampleSchemaCache();
-    setSampleSchemaCacheTtl();
-  });
-
-  it('clamps a field suggestion boost to 1 when frequency exceeds 50', async () => {
-    // `alice`/`bob` fixtures each appear once per sampled doc across the two
-    // docs in the mocked sampleSchema response, so `name`/`age` naturally
-    // have a frequency of 2 → boost 2/50 = 0.04. Pin the exact boost rather
-    // than just checking the label is present.
-    const result = (await source(realCtx('db.users.find({ █ })'))) as CompletionResult | null;
-    expect(result).not.toBeNull();
-    const nameOption = result!.options.find((o) => o.label === 'name');
-    expect(nameOption).toMatchObject({ label: 'name', type: 'property', detail: 'string' });
-    expect(nameOption!.boost).toBeCloseTo(2 / 50, 5);
+    expect(labels(await sources[0]!(new CompletionContext(state, 3, false)))).toContain('users');
   });
 });

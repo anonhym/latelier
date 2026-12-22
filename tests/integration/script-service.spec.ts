@@ -108,8 +108,8 @@ describe('ScriptService — results', () => {
     expect(r.valueJson).toBeNull();
   });
 
-  it('supports top-level await against the real server', async () => {
-    const r = await setup().run({ connectionId: 'c1', source: 'await db.runCommand({ ping: 1 })' });
+  it('gives the value of a database call with no await, against the real server', async () => {
+    const r = await setup().run({ connectionId: 'c1', source: 'db.runCommand({ ping: 1 })' });
     // valueJson is canonical EJSON, so numbers come back wrapped.
     expect(JSON.parse(r.valueJson!)).toEqual({ ok: { $numberInt: '1' } });
   });
@@ -118,7 +118,7 @@ describe('ScriptService — results', () => {
     const r = await setup().run({
       connectionId: 'c1',
       dbName: 'another_db',
-      source: 'await db.runCommand({ dbStats: 1 })',
+      source: 'db.runCommand({ dbStats: 1 })',
     });
     expect(JSON.parse(r.valueJson!).db).toBe('another_db');
   });
@@ -126,7 +126,7 @@ describe('ScriptService — results', () => {
   it("runs on the connection's default database when no dbName is given", async () => {
     const r = await setup({ c1: { defaultDb: 'script_default' } }).run({
       connectionId: 'c1',
-      source: 'await db.runCommand({ dbStats: 1 })',
+      source: 'db.runCommand({ dbStats: 1 })',
     });
     expect(JSON.parse(r.valueJson!).db).toBe('script_default');
   });
@@ -135,7 +135,7 @@ describe('ScriptService — results', () => {
     const r = await setup({ c1: { defaultDb: 'script_default' } }).run({
       connectionId: 'c1',
       dbName: 'another_db',
-      source: 'await db.runCommand({ dbStats: 1 })',
+      source: 'db.runCommand({ dbStats: 1 })',
     });
     expect(JSON.parse(r.valueJson!).db).toBe('another_db');
   });
@@ -144,7 +144,7 @@ describe('ScriptService — results', () => {
     const r = await setup({ c1: { defaultDb: 'script_default' } }).run({
       connectionId: 'c1',
       dbName: '  ',
-      source: 'await db.runCommand({ dbStats: 1 })',
+      source: 'db.runCommand({ dbStats: 1 })',
     });
     expect(JSON.parse(r.valueJson!).db).toBe('script_default');
   });
@@ -152,7 +152,7 @@ describe('ScriptService — results', () => {
   it('falls back to test when the connection has no default database', async () => {
     const r = await setup({ c1: { defaultDb: undefined } }).run({
       connectionId: 'c1',
-      source: 'await db.runCommand({ dbStats: 1 })',
+      source: 'db.runCommand({ dbStats: 1 })',
     });
     expect(JSON.parse(r.valueJson!).db).toBe('test');
   });
@@ -160,7 +160,7 @@ describe('ScriptService — results', () => {
   it('use() switches the database for later calls', async () => {
     const r = await setup().run({
       connectionId: 'c1',
-      source: 'use("switched_db"); await db.runCommand({ dbStats: 1 })',
+      source: 'use("switched_db"); db.runCommand({ dbStats: 1 })',
     });
     expect(JSON.parse(r.valueJson!).db).toBe('switched_db');
   });
@@ -177,9 +177,9 @@ describe('ScriptService — results', () => {
       connectionId: 'c1',
       source: [
         'print({ built: NumberLong("9007199254740993") });',
-        'await db.print_wide.deleteMany({});',
-        'await db.print_wide.insertOne({ big: NumberLong("9007199254740993"), safe: NumberLong("5") });',
-        'printjson(await db.print_wide.findOne({}, { projection: { _id: 0 } }));',
+        'db.print_wide.deleteMany({});',
+        'db.print_wide.insertOne({ big: NumberLong("9007199254740993"), safe: NumberLong("5") });',
+        'printjson(db.print_wide.findOne({}, { _id: 0 }));',
         '1',
       ].join('\n'),
     });
@@ -226,7 +226,7 @@ describe('ScriptService — results', () => {
       connectionId: 'c1',
       // The awaited server call keeps the script alive past the tick in which
       // Node reports the stray rejection.
-      source: 'Promise.reject(new Error("stray")); await db.runCommand({ ping: 1 }); 7',
+      source: 'Promise.reject(new Error("stray")); db.runCommand({ ping: 1 }); 7',
     });
     expect(r.valueJson).toBe('7');
     expect(r.printBuffer).toContain('ERROR: unhandled rejection:');
@@ -237,9 +237,9 @@ describe('ScriptService — results', () => {
     const s = setup();
     await s.run({
       connectionId: 'c1',
-      source: 'await db.rt_docs.deleteMany({}); await db.rt_docs.insertMany([{ _id: "a" }, { _id: "b" }]); 1',
+      source: 'db.rt_docs.deleteMany({}); db.rt_docs.insertMany([{ _id: "a" }, { _id: "b" }]); 1',
     });
-    const r = await s.run({ connectionId: 'c1', source: 'await db.rt_docs.find().sort({ _id: 1 }).toArray()' });
+    const r = await s.run({ connectionId: 'c1', source: 'db.rt_docs.find().sort({ _id: 1 }).toArray()' });
     const docs = JSON.parse(r.valueJson!);
     expect(docs).toEqual([{ _id: 'a' }, { _id: 'b' }]);
   });
@@ -269,6 +269,145 @@ describe('ScriptService — results', () => {
       maxTimeMs: 30_000,
     });
     expect(JSON.parse(r.valueJson!)).toHaveLength(1024 * 1024);
+  });
+});
+
+describe('ScriptService — scripts written the mongosh way', () => {
+  const seeded = async (): Promise<ScriptService> => {
+    const s = setup();
+    await s.run({
+      connectionId: 'c1',
+      source: `db.msh.drop();
+        db.msh.insertMany([{ _id: 1, name: 'Ann', age: 30 }, { _id: 2, name: 'Bob', age: 20 }, { _id: 3, name: 'Cy', age: 40 }]);
+        db.msh.createIndex({ age: 1 }); 1`,
+    });
+    return s;
+  };
+  /** What `source` gives, as plain JSON: the script stringifies it, then the result is parsed twice. */
+  const plain = async (s: ScriptService, source: string, connectionId = 'c1'): Promise<unknown> => {
+    const r = await s.run({ connectionId, source: `JSON.stringify(${source})` });
+    return JSON.parse(JSON.parse(r.valueJson!) as string);
+  };
+
+  it.each([
+    ['a variable', "(() => { const u = db.msh.findOne({ _id: 1 }); return u.name; })()", 'Ann'],
+    ['a helper function', "(() => { function nameOf(id) { return db.msh.findOne({ _id: id }).name; } return nameOf(2); })()", 'Bob'],
+    ['a map callback', "[1, 2].map((id) => db.msh.findOne({ _id: id }).name)", ['Ann', 'Bob']],
+    ['a filter callback', "[1, 2].filter((id) => db.msh.findOne({ _id: id }).age > 25)", [1]],
+    ['an if', "(() => { if (db.msh.countDocuments({ age: 99 })) return 'yes'; return 'no'; })()", 'no'],
+    ['a cursor forEach that calls the database', "(() => { const out = []; db.msh.find({ age: { $gt: 25 } }).forEach((d) => { out.push(db.msh.findOne({ _id: d._id }).name); }); return out; })()", ['Ann', 'Cy']],
+    ['an async function', "(async () => { const u = await db.msh.findOne({ _id: 1 }); return u.name; })()", 'Ann'],
+  ])('gives a value in %s', async (_what, source, expected) => {
+    const s = await seeded();
+    const r = await s.run({ connectionId: 'c1', source });
+    const got = JSON.parse(r.valueJson!, (_k, v: unknown) =>
+      typeof v === 'object' && v !== null && '$numberInt' in v ? Number((v as { $numberInt: string }).$numberInt) : v);
+    expect(got).toEqual(expected);
+  });
+
+  it('const, let and reassignment work at the top level, and a plain for loop iterates a cursor', async () => {
+    const s = await seeded();
+    const r = await s.run({
+      connectionId: 'c1',
+      source: `const min = 25;
+        let total = 0;
+        for (const d of db.msh.find({ age: { $gte: min } })) { total += d.age; }
+        const [first, { name }] = db.msh.find().sort({ _id: 1 }).toArray();
+        total + ':' + first.name + ':' + name`,
+    });
+    expect(JSON.parse(r.valueJson!)).toBe('70:Ann:Bob');
+  });
+
+  it('leaving a for loop over a cursor early leaves the run fine', async () => {
+    const s = await seeded();
+    const r = await s.run({
+      connectionId: 'c1',
+      source: `let seen = 0; for (const d of db.msh.find()) { seen++; if (seen === 2) break; } String(seen)`,
+    });
+    expect(JSON.parse(r.valueJson!)).toBe('2');
+  });
+
+  it('try/catch catches a failed call with no await', async () => {
+    const s = await seeded();
+    const r = await s.run({
+      connectionId: 'c1',
+      source: `let code; try { db.msh.insertOne({ _id: 1 }); } catch (e) { code = e.code; } code`,
+    });
+    expect(JSON.parse(r.valueJson!)).toBe('CONFLICT');
+  });
+
+  it('refuses a top-level await before anything runs, naming the line', async () => {
+    const s = await seeded();
+    await expect(
+      s.run({ connectionId: 'c1', source: 'db.msh.deleteMany({});\nconst u = await db.msh.findOne();' }),
+    ).rejects.toMatchObject({
+      code: 'VALIDATION',
+      message: 'syntax error (line 2): database calls already wait here: remove "await"',
+    });
+    expect(await countDocs('msh')).toBe(3);
+  });
+
+  it('.then on a database call says why it fails', async () => {
+    const s = await seeded();
+    await expect(s.run({ connectionId: 'c1', source: 'db.msh.findOne().then((u) => u.name)' })).rejects.toThrow(
+      /then is not a function\. Database calls already wait/,
+    );
+  });
+
+  it("find and findOne take a projection second and options third", async () => {
+    const s = await seeded();
+    expect(await plain(s, 'db.msh.find({}, { name: 1, _id: 0 }, { sort: { _id: -1 }, limit: 2 }).toArray()')).toEqual([{ name: 'Cy' }, { name: 'Bob' }]);
+    expect(await plain(s, 'db.msh.findOne({ _id: 1 }, { name: 1, _id: 0 })')).toEqual({ name: 'Ann' });
+    expect(await plain(s, 'db.msh.find({}).projection({ age: 1, _id: 0 }).sort({ age: 1 }).toArray()')).toEqual([{ age: 20 }, { age: 30 }, { age: 40 }]);
+  });
+
+  it('refuses options where the projection goes, and sends nothing', async () => {
+    const s = await seeded();
+    const before = spawner.spawns.length;
+    await expect(s.run({ connectionId: 'c1', source: 'db.msh.find({}, { limit: 20 }).toArray()' })).rejects.toThrow(
+      "find's second argument is the projection. Pass options third: find(filter, {}, { limit: … })",
+    );
+    // Main sent the run request and answered no call.
+    expect(spawner.spawns[before]!.sent).toHaveLength(1);
+  });
+
+  it('runs an ambiguous second argument as a projection and says so once', async () => {
+    const s = await seeded();
+    const r = await s.run({ connectionId: 'c1', source: 'for (let i = 0; i < 3; i++) db.msh.find({}, { limit: 1 }).toArray(); db.msh.find({}, { limit: 1 }).toArray().length + ""' });
+    expect(JSON.parse(r.valueJson!)).toBe('3');
+    expect(r.printBuffer.match(/NOTE: find's second argument/g)).toHaveLength(1);
+  });
+
+  it('the mongosh names work', async () => {
+    const s = await seeded();
+    expect(await plain(s, 'db.msh.getIndexes().map((i) => i.name)')).toEqual(['_id_', 'age_1']);
+    expect(await plain(s, "db.getCollectionNames().filter((n) => n === 'msh')")).toEqual(['msh']);
+    expect(await plain(s, "db.getCollectionInfos({ name: 'msh' }).map((c) => c.type)")).toEqual(['collection']);
+    expect(await plain(s, 'db.adminCommand({ ping: 1 })')).toEqual({ ok: 1 });
+    expect(await plain(s, 'db.msh.find({ age: { $gt: 25 } }).pretty().itcount()')).toBe(2);
+    expect(await plain(s, 'db.msh.find().size()')).toBe(3);
+  });
+
+  it('sleep waits, and the timeout still bounds it', async () => {
+    const s = setup();
+    const r = await s.run({ connectionId: 'c1', source: 'const t = Date.now(); sleep(150); String(Date.now() - t >= 140)' });
+    expect(JSON.parse(r.valueJson!)).toBe('true');
+    await expect(s.run({ connectionId: 'c1', source: 'sleep(60000)', maxTimeMs: 400 })).rejects.toMatchObject({ code: 'TIMEOUT' });
+  });
+
+  it('on a read-only connection getIndexes works and the other names are refused', async () => {
+    const s = await seeded();
+    expect(await plain(s, 'db.msh.getIndexes().length', 'ro')).toBe(2);
+    expect(await plain(s, 'db.msh.listIndexes().toArray().length', 'ro')).toBe(2);
+    for (const call of ['db.adminCommand({ ping: 1 })', 'db.getCollectionNames()', 'db.msh.dropIndexes()', 'db.msh.createIndex({ z: 1 })']) {
+      await expect(s.run({ connectionId: 'ro', source: call }), call).rejects.toBeInstanceOf(ReadOnlyConnectionError);
+    }
+  });
+
+  it('a very large source is stopped by the timeout while it is being rewritten', async () => {
+    await expect(
+      setup().run({ connectionId: 'c1', source: 'db.x.find({ a: [1, 2, { b: 3 }] });\n'.repeat(25_000), maxTimeMs: 1000 }),
+    ).rejects.toMatchObject({ code: 'TIMEOUT' });
   });
 });
 
@@ -315,26 +454,21 @@ describe('ScriptService — errors', () => {
     expect(caught?.message).toContain('line 2');
   });
 
-  it('reports runtime stack lines that match the user source', async () => {
-    let caught: { stack?: string } | undefined;
-    try {
-      await setup().run({
-        connectionId: 'c1',
-        source: ['const a = 1;', 'const b = 2;', 'throw new Error("boom")'].join('\n'),
-      });
-    } catch (e) {
-      caught = e as { stack?: string };
-    }
-    // The throw is on line 3. The wrapper-shifted line 4 must not appear.
-    expect(caught?.stack).toMatch(/script\.js:3\b/);
-    expect(caught?.stack).not.toMatch(/script\.js:4\b/);
+  it('names what a line of the user\'s script tried to call, not the rewritten code', async () => {
+    await expect(
+      setup().run({ connectionId: 'c1', source: ['const a = 1;', 'db.things.fnd({ a })'].join('\n') }),
+    ).rejects.toThrow('db.things.fnd is not a function');
+  });
+
+  it('an error the script raises with JSON.parse is the user\'s to fix, not a crash', async () => {
+    await expect(setup().run({ connectionId: 'c1', source: 'JSON.parse("{")' })).rejects.toMatchObject({ code: 'VALIDATION' });
   });
 
   it('classifies a driver error the way the in-process runner did', async () => {
     const s = setup();
-    await s.run({ connectionId: 'c1', source: 'await db.dup_keys.deleteMany({}); await db.dup_keys.insertOne({ _id: 1 }); 1' });
+    await s.run({ connectionId: 'c1', source: 'db.dup_keys.deleteMany({}); db.dup_keys.insertOne({ _id: 1 }); 1' });
     await expect(
-      s.run({ connectionId: 'c1', source: 'await db.dup_keys.insertOne({ _id: 1 })' }),
+      s.run({ connectionId: 'c1', source: 'db.dup_keys.insertOne({ _id: 1 })' }),
     ).rejects.toMatchObject({ code: 'CONFLICT' });
   });
 
@@ -357,7 +491,7 @@ describe('ScriptService — runningCount', () => {
     expect(s.runningCount()).toBe(0);
     const run = s.run({
       connectionId: 'c1',
-      source: 'await new Promise(() => {})',
+      source: 'new Promise(() => {})',
       cancelToken: 'count-cancel',
     });
     const settled = run.catch((err: unknown) => err);
@@ -395,7 +529,7 @@ describe('ScriptService — timeouts kill the runner', () => {
       await expect(
         s.run({
           connectionId: 'c1',
-          source: 'while (true) await Promise.resolve()',
+          source: '(async () => { while (true) await Promise.resolve(); })()',
           maxTimeMs: 500,
         }),
       ).rejects.toMatchObject({ code: 'TIMEOUT' });
@@ -415,7 +549,7 @@ describe('ScriptService — timeouts kill the runner', () => {
     await expect(
       s.run({
         connectionId: 'c1',
-        source: 'await db.micro_marker.insertOne({ started: 1 }); while (true) await Promise.resolve()',
+        source: 'db.micro_marker.insertOne({ started: 1 }); (async () => { while (true) await Promise.resolve(); })()',
         maxTimeMs: 3000,
       }),
     ).rejects.toMatchObject({ code: 'TIMEOUT' });
@@ -425,20 +559,20 @@ describe('ScriptService — timeouts kill the runner', () => {
   it('a promise that never settles times out', async () => {
     const t0 = Date.now();
     await expect(
-      setup().run({ connectionId: 'c1', source: 'await new Promise(() => {})', maxTimeMs: 300 }),
+      setup().run({ connectionId: 'c1', source: 'new Promise(() => {})', maxTimeMs: 300 }),
     ).rejects.toMatchObject({ code: 'TIMEOUT' });
     expect(Date.now() - t0).toBeLessThan(2000);
   });
 
   it('a long-awaited server call times out at maxTimeMs, not when the server answers', async () => {
     const s = setup();
-    await s.run({ connectionId: 'c1', source: 'await db.slow_coll.insertOne({ n: 1 }); 1' });
+    await s.run({ connectionId: 'c1', source: 'db.slow_coll.insertOne({ n: 1 }); 1' });
     const t0 = Date.now();
     await expect(
       s.run({
         connectionId: 'c1',
         // Server-side sleep of 5 s, itself bounded so it cannot outlive the test.
-        source: 'await db.slow_coll.find({ $where: "sleep(5000) || true" }).maxTimeMS(6000).toArray()',
+        source: 'db.slow_coll.find({ $where: "sleep(5000) || true" }).maxTimeMS(6000).toArray()',
         maxTimeMs: 1000,
       }),
     ).rejects.toMatchObject({ code: 'TIMEOUT' });
@@ -460,7 +594,7 @@ describe('ScriptService — timeouts kill the runner', () => {
   it('a script needing close to its maxTimeMs still completes', async () => {
     const r = await setup().run({
       connectionId: 'c1',
-      source: 'await new Promise((r) => { const t = Date.now(); (function spin() { Promise.resolve().then(() => Date.now() - t > 400 ? r() : spin()); })(); }); "done"',
+      source: '(async () => { await new Promise((r) => { const t = Date.now(); (function spin() { Promise.resolve().then(() => Date.now() - t > 400 ? r() : spin()); })(); }); return "done"; })()',
       maxTimeMs: 5000,
     });
     expect(r.valueJson).toBe('"done"');
@@ -501,7 +635,7 @@ describe('ScriptService — runner lifecycle', () => {
     const s = setup();
     const promise = s.run({
       connectionId: 'c1',
-      source: 'await db.cancelall_marker.insertOne({ t: 1 }); await new Promise(() => {})',
+      source: 'db.cancelall_marker.insertOne({ t: 1 }); new Promise(() => {})',
       maxTimeMs: 30_000,
     });
     const settled = promise.then(
@@ -544,7 +678,7 @@ describe('ScriptService — runner lifecycle', () => {
     try {
       const r = await svc.run({
         connectionId: 'authed',
-        source: 'await db.runCommand({ ping: 1 }); 1',
+        source: 'db.runCommand({ ping: 1 }); 1',
         maxTimeMs: 5000,
       });
       expect(r.valueJson).toBe('1');
@@ -579,7 +713,7 @@ describe('ScriptService — cancel', () => {
     const token = 'tok-inflight';
     const promise = s.run({
       connectionId: 'c1',
-      source: 'await db.cancel_marker.insertOne({ t: 1 }); await new Promise(() => {})',
+      source: 'db.cancel_marker.insertOne({ t: 1 }); new Promise(() => {})',
       cancelToken: token,
       maxTimeMs: 30_000,
     });
@@ -646,7 +780,7 @@ describe('ScriptService — cancel', () => {
   it('rejects run() with a cancelToken that is already in flight, instead of orphaning the earlier run', async () => {
     const s = setup();
     const token = 'dup-token';
-    const runA = s.run({ connectionId: 'c1', source: 'await new Promise(() => {})', cancelToken: token, maxTimeMs: 30_000 });
+    const runA = s.run({ connectionId: 'c1', source: 'new Promise(() => {})', cancelToken: token, maxTimeMs: 30_000 });
     const settledA = runA.then(() => 'resolved', (e: AppError) => e);
     await new Promise((r) => setImmediate(r));
 
@@ -669,7 +803,7 @@ describe('ScriptService — cancel', () => {
 
   it('two different cancelTokens cancel independently', async () => {
     const s = setup();
-    const pA = s.run({ connectionId: 'c1', source: 'await new Promise(() => {})', cancelToken: 'tok-indep-a', maxTimeMs: 30_000 });
+    const pA = s.run({ connectionId: 'c1', source: 'new Promise(() => {})', cancelToken: 'tok-indep-a', maxTimeMs: 30_000 });
     const pB = s.run({ connectionId: 'c1', source: '"b done"', cancelToken: 'tok-indep-b' });
     const settledA = pA.then(() => 'resolved', (e: AppError) => e);
     await new Promise((r) => setImmediate(r));
@@ -682,7 +816,7 @@ describe('ScriptService — cancel', () => {
   it('rejects a same-token run() fired immediately after cancel(), until the cancelled run finishes', async () => {
     const s = setup();
     const token = 'cancel-then-reuse-token';
-    const runA = s.run({ connectionId: 'c1', source: 'await new Promise(() => {})', cancelToken: token, maxTimeMs: 30_000 });
+    const runA = s.run({ connectionId: 'c1', source: 'new Promise(() => {})', cancelToken: token, maxTimeMs: 30_000 });
     const settledA = runA.then(() => 'resolved', (e: AppError) => e);
     await new Promise((r) => setImmediate(r));
 
@@ -703,7 +837,7 @@ describe('ScriptService — cancel', () => {
 describe('ScriptService — real cursor results', () => {
   it('auto-iterates a bare find() into an array of documents', async () => {
     const s = setup();
-    await s.run({ connectionId: 'c1', source: 'await db.bare_find.deleteMany({}); await db.bare_find.insertMany([{n:1},{n:2},{n:3}]); 1' });
+    await s.run({ connectionId: 'c1', source: 'db.bare_find.deleteMany({}); db.bare_find.insertMany([{n:1},{n:2},{n:3}]); 1' });
     const r = await s.run({ connectionId: 'c1', source: 'db.bare_find.find()' });
     const docs = JSON.parse(r.valueJson!);
     expect(Array.isArray(docs)).toBe(true);
@@ -713,7 +847,7 @@ describe('ScriptService — real cursor results', () => {
 
   it('auto-iterates an aggregation cursor', async () => {
     const s = setup();
-    await s.run({ connectionId: 'c1', source: 'await db.agg_find.deleteMany({}); await db.agg_find.insertMany([{g:"x"},{g:"x"},{g:"y"}]); 1' });
+    await s.run({ connectionId: 'c1', source: 'db.agg_find.deleteMany({}); db.agg_find.insertMany([{g:"x"},{g:"x"},{g:"y"}]); 1' });
     const r = await s.run({
       connectionId: 'c1',
       source: 'db.agg_find.aggregate([{ $group: { _id: "$g", c: { $sum: 1 } } }])',
@@ -729,7 +863,7 @@ describe('ScriptService — real cursor results', () => {
   it('caps a large find() at 50 docs and notes the truncation', async () => {
     const s = setup();
     const seed = Array.from({ length: 60 }, (_, i) => `{ n: ${i} }`).join(',');
-    await s.run({ connectionId: 'c1', source: `await db.big_find.deleteMany({}); await db.big_find.insertMany([${seed}]); 1` });
+    await s.run({ connectionId: 'c1', source: `db.big_find.deleteMany({}); db.big_find.insertMany([${seed}]); 1` });
     const r = await s.run({ connectionId: 'c1', source: 'db.big_find.find()' });
     expect(JSON.parse(r.valueJson!)).toHaveLength(50);
     expect(r.printBuffer).toMatch(/cursor truncated to first 50 documents/);
@@ -738,8 +872,8 @@ describe('ScriptService — real cursor results', () => {
   it('explicit .toArray() still returns the full result with no truncation note', async () => {
     const s = setup();
     const seed = Array.from({ length: 60 }, (_, i) => `{ n: ${i} }`).join(',');
-    await s.run({ connectionId: 'c1', source: `await db.full_find.deleteMany({}); await db.full_find.insertMany([${seed}]); 1` });
-    const r = await s.run({ connectionId: 'c1', source: 'await db.full_find.find().toArray()' });
+    await s.run({ connectionId: 'c1', source: `db.full_find.deleteMany({}); db.full_find.insertMany([${seed}]); 1` });
+    const r = await s.run({ connectionId: 'c1', source: 'db.full_find.find().toArray()' });
     expect(JSON.parse(r.valueJson!)).toHaveLength(60);
     expect(r.printBuffer).not.toMatch(/cursor truncated/);
   });
@@ -751,18 +885,18 @@ describe('ScriptService — real cursor results', () => {
 describe('ScriptService — read-only connection', () => {
   it('reads still work on a read-only connection', async () => {
     const s = setup();
-    await s.run({ connectionId: 'rw', source: 'await db.ro_reads.deleteMany({}); await db.ro_reads.insertMany([{n:1},{n:2}]); 1' });
-    const r = await s.run({ connectionId: 'ro', source: 'await db.ro_reads.find().toArray()' });
+    await s.run({ connectionId: 'rw', source: 'db.ro_reads.deleteMany({}); db.ro_reads.insertMany([{n:1},{n:2}]); 1' });
+    const r = await s.run({ connectionId: 'ro', source: 'db.ro_reads.find().toArray()' });
     expect(JSON.parse(r.valueJson!)).toHaveLength(2);
   });
 
   it('a write throws ReadOnlyConnectionError and does not mutate data', async () => {
     const s = setup();
-    await s.run({ connectionId: 'rw', source: 'await db.ro_writes.deleteMany({}); await db.ro_writes.insertMany([{n:1}]); 1' });
+    await s.run({ connectionId: 'rw', source: 'db.ro_writes.deleteMany({}); db.ro_writes.insertMany([{n:1}]); 1' });
     await expect(
-      s.run({ connectionId: 'ro', source: 'await db.ro_writes.deleteMany({})' }),
+      s.run({ connectionId: 'ro', source: 'db.ro_writes.deleteMany({})' }),
     ).rejects.toBeInstanceOf(ReadOnlyConnectionError);
-    const r = await s.run({ connectionId: 'rw', source: 'await db.ro_writes.find().toArray()' });
+    const r = await s.run({ connectionId: 'rw', source: 'db.ro_writes.find().toArray()' });
     expect(JSON.parse(r.valueJson!)).toHaveLength(1);
   });
 
@@ -774,18 +908,18 @@ describe('ScriptService — read-only connection', () => {
 
   it('db.dropDatabase() throws ReadOnlyConnectionError', async () => {
     await expect(
-      setup().run({ connectionId: 'ro', source: 'await db.dropDatabase()' }),
+      setup().run({ connectionId: 'ro', source: 'db.dropDatabase()' }),
     ).rejects.toBeInstanceOf(ReadOnlyConnectionError);
   });
 
   it('a sibling database handle is guarded too', async () => {
     await expect(
-      setup().run({ connectionId: 'ro', source: "await db.getSiblingDB('script_ro_sibling').x.insertOne({ n: 1 })" }),
+      setup().run({ connectionId: 'ro', source: "db.getSiblingDB('script_ro_sibling').x.insertOne({ n: 1 })" }),
     ).rejects.toBeInstanceOf(ReadOnlyConnectionError);
   });
 
   it('the identical write succeeds on the non-read-only connection (regression)', async () => {
-    const r = await setup().run({ connectionId: 'rw', source: 'await db.ro_regress.insertOne({ n: 1 }); 1' });
+    const r = await setup().run({ connectionId: 'rw', source: 'db.ro_regress.insertOne({ n: 1 }); 1' });
     expect(r.valueJson).toBe('1');
   });
 });
@@ -830,7 +964,7 @@ describe('ScriptService — connection changed mid-run', () => {
     const connectionId = await id;
     const promise = s.run({
       connectionId,
-      source: 'await db.flip_target.insertOne({ n: 1 }); await new Promise(() => {})',
+      source: 'db.flip_target.insertOne({ n: 1 }); new Promise(() => {})',
       maxTimeMs: 30_000,
     });
     const settled = promise.then(() => 'resolved', (e: AppError) => e);
@@ -841,7 +975,7 @@ describe('ScriptService — connection changed mid-run', () => {
     expect(await settled).toBeInstanceOf(ReadOnlyConnectionError);
     // A run started after the flip gets the new flag from its first call.
     await expect(
-      s.run({ connectionId, source: 'await db.flip_target.deleteMany({})' }),
+      s.run({ connectionId, source: 'db.flip_target.deleteMany({})' }),
     ).rejects.toBeInstanceOf(ReadOnlyConnectionError);
     expect(await countDocs('flip_target')).toBe(1);
   });
@@ -872,7 +1006,7 @@ describe('ScriptService — connection changed mid-run', () => {
     ).id;
     const running = s.run({
       connectionId: other,
-      source: 'await db.flip_other.insertOne({ n: 1 }); "finished"',
+      source: 'db.flip_other.insertOne({ n: 1 }); "finished"',
       maxTimeMs: 30_000,
     });
     await conns.update(flipId, { readOnly: true });
@@ -883,7 +1017,7 @@ describe('ScriptService — connection changed mid-run', () => {
     const connectionId = await id;
     const promise = s.run({
       connectionId,
-      source: 'await db.gone_disconnect.insertOne({ n: 1 }); await new Promise(() => {})',
+      source: 'db.gone_disconnect.insertOne({ n: 1 }); new Promise(() => {})',
       maxTimeMs: 30_000,
     });
     const settled = promise.then(() => 'resolved', (e: AppError) => e);
@@ -902,7 +1036,7 @@ describe('ScriptService — connection changed mid-run', () => {
     const connectionId = await id;
     const promise = s.run({
       connectionId,
-      source: 'await db.gone_delete.insertOne({ n: 1 }); await new Promise(() => {})',
+      source: 'db.gone_delete.insertOne({ n: 1 }); new Promise(() => {})',
       maxTimeMs: 30_000,
     });
     const settled = promise.then(() => 'resolved', (e: AppError) => e);
@@ -919,7 +1053,7 @@ describe('ScriptService — connection changed mid-run', () => {
     const connectionId = await id;
     const promise = s.run({
       connectionId,
-      source: 'await db.flip_code.insertOne({ n: 1 }); await new Promise(() => {})',
+      source: 'db.flip_code.insertOne({ n: 1 }); new Promise(() => {})',
       maxTimeMs: 30_000,
     });
     const settled = promise.then(() => 'resolved', (e: AppError) => e);

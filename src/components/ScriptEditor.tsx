@@ -21,6 +21,7 @@ import { searchKeymap } from '@codemirror/search';
 import { useIsDark } from '../ThemeContext';
 import { atelierDark } from './scriptEditor/editorTheme';
 import { mongoCompletions } from './scriptEditor/mongoCompletions';
+import { isScriptHelpOpen, scriptHelp } from './scriptEditor/scriptHelp';
 
 export interface ScriptEditorProps {
   value: string;
@@ -67,6 +68,12 @@ export interface ScriptEditorProps {
    */
   completionSource?: () => CompletionSource;
   /**
+   * The content is a whole script: mark its problems, show the parameters of
+   * the call being written, and explain methods and operators on hover (W19).
+   * Read once, when the editor mounts.
+   */
+  scriptHelp?: boolean;
+  /**
    * Observes text pasted into the editor, as plain text. The paste itself is
    * never prevented. Absent for the shell and script editors, which are not
    * query surfaces.
@@ -95,6 +102,7 @@ export function ScriptEditor({
   connectionId,
   dbName,
   completionSource,
+  scriptHelp: withScriptHelp = false,
   onPaste,
 }: ScriptEditorProps) {
   const isDark = useIsDark();
@@ -172,13 +180,14 @@ export function ScriptEditor({
     // `closeCompletion`) ever runs — so `stopPropagation` from in here is too
     // late to matter, and CLAUDE.md's "Escape closes the completion popup
     // instead" trap goes uncaught for any caller inside a Mantine dialog.
-    // Marking `contentDOM` while a completion is open is the same escape
+    // Marking `contentDOM` while a completion (or a script hint) is open is the same escape
     // hatch `FieldAutocompleteInput` already uses: Mantine checks the
     // attribute on `event.target` and skips closing, leaving Escape to close
     // just the popup; the following Escape (no completion open) reaches the
     // dialog as normal.
-    const completionMarker = EditorView.updateListener.of((u) => {
-      if (completionStatus(u.state) !== null) u.view.contentDOM.setAttribute('data-mantine-stop-propagation', 'true');
+    const escapeMarker = EditorView.updateListener.of((u) => {
+      const open = completionStatus(u.state) !== null || isScriptHelpOpen(u.state);
+      if (open) u.view.contentDOM.setAttribute('data-mantine-stop-propagation', 'true');
       else u.view.contentDOM.removeAttribute('data-mantine-stop-propagation');
     });
 
@@ -211,6 +220,8 @@ export function ScriptEditor({
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         javascript(),
         runKeymap,
+        // Before the default keys, which bind Escape too.
+        withScriptHelp ? scriptHelp() : [],
         keymap.of([
           ...closeBracketsKeymap,
           ...defaultKeymap,
@@ -225,7 +236,7 @@ export function ScriptEditor({
           EditorView.contentAttributes.of(ariaLabel ? { 'aria-label': ariaLabel } : {}),
         ),
         updateListener,
-        completionMarker,
+        escapeMarker,
         // Returning false leaves the paste to CodeMirror: this only watches.
         EditorView.domEventHandlers({
           paste: (event) => {

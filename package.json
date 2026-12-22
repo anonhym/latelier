@@ -55,6 +55,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
+    "@mongosh/async-rewriter2": "^2.6.0",
     "better-sqlite3": "^13.0.3",
     "bson": "^7.3.1",
     "electron-updater": "6.8.11",
@@ -66,6 +67,7 @@
     "@codemirror/commands": "^6.11.0",
     "@codemirror/lang-javascript": "^6.2.5",
     "@codemirror/language": "^6.12.4",
+    "@codemirror/lint": "^6.9.8",
     "@codemirror/search": "^6.7.2",
     "@codemirror/state": "^6.7.6",
     "@codemirror/theme-one-dark": "^6.1.3",
