@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen, waitFor } from '../helpers/render';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { ScriptEditor } from '../../src/components/ScriptEditor';
 import { ScriptTab } from '../../src/pages/Workspace/ScriptTab';
+import { atCaret } from '../helpers/caret';
 
 // W19 §5, §6: the markers, the parameter hint and the Escape order, in the Script tab.
 
@@ -33,11 +34,12 @@ function Tab({ source }: { source: string }) {
 const viewOf = (testId = 'script-editor'): EditorView =>
   EditorView.findFromDOM(screen.getByTestId(testId).querySelector<HTMLElement>('.cm-editor')!)!;
 
-/** `|` in `marked` is where the caret starts. */
+/** `|` in `marked`, when there is one, is where the caret starts. */
 function open(marked: string): EditorView {
-  render(<Tab source={marked.replace('|', '')} />);
+  const { source, pos } = marked.includes('|') ? atCaret(marked) : { source: marked, pos: 0 };
+  render(<Tab source={source} />);
   const view = viewOf();
-  if (marked.includes('|')) act(() => view.dispatch({ selection: { anchor: marked.indexOf('|') } }));
+  act(() => view.dispatch({ selection: { anchor: pos } }));
   return view;
 }
 

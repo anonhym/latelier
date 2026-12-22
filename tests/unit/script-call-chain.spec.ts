@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { javascriptLanguage } from '@codemirror/lang-javascript';
 import { argumentAt, resolveChain } from '../../src/components/scriptEditor/callChain';
+import { atCaret } from '../helpers/caret';
 
 const reader = (source: string) => (from: number, to: number) => source.slice(from, to);
 
@@ -11,8 +12,7 @@ function resolve(source: string) {
 
 /** `|` marks the caret. */
 function argument(marked: string) {
-  const pos = marked.indexOf('|');
-  const source = marked.replace('|', '');
+  const { source, pos } = atCaret(marked);
   const tree = javascriptLanguage.parser.parse(source);
   const at = argumentAt(tree.resolveInner(pos, -1), pos, reader(source));
   return at && {

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { javascriptLanguage } from '@codemirror/lang-javascript';
 import { hoverTarget } from '../../src/components/scriptEditor/hoverTarget';
+import { atCaret } from '../helpers/caret';
 
 /** What hovering the character after `|` shows, and the text it is about. */
 function hover(marked: string) {
-  const pos = marked.indexOf('|');
-  const source = marked.replace('|', '');
+  const { source, pos } = atCaret(marked);
   const target = hoverTarget(javascriptLanguage.parser.parse(source), source, pos, 1);
   if (target === null) return null;
   const over = source.slice(target.from, target.to);

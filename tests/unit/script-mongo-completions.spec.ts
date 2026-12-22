@@ -11,6 +11,7 @@ import {
 } from '../../src/features/fieldSuggestions/sources';
 import { api } from '../../src/api/atelier';
 import { parsedJsState } from '../helpers/parsedState';
+import { atCaret } from '../helpers/caret';
 
 vi.mock('../../src/api/atelier', () => ({
   api: {
@@ -45,8 +46,8 @@ async function complete(
   marked: string,
   { explicit = false, ...opts }: Partial<Parameters<typeof mongoCompletionSource>[0]> & { explicit?: boolean } = {},
 ): Promise<CompletionResult | null> {
-  const pos = marked.indexOf('|');
-  const state = parsedJsState(marked.replace('|', ''));
+  const { source, pos } = atCaret(marked);
+  const state = parsedJsState(source);
   return mongoCompletionSource({ ...OPTS, ...opts })(new CompletionContext(state, pos, explicit));
 }
 

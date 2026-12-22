@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { javascriptLanguage } from '@codemirror/lang-javascript';
 import { caretContext } from '../../src/components/scriptEditor/caretContext';
+import { atCaret } from '../helpers/caret';
 
 /** The context at `|`, with its offsets shown as the text they cover up to the caret. */
 function at(marked: string): Record<string, unknown> | null {
-  const pos = marked.indexOf('|');
-  const source = marked.replace('|', '');
+  const { source, pos } = atCaret(marked);
   const context = caretContext(javascriptLanguage.parser.parse(source), source, pos);
   if (context === null) return null;
   const { on, from, to, earlier, names, ...rest } = { on: undefined, to: undefined, earlier: undefined, names: undefined, ...context };
@@ -138,7 +138,7 @@ describe('caretContext: in an argument', () => {
     'db.c.aggregate(|)',
     'db.c.aggregate({ | })',
     'db.c.aggregate([|])',
-    'db.c.aggregate(x || { | })',
+    'db.c.aggregate(x ?? { | })',
     'db.c.aggregate([[{ | }]])',
     'db.c.aggregate([{}|])',
     'db.c.aggregate([{ a: | }])',
