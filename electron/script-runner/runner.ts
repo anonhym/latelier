@@ -111,9 +111,8 @@ async function execute(
 
   const code = rewriteScript(req.source);
   const context = vm.createContext(sandbox);
-  vm.runInContext(runtimeSupport(), context);
+  const arrayPrototype = vm.runInContext(runtimeSupport(), context) as object;
   // Arrays made out here (a result, parsed EJSON) lack the methods just installed.
-  const arrayPrototype = vm.runInContext('Array.prototype', context) as object;
   rpc.useArrayPrototype(arrayPrototype);
   sandbox.EJSON = {
     ...EJSON,

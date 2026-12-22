@@ -122,3 +122,12 @@ describe('explainRuntimeError', () => {
     },
   );
 });
+
+describe('runtimeSupport', () => {
+  it("gives the context's own Array.prototype", () => {
+    const context = vm.createContext({});
+    const prototype: unknown = vm.runInContext(runtimeSupport(), context);
+    expect(prototype).toBe(Object.getPrototypeOf(vm.runInContext('[]', context)));
+    expect(prototype).not.toBe(Array.prototype);
+  });
+});

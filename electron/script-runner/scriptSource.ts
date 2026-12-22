@@ -24,9 +24,12 @@ const AsyncWriter = ((rewriterModule as unknown as { default?: unknown }).defaul
 
 const rewriter = new AsyncWriter();
 
-/** Code the rewritten script needs, to run in its context before it. */
+/**
+ * Code the rewritten script needs, to run in its context before it. Its value
+ * is that context's `Array.prototype`, with the methods it has just replaced.
+ */
 export function runtimeSupport(): string {
-  return rewriter.runtimeSupportCode();
+  return `${rewriter.runtimeSupportCode()}\n;Array.prototype`;
 }
 
 /**
