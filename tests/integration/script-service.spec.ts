@@ -296,6 +296,11 @@ describe('ScriptService — scripts written the mongosh way', () => {
     ['a filter callback', "[1, 2].filter((id) => db.msh.findOne({ _id: id }).age > 25)", [1]],
     ['an if', "(() => { if (db.msh.countDocuments({ age: 99 })) return 'yes'; return 'no'; })()", 'no'],
     ['a cursor forEach that calls the database', "(() => { const out = []; db.msh.find({ age: { $gt: 25 } }).forEach((d) => { out.push(db.msh.findOne({ _id: d._id }).name); }); return out; })()", ['Ann', 'Cy']],
+    ['a cursor map callback', "db.msh.find({ age: { $gt: 25 } }).sort({ _id: 1 }).map((d) => db.msh.findOne({ _id: d._id }).name).toArray()", ['Ann', 'Cy']],
+    ['chained cursor maps', "db.msh.find({ _id: 1 }).map((d) => db.msh.findOne({ _id: d._id })).map((d) => d.name + '!').toArray()", ['Ann!']],
+    ['a cursor map read with next', "db.msh.find({ _id: 1 }).map((d) => db.msh.findOne({ _id: d._id }).name).next()", 'Ann'],
+    ['a cursor map read with tryNext', "db.msh.find({ _id: 1 }).map((d) => db.msh.findOne({ _id: d._id })).map((d) => d.name).tryNext()", 'Ann'],
+    ['a cursor map in a for loop', "(() => { const out = []; for (const n of db.msh.find({ _id: 2 }).map((d) => db.msh.findOne({ _id: d._id })).map((d) => d.name)) out.push(n); return out; })()", ['Bob']],
     ['an async function', "(async () => { const u = await db.msh.findOne({ _id: 1 }); return u.name; })()", 'Ann'],
   ])('gives a value in %s', async (_what, source, expected) => {
     const s = await seeded();

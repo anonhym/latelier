@@ -169,8 +169,12 @@ export function createRpcClient(
     return callValue({ target: 'cursor', dbName: st.dbName, cursorId, method }, args);
   }
 
-  const applyMappers = (st: CursorState, doc: unknown): unknown =>
-    st.mappers.reduce((acc, fn) => fn(acc), doc);
+  /** Each mapper is awaited: one that calls the database gives a promise once the script is rewritten. */
+  async function applyMappers(st: CursorState, doc: unknown): Promise<unknown> {
+    let value = doc;
+    for (const fn of st.mappers) value = await fn(value);
+    return value;
+  }
 
   class FacadeCursor {
     constructor(dbName: string, label: string, open: () => Promise<string>) {
@@ -192,7 +196,11 @@ export function createRpcClient(
       const docs = (await terminal(this, 'toArray', [])) as unknown[];
       // Main forgets a cursor once it is exhausted; a later close() has nothing to close.
       st.closed = true;
-      return st.mappers.length === 0 ? docs : docs.map((d) => applyMappers(st, d));
+      if (st.mappers.length === 0) return docs;
+      // One document at a time, as `next()` does: mapping them all at once would send every lookup together.
+      const mapped: unknown[] = [];
+      for (const doc of docs) mapped.push(await applyMappers(st, doc));
+      return mapped;
     }
 
     async next(): Promise<unknown> {

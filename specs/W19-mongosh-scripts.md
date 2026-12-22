@@ -35,7 +35,7 @@ This spec makes the Script tab follow mongosh, then teaches the editor to help w
 
 ### 1.1 What the user sees
 
-A database call gives its value, not a promise, wherever it appears: in an expression, a helper function, an `if`, an `Array.map` or `filter` callback, or a `for…of` over a cursor. `await` at the top level of a script is a syntax error, as in mongosh and in Studio 3T, which runs mongosh by default. It stays valid inside an `async` function.
+A database call gives its value, not a promise, wherever it appears: in an expression, a helper function, an `if`, an `Array.map` or `filter` callback, a cursor's `map` or `forEach` callback, or a `for…of` over a cursor. `await` at the top level of a script is a syntax error, as in mongosh and in Studio 3T, which runs mongosh by default. It stays valid inside an `async` function.
 
 The rule is to match mongosh rather than accept more than it does: a script that runs here should also run there, and the user has one set of rules to know.
 
