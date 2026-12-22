@@ -82,7 +82,7 @@
     "@modelcontextprotocol/client": "2.6.0",
     "@playwright/test": "^1.66.1",
     "@stryker-mutator/core": "^10.2.0",
-    "@stryker-mutator/vitest-runner": "^10.1.1",
+    "@stryker-mutator/vitest-runner": "^10.2.0",
     "@tabler/icons-react": "^3.58.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.8",
