@@ -301,6 +301,14 @@ describe('ScriptService — scripts written the mongosh way', () => {
     ['a cursor map read with next', "db.msh.find({ _id: 1 }).map((d) => db.msh.findOne({ _id: d._id }).name).next()", 'Ann'],
     ['a cursor map read with tryNext', "db.msh.find({ _id: 1 }).map((d) => db.msh.findOne({ _id: d._id })).map((d) => d.name).tryNext()", 'Ann'],
     ['a cursor map in a for loop', "(() => { const out = []; for (const n of db.msh.find({ _id: 2 }).map((d) => db.msh.findOne({ _id: d._id })).map((d) => d.name)) out.push(n); return out; })()", ['Bob']],
+    ['a filter callback on a result', "db.msh.find().sort({ _id: 1 }).toArray().filter((d) => db.msh.findOne({ _id: d._id }).age > 25).map((d) => d.name)", ['Ann', 'Cy']],
+    ['a map callback on a result', "db.msh.find().sort({ _id: 1 }).toArray().map((d) => db.msh.findOne({ _id: d._id }).name)", ['Ann', 'Bob', 'Cy']],
+    ['a map callback on a mapped cursor result', "db.msh.find().sort({ _id: 1 }).map((d) => d._id).toArray().map((id) => db.msh.findOne({ _id: id }).name)", ['Ann', 'Bob', 'Cy']],
+    ['a callback on an array inside a document', "db.msh.aggregate([{ $sort: { _id: 1 } }, { $group: { _id: null, in: { $push: { ids: ['$_id'] } } } }]).next().in.map((d) => d.ids.find((id) => db.msh.findOne({ _id: id }).age > 25) ?? 0)", [1, 0, 3]],
+    ['a callback on distinct values', "db.msh.distinct('_id').filter((id) => db.msh.findOne({ _id: id }).age > 25)", [1, 3]],
+    ['a callback on collection names', "db.getCollectionNames().filter((n) => n === 'msh').map((n) => db.getCollection(n).findOne({ _id: 1 }).name)", ['Ann']],
+    ['a callback on parsed EJSON', "EJSON.parse('{ \"ids\": [1, 2] }').ids.map((id) => db.msh.findOne({ _id: id }).name)", ['Ann', 'Bob']],
+    ['a callback on deserialized EJSON', "EJSON.deserialize({ ids: [1, 2] }).ids.filter((id) => db.msh.findOne({ _id: id }).age > 25)", [1]],
     ['an async function', "(async () => { const u = await db.msh.findOne({ _id: 1 }); return u.name; })()", 'Ann'],
   ])('gives a value in %s', async (_what, source, expected) => {
     const s = await seeded();

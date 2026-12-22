@@ -20,6 +20,7 @@ import { classifyMongoOpError } from '../mongo/errors.ts';
 import { encodeResultJson } from './encodeResult.ts';
 import { openChannel } from './channel.ts';
 import { toWireError, type RunRequest, type RunnerMessage } from './protocol.ts';
+import { adoptArrays } from './rpcCodec.ts';
 import { createRpcClient, sleep, type RpcClient, type RpcCursor } from './rpcClient.ts';
 import { isShellStartRequest } from './shellProtocol.ts';
 import { startShellSession } from './shellSession.ts';
@@ -82,7 +83,6 @@ async function execute(
     },
     sleep,
     signal: ctrl.signal,
-    EJSON,
     ObjectId,
     Decimal128,
     Long,
@@ -112,6 +112,15 @@ async function execute(
   const code = rewriteScript(req.source);
   const context = vm.createContext(sandbox);
   vm.runInContext(runtimeSupport(), context);
+  // Arrays made out here (a result, parsed EJSON) lack the methods just installed.
+  const arrayPrototype = vm.runInContext('Array.prototype', context) as object;
+  rpc.useArrayPrototype(arrayPrototype);
+  sandbox.EJSON = {
+    ...EJSON,
+    parse: (...args: Parameters<typeof EJSON.parse>): unknown => adoptArrays(EJSON.parse(...args), arrayPrototype),
+    deserialize: (...args: Parameters<typeof EJSON.deserialize>): unknown =>
+      adoptArrays(EJSON.deserialize(...args), arrayPrototype),
+  };
   // No vm `timeout`: main owns the wall clock and kills this process, which
   // bounds sync loops, microtask loops and awaited promises alike.
   // Awaited because a script that calls the database gives a promise of its value.

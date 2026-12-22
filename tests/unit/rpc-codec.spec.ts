@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Binary, Decimal128, Double, Int32, Long, ObjectId } from 'bson';
-import { markWideIntegers, promoteNumbers } from '../../electron/script-runner/rpcCodec';
+import { adoptArrays, markWideIntegers, promoteNumbers } from '../../electron/script-runner/rpcCodec';
 
 describe('promoteNumbers', () => {
   it('turns an Int32 into the plain number', () => {
@@ -188,5 +188,37 @@ describe('markWideIntegers', () => {
   it('round-trips with promoteNumbers to the plain number', () => {
     expect(promoteNumbers(markWideIntegers(1714000000000), false)).toBe(1714000000000);
     expect(promoteNumbers(markWideIntegers(1714000000000), true)).toBe(1714000000000);
+  });
+});
+
+describe('adoptArrays', () => {
+  const proto = Object.create(Array.prototype) as object;
+  const adopted = (value: unknown): boolean => Object.getPrototypeOf(value) === proto;
+
+  it('gives an array the prototype, in place, and keeps its items', () => {
+    const list = [1, 'a', null, undefined];
+    expect(adoptArrays(list, proto)).toBe(list);
+    expect(adopted(list)).toBe(true);
+    expect(Array.isArray(list)).toBe(true);
+    expect([...list]).toEqual([1, 'a', null, undefined]);
+  });
+
+  it('reaches arrays inside arrays and documents, prototype-less ones included', () => {
+    const inner = [1];
+    const deep = [2];
+    const bare = Object.assign(Object.create(null) as Record<string, unknown>, { deep });
+    const doc = { list: [inner, { bare }] };
+    expect(adoptArrays(doc, proto)).toBe(doc);
+    expect([doc.list, inner, deep].map(adopted)).toEqual([true, true, true]);
+    expect(Object.getPrototypeOf(doc)).toBe(Object.prototype);
+    expect(Object.getPrototypeOf(bare)).toBeNull();
+  });
+
+  it('returns primitives as they are and does not walk class instances', () => {
+    for (const v of [null, undefined, 5, 'x', true]) expect(adoptArrays(v, proto)).toBe(v);
+    class Holder { items = [1]; }
+    const holder = new Holder();
+    expect(adoptArrays(holder, proto)).toBe(holder);
+    expect(adopted(holder.items)).toBe(false);
   });
 });

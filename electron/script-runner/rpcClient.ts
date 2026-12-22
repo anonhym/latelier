@@ -2,7 +2,7 @@ import { SystemError, ValidationError } from '../errors.ts';
 import { ejsonParse, ejsonStringify } from '../mongo/ejson.ts';
 import { fromWireError, type RpcFrame, type RpcReply } from './protocol.ts';
 import { driverFindArgs } from './findArgs.ts';
-import { markWideIntegers, promoteNumbers } from './rpcCodec.ts';
+import { adoptArrays, markWideIntegers, promoteNumbers } from './rpcCodec.ts';
 import {
   ADMIN_METHODS,
   COLLECTION_CURSOR_METHODS,
@@ -35,6 +35,8 @@ export interface DbCtx {
 export interface RpcClient {
   /** A `db` over `ctx`. */
   makeDb(ctx: DbCtx): unknown;
+  /** Make the arrays in every later result inherit from `prototype`, a script context's own (see `adoptArrays`). */
+  useArrayPrototype(prototype: object): void;
   /** Whether `value` is a cursor this client made (what a script's last expression may be). */
   isCursor(value: unknown): value is RpcCursor;
   /** Whether `value` is a collection (`db.items`) this client made. */
@@ -99,6 +101,7 @@ export function createRpcClient(
 ): RpcClient {
   const notified = new Set<string>();
   let nextId = 1;
+  let arrayPrototype: object = Array.prototype;
   const pending = new Map<number, { resolve: (r: RpcReply) => void; reject: (e: unknown) => void }>();
 
   function roundTrip(base: FrameBase, args: unknown[]): Promise<RpcReply> {
@@ -132,7 +135,7 @@ export function createRpcClient(
     if (reply.type !== 'rpc-result' || !('valueEjson' in reply)) {
       throw new SystemError('INTERNAL', 'rpc: the host answered with a cursor where a value was expected');
     }
-    return decodeValue(reply.valueEjson);
+    return adoptArrays(decodeValue(reply.valueEjson), arrayPrototype);
   }
 
   async function callCursor(base: FrameBase, args: unknown[]): Promise<string> {
@@ -198,9 +201,9 @@ export function createRpcClient(
       st.closed = true;
       if (st.mappers.length === 0) return docs;
       // One document at a time, as `next()` does: mapping them all at once would send every lookup together.
-      const mapped: unknown[] = [];
-      for (const doc of docs) mapped.push(await applyMappers(st, doc));
-      return mapped;
+      // In place, so the array stays the one the script's context can use.
+      for (const [i, doc] of docs.entries()) docs[i] = await applyMappers(st, doc);
+      return docs;
     }
 
     async next(): Promise<unknown> {
@@ -369,7 +372,7 @@ export function createRpcClient(
 
   async function collectionNames(dbName: string): Promise<string[]> {
     const infos = (await listCollections(dbName, [{}, { nameOnly: true }]).toArray()) as Array<{ name: string }>;
-    return infos.map((info) => info.name).sort((a, b) => a.localeCompare(b));
+    return adoptArrays(infos.map((info) => info.name).sort((a, b) => a.localeCompare(b)), arrayPrototype);
   }
 
   function makeDb(ctx: DbCtx): unknown {
@@ -414,6 +417,9 @@ export function createRpcClient(
 
   return {
     makeDb,
+    useArrayPrototype(prototype) {
+      arrayPrototype = prototype;
+    },
     isCursor: (value): value is RpcCursor => value instanceof FacadeCursor,
     isCollection: (value) => typeof value === 'object' && value !== null && collections.has(value),
     handleReply(message) {
