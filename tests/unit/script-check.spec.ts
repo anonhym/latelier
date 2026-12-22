@@ -242,6 +242,13 @@ describe('checkScript: cost', () => {
       expect(large, line).toBeLessThan(small * 40 + 100);
     }
   });
+
+  it('a long run of spaces after a shell word does not hold the editor up', () => {
+    const start = performance.now();
+    expect(checkScript(`use a${' '.repeat(100_000)}x`)).toHaveLength(1);
+    // A quadratic match takes seconds here.
+    expect(performance.now() - start).toBeLessThan(500);
+  });
 });
 
 describe('the helpers under it', () => {

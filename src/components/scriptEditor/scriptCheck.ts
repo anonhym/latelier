@@ -34,7 +34,8 @@ export function checkScript(source: string): ScriptProblem[] {
   return problems.sort((a, b) => a.from - b.from);
 }
 
-const SHELL_WORDS = /^\s*(use|show)[ \t]+["']?([\w-]+)["']?[ \t]*;?\s*$/;
+/** Matched against a trimmed line: with the space around it in the pattern too, a long run of spaces takes quadratic time. */
+const SHELL_WORDS = /^(use|show)[ \t]+["']?([\w-]+)["']?[ \t]*;?$/;
 
 function syntaxProblem(source: string): ScriptProblem[] {
   const error = syntaxErrorOf(source);
@@ -42,7 +43,7 @@ function syntaxProblem(source: string): ScriptProblem[] {
   const lineStart = source.lastIndexOf('\n', error.pos - 1) + 1;
   const lineEnd = source.indexOf('\n', error.pos);
   const line = source.slice(lineStart, lineEnd === -1 ? source.length : lineEnd);
-  const shell = SHELL_WORDS.exec(line);
+  const shell = SHELL_WORDS.exec(line.trim());
   if (shell !== null) {
     const from = lineStart + line.indexOf(shell[1]!);
     return [{ from, to: lineStart + line.trimEnd().length, severity: 'error', message: shellText(shell[1]!, shell[2]!) }];
