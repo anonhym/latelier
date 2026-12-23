@@ -4,7 +4,7 @@ import { inspect, types } from 'node:util';
 import type { Context } from 'node:vm';
 import { ejsonStringifyRelaxed } from '../mongo/ejson.ts';
 import type { Channel } from './channel.ts';
-import type { RpcClient } from './rpcClient.ts';
+import { sleep, type RpcClient } from './rpcClient.ts';
 import { isShellInput, type ShellStartRequest } from './shellProtocol.ts';
 
 /**
@@ -92,6 +92,7 @@ export function startShellSession(channel: Channel, rpc: RpcClient, req: ShellSt
       server.setPrompt(`${name}> `);
       return `switched to db ${name}`;
     };
+    context.sleep = sleep;
     context.help = help;
     // Mongosh-style `show ...` sugar (rewritten in main). Returned values flow
     // through the standard REPL writer, so they are formatted like any query.
@@ -201,14 +202,16 @@ function help(): string {
     "L'Atelier shell: a Node REPL with a Mongo driver context, run in its own process.",
     '',
     '  db                          — current database (use("name") to switch)',
-    '  db.<coll>.find(filter, opt) — returns a cursor (call .toArray())',
-    '  db.<coll>.findOne(filter)',
+    '  db.<coll>.find(filter, projection, options) — returns a cursor (call .toArray())',
+    '  db.<coll>.findOne(filter, projection)',
     '  db.<coll>.insertOne(doc)',
     '  db.<coll>.updateOne(filter, update)',
     '  db.<coll>.deleteOne(filter)',
     '  db.<coll>.countDocuments(filter)',
     '  db.<coll>.aggregate(pipeline).toArray()',
+    '  db.<coll>.getIndexes()',
     '  db.runCommand({ ping: 1 })',
+    '  sleep(ms)',
     '  show dbs / show collections',
     '',
     'All async ops can be awaited at the top level.',

@@ -1,7 +1,8 @@
 import { SystemError, ValidationError } from '../errors.ts';
 import { ejsonParse, ejsonStringify } from '../mongo/ejson.ts';
 import { fromWireError, type RpcFrame, type RpcReply } from './protocol.ts';
-import { markWideIntegers, promoteNumbers } from './rpcCodec.ts';
+import { driverFindArgs } from './findArgs.ts';
+import { adoptArrays, markWideIntegers, promoteNumbers } from './rpcCodec.ts';
 import {
   ADMIN_METHODS,
   COLLECTION_CURSOR_METHODS,
@@ -34,6 +35,8 @@ export interface DbCtx {
 export interface RpcClient {
   /** A `db` over `ctx`. */
   makeDb(ctx: DbCtx): unknown;
+  /** Make the arrays in every later result inherit from `prototype`, a script context's own (see `adoptArrays`). */
+  useArrayPrototype(prototype: object): void;
   /** Whether `value` is a cursor this client made (what a script's last expression may be). */
   isCursor(value: unknown): value is RpcCursor;
   /** Whether `value` is a collection (`db.items`) this client made. */
@@ -49,6 +52,20 @@ export interface RpcCursor {
   close(): Promise<void>;
 }
 
+/** What a script reads from a cursor without writing `await`. */
+const IMPLICITLY_AWAITED_CURSOR_METHODS = [
+  'toArray',
+  'next',
+  'tryNext',
+  'hasNext',
+  'count',
+  'size',
+  'itcount',
+  'explain',
+  'close',
+  'forEach',
+] as const;
+
 type FrameBase = Omit<RpcFrame, 'type' | 'id' | 'argsEjson'>;
 
 interface CursorState {
@@ -63,8 +80,28 @@ interface CursorState {
   closed: boolean;
 }
 
-export function createRpcClient(send: (frame: RpcFrame) => void): RpcClient {
+/**
+ * Mark a promise as one a script does not have to `await`: mongosh's rewriter
+ * (`scriptSource.ts`) waits for a value that carries this symbol wherever it
+ * appears. A promise the script made itself is never marked.
+ */
+export function implicitlyAwaited<T>(promise: Promise<T>): Promise<T> {
+  return Object.defineProperty(promise, Symbol.for('@@mongosh.syntheticPromise'), { value: true });
+}
+
+/** mongosh's `sleep`, for the script and the shell alike. */
+export function sleep(ms: number): Promise<void> {
+  return implicitlyAwaited(new Promise((resolve) => { setTimeout(resolve, ms); }));
+}
+
+/** @param notify Told, once each, what the user should know about a call that still goes ahead. */
+export function createRpcClient(
+  send: (frame: RpcFrame) => void,
+  notify: (notice: string) => void,
+): RpcClient {
+  const notified = new Set<string>();
   let nextId = 1;
+  let arrayPrototype: object = Array.prototype;
   const pending = new Map<number, { resolve: (r: RpcReply) => void; reject: (e: unknown) => void }>();
 
   function roundTrip(base: FrameBase, args: unknown[]): Promise<RpcReply> {
@@ -80,12 +117,25 @@ export function createRpcClient(send: (frame: RpcFrame) => void): RpcClient {
     });
   }
 
+  /** A call as a script makes it: `callValue`, needing no `await`. */
+  const call = (base: FrameBase, args: unknown[]): Promise<unknown> => implicitlyAwaited(callValue(base, args));
+
+  function findArgs(method: string, args: unknown[]): unknown[] {
+    if (method !== 'find' && method !== 'findOne') return args;
+    const { args: driverArgs, notice } = driverFindArgs(method, args);
+    if (notice !== undefined && !notified.has(notice)) {
+      notified.add(notice);
+      notify(notice);
+    }
+    return driverArgs;
+  }
+
   async function callValue(base: FrameBase, args: unknown[]): Promise<unknown> {
     const reply = await roundTrip(base, args);
     if (reply.type !== 'rpc-result' || !('valueEjson' in reply)) {
       throw new SystemError('INTERNAL', 'rpc: the host answered with a cursor where a value was expected');
     }
-    return decodeValue(reply.valueEjson);
+    return adoptArrays(decodeValue(reply.valueEjson), arrayPrototype);
   }
 
   async function callCursor(base: FrameBase, args: unknown[]): Promise<string> {
@@ -122,8 +172,12 @@ export function createRpcClient(send: (frame: RpcFrame) => void): RpcClient {
     return callValue({ target: 'cursor', dbName: st.dbName, cursorId, method }, args);
   }
 
-  const applyMappers = (st: CursorState, doc: unknown): unknown =>
-    st.mappers.reduce((acc, fn) => fn(acc), doc);
+  /** Each mapper is awaited: one that calls the database gives a promise once the script is rewritten. */
+  async function applyMappers(st: CursorState, doc: unknown): Promise<unknown> {
+    let value = doc;
+    for (const fn of st.mappers) value = await fn(value);
+    return value;
+  }
 
   class FacadeCursor {
     constructor(dbName: string, label: string, open: () => Promise<string>) {
@@ -145,7 +199,11 @@ export function createRpcClient(send: (frame: RpcFrame) => void): RpcClient {
       const docs = (await terminal(this, 'toArray', [])) as unknown[];
       // Main forgets a cursor once it is exhausted; a later close() has nothing to close.
       st.closed = true;
-      return st.mappers.length === 0 ? docs : docs.map((d) => applyMappers(st, d));
+      if (st.mappers.length === 0) return docs;
+      // One document at a time, as `next()` does: mapping them all at once would send every lookup together.
+      // In place, so the array stays the one the script's context can use.
+      for (const [i, doc] of docs.entries()) docs[i] = await applyMappers(st, doc);
+      return docs;
     }
 
     async next(): Promise<unknown> {
@@ -168,6 +226,22 @@ export function createRpcClient(send: (frame: RpcFrame) => void): RpcClient {
 
     count(): Promise<number> {
       return terminal(this, 'count', []) as Promise<number>;
+    }
+
+    size(): Promise<number> {
+      return this.count();
+    }
+
+    /** Counts by reading every document, where `count()` asks the server. */
+    async itcount(): Promise<number> {
+      let n = 0;
+      while ((await this.next()) !== null) n++;
+      return n;
+    }
+
+    /** Results are always formatted here; kept so a mongosh script runs as it is. */
+    pretty(): this {
+      return this;
     }
 
     explain(verbosity?: unknown): Promise<unknown> {
@@ -221,6 +295,29 @@ export function createRpcClient(send: (frame: RpcFrame) => void): RpcClient {
     });
   }
 
+  // mongosh's name for the driver's `project`.
+  Object.defineProperty(FacadeCursor.prototype, 'projection', {
+    configurable: true,
+    writable: true,
+    value(this: FacadeCursor & { project(p: unknown): FacadeCursor }, projection: unknown): FacadeCursor {
+      return this.project(projection);
+    },
+  });
+
+  // Lets a plain `for (… of cursor)` iterate it.
+  Object.defineProperty(FacadeCursor.prototype, Symbol.for('@@mongosh.syntheticAsyncIterable'), { value: true });
+
+  for (const method of IMPLICITLY_AWAITED_CURSOR_METHODS) {
+    const original = FacadeCursor.prototype[method] as (...args: unknown[]) => Promise<unknown>;
+    Object.defineProperty(FacadeCursor.prototype, method, {
+      configurable: true,
+      writable: true,
+      value(this: FacadeCursor, ...args: unknown[]): Promise<unknown> {
+        return implicitlyAwaited(original.apply(this, args));
+      },
+    });
+  }
+
   function makeCursor(dbName: string, label: string, open: () => Promise<string>): FacadeCursor {
     return new FacadeCursor(dbName, label, open);
   }
@@ -239,14 +336,17 @@ export function createRpcClient(send: (frame: RpcFrame) => void): RpcClient {
           if (prop === 'collectionName') return coll;
           if (prop === 'dbName') return dbName;
           if (prop === 'namespace') return `${dbName}.${coll}`;
+          if (prop === 'getIndexes') return () => call({ ...base, method: 'indexes' }, []);
           // Not on the list: undefined, so `await coll` is not a thenable and
           // a typo reads as "not a function" like any other missing method.
           if (!COLLECTION_METHODS.has(prop)) return undefined;
           if (COLLECTION_CURSOR_METHODS.has(prop)) {
-            return (...args: unknown[]) =>
-              makeCursor(dbName, `${dbName}.${coll}`, () => callCursor({ ...base, method: prop }, args));
+            return (...args: unknown[]) => {
+              const driverArgs = findArgs(prop, args);
+              return makeCursor(dbName, `${dbName}.${coll}`, () => callCursor({ ...base, method: prop }, driverArgs));
+            };
           }
-          return (...args: unknown[]) => callValue({ ...base, method: prop }, args);
+          return (...args: unknown[]) => call({ ...base, method: prop }, findArgs(prop, args));
         },
       },
     );
@@ -260,10 +360,19 @@ export function createRpcClient(send: (frame: RpcFrame) => void): RpcClient {
       {
         get(_target, prop) {
           if (typeof prop === 'symbol' || !ADMIN_METHODS.has(prop)) return undefined;
-          return (...args: unknown[]) => callValue({ target: 'admin', dbName, method: prop }, args);
+          return (...args: unknown[]) => call({ target: 'admin', dbName, method: prop }, args);
         },
       },
     );
+  }
+
+  function listCollections(dbName: string, args: unknown[]): FacadeCursor {
+    return makeCursor(dbName, dbName, () => callCursor({ target: 'db', dbName, method: 'listCollections' }, args));
+  }
+
+  async function collectionNames(dbName: string): Promise<string[]> {
+    const infos = (await listCollections(dbName, [{}, { nameOnly: true }]).toArray()) as Array<{ name: string }>;
+    return adoptArrays(infos.map((info) => info.name).sort((a, b) => a.localeCompare(b)), arrayPrototype);
   }
 
   function makeDb(ctx: DbCtx): unknown {
@@ -284,12 +393,21 @@ export function createRpcClient(send: (frame: RpcFrame) => void): RpcClient {
             return (name: string) => makeCollection(dbName, name);
           }
           if (prop === 'admin') return () => makeAdmin(dbName);
+          if (prop === 'adminCommand') {
+            return (cmd: unknown) => call({ target: 'admin', dbName, method: 'command' }, [cmd]);
+          }
+          if (prop === 'getCollectionInfos') {
+            return (...args: unknown[]) => listCollections(dbName, args).toArray();
+          }
+          if (prop === 'getCollectionNames') {
+            return () => implicitlyAwaited(collectionNames(dbName));
+          }
           if (DB_METHODS.has(prop)) {
             if (DB_CURSOR_METHODS.has(prop)) {
               return (...args: unknown[]) =>
                 makeCursor(dbName, dbName, () => callCursor({ target: 'db', dbName, method: prop }, args));
             }
-            return (...args: unknown[]) => callValue({ target: 'db', dbName, method: prop }, args);
+            return (...args: unknown[]) => call({ target: 'db', dbName, method: prop }, args);
           }
           return makeCollection(dbName, prop);
         },
@@ -299,6 +417,9 @@ export function createRpcClient(send: (frame: RpcFrame) => void): RpcClient {
 
   return {
     makeDb,
+    useArrayPrototype(prototype) {
+      arrayPrototype = prototype;
+    },
     isCursor: (value): value is RpcCursor => value instanceof FacadeCursor,
     isCollection: (value) => typeof value === 'object' && value !== null && collections.has(value),
     handleReply(message) {

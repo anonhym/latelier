@@ -55,6 +55,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
+    "@mongosh/async-rewriter2": "^2.6.0",
     "better-sqlite3": "^13.0.3",
     "bson": "^7.3.1",
     "electron-updater": "6.8.11",
@@ -66,6 +67,7 @@
     "@codemirror/commands": "^6.11.0",
     "@codemirror/lang-javascript": "^6.2.5",
     "@codemirror/language": "^6.12.4",
+    "@codemirror/lint": "^6.9.8",
     "@codemirror/search": "^6.7.2",
     "@codemirror/state": "^6.7.6",
     "@codemirror/theme-one-dark": "^6.1.3",
@@ -81,8 +83,8 @@
     "@mantine/spotlight": "^9.9.1",
     "@modelcontextprotocol/client": "2.6.0",
     "@playwright/test": "^1.66.1",
-    "@stryker-mutator/core": "^10.0.0",
-    "@stryker-mutator/vitest-runner": "^10.1.1",
+    "@stryker-mutator/core": "^10.2.0",
+    "@stryker-mutator/vitest-runner": "^10.2.0",
     "@tabler/icons-react": "^3.58.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.8",
@@ -123,6 +125,7 @@
     "semver@<5.7.3": "^5.7.3",
     "semver@>=6.0.0 <6.3.2": "^6.3.2",
     "semver@>=7.0.0 <7.8.6": "^7.8.6",
+    "plist@<5.0.1": "^5.2.2",
     "app-builder-lib": {
       "tar": "^8.1.10"
     },

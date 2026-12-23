@@ -153,6 +153,10 @@ class FakeCollection {
     log('drop', ...args);
     return Promise.resolve(true);
   }
+  indexes(...args: unknown[]): Promise<unknown[]> {
+    log('indexes', ...args);
+    return Promise.resolve([]);
+  }
   createIndex(...args: unknown[]): Promise<string> {
     log('createIndex', ...args);
     return Promise.resolve('idx_1');
@@ -332,7 +336,7 @@ describe('makeDbProxy — read-only: allowed vs denied collection methods', () =
     };
   }
 
-  it.each(['find', 'findOne', 'aggregate', 'countDocuments', 'estimatedDocumentCount', 'distinct'])(
+  it.each(['find', 'findOne', 'aggregate', 'countDocuments', 'estimatedDocumentCount', 'distinct', 'indexes', 'listIndexes'])(
     'allows %s under read-only',
     (method) => {
       const proxy = roProxy();

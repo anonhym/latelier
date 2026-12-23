@@ -32,6 +32,12 @@ updates:
         patterns:
           - "vitest"
           - "@vitest/*"
+      # `@stryker-mutator/vitest-runner` peers on the exact same
+      # `@stryker-mutator/core` version, so a bump of one alone cannot
+      # `npm ci` (ERESOLVE).
+      stryker:
+        patterns:
+          - "@stryker-mutator/*"
 
   # Every `uses:` in .github/workflows is pinned to a commit SHA rather than a
   # tag, because a tag is mutable and a compromised action rewrites it. That

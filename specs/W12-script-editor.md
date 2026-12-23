@@ -1,6 +1,6 @@
 # W12 — Script editor tab
 
-> **Status: Implemented.** §1–§7 shipped. §8 (an output panel visible from the start, labelled header fields, numbered titles, and a confirmation before a script that looks destructive) is built. The output panel's default height is 30% of the tab as laid out when it opens and stays at that fraction until the user drags it; the scan reads the source as text only.
+> **Status: Implemented.** §1–§7 shipped. §8 (an output panel visible from the start, labelled header fields, numbered titles, and a confirmation before a script that looks destructive) is built. The output panel's default height is 30% of the tab as laid out when it opens and stays at that fraction until the user drags it; the scan reads the source as text only. How a script is written (no `await`, `find`'s projection second, the mongosh names) and how the editor helps with it is [W19](./W19-mongosh-scripts.md), which amends §3 and §4.2.
 
 ## Purpose
 
@@ -21,7 +21,8 @@ the work is "poke the cluster one expression at a time".
   `workspace_tabs.state_json`; a CodeMirror 6 editor in the renderer
   with JS syntax highlighting; a `ScriptService` in main that orchestrates
   a script-runner child process, which runs the user buffer in a
-  `node:vm` context wrapped in an async IIFE and reaches the database
+  `node:vm` context after a rewrite that awaits database calls
+  implicitly (W19), and reaches the database
   only through an RPC bridge back to main; IPC channels
   `script:run` / `script:cancel`; structured result rendering (last
   expression value + a print buffer); cancellation by killing the
@@ -262,6 +263,7 @@ Behaviour of the script itself:
     same proxy `ShellService` builds (`electron/mongo/dbProxy.ts`, one
     implementation for both), so the mongosh-style aliases
     (`runCommand` → `command`, `count` → `countDocuments`) carry over.
+    The facade adds mongosh's names and argument order (W19 §2–§3).
     `db.getCollection(name)` and `db.collection(name)` both return a
     collection, and `db.getSiblingDB(name)` a sibling `db`.
   - `use(name)` — switches the facade's current database. Each frame
@@ -274,34 +276,25 @@ Behaviour of the script itself:
   - `ObjectId`, `ISODate`, `Long`, `Decimal128`, `UUID` — re-exports
     of `bson` constructors so users can write `new ObjectId(...)`
     just as they would in mongosh.
+  - `sleep(ms)` — waits, bounded by the run's timeout.
   - `signal` — an `AbortSignal`, exposed as a global so scripts that
     reference it keep working. Cancel kills the process rather than
     aborting this signal, so it never fires. An AbortSignal has no EJSON
     form, so a `signal` option a script passes is dropped from the call;
     main threads the run's own signal into every driver call instead
-    (the proxy rewrites `find(filter)` to `find(filter, { signal })` and
+    (the proxy rewrites the driver's `find(filter)` to `find(filter, { signal })` and
     so on), which is what stops in-flight work when the run is killed.
-- The buffer is wrapped in an async IIFE before evaluation:
-  ```js
-  (async () => {
-    <user source>
-  })()
-  ```
-  The Promise it returns is awaited. Top-level `await` works because
-  the wrapper is async.
+- The source goes through mongosh's rewriter before evaluation, so a
+  database call gives its value with no `await`. `await`, `for await`
+  and `return` at the top level are syntax errors ([W19 §1](./W19-mongosh-scripts.md)).
 - There is no `vm` `timeout`: it only bounds the synchronous part of a
   run and cannot see a microtask loop. The wall-clock kill above is the
   single ceiling.
-- The "result value" is the last expression of the script. The
-  wrapper parses the source with `acorn` (pure-JS, no native deps);
-  if the final top-level statement is an `ExpressionStatement` it is
-  prefixed with `return ` before evaluation. Anything else
-  (assignments, declarations) produces no value, and `valueJson` is
-  `null`. If acorn fails to parse, the source is run as-is and
-  `valueJson` stays `null` — the syntax error surfaces from the vm
-  with the user's original line number (e.g., "syntax error (line 5):
-  Unexpected token"), not the wrapper's. Mirrors how Node's REPL
-  surfaces the last expression without forcing users to write `return`.
+- The "result value" is the last expression the script evaluated,
+  including one inside an `if` or a loop. A script of declarations only
+  has none, and `valueJson` is `null`. Source that does not parse is
+  refused before anything runs, with the user's line number (e.g.,
+  "syntax error (line 5): Unexpected token").
 - The returned value is EJSON-encoded via the existing
   `ejsonEncode` (objects/arrays) or `ejsonStringifyRelaxed` helpers.
   Non-serialisable values (functions, the `db` proxy itself) collapse
@@ -394,6 +387,8 @@ split survives relaunch).
   the database a run would use: the toolbar's database field, else the
   connection's default database (`ConnectionSummary.defaultDb`), else
   `test`.
+  What is offered where, and the error markers, parameter hints and
+  hover help, are W19 §4–§6.
 - **Status row**: connection name, db name (with a dropdown to
   override), duration, error code (when applicable).
 
@@ -439,7 +434,8 @@ tracked as a follow-up in GitHub Issues.
 - An infinite loop (`while (true) {}`) is killed by the
   `maxTimeMs` ceiling; the renderer shows a `SystemError` with a
   clear "script exceeded N ms" message.
-- A microtask loop (`while (true) await Promise.resolve()`) with a
+- A microtask loop (`while (true) await Promise.resolve()`, inside an
+  `async` function) with a
   500 ms limit returns `TIMEOUT` within about a second, other IPC
   calls keep answering meanwhile, and the next run succeeds.
 - A runner that dies mid-run surfaces a `SystemError`, and live
@@ -475,7 +471,7 @@ tracked as a follow-up in GitHub Issues.
 ### Unit (main)
 - **script-service.spec.ts** (forks the real runner under Node against
   `mongodb-memory-server`): last-expression capture, `print` buffering
-  + cap, top-level `await`, sync-loop / microtask-loop / never-settling
+  + cap, implicit await and the W19 rules, sync-loop / microtask-loop / never-settling
   / awaited-server-call timeouts, runner crash, `cancelAll`, cancel
   token bookkeeping, the 50 MB cap, a connection flipped read-only
   mid-run, syntax errors throw `ValidationError`, runtime errors throw

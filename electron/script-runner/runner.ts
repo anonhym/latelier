@@ -20,10 +20,11 @@ import { classifyMongoOpError } from '../mongo/errors.ts';
 import { encodeResultJson } from './encodeResult.ts';
 import { openChannel } from './channel.ts';
 import { toWireError, type RunRequest, type RunnerMessage } from './protocol.ts';
-import { createRpcClient, type RpcClient, type RpcCursor } from './rpcClient.ts';
+import { adoptArrays } from './rpcCodec.ts';
+import { createRpcClient, sleep, type RpcClient, type RpcCursor } from './rpcClient.ts';
 import { isShellStartRequest } from './shellProtocol.ts';
 import { startShellSession } from './shellSession.ts';
-import { shiftLineNumbers, wrapSource, WRAPPER_LINE_OFFSET } from './scriptSource.ts';
+import { explainRuntimeError, rewriteScript, runtimeSupport } from './scriptSource.ts';
 
 /**
  * Script-runner child. One process per run: main forks it, posts a single
@@ -80,8 +81,8 @@ async function execute(
     printjson: (value: unknown): void => {
       appendPrint(show(value) + '\n');
     },
+    sleep,
     signal: ctrl.signal,
-    EJSON,
     ObjectId,
     Decimal128,
     Long,
@@ -108,16 +109,21 @@ async function execute(
     },
   };
 
+  const code = rewriteScript(req.source);
+  const context = vm.createContext(sandbox);
+  const arrayPrototype = vm.runInContext(runtimeSupport(), context) as object;
+  // Arrays made out here (a result, parsed EJSON) lack the methods just installed.
+  rpc.useArrayPrototype(arrayPrototype);
+  sandbox.EJSON = {
+    ...EJSON,
+    parse: (...args: Parameters<typeof EJSON.parse>): unknown => adoptArrays(EJSON.parse(...args), arrayPrototype),
+    deserialize: (...args: Parameters<typeof EJSON.deserialize>): unknown =>
+      adoptArrays(EJSON.deserialize(...args), arrayPrototype),
+  };
   // No vm `timeout`: main owns the wall clock and kills this process, which
   // bounds sync loops, microtask loops and awaited promises alike.
-  const value = await (vm.runInContext(wrapSource(req.source), vm.createContext(sandbox), {
-    breakOnSigint: false,
-    filename: 'script.js',
-    // The wrapper IIFE adds one synthetic line at the top; subtract it so
-    // SyntaxErrors and stack traces show line numbers that match the
-    // user's editor.
-    lineOffset: -WRAPPER_LINE_OFFSET,
-  }) as Promise<unknown>);
+  // Awaited because a script that calls the database gives a promise of its value.
+  const value: unknown = await vm.runInContext(code, context, { breakOnSigint: false, filename: 'script.js' });
 
   // If the script returned a live cursor (e.g. `db.coll.find()`),
   // auto-iterate the first batch so it renders as an array instead of
@@ -141,33 +147,13 @@ async function execute(
 function classifyRunError(err: unknown): ReturnType<typeof classifyMongoOpError> {
   if (err instanceof SystemError || err instanceof ValidationError) return err;
   const e = err as { message?: string; name?: string; stack?: string };
-  // SyntaxError from the wrapped source — surface as ValidationError so the
-  // renderer paints it as a user-fixable error, not a crash.
-  if (e.name === 'SyntaxError') {
-    let errorMsg = `syntax error: ${shiftLineNumbers(e.message ?? '')}`;
-    const details: { field: string; line?: number } = { field: 'source' };
-    // Extract line number from the first line of the stack (e.g. "script.js:2").
-    // V8 keeps the position in the stack, not in the message. The lineOffset
-    // parameter to vm.runInContext already adjusts the line numbers.
-    if (typeof e.stack === 'string') {
-      const match = /^script\.js:(\d+)/.exec(e.stack);
-      if (match) {
-        const userLine = Number.parseInt(match[1], 10);
-        if (userLine >= 1) {
-          errorMsg = `syntax error (line ${userLine}): ${shiftLineNumbers(e.message ?? '')}`;
-          details.line = userLine;
-        }
-      }
-    }
-    return new ValidationError(errorMsg, details);
-  }
-  // Shift line numbers in the message/stack so they match the user's editor
-  // before letting classifyMongoOpError wrap it.
-  if (typeof e.message === 'string') e.message = shiftLineNumbers(e.message);
-  if (typeof e.stack === 'string') e.stack = shiftLineNumbers(e.stack);
+  // The source itself parsed (`rewriteScript`), so this one was raised by it,
+  // by a `JSON.parse` for example: the user's to fix, like a bad argument.
+  if (e.name === 'SyntaxError') return new ValidationError(`syntax error: ${e.message ?? ''}`, { field: 'source' });
+  if (typeof e.message === 'string') e.message = explainRuntimeError(e.message);
   const classified = classifyMongoOpError(err);
   // `classifyMongoOpError` mints a fresh error whose stack points at this file;
-  // the script's own (shifted) stack is what the user can act on.
+  // the script's own stack is what says where it came from.
   if (classified !== err && typeof e.stack === 'string') classified.stack = e.stack;
   return classified;
 }
@@ -226,8 +212,15 @@ function isRunRequest(m: unknown): m is RunRequest {
 
 function main(): void {
   const channel = openChannel();
-  const rpc = createRpcClient((frame) => channel.post(frame));
   let printBuffer = '';
+  let isShell = false;
+  const rpc = createRpcClient(
+    (frame) => channel.post(frame),
+    (notice) => {
+      if (isShell) channel.post({ type: 'shell-out', data: `${notice}\n` });
+      else appendPrint(`${notice}\n`);
+    },
+  );
   const appendPrint = (chunk: string): void => {
     if (printBuffer.length >= PRINT_BUFFER_CAP) return;
     const remaining = PRINT_BUFFER_CAP - printBuffer.length;
@@ -251,6 +244,7 @@ function main(): void {
     // shell session. Either way it is the only one it will ever serve.
     if (isShellStartRequest(message)) {
       started = true;
+      isShell = true;
       startShellSession(channel, rpc, message);
       return;
     }

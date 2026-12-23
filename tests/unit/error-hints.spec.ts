@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { editDistance, errorHint, nearestOperator } from '../../src/pages/Workspace/errorHints';
+import { errorHint, nearestOperator } from '../../src/pages/Workspace/errorHints';
+import { editDistance } from '../../src/utils/nearestName';
 
 describe('editDistance', () => {
   it.each([
