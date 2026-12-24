@@ -22,11 +22,12 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
   (globalThis as unknown as { ResizeObserver: typeof NoopResizeObserver }).ResizeObserver = NoopResizeObserver;
 }
 
-// jsdom doesn't implement window.matchMedia. Mantine's color-scheme provider
-// reads it to detect the OS preference; without a shim every Mantine-wrapped
-// render throws. Stub a permissive matcher that reports "light" so component
-// tests get a deterministic color scheme.
-if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
+// Replace jsdom's own window.matchMedia, which answers width queries for its
+// 1024px window. That is below the Workspace's one-panel breakpoint, so the
+// Builder drawer would never be on screen. This matcher matches nothing, which
+// gives every spec the wide layout and the "light" color scheme; a spec that
+// wants another answer stubs its own.
+if (typeof window !== 'undefined') {
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
     value: (query: string): MediaQueryList => ({

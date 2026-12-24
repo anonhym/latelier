@@ -1,5 +1,6 @@
 // The palette's Recent group survives a relaunch: it is seeded from the
 // `ui.commandPalette.mru` pref and every performed command writes it back.
+import { Fragment, StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '../helpers/render';
 import { MemoryRouter } from 'react-router-dom';
@@ -32,16 +33,19 @@ function ToggleButton() {
   return <button onClick={palette.toggle}>toggle</button>;
 }
 
-function mount() {
+function mount({ strict = false } = {}) {
+  const Mode = strict ? StrictMode : Fragment;
   render(
-    <MemoryRouter>
-      <PaletteContextProvider>
-        <CommandPaletteRoot>
-          <Commands />
-          <ToggleButton />
-        </CommandPaletteRoot>
-      </PaletteContextProvider>
-    </MemoryRouter>,
+    <Mode>
+      <MemoryRouter>
+        <PaletteContextProvider>
+          <CommandPaletteRoot>
+            <Commands />
+            <ToggleButton />
+          </CommandPaletteRoot>
+        </PaletteContextProvider>
+      </MemoryRouter>
+    </Mode>,
   );
 }
 
@@ -148,6 +152,66 @@ describe('palette history persists across launches', () => {
     expect(set).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByText('toggle'));
     await waitFor(() => expect(recentTitles()).toEqual(['Test Alpha', 'Test Beta']));
+  });
+
+  it('saves a command performed after the history renders but before its effects run', async () => {
+    let release: (v: string[]) => void = () => {};
+    const set = vi.fn(async (_k: string, v: unknown) => v);
+    installAtelierMock({
+      prefs: {
+        get: (key: string) =>
+          key === KEY ? new Promise<string[]>((r) => { release = r; }) : Promise.resolve(null),
+        set,
+      } as never,
+    });
+    mount();
+    fireEvent.click(screen.getByText('toggle'));
+    const alpha = screen.getByText('Test Alpha');
+
+    // `act` and `waitFor` both let pending effects run before they return, which
+    // closes the gap under test. A MutationObserver reports in the microtask
+    // after React's commit, ahead of the task that runs its passive effects.
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const actEnvironment = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    let observer: MutationObserver | undefined;
+    try {
+      const clicked = new Promise<void>((resolve) => {
+        observer = new MutationObserver(() => {
+          if (!screen.queryByText('Recent')) return;
+          observer?.disconnect();
+          alpha.click();
+          resolve();
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+      });
+      release(['test.beta']);
+      await clicked;
+      await new Promise((r) => setTimeout(r, 50));
+    } finally {
+      observer?.disconnect();
+      env.IS_REACT_ACT_ENVIRONMENT = actEnvironment;
+    }
+
+    expect(set.mock.calls).toEqual([[KEY, ['test.alpha', 'test.beta']]]);
+  });
+
+  it('writes once per performed command under StrictMode, and never the seed', async () => {
+    const set = vi.fn(async (_k: string, v: unknown) => v);
+    installAtelierMock({
+      prefs: { get: async (key: string) => (key === KEY ? ['test.beta'] : null), set } as never,
+    });
+    mount({ strict: true });
+    fireEvent.click(screen.getByText('toggle'));
+    await waitFor(() => expect(recentTitles()).toEqual(['Test Beta']));
+    await act(async () => {});
+    expect(set).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('Test Alpha'));
+    });
+
+    expect(set.mock.calls).toEqual([[KEY, ['test.alpha', 'test.beta']]]);
   });
 
   it('never writes over a stored history it could not read, and logs the failed read', async () => {

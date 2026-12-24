@@ -111,7 +111,7 @@ describe('a command that fails', () => {
     expect(toast.style.border).toBe('1px solid var(--atelier-red-border)');
     const icon = toast.querySelector('svg circle')!.closest('div') as HTMLElement;
     expect(icon.style.color).toBe('var(--atelier-red)');
-    expect(icon.style.background).toBe('transparent');
+    expect(icon.style.backgroundColor).toBe('transparent');
 
     act(() => {
       notify.error('plain', { title: 'Plain error' });
