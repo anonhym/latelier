@@ -140,6 +140,32 @@ describe('ShellService — the REPL runs in a child', () => {
   });
 });
 
+describe('ShellService — the names mongosh has', () => {
+  it('work in the shell too, with the projection second', async () => {
+    const s = setup();
+    const { sessionId } = await s.start({ connectionId: 'c1' });
+    await say(sessionId, 'await db.names_coll.insertMany([{ a: 1, b: 2 }, { a: 2, b: 3 }])', 'acknowledged');
+    expect(await say(sessionId, 'db.getCollectionNames()', 'names_coll')).toContain('names_coll');
+    expect(await say(sessionId, 'db.getCollectionInfos({ name: "names_coll" })', '"type"')).toContain('names_coll');
+    expect(await say(sessionId, 'db.names_coll.getIndexes()', '_id_')).toContain('_id_');
+    expect(await say(sessionId, 'db.adminCommand({ ping: 1 })', '"ok"')).toContain('"ok": 1');
+    expect(await say(sessionId, '"n=" + await db.names_coll.find().pretty().itcount()', 'n=2')).toContain('n=2');
+    expect(await say(sessionId, '"s=" + await db.names_coll.find({ a: 1 }).size()', 's=1')).toContain('s=1');
+
+    const second = await say(sessionId, 'db.names_coll.findOne({ a: 1 }, { a: 1, _id: 0 })', '"a": 1');
+    expect(second).not.toContain('"b"');
+    const chained = await say(sessionId, 'db.names_coll.find({ a: 2 }).projection({ b: 1, _id: 0 }).toArray()', '"b": 3');
+    expect(chained).not.toContain('"a"');
+    expect(await say(sessionId, 'db.names_coll.find({}, { limit: 20 })', 'second argument is the projection')).toContain(
+      'Pass options third',
+    );
+
+    const before = Date.now();
+    await say(sessionId, 'await sleep(150); "slept"', 'slept\n');
+    expect(Date.now() - before).toBeGreaterThanOrEqual(150);
+  });
+});
+
 describe('ShellService — the database a session starts on', () => {
   it("starts on the connection's default database and writes land there", async () => {
     const s = setup([], { c1: { defaultDb: 'smoke' } });

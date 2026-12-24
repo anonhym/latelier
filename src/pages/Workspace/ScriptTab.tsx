@@ -318,6 +318,7 @@ function ScriptTabInner({ tab, defaultDb, connectionName, onPatch }: ScriptTabPr
           collections={collections}
           connectionId={tab.connectionId}
           dbName={effectiveDb}
+          scriptHelp
         />
       </div>
 

@@ -106,16 +106,16 @@ test('a script reads and writes through the bridge, and a read-only connection r
         const wrote = await api.script.run({
           connectionId: created.id,
           source:
-            'await db.bridge_e2e.deleteMany({}); await db.bridge_e2e.insertOne({ n: 1 }); (await db.bridge_e2e.find().toArray()).length',
+            'db.bridge_e2e.deleteMany({}); db.bridge_e2e.insertOne({ n: 1 }); (db.bridge_e2e.find().toArray()).length',
         });
         await api.conn.update(created.id, { readOnly: true });
         const refused = await api.script
-          .run({ connectionId: created.id, source: 'await db.bridge_e2e.insertOne({ n: 2 })' })
+          .run({ connectionId: created.id, source: 'db.bridge_e2e.insertOne({ n: 2 })' })
           .then(() => ({ rejected: false as const }))
           .catch((e: { code?: string }) => ({ rejected: true as const, code: e.code }));
         const read = await api.script.run({
           connectionId: created.id,
-          source: 'await db.bridge_e2e.countDocuments({})',
+          source: 'db.bridge_e2e.countDocuments({})',
         });
         return { wrote: wrote.valueJson, refused, read: read.valueJson };
       },
@@ -167,7 +167,7 @@ test('a microtask-loop script times out, the app keeps answering IPC, and the ne
         const loop = api.script
           .run({
             connectionId: created.id,
-            source: 'while (true) await Promise.resolve()',
+            source: '(async () => { while (true) await Promise.resolve(); })()',
             maxTimeMs: 500,
           })
           .then(() => ({ rejected: false as const }))
@@ -228,7 +228,7 @@ test('script.cancel kills a script that is awaiting forever, with the cancelled 
             connectionId: created.id,
             // The sandbox has no setTimeout, so a never-settling promise is the
             // way to hold a script open.
-            source: 'await new Promise(() => {})',
+            source: 'new Promise(() => {})',
             cancelToken: token,
             maxTimeMs: 60_000,
           })

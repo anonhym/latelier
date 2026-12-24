@@ -82,7 +82,7 @@ async function startLongScript(win: Page): Promise<void> {
     w.__longRun = w.atelier.script
       .run({
         connectionId: w.__connId,
-        source: 'await db.quit_marker.insertOne({ started: 1 }); await new Promise(() => {})',
+        source: 'db.quit_marker.insertOne({ started: 1 }); new Promise(() => {})',
       })
       .then(
         () => 'finished',
@@ -97,7 +97,7 @@ async function startLongScript(win: Page): Promise<void> {
           const w = window as unknown as { atelier: Api; __connId: string };
           const r = await w.atelier.script.run({
             connectionId: w.__connId,
-            source: 'await db.quit_marker.countDocuments({})',
+            source: 'db.quit_marker.countDocuments({})',
           });
           return r.valueJson;
         }),

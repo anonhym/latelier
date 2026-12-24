@@ -150,6 +150,8 @@ const READ_COLL_METHODS: ReadonlySet<string> = new Set([
   'countDocuments',
   'estimatedDocumentCount',
   'distinct',
+  'indexes',
+  'listIndexes',
 ]);
 
 function pipelineHasWriteStage(pipeline: unknown): boolean {

@@ -48,6 +48,29 @@ export function promoteNumbers(value: unknown, keepIntegralDoubles: boolean): un
   return doc;
 }
 
+/**
+ * Give every array in `value` the array methods of the script's own context.
+ *
+ * A value parsed out here has this realm's arrays, whose `filter` and `map` do
+ * not wait for a callback that calls the database: `filter` would keep every
+ * item, because a promise is truthy. The rewriter replaces those methods only
+ * in the script's context, so its arrays have to inherit from there. Changes
+ * the arrays in place; the caller has just parsed them. BSON values and dates
+ * are not walked.
+ */
+export function adoptArrays<T>(value: T, arrayPrototype: object): T {
+  if (Array.isArray(value)) {
+    for (const item of value) adoptArrays(item as unknown, arrayPrototype);
+    Object.setPrototypeOf(value, arrayPrototype);
+    return value;
+  }
+  if (value === null || typeof value !== 'object') return value;
+  const proto = Object.getPrototypeOf(value) as unknown;
+  if (proto !== null && proto !== Object.prototype) return value;
+  for (const field of Object.values(value)) adoptArrays(field as unknown, arrayPrototype);
+  return value;
+}
+
 function isInt32(n: number): boolean {
   return Number.isInteger(n) && n >= -2147483648 && n <= 2147483647;
 }

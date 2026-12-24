@@ -7,7 +7,7 @@ import type {
 import { detectAggGrammar, detectScopePath, detectValueSlot, type ValueSlot } from '../../features/fieldSuggestions/aggGrammar';
 import { fieldSlot, isPlainKey, lookupFrom, subPipelinePath, subPipelineText, type FieldSlot } from '../../features/fieldSuggestions/stageFieldPositions';
 import { shapeBefore, shapeFields, stagesInPipelineText, type ShapeField, type ShapeStage } from '../../features/fieldSuggestions/stageShape';
-import { VALUE_SUGGESTION_OPS } from '../../features/fieldSuggestions/operators';
+import { VALUE_SUGGESTION_OPS, type OperatorContext } from '../../features/fieldSuggestions/operators';
 import {
   DEFAULT_FIELD_SOURCES,
   DEFAULT_VALUE_SOURCES,
@@ -19,6 +19,7 @@ import type {
   FieldSuggestion,
   OperatorSuggestion,
   SuggestionContext,
+  ValueSource,
   ValueSuggestion,
 } from '../../features/fieldSuggestions/types';
 
@@ -49,6 +50,8 @@ export interface StageBodyCompletionOpts {
    * every field of the source collection is offered.
    */
   getStageShape?: () => StageShapeInput | null;
+  /** Where a `$match` value's suggestions come from. Defaults to every source. */
+  valueSources?: readonly ValueSource[];
 }
 
 export interface StageShapeInput {
@@ -60,7 +63,7 @@ export interface StageShapeInput {
 /** What can extend a token typed inside a quoted string. */
 const QUOTED_VALID_FOR = /^[^"'\n]*$/;
 
-function fieldToCompletion(s: FieldSuggestion, quotedKey: boolean): Completion {
+export function fieldToCompletion(s: FieldSuggestion, quotedKey: boolean): Completion {
   return {
     label: s.path,
     type: 'property',
@@ -161,6 +164,14 @@ async function collectOptions(
   return options;
 }
 
+/** The operator catalog alone, ranked for a position. Without one, unranked. */
+export function operatorOptions(operatorContext?: OperatorContext): Promise<Completion[]> {
+  return collectOptions(
+    { connectionId: '', dbName: '', collection: '', operatorContext },
+    { shape: { fields: [], unknownShape: false }, withFields: false, quotedKey: false },
+  );
+}
+
 /** The fields that reach a stage, and whether their shape is a guess. */
 interface FieldChoice {
   fields: ShapeField[];
@@ -201,8 +212,9 @@ async function pipelineFields(
  */
 async function collectValueOptions(
   ctx: SuggestionContext & { target: { field: string; operator?: string } },
+  sources: readonly ValueSource[],
 ): Promise<Completion[]> {
-  const batches = await Promise.all(DEFAULT_VALUE_SOURCES.map((src) => src(ctx)));
+  const batches = await Promise.all(sources.map((src) => src(ctx)));
   const values = new Map<string, ValueSuggestion>();
   for (const s of batches.flat()) {
     if (s.type !== undefined && s.type !== 'string') continue;
@@ -335,7 +347,7 @@ async function slotCompletions(
 /**
  * CodeMirror completion source for aggregation stage bodies (T2.4). Stage
  * bodies are top-level `{ … }` objects, not `db.<coll>.<method>(…)` calls, so
- * `mongoCompletions`'s tree-based `detectFieldPosition` never fires there —
+ * `mongoCompletions`, which looks for the call around the caret, finds none —
  * this source runs the bracket-counting `detectAggGrammar` detector instead
  * (it parses off plain text + caret offset, so it's unaffected by the object
  * literal parsing as a bare JS block).
@@ -363,7 +375,7 @@ export function stageBodyCompletionSource(opts: StageBodyCompletionOpts): Comple
       // A pick replaces the whole value, not just what precedes the caret:
       // `"p|ending"` + `paid` must give `"paid"`, never `"paidending"`.
       const to = stringContentEnd(doc, hit.replaceEnd, doc[hit.replaceStart - 1]);
-      return collectValueOptions({ ...suggestionCtx, target }).then((options) =>
+      return collectValueOptions({ ...suggestionCtx, target }, opts.valueSources ?? DEFAULT_VALUE_SOURCES).then((options) =>
         options.length === 0
           ? null
           : { from: hit.replaceStart, to, options, validFor: QUOTED_VALID_FOR },

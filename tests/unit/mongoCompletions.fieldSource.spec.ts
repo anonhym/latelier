@@ -2,14 +2,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { parsedJsState } from '../helpers/parsedState';
 
-// mongoCompletionSource's field-position branch pipes sampleSchemaSource's
-// result through `.filter(s => s.kind === 'field')` before turning it into
-// completions, then falls back to `null` if the promise it wraps around
-// rejects. In practice sampleSchemaSource only ever resolves with
-// field-kind suggestions (it digests raw docs), so exercising the filter's
-// "keeps only field-kind" behavior and the reject branch both need the
-// module mocked directly rather than going through the real fetch/cache
-// pipeline.
+// sampleSchemaSource only ever resolves with fields, and swallows a failed
+// fetch, so both cases here need the module mocked.
 
 function realCtx(doc: string, cursor: string = '█'): CompletionContext {
   const pos = doc.indexOf(cursor);
@@ -22,7 +16,7 @@ function labels(result: CompletionResult | null): string[] {
   return result?.options.map((o) => o.label) ?? [];
 }
 
-describe('mongoCompletionSource — field-position branch, mocked sampleSchemaSource', () => {
+describe('mongoCompletionSource — fields, mocked sampleSchemaSource', () => {
   afterEach(() => {
     vi.doUnmock('../../src/features/fieldSuggestions/sources');
     vi.resetModules();
@@ -49,17 +43,12 @@ describe('mongoCompletionSource — field-position branch, mocked sampleSchemaSo
       getCollections: () => [],
       getFieldContext: () => ({ connectionId: 'c1', dbName: 'mydb' }),
     });
-    const result = (await source(realCtx('db.users.find({ █ })'))) as CompletionResult | null;
+    const result = (await source(realCtx('db.users.find().sort({ █ })'))) as CompletionResult | null;
     expect(result).not.toBeNull();
     expect(labels(result)).toContain('name');
-    // Exact option count pins the filter: 1 surviving field ("name") plus
-    // the 4 always-merged FIELD_SLOT_OPERATOR_COMPLETIONS ($or/$and/$nor/
-    // $expr). A broken (no-op) filter would let the operator- and
-    // value-kind mock entries through too — since they lack `.path`, they'd
-    // map to a `label: undefined` completion rather than surfacing their
-    // real name, so asserting on the label text alone can't catch that;
-    // the count does.
-    expect(result!.options).toHaveLength(5);
+    // The mocked entries of another kind have no path, so they would show as
+    // options with no label: the count is what catches them.
+    expect(result!.options).toHaveLength(1);
     expect(result!.options.every((o) => o.label !== undefined)).toBe(true);
   });
 
@@ -82,7 +71,7 @@ describe('mongoCompletionSource — field-position branch, mocked sampleSchemaSo
       getCollections: () => [],
       getFieldContext: () => ({ connectionId: 'c1', dbName: 'mydb' }),
     });
-    const result = await source(realCtx('db.users.find({ █ })'));
+    const result = await source(realCtx('db.users.find().sort({ █ })'));
     expect(result).toBeNull();
   });
 });
