@@ -1396,7 +1396,13 @@ interface PaletteShellProps {
 }
 
 export function CommandPalette({ registerApi }: PaletteShellProps) {
-  const [recentIds, setRecentIds] = React.useState<string[]>([]);
+  // `unsaved` travels with the list it describes. Held apart, in a ref, it could
+  // be read by an effect still pending from an earlier list, which then saved
+  // that list and left the performed command out.
+  const [recent, setRecent] = React.useState<{ ids: string[]; unsaved: boolean }>({
+    ids: [],
+    unsaved: false,
+  });
   // Session only: never persisted.
   const [history, setHistory] = React.useState<string[]>([]);
   // The scope the next open lands on: All, except through ⌘P.
@@ -1488,9 +1494,10 @@ export function CommandPalette({ registerApi }: PaletteShellProps) {
         if (!active) return;
         if (Array.isArray(stored) && stored.every((v): v is string => typeof v === 'string')) {
           // Merged behind anything performed while the read was in flight.
-          setRecentIds((prev) =>
-            [...prev, ...stored.filter((id) => !prev.includes(id))].slice(0, MRU_CAP),
-          );
+          setRecent((prev) => ({
+            ...prev,
+            ids: [...prev.ids, ...stored.filter((id) => !prev.ids.includes(id))].slice(0, MRU_CAP),
+          }));
         }
         setHistoryRead('done');
       })
@@ -1505,21 +1512,18 @@ export function CommandPalette({ registerApi }: PaletteShellProps) {
 
   // Written from an effect, not the state updater (StrictMode runs updaters
   // twice), and only after a perform — the seed is never written back.
-  const recentDirtyRef = React.useRef(false);
   React.useEffect(() => {
-    if (historyRead !== 'done' || !recentDirtyRef.current) return;
-    recentDirtyRef.current = false;
-    void api.prefs.set(MRU_PREF_KEY, recentIds).catch(() => {
+    if (historyRead !== 'done' || !recent.unsaved) return;
+    void api.prefs.set(MRU_PREF_KEY, recent.ids).catch(() => {
       notify.error('Could not save the command history', { id: 'palette-history-save-failed' });
     });
-  }, [recentIds, historyRead]);
+  }, [recent, historyRead]);
 
   const recordRecent = React.useCallback((id: string) => {
-    recentDirtyRef.current = true;
-    setRecentIds((prev) => {
-      const next = [id, ...prev.filter((p) => p !== id)];
-      return next.slice(0, MRU_CAP);
-    });
+    setRecent((prev) => ({
+      ids: [id, ...prev.ids.filter((p) => p !== id)].slice(0, MRU_CAP),
+      unsaved: true,
+    }));
   }, []);
 
   return (
@@ -1565,7 +1569,7 @@ export function CommandPalette({ registerApi }: PaletteShellProps) {
         {opened && (
           <PaletteContent
             onClose={closePalette}
-            recentIds={recentIds}
+            recentIds={recent.ids}
             recordRecent={recordRecent}
             initialScope={openScope}
             history={history}

@@ -227,7 +227,10 @@ describe('checkScript: real operators', () => {
 });
 
 describe('checkScript: cost', () => {
-  it('grows with the source, not with its square', () => {
+  // About 9,500 lines are parsed across the three cases. On the CI runner under
+  // --coverage that takes 3 to 5.5 s, past the unit project's 5 s default, so
+  // the ratio below is what this test checks, not the wall time.
+  it('grows with the source, not with its square', { timeout: 30_000 }, () => {
     const time = (source: string): number => {
       const start = performance.now();
       checkScript(source);
