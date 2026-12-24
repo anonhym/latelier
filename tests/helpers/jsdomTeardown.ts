@@ -2,6 +2,16 @@ import { afterEach } from 'vitest';
 import { cleanup } from '@testing-library/react';
 
 /**
+ * The delay of jsdom's own rendering timer. jsdom calls the global
+ * `setTimeout`, so the wrapper below sees that timer too, and must leave it
+ * alone: jsdom keeps the handle and schedules no other while it is set, so
+ * clearing it from outside means no animation frame fires again in that file.
+ * The frames a test requested are still cancelled one by one, and jsdom clears
+ * the timer itself when its window closes.
+ */
+const JSDOM_FRAME_DELAY_MS = 1000 / 60;
+
+/**
  * #110 — a React/Mantine effect (e.g. `ModalBase`'s `useLockScroll`, which
  * `ModalsProvider` mounts even while closed) can schedule a `setTimeout`
  * that only fires later, on a real clock. If nothing unmounts the component
@@ -45,7 +55,7 @@ export function installJsdomTeardown(): void {
     ...args: Parameters<typeof nativeSetTimeout>
   ) {
     const handle = nativeSetTimeout.apply(window, args);
-    pendingTimers.add(handle);
+    if (args[1] !== JSDOM_FRAME_DELAY_MS) pendingTimers.add(handle);
     return handle;
   } as typeof window.setTimeout;
 

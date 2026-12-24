@@ -50,8 +50,9 @@ function mount(props: Partial<DbCollectionNavigatorProps> = {}) {
 const tree = () => screen.getByRole('tree', { name: 'Databases and collections' });
 const row = (name: string) => screen.getByTestId(`nav-coll-shop-${name}`);
 const rows = () => within(tree()).getAllByRole('treeitem');
-const filled = () => rows().filter((r) => r.style.background !== '' && r.style.background !== 'transparent');
-const outlined = () => rows().filter((r) => r.style.outline !== '' && r.style.outline !== 'none');
+// jsdom reads `background: transparent` back as `none`, and `outline: none` as `medium`.
+const filled = () => rows().filter((r) => !['', 'none', 'transparent'].includes(r.style.background));
+const outlined = () => rows().filter((r) => !['', 'none', 'medium'].includes(r.style.outline));
 
 afterEach(() => {
   uninstallAtelierMock();
