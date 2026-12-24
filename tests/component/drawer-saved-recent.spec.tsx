@@ -37,6 +37,11 @@ function summary(overrides: Partial<SavedQuerySummary> = {}): SavedQuerySummary 
   };
 }
 
+// One instant for every row a test builds. History sorts newest first, so rows
+// that each read the clock swap places whenever a millisecond ticks between
+// them; rows at the same instant keep the order they were listed in.
+const THREE_DAYS_AGO = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
+
 function recent(overrides: Partial<RecentQuery> = {}): RecentQuery {
   return {
     id: 'r1',
@@ -49,7 +54,7 @@ function recent(overrides: Partial<RecentQuery> = {}): RecentQuery {
       builder: { projection: [], sort: '', limit: '' },
       queryRaw: '{"status":{"$eq":"paid"}}',
     },
-    ranAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+    ranAt: THREE_DAYS_AGO,
     durationMs: 12,
     resultCount: 4,
     ...overrides,
