@@ -22,6 +22,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] — 2026-12-26
+
+### Added
+
+- **Help while you write a script.** The Script tab marks a mistake before you
+  run it: a syntax error, a method that does not exist, a leftover `await`, or
+  find options in the wrong place, with the fix in the message. It marks only
+  what is certain, and a marker never blocks Run. F8 steps through the
+  markers.
+- **Parameter hints and hover help in the Script tab.** Typing `(` shows the
+  call's arguments with the current one in bold, and ⌘⇧Space opens the hint by
+  hand. Hover a method or an operator to see what it does.
+- **More mongosh names in scripts and the shell:** `getIndexes`,
+  `getCollectionNames`, `getCollectionInfos`, `adminCommand`, `sleep`, and
+  `projection`, `size`, `itcount` and `pretty` on a cursor. `getIndexes` also
+  works on a Read-Only Connection.
+
+### Changed
+
+- **Breaking: scripts run the mongosh way, without `await`.** In the Script
+  tab a database call now gives its value by itself, so a script pasted from
+  mongosh no longer needs `await` added. A script that uses `await`,
+  `for await` or `return` outside a function is refused before anything runs,
+  with the line to fix. The shell still takes `await`.
+- **Breaking: `find` and `findOne` take the projection second,** in scripts
+  and in the shell, as in mongosh: `find(filter, projection, options)`.
+  Options passed second are refused with the right form, except when every
+  value is 0, 1, true or false: that runs as a projection and prints a notice.
+- **Script completion follows where you are.** Filters, projections and
+  pipeline stages get the same suggestions as the stage editor, and cursor
+  methods are offered after `find()`.
+- **Sampling a large collection reads far less of it.** Field suggestions and
+  Schema & indexes no longer scan the whole collection to pick a few
+  documents.
+- The MongoDB Node.js driver 7.10.1 and SQLite 3.54.1.
+
+### Fixed
+
+- **The command palette remembers a command you run right after it opens.**
+  That command could be missing from the saved history.
+
+### Security
+
+- The auto-updater ships a patched `semver` (GHSA-rfgr-cjwv-66j6). The other
+  advisories cleared since 0.26.0, in `tar`, `plist`, `parse5` and
+  `postcss-selector-parser`, were in build and test tools only.
+
+### Upgrade note
+
+- **Check your saved scripts.** Remove `await` outside functions, and move
+  find options to the third place: `find(filter, {}, { limit: 20 })`. Scripts
+  are not changed for you.
+- A profile from 0.26 is migrated on first launch. The migration keeps the
+  Aggregation view of old tabs when you upgrade from a much older version.
+
 ## [0.26.0] — 2026-12-19
 
 ### Added
