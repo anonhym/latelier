@@ -4,6 +4,7 @@ import type { AppLink } from '@shared/types';
 import { buildAppLink, MAX_APP_LINK_LENGTH, MAX_APP_LINK_NAME, parseAppLink } from '../../electron/links/appLink';
 import { hasUnsafeChars } from '../../electron/agent/safeText';
 
+const FIXED_ID = '3f2b8c1e-5a4d-4e6f-9b7a-0c1d2e3f4a5b';
 const id = fc.uuid().map((u) => u.toLowerCase());
 /** Any name a link may carry: full Unicode, `/`, `%`, dots and spaces included. */
 const name = fc
@@ -69,8 +70,15 @@ describe('parseAppLink properties', () => {
         expect(parseAppLink(text)).toEqual(link);
         wrote++;
       }),
+      // Random links can all fit, so one of each side always runs.
+      {
+        examples: [
+          [{ kind: 'connection', connectionId: FIXED_ID }],
+          [{ kind: 'collection', connectionId: FIXED_ID, database: 'shop', collection: '中'.repeat(MAX_APP_LINK_NAME) }],
+        ],
+      },
     );
-    // The generator reaches both sides: names that fit and names that do not.
+    // Both sides ran: names that fit and names that do not.
     expect(wrote).toBeGreaterThan(0);
     expect(refused).toBeGreaterThan(0);
   });
