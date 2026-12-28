@@ -195,8 +195,8 @@ Cancel calls the existing `mongo:disconnect` for that id, which force-closes the
 and drains the driver's wait queue — the same mechanism the deleted preemption loop relied on.
 No new IPC channel.
 
-**A Disconnect or a Cancel holds.** After either, a read on that Connection is refused rather than
-opening a new client, until the user connects again: a listing the navigator sent just before the
+**A Disconnect or a Cancel holds.** After either, a read or a write on that Connection is refused
+rather than opening a new client, until the user connects again or the app restarts: a listing the navigator sent just before the
 Disconnect can be handled just after it. A client the app drops itself, as after an edit, is still
 reopened by the next read.
 
