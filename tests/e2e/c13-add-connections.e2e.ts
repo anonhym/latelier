@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 import type { ElectronApplication } from 'playwright';
 import { freshUserData, launchApp, startMemoryServer, stopAllMemoryServers } from '../helpers/e2eApp';
 import { WorkspacePage } from './pages/WorkspacePage';
-import { wizardDialog } from './helpers/importWizard';
+import { allowSecretStorage, wizardDialog } from './helpers/importWizard';
 
 /**
  * C13 §7–8 through the C14 Import Wizard — paste connection strings into the
@@ -15,12 +15,9 @@ import { wizardDialog } from './helpers/importWizard';
 
 type Atelier = {
   conn: {
-    create: (input: unknown) => Promise<{ id: string }>;
-    delete: (id: string) => Promise<unknown>;
     list: () => Promise<{ id: string; name: string; readOnly: boolean }[]>;
   };
   mongo: { connect: (id: string) => Promise<{ status: string }> };
-  secrets: { setPlaintextFallback: (enabled: boolean) => Promise<{ enabled: boolean }> };
 };
 
 test.afterAll(stopAllMemoryServers);
@@ -34,31 +31,9 @@ test('add Connections from pasted strings, with typed credentials, then batch-de
 
   try {
     app = await launchApp(dir);
-    // 'Enable' is button 1 in main's plaintext-fallback warning.
-    await app.evaluate(({ dialog }) => {
-      dialog.showMessageBox = (async () => ({ response: 1, checkboxChecked: false })) as typeof dialog.showMessageBox;
-    });
     const win = await app.firstWindow();
     await win.waitForLoadState('domcontentloaded');
-
-    // No OS keychain (Linux CI): opt into the plaintext fallback, as a user would.
-    await win.evaluate(async (probe) => {
-      const api = (window as unknown as { atelier: Atelier }).atelier;
-      try {
-        const c = await api.conn.create(probe);
-        await api.conn.delete(c.id);
-      } catch (err) {
-        if ((err as { code?: string }).code !== 'SECRETS_UNAVAILABLE') throw err;
-        await api.secrets.setPlaintextFallback(true);
-      }
-    }, {
-      name: 'probe', color: '#1A6835', connectionType: 'standard', host, port,
-      authMech: 'scram256', authUsername: 'u', password: 'p', tls: { enabled: false, verify: true },
-      advanced: {
-        connectTimeoutMs: 5000, socketTimeoutMs: 5000, serverSelectionTimeoutMs: 5000,
-        readPreference: 'primary', maxPoolSize: 1, directConnection: true,
-      },
-    });
+    await allowSecretStorage(app, win);
 
     const switcher = new WorkspacePage(win).switcher;
     // No Connection is saved, so the welcome canvas (C03 §13.1) is the entry to the wizard.
