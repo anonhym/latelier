@@ -11,13 +11,13 @@ import {
   withApp,
 } from '../helpers/e2eApp';
 import { NewConnectionPage, WorkspacePage } from './pages';
+import { allowSecretStorage } from './helpers/importWizard';
 import { expectConsoleClean } from './helpers/uiAsserts';
 
 test.afterAll(stopAllMemoryServers);
 
 type Atelier = {
-  conn: { create: (input: unknown) => Promise<{ id: string }>; delete: (id: string) => Promise<unknown> };
-  secrets: { setPlaintextFallback: (enabled: boolean) => Promise<{ enabled: boolean }> };
+  conn: { create: (input: unknown) => Promise<{ id: string }> };
 };
 
 /**
@@ -77,12 +77,9 @@ test('wrong password: Edit credentials… opens Authentication, a fixed password
   let app: ElectronApplication | null = null;
   try {
     app = await launchApp(dir);
-    // 'Enable' is button 1 in main's plaintext-fallback warning.
-    await app.evaluate(({ dialog }) => {
-      dialog.showMessageBox = (async () => ({ response: 1, checkboxChecked: false })) as typeof dialog.showMessageBox;
-    });
     const win = await app.firstWindow();
     await win.waitForLoadState('domcontentloaded');
+    await allowSecretStorage(app, win);
 
     const input = {
       ...baseConnInput(host, port),
@@ -92,17 +89,6 @@ test('wrong password: Edit credentials… opens Authentication, a fixed password
       authDatabase: 'admin',
       password: 'wrong-password',
     };
-    // No OS keychain (Linux CI): opt into the plaintext fallback, as a user would.
-    await win.evaluate(async (probe) => {
-      const api = (window as unknown as { atelier: Atelier }).atelier;
-      try {
-        const c = await api.conn.create({ ...(probe as object), name: 'probe' });
-        await api.conn.delete(c.id);
-      } catch (err) {
-        if ((err as { code?: string }).code !== 'SECRETS_UNAVAILABLE') throw err;
-        await api.secrets.setPlaintextFallback(true);
-      }
-    }, input);
 
     const ws = new WorkspacePage(win);
     // Created over the bridge, then the focus event the list refreshes on.

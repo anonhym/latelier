@@ -1,6 +1,5 @@
 import { test, expect } from '@playwright/test';
 import {
-  baseConnInput,
   failOnCiWhenKeychainMissing,
   selectedStorageBackend,
   startMemoryServer,
@@ -23,12 +22,10 @@ test.afterAll(stopAllMemoryServers);
  *
  * Skips on a developer machine with no usable keychain (Linux without a
  * reachable keyring), and fails on CI, where the runner is set up to provide
- * one. Mirrors the strategy in `secrets-vault.e2e.ts`: probe via IPC
- * `conn.create` with a password and inspect the error code. If
- * `SECRETS_UNAVAILABLE`, the *encrypted* contract under test cannot be
- * exercised on this host. End users on such hosts can still save passwords by
- * opting into the plaintext fallback (issue #4), but that is a separate code
- * path with its own component-level coverage.
+ * one: the *encrypted* contract under test cannot be exercised without it. End
+ * users on such hosts can still save passwords by opting into the plaintext
+ * fallback (issue #4), but that is a separate code path with its own
+ * component-level coverage.
  */
 test('secrets vault ui: SCRAM password is masked + stored on edit reopen', async () => {
   const { host, port } = await startMemoryServer();
@@ -37,47 +34,20 @@ test('secrets vault ui: SCRAM password is masked + stored on edit reopen', async
     const win = await app.firstWindow();
     await win.waitForLoadState('domcontentloaded');
 
-    // Probe safeStorage availability before driving the UI. Saving with a
-    // password through the form swallows the IPC error into a banner, so we
-    // can't detect SECRETS_UNAVAILABLE post-hoc — probe up-front instead.
-    const probe = await win.evaluate(async (input) => {
-      const api = (window as unknown as {
-        atelier: {
-          conn: {
-            create: (i: unknown) => Promise<{ id: string }>;
-            delete: (id: string) => Promise<void>;
-          };
-        };
-      }).atelier;
-      try {
-        const created = await api.conn.create({
-          ...input,
-          name: 'secrets-probe',
-          authMech: 'scram256',
-          authUsername: 'probe',
-          password: 'probe-password',
-        });
-        await api.conn.delete(created.id);
-        return { ok: true as const };
-      } catch (err) {
-        return {
-          ok: false as const,
-          code: (err as { code?: string }).code,
-          message: (err as { message?: string }).message,
-        };
-      }
-    }, baseConnInput(host, port));
-
-    if (!probe.ok && probe.code === 'SECRETS_UNAVAILABLE') {
+    // Asked up front: the form turns a refused password into a banner, too late to
+    // skip on. Not probed by saving a Connection, which the app could list (#1031).
+    const { columnKeyProtected } = await win.evaluate(() =>
+      (window as unknown as {
+        atelier: { secrets: { status: () => Promise<{ columnKeyProtected: boolean }> } };
+      }).atelier.secrets.status(),
+    );
+    if (!columnKeyProtected) {
       failOnCiWhenKeychainMissing(await selectedStorageBackend(app));
       test.skip(
         true,
         'no usable OS keychain on this host (safeStorage is unavailable)',
       );
       return;
-    }
-    if (!probe.ok) {
-      throw new Error(`secrets probe failed unexpectedly: ${JSON.stringify(probe)}`);
     }
 
     // With a usable keychain the column key is wrapped, and Settings says so.
