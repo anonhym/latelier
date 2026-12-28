@@ -90,9 +90,11 @@ describe('DbCollectionNavigator — roots for closed Connections', () => {
     ]);
   });
 
-  it('keeps the rule neutral, not in the colour of the expanded root above it', () => {
+  it('keeps the rule neutral, not in the colour of the expanded root above it', async () => {
     install();
-    mount({ connections: [PROD, SAVED_A], focusedConnectionId: 'c1' });
+    mount({ connections: [PROD, SAVED_A] });
+    await userEvent.click(screen.getAllByTestId('nav-connection')[0]);
+    await waitFor(() => expect(screen.getAllByTestId('nav-connection')[0].getAttribute('aria-expanded')).toBe('true'));
     const rail = (testId: string) => screen.getAllByTestId(testId)[0].closest<HTMLElement>('[style*="border-left"]')!.style.borderLeft;
     expect(rail('nav-section-divider')).not.toBe(rail('nav-connection'));
     expect(rail('nav-section-divider')).toContain('var(');
