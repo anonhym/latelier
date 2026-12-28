@@ -1,5 +1,7 @@
 import fs from 'node:fs';
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import net from 'node:net';
+import type { AddressInfo } from 'node:net';
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { baseConnInput, freshUserData, startMemoryServer, stopAllMemoryServers, withAppOnUserData } from '../helpers/e2eApp';
 import { WorkspacePage } from './pages';
 
@@ -15,15 +17,23 @@ interface BridgeApi {
   };
 }
 
+interface SeedOptions {
+  tabs: string[];
+  pinned: string[];
+  used: string[];
+  /** Connections that point somewhere other than the shared memory server. */
+  elsewhere?: Record<string, { host: string; port: number }>;
+}
+
 /** Twenty saved Connections, `Conn 01` to `Conn 20`; the ids by name. */
-async function seed(win: Page, input: ConnInput, opts: { tabs: string[]; pinned: string[]; used: string[] }) {
+async function seed(win: Page, input: ConnInput, opts: SeedOptions) {
   return win.evaluate(
     async ({ input, opts }) => {
       const api = (window as unknown as { atelier: BridgeApi }).atelier;
       const ids: Record<string, string> = {};
       for (let i = 1; i <= 20; i += 1) {
         const name = `Conn ${String(i).padStart(2, '0')}`;
-        ids[name] = (await api.conn.create({ ...input, name })).id;
+        ids[name] = (await api.conn.create({ ...input, name, ...opts.elsewhere?.[name] })).id;
       }
       for (const name of opts.used) await api.conn.touchUsed(ids[name]);
       await api.prefs.set('ui.connections.pinned', opts.pinned.map((n) => ids[n]));
@@ -40,7 +50,7 @@ async function seed(win: Page, input: ConnInput, opts: { tabs: string[]; pinned:
 
 /** Seeds one launch, quits, and runs `body` in the next one. */
 async function afterRelaunch(
-  opts: Parameters<typeof seed>[2],
+  opts: SeedOptions,
   body: (app: ElectronApplication, win: Page, ws: WorkspacePage) => Promise<void>,
 ) {
   const { host, port } = await startMemoryServer();
@@ -97,12 +107,75 @@ test('after a relaunch the navigator lists only the Connections in use, and the 
     await ws.switcher.select('Conn 15');
     const opened = ws.navigatorTree.getByRole('treeitem', { name: /^Conn 15\. Connected/ });
     await expect(opened).toHaveAttribute('aria-expanded', 'true', { timeout: 10_000 });
-    await opened.click({ button: 'right' });
-    await win.getByRole('menuitem', { name: 'Disconnect', exact: true }).click();
-    await win.getByRole('alertdialog').getByRole('button', { name: 'Disconnect', exact: true }).click();
+    await disconnectFromRoot(win, opened);
     await expect(roots(ws)).toHaveCount(3);
     // The root that opened the dialog is gone; the keyboard is back on the tree.
     await expect(ws.navigatorTree).toBeFocused();
+  });
+});
+
+async function disconnectFromRoot(win: Page, root: Locator) {
+  await root.click({ button: 'right' });
+  await win.getByRole('menuitem', { name: 'Disconnect', exact: true }).click();
+  await win.getByRole('alertdialog').getByRole('button', { name: 'Disconnect', exact: true }).click();
+}
+
+test('a pinned Connection with no tab keeps its root after a Disconnect, below the rule', async () => {
+  await afterRelaunch({ tabs: [], pinned: ['Conn 12'], used: [] }, async (_app, win, ws) => {
+    await ws.switcher.ensureOpen();
+    await ws.switcher.select('Conn 15');
+    await expect(ws.navigatorTree.getByRole('treeitem', { name: /^Conn 15\. Connected/ })).toBeVisible({ timeout: 10_000 });
+    await ws.switcher.ensureOpen();
+    await ws.switcher.select('Conn 12');
+    const pinned = ws.navigatorTree.getByRole('treeitem', { name: /^Conn 12\. Connected/ });
+    await expect(pinned).toBeVisible({ timeout: 10_000 });
+
+    await disconnectFromRoot(win, pinned);
+    await expect(roots(ws)).toHaveCount(2);
+    await expect(roots(ws).nth(0)).toHaveAccessibleName(/^Conn 15\. Connected/);
+    await expect(roots(ws).nth(1)).toHaveAccessibleName('Conn 12. Not connected. Pinned');
+  });
+});
+
+test('an unpinned Connection with no tab loses its root when its connect is cancelled', async () => {
+  // Accepts the socket and never answers, so the connect hangs until it is cancelled.
+  const sockets = new Set<net.Socket>();
+  const silent = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.on('error', () => {});
+  });
+  await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
+  const elsewhere = { 'Conn 15': { host: '127.0.0.1', port: (silent.address() as AddressInfo).port } };
+  try {
+    await afterRelaunch({ tabs: [], pinned: ['Conn 12'], used: [], elsewhere }, async (_app, _win, ws) => {
+      await ws.switcher.ensureOpen();
+      await ws.switcher.select('Conn 15');
+      const connecting = ws.navigatorTree.getByRole('treeitem', { name: /^Conn 15\. Connecting/ });
+      await expect(connecting).toBeVisible();
+      await connecting.getByRole('button', { name: /^Cancel/ }).click();
+      await expect(roots(ws)).toHaveCount(1);
+      await expect(roots(ws)).toHaveAccessibleName('Conn 12. Not connected. Pinned');
+    });
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise((resolve) => silent.close(resolve));
+  }
+});
+
+test('when a server drops, an unpinned Connection with no tab loses its root and a pinned one keeps it', async () => {
+  test.setTimeout(90_000);
+  const { server, host, port } = await startMemoryServer();
+  const elsewhere = { 'Conn 12': { host, port }, 'Conn 15': { host, port } };
+  await afterRelaunch({ tabs: [], pinned: ['Conn 12'], used: [], elsewhere }, async (_app, _win, ws) => {
+    for (const name of ['Conn 12', 'Conn 15']) {
+      await ws.switcher.ensureOpen();
+      await ws.switcher.select(name);
+      await expect(ws.navigatorTree.getByRole('treeitem', { name: new RegExp(`^${name}\\. Connected`) })).toBeVisible({ timeout: 10_000 });
+    }
+    await server.stop();
+    // One heartbeat, then the pool's grace window.
+    await expect(roots(ws)).toHaveCount(1, { timeout: 40_000 });
+    await expect(roots(ws)).toHaveAccessibleName('Conn 12. Not connected. Pinned', { timeout: 40_000 });
   });
 });
 
