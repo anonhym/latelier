@@ -1050,6 +1050,57 @@ describe('MongoPool', () => {
     await pool.disconnectAll();
   });
 
+  describe("a read after the user's Disconnect (#870)", () => {
+    function setup() {
+      tmp = createTempDb();
+      vault = new SecretsVault(tmp.db, createSafeStorageMock());
+      const pool = new MongoPool({ repo: makeReader([makeConnection('c1', hp, { defaultDb: 'mydb' })]), vault });
+      const statuses: string[] = [];
+      pool.on('status', (r: { status: string }) => statuses.push(r.status));
+      return { pool, statuses };
+    }
+
+    it('is refused and leaves the Connection closed, until the next connect', async () => {
+      const { pool, statuses } = setup();
+      await pool.connect('c1');
+      await pool.disconnectByUser('c1');
+      statuses.length = 0;
+
+      await expect(pool.readDb('c1')).rejects.toMatchObject({ code: 'DB_ERROR' });
+      await expect(pool.readClient('c1')).rejects.toMatchObject({ code: 'DB_ERROR' });
+      await expect(pool.ping('c1')).rejects.toMatchObject({ code: 'DB_ERROR' });
+      expect(pool.status('c1').status).toBe('disconnected');
+      expect(statuses).toEqual([]);
+
+      await pool.connect('c1');
+      expect((await pool.readDb('c1')).databaseName).toBe('mydb');
+      await pool.disconnectAll();
+    });
+
+    it('is refused while the Disconnect is still closing the client, and after a Cancel', async () => {
+      const { pool } = setup();
+      await pool.connect('c1');
+      const closing = pool.disconnectByUser('c1');
+      await expect(pool.readDb('c1')).rejects.toMatchObject({ code: 'DB_ERROR' });
+      await closing;
+
+      const connecting = pool.connect('c1');
+      await pool.disconnectByUser('c1');
+      await connecting;
+      await expect(pool.readDb('c1')).rejects.toMatchObject({ code: 'DB_ERROR' });
+      expect(pool.status('c1').status).toBe('disconnected');
+    });
+
+    it('still opens a client after the app dropped one itself, as an edit does', async () => {
+      const { pool } = setup();
+      await pool.connect('c1');
+      await pool.disconnect('c1');
+      expect((await pool.readDb('c1')).databaseName).toBe('mydb');
+      expect(pool.status('c1').status).toBe('connected');
+      await pool.disconnectAll();
+    });
+  });
+
   describe('readDb defaultDb cache', () => {
     it('populates the cache on connect and does not re-read the repo per op', async () => {
       tmp = createTempDb();
