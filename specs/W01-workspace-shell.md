@@ -432,12 +432,15 @@ The strip spent a header button on every Connection group, a colour rule under i
 
 ### 16.3 The navigator, this slice
 
-- **A root for every saved Connection.** A Saved Connection (no client, no tab) is no longer left out; the navigator is the one list of every Connection. This supersedes the "no root for Saved" rule of [X16 §2 and §4.2](./X16-multi-connection.md).
-- **Two sections.** Open roots (connected, connecting, failed) come first in today's order. Below them, Dormant and Saved roots, pinned ones first (the Switcher's pins) and then today's order. When both sections have a root, a 1px rule separates them; it is inert, hidden from assistive technology and skipped by the arrow keys and `aria-activedescendant`. There is no cap: the tree is virtualized.
-- **Dimmed, not faded.** A closed root's text is the muted text colour, never reduced opacity, so it keeps its 4.5:1 contrast. Its status word and muted spine stay.
-- **Dot and Family.** An 8px dot in the Connection's colour (lightened in the dark theme as on the tabs) comes before the name; a closed root shows a hollow ghost ring instead. The Family name follows the name, muted.
+> Amended on 2026-12-28: this slice first gave every saved Connection a root. After a restart that buried the few in use under a long run of "not connected" rows, so the navigator now lists the Connections in use and the Switcher ([X16 §13.3](./X16-multi-connection.md)) is the list of all of them.
+
+- **A root for every Connection in use.** That is: an open one (connected, connecting, failed); a closed one that still has a tab, of any kind; and a closed one that is pinned. Any other saved Connection has no root and is reached through `+ Open connection` (§16.5), the palette or the Connections table. A Connection gets its root the moment it is opened. An explicit Disconnect closes its tabs, so its root goes too, unless it is pinned; so does a Connection with no tabs and no pin that drops on its own, or whose connect is cancelled.
+- **Two sections.** Open roots come first in today's order. Below them the closed ones: those with tabs, then the pinned ones without, each in today's order. A closed Connection both pinned and with tabs is drawn once, among those with tabs. When both sections have a root, a 1px rule separates them; it is inert, hidden from assistive technology and skipped by the arrow keys and `aria-activedescendant`. There is no cap: the tree is virtualized.
+- **Dimmed, not faded.** A closed root's text is the muted text colour, never reduced opacity, so it keeps its 4.5:1 contrast. Its muted spine stays. It prints no status word: the ring and the muted text say it, and its accessible name and tooltip still say "Not connected". `connecting` and `failed` are printed as before.
+- **Dot, Family, pin and badge.** An 8px dot in the Connection's colour (lightened in the dark theme as on the tabs) comes before the name; a closed root shows a hollow ring in that same colour instead. The Family name follows the name, muted. A pinned root, open or closed, carries a pin icon and says "Pinned" in its accessible name. The read-only badge is the last thing on the row, so the badges line up whatever else a row carries.
 - **One click opens it.** Clicking a closed root connects it and expands it, and stamps its last-used time as the Switcher does.
 - **Filtering hides them.** While the collection Filter has text, the closed roots and the rule are hidden: a filter searches collections, and a closed root has none to match.
+- **No root at all.** With saved Connections and none in use, the tree's place says "No connection open." with an `Open a connection` button, a further trigger of the Switcher's popover that behaves as `+ Open connection` does. It waits until the Connections, the tabs and the pins have loaded, so it never flashes at launch, and it is not drawn on the welcome canvas. When the last root goes while the tree has the keyboard, focus moves to that button.
 
 ### 16.4 Acceptance criteria
 
@@ -446,8 +449,11 @@ The strip spent a header button on every Connection group, a colour rule under i
 - Only the selected tab, and no other, draws the accent underline; a drag-over tab draws a left bar instead.
 - `accounts` open on two Connections reads `accounts · {name}` on each, and the suffix is gone once one closes.
 - The Agents tab's visible text is a prefix of its accessible name.
-- A Saved Connection has a dimmed root below every open root, with one rule between the sections when both exist.
-- Pinned closed roots sort ahead of the other closed roots; Dormant roots sit in the same section.
+- After a relaunch the navigator lists the open Connections, then below one rule the closed ones with a tab, then the pinned ones; a saved Connection that is none of these has no root.
+- Opening a Connection from the Switcher, the palette or a tab gives it a root, expanded; Disconnect takes the root away unless it is pinned.
+- A closed root shows a ring in its Connection's colour and no "not connected" text; its accessible name still says so.
+- A pinned root shows a pin, and the read-only badges line up at the right edge.
+- With no root to draw, "No connection open." and `Open a connection` are shown, and the button opens the Switcher's list.
 - One click on a closed root connects it, expands it and updates its last-used time.
 - The arrow keys never land on the rule, and typing in the collection Filter hides every closed root.
 
@@ -456,9 +462,9 @@ The strip spent a header button on every Connection group, a colour rule under i
 Supersedes the breadcrumb bullets of §14.2 and §10, and the breadcrumb criteria of §14.13.
 
 - **No breadcrumb in the title bar.** Left to right the bar is: the 70px traffic-light inset, the sidebar toggle, a drag spacer, the search field (§14.3), **Console**, Settings, and the Query Builder toggle. There is no `<nav aria-label="Location">` in the banner, in Databases mode or in Agents mode. The Focused Tab's identity is stated where it already is: the tab names the collection, its dot and the status bar (§14.6) name the Connection, and the view header (§14.5) carries the figures.
-- **`+ Open connection`.** The Switcher's one trigger is a full-width row above the navigator tree: `+ Open connection` on the left, a magnifier on the right. Its accessible name is exactly `Open connection`, whatever Connection is focused or open, so a query for the trigger resolves to one button. It is drawn in Databases mode only, never in Agents mode, and not on the welcome canvas. It opens the same popover as before ([X16 §13](./X16-multi-connection.md), [ADR 0001](../docs/adr/0001-data-view-home-connection-switcher.md)); Escape or an outside click closes it and returns focus to the row. The navigator's footer `+ Add connection` stays, and ⌘E still opens the Connections table.
+- **`+ Open connection`.** The Switcher's one trigger is a full-width row above the navigator tree: `+ Open connection` on the left, a magnifier on the right. Its accessible name is exactly `Open connection`, whatever Connection is focused or open, so a query for the trigger resolves to one button (`Open a connection`, §16.3's button when there is no root, is a different name). It is drawn in Databases mode only, never in Agents mode, and not on the welcome canvas. It opens the same popover as before ([X16 §13](./X16-multi-connection.md), [ADR 0001](../docs/adr/0001-data-view-home-connection-switcher.md)); Escape or an outside click closes it and returns focus to the row. The navigator's footer `+ Add connection` stays, and ⌘E still opens the Connections table.
 - **Choosing a row.** ↵ or a click on a row connects it and opens no tab (§4.6 of [X16](./X16-multi-connection.md)), then reveals that Connection's root in the navigator: the root expands, scrolls into view, and the tree takes focus so the next keys walk its databases, as after a palette connect. Focus therefore goes to the tree rather than back to the row in that one path.
-- **The empty state keeps its own trigger.** With saved Connections, none open and no tab, the canvas still shows `Select a connection`, a second entry to the same popover with a different name.
+- **The empty state keeps its own trigger.** With saved Connections, none open and no tab, the canvas still shows `Select a connection`, a second entry to the same popover with a different name. The navigator's own `Open a connection` (§16.3) shows beside it, and is the third.
 - **The Agents breadcrumb moves into the page.** `Agents › {page}` is the first thing in the Agents tab's content (a header above the page), each crumb but the last opening its page ([X30 §19.8](./X30-agents-mode.md)).
 
 #### Acceptance criteria
@@ -472,7 +478,8 @@ Supersedes the breadcrumb bullets of §14.2 and §10, and the breadcrumb criteri
 
 #### Test cases
 
-- **Unit**: `mostRecentlyConnected` (the canvas's subject).
+- **Unit**: `mostRecentlyConnected` (the canvas's subject); `navigatorRoots` (which Connections have a root, and in what order, §16.3).
+- **Component** (`navigator-closed-roots`): the sections, the ring, the pin, the hint and where focus goes when the last root leaves.
 - **Component**: the trigger's name and its popover; ↵ connects and reveals the root; Escape returns focus; the status bar's Connection and Read-only badge; no `Location` navigation in the banner; the Agents crumbs in the page.
 - **E2E**: the keyboard contract of the Switcher from the new trigger; focus return after the Connections table closes; the status dot read from Agents mode and from a collapsed sidebar.
 

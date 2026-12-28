@@ -169,7 +169,7 @@ describe('pinned connections', () => {
     await waitFor(() => expect(tableNames()).toEqual(['Charlie', 'Alpha', 'Bravo']));
   });
 
-  it('the switcher lists a pinned connection first', async () => {
+  it('the switcher lists a pinned connection first, and again in All', async () => {
     installAtelierMock({ prefs: { get: async () => ['c2'] as never } });
     renderSwitcher(CONNS);
 
@@ -179,6 +179,7 @@ describe('pinned connections', () => {
       expect(within(listbox).getAllByRole('option').map((o) => o.getAttribute('aria-label'))).toEqual([
         'Bravo',
         'Alpha',
+        'Bravo',
         'Charlie',
       ]),
     );

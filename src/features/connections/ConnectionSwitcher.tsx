@@ -7,10 +7,12 @@ import { connectionRowMenu } from './connectionRowMenu';
 import { ShareMarker } from '../agentAccess/ShareMarker';
 import { themeVars } from '../../theme/themeVars';
 import { I } from '../../icons';
-import { STATUS_PRESENTATION, matchesConnectionQuery } from './connectionStatus';
+import { STATUS_PRESENTATION } from './connectionStatus';
+import { switcherSections } from './switcherSections';
+import { ConnectionDot } from './ConnectionDot';
+import { ReadOnlyBadge } from './ReadOnlyBadge';
 import { useRovingHighlight } from '../../hooks/useRovingHighlight';
 import { RowActionIcon } from './RowActionIcon';
-import { sortPinnedFirst } from '../../state/connectionPins';
 import { usePinnedConnections } from '../../state/usePinnedConnections';
 import { formatShortcut } from '../../commands/shortcutLabel';
 import { isMacRenderer } from '../../utils/platform';
@@ -55,6 +57,10 @@ import type { ConnectionSummary } from '@shared/types';
  * built for a quick flick (ADR 0001, 2026-11-13 amendment). ⌘↵ and ⌫ keep
  * their keyboard paths, and Shift+F10 or the ContextMenu key opens the menu.
  *
+ * With an empty search the list is in sections (X16 §13.3), and one Connection
+ * can be in two of them. So everything here that names a row (its id, its key,
+ * the highlight) names a row, never a Connection.
+ *
  * The footer carries the two list-wide actions: `+ New connection`, and
  * `Manage all` (`⌘E`), which opens the full Connections table: comparing two
  * similarly-named Connections, reading detail, managing several in a row. It
@@ -98,9 +104,10 @@ export interface ConnectionSwitcherProps {
    * full-width button over the tree with a search icon on its right: the one
    * trigger in the chrome (W01 §16.5). `'cta'` renders the same popover behind
    * a full-size call-to-action button; the Data View's empty state uses it so the Switcher is reachable
-   * from there too (ADR 0001: "both open the switcher").
+   * from there too (ADR 0001: "both open the switcher"). `'hint'` is the button
+   * the navigator shows in place of its tree when no Connection is in use (W01 §16.3).
    */
-  variant?: 'cta' | 'nav';
+  variant?: 'cta' | 'nav' | 'hint';
   /** Opens the add-connection form, from the footer's `+ New connection`. */
   onAdd?: () => void;
 }
@@ -109,12 +116,18 @@ export interface ConnectionSwitcherProps {
 const isExpandShortcut = (e: React.KeyboardEvent) =>
   (e.metaKey || e.ctrlKey) && (e.key === 'e' || e.key === 'E');
 
+/** Every row lays out on these tracks, so the columns line up from row to row: dot, name, host, status, RO, pin, `⋯`. */
+const ROW_COLUMNS = '8px minmax(0, 1.2fr) minmax(0, 1fr) 80px 24px 11px 22px';
+const SECTION_HEADER_HEIGHT = 26;
+const LIST_MAX_HEIGHT = 520;
+
 function ConnectionRow({
   optionId,
   conn,
   isConnected,
   isPinned,
   isHighlighted,
+  underHeader,
   onSelect,
   onHighlight,
   onDisconnect,
@@ -126,6 +139,8 @@ function ConnectionRow({
   isConnected: boolean;
   isPinned: boolean;
   isHighlighted: boolean;
+  /** The row scrolls under a sticky section header. */
+  underHeader: boolean;
   onSelect: (id: string) => void;
   onHighlight: () => void;
   /** Cancels a connect in flight. Raw prop, not the popover-closing wrapper: the row's band is the feedback. */
@@ -142,7 +157,9 @@ function ConnectionRow({
       ? 'Connecting'
       : isHighlighted
         ? `Connect ${formatShortcut('↵', isMacRenderer())}`
-        : 'Dormant';
+        : conn.status === 'error'
+          ? 'Failed'
+          : '';
   return (
     <div
       id={optionId}
@@ -177,10 +194,15 @@ function ConnectionRow({
       onMouseMove={isHighlighted ? undefined : onHighlight}
       style={{
         position: 'relative',
-        display: 'flex',
+        display: 'grid',
+        gridTemplateColumns: ROW_COLUMNS,
         alignItems: 'center',
-        gap: T.gapSm,
-        padding: '7px 10px 7px 12px',
+        columnGap: T.gapSm,
+        // The height of a row holding its buttons, so gaining one moves nothing.
+        minHeight: 34,
+        padding: '0 8px 0 12px',
+        // Scrolled into view, a row stops short of the header that would cover it.
+        scrollMarginTop: underHeader ? SECTION_HEADER_HEIGHT : undefined,
         cursor: 'pointer',
         background: isHighlighted
           ? T.accentSoft
@@ -215,26 +237,11 @@ function ConnectionRow({
       <VisuallyHidden id={descriptionId}>
         {`${conn.host}. ${presentation.spoken}${conn.readOnly ? '. Read-only connection' : ''}${isPinned ? '. Pinned' : ''}${conn.familyName ? `. Family: ${conn.familyName}` : ''}`}
       </VisuallyHidden>
-      <span
-        aria-hidden
-        style={{
-          width: 8,
-          height: 8,
-          borderRadius: '50%',
-          background: conn.color,
-          flexShrink: 0,
-        }}
-      />
-      {/* One line: `name — host · vX`. The name keeps its width; the host
-          gives way first. serverVersion is runtime-only and cleared on
-          disconnect, so a stale one can never show next to a dead connection. */}
-      <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'baseline', gap: T.gapXs }}>
+      <ConnectionDot connection={conn} />
+      <div style={{ minWidth: 0, display: 'flex', alignItems: 'baseline', gap: T.gapXs }}>
         {/* Shared with Agents, before the name as on the navigator root (X30 §10.2). */}
         <ShareMarker connection={conn} />
-        <Text
-          truncate
-          style={{ fontSize: T.fsSm, fontWeight: 600, color: T.text, flexShrink: 0, maxWidth: '60%' }}
-        >
+        <Text truncate title={conn.name} style={{ fontSize: T.fsSm, fontWeight: 600, color: T.text, minWidth: 0 }}>
           {conn.name}
         </Text>
         {/* Read-only: the Connection's Family, after its name. */}
@@ -243,44 +250,28 @@ function ConnectionRow({
             truncate
             aria-hidden
             title={`Family: ${conn.familyName}`}
-            style={{ fontSize: T.fsXs, color: T.textMuted, flexShrink: 1, minWidth: 0, maxWidth: '30%' }}
+            style={{ fontSize: T.fsXs, color: T.textMuted, flexShrink: 2, minWidth: 0 }}
           >
             {conn.familyName}
           </Text>
         )}
-        <Text
-          truncate
-          title={conn.status === 'connected' && conn.serverVersion ? `MongoDB ${conn.serverVersion}` : undefined}
-          style={{ fontSize: T.fsXs, color: T.textMuted, fontFamily: 'ui-monospace, monospace', minWidth: 0 }}
-        >
-          — {conn.host}
-          {conn.status === 'connected' && conn.serverVersion ? ` · v${conn.serverVersion}` : ''}
-        </Text>
       </div>
-      {isPinned && (
-        <span aria-hidden title="Pinned" style={{ display: 'flex', color: T.textMuted, flexShrink: 0 }}>
-          <IconPinFilled size={11} />
-        </span>
-      )}
-      {conn.readOnly && (
-        <span
-          aria-hidden
-          title="Read-only connection"
-          style={{ display: 'flex', color: T.textMuted, flexShrink: 0 }}
-        >
-          {I.lock}
-        </span>
-      )}
+      {/* The version is in the tooltip only: after a real host name it would be
+          cut off. It is cleared on disconnect, so a stale one never shows. */}
+      <Text
+        truncate
+        title={conn.status === 'connected' && conn.serverVersion ? `${conn.host} · MongoDB ${conn.serverVersion}` : conn.host}
+        style={{ fontSize: T.fsXs, color: T.textMuted, fontFamily: 'ui-monospace, monospace', minWidth: 0 }}
+      >
+        {conn.host}
+      </Text>
       {/* Status as a word, not a tick: on the highlighted row of a
-          Connection that is not open it names what ↵ will do instead. */}
+          Connection that is not open it names what ↵ will do instead. Any
+          other closed row says nothing: the ring does. */}
+      <div style={{ display: 'flex', alignItems: 'center', whiteSpace: 'nowrap' }}>
       <span
         data-testid="connection-row-status"
-        style={{
-          fontSize: T.fsXs,
-          flexShrink: 0,
-          whiteSpace: 'nowrap',
-          color: isConnected ? T.accentInk : T.textMuted,
-        }}
+        style={{ fontSize: T.fsXs, color: isConnected ? T.accentInk : T.textMuted }}
       >
         {statusText}
       </span>
@@ -301,6 +292,12 @@ function ConnectionRow({
           {I.close}
         </RowActionIcon>
       )}
+      </div>
+      {/* Both always there, empty or not: a missing cell would shift the ones after it. */}
+      <span aria-hidden style={{ display: 'flex' }}>{conn.readOnly && <ReadOnlyBadge />}</span>
+      <span aria-hidden title={isPinned ? 'Pinned' : undefined} style={{ display: 'flex', color: T.textMuted }}>
+        {isPinned && <IconPinFilled size={11} />}
+      </span>
       {/*
         The row's other actions, behind one menu. Rendered only on the
         highlighted row, so the list carries one extra tab stop rather than
@@ -336,16 +333,28 @@ export function ConnectionSwitcher({
   const [rowMenu, setRowMenu] = React.useState<ContextMenuState | null>(null);
   const baseId = React.useId();
   const listboxId = `${baseId}-listbox`;
-  const optionId = (connectionId: string) => `${baseId}-opt-${connectionId}`;
   const triggerRef = React.useRef<HTMLButtonElement>(null);
   const searchRef = React.useRef<HTMLInputElement>(null);
   const wasOpenRef = React.useRef(false);
   const keyboardMoveRef = React.useRef(false);
 
   const { pinnedIds } = usePinnedConnections(connections);
-  const filtered = React.useMemo(
-    () => sortPinnedFirst(connections, pinnedIds).filter((c) => matchesConnectionQuery(c, query)),
+  const sections = React.useMemo(
+    () => switcherSections(connections, pinnedIds, query),
     [connections, pinnedIds, query],
+  );
+  // Every row in walking order. The section is part of the id: a Connection in
+  // two sections is two rows.
+  const rows = React.useMemo(
+    () =>
+      sections.flatMap((section) =>
+        section.connections.map((conn) => ({ conn, id: `${baseId}-opt-${section.id}-${conn.id}` })),
+      ),
+    [sections, baseId],
+  );
+  // Where each section starts in `rows`.
+  const sectionStarts = sections.map((_, i) =>
+    sections.slice(0, i).reduce((n, section) => n + section.connections.length, 0),
   );
 
   // `useRovingHighlight` clamps at render — `connections` can shrink under a
@@ -353,9 +362,9 @@ export function ConnectionSwitcher({
   // highlight always names a row that is currently on screen, and ↵ can never
   // act on a Connection the user can no longer see.
   const { index: highlight, setIndex: setHighlightIndex, move: moveHighlight } =
-    useRovingHighlight(filtered.length);
-  const highlighted = filtered[highlight] ?? null;
-  const highlightedId = highlighted ? optionId(highlighted.id) : undefined;
+    useRovingHighlight(rows.length);
+  const highlighted = rows[highlight]?.conn ?? null;
+  const highlightedId = rows[highlight]?.id;
 
   // Keep the highlighted row in view when ↑/↓ walk past the scroll edge.
   // Keyboard moves only: the pointer moves the highlight too, and scrolling
@@ -497,7 +506,7 @@ export function ConnectionSwitcher({
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (isContextMenuKey(e)) {
       e.stopPropagation();
-      const row = highlighted && document.getElementById(optionId(highlighted.id));
+      const row = highlightedId ? document.getElementById(highlightedId) : null;
       if (!highlighted || !row) return;
       e.preventDefault();
       openRowMenu(highlighted, row);
@@ -615,7 +624,16 @@ export function ConnectionSwitcher({
       position="bottom-start"
       shadow="md"
       withinPortal
-      width={380}
+      width={460}
+      // The room there is on the side it opened to, so the footer never leaves the window.
+      middlewares={{
+        size: {
+          padding: 8,
+          apply: ({ availableHeight, elements }) => {
+            elements.floating.style.setProperty('--switcher-room', `${Math.floor(availableHeight)}px`);
+          },
+        },
+      }}
     >
       <Popover.Target>
         {variant === 'nav' ? (
@@ -639,6 +657,12 @@ export function ConnectionSwitcher({
             styles={{ root: { color: T.text }, label: { fontWeight: 500 } }}
           >
             + Open connection
+          </Button>
+        ) : variant === 'hint' ? (
+          // In the navigator, under "No connection open.". A name of its own,
+          // so `Open connection` still resolves to the row above.
+          <Button ref={triggerRef} variant="light" size="compact-sm" onClick={() => handleOpenChange(!opened)}>
+            Open a connection
           </Button>
         ) : (
           // the Data View's empty-state trigger (ADR 0001: "the
@@ -667,8 +691,12 @@ export function ConnectionSwitcher({
           </Button>
         )}
       </Popover.Target>
-      <Popover.Dropdown p={0} onKeyDown={handleKeyDown}>
-        <div style={{ padding: 8, borderBottom: `1px solid ${T.border}` }}>
+      <Popover.Dropdown
+        p={0}
+        onKeyDown={handleKeyDown}
+        style={{ display: 'flex', flexDirection: 'column', maxHeight: 'var(--switcher-room, 100vh)' }}
+      >
+        <div style={{ flexShrink: 0, padding: 8, borderBottom: `1px solid ${T.border}` }}>
           <TextInput
             ref={searchRef}
             autoFocus
@@ -706,30 +734,69 @@ export function ConnectionSwitcher({
           // X16.4 — the marked rows are every *connected* Connection,
           // and there can be several.
           aria-multiselectable
-          style={{ maxHeight: 340, overflowY: 'auto' }}
+          style={{ flex: '0 1 auto', minHeight: 0, maxHeight: LIST_MAX_HEIGHT, overflowY: 'auto' }}
         >
-          {filtered.length === 0 ? (
+          {rows.length === 0 ? (
             <div style={{ padding: '18px 12px', fontSize: T.fsSm, color: T.textMuted, textAlign: 'center' }}>
               No connections match &quot;{query}&quot;
             </div>
           ) : (
-            filtered.map((c, i) => (
-              <ConnectionRow
-                key={c.id}
-                optionId={optionId(c.id)}
-                conn={c}
-                isConnected={c.status === 'connected'}
-                isPinned={pinnedIds.has(c.id)}
-                isHighlighted={i === highlight}
-                onSelect={handleSelect}
-                onDisconnect={onDisconnect}
-                onOpenMenu={(anchor) => openRowMenu(c, anchor)}
-                onHighlight={() => {
-                  keyboardMoveRef.current = false;
-                  setHighlightIndex(i);
-                }}
-              />
-            ))
+            sections.map((section, s) => {
+              const options = section.connections.map((c, i) => {
+                const index = sectionStarts[s] + i;
+                const { id } = rows[index];
+                return (
+                  <ConnectionRow
+                    key={id}
+                    optionId={id}
+                    conn={c}
+                    isConnected={c.status === 'connected'}
+                    isPinned={pinnedIds.has(c.id)}
+                    isHighlighted={index === highlight}
+                    underHeader={section.label !== null}
+                    onSelect={handleSelect}
+                    onDisconnect={onDisconnect}
+                    onOpenMenu={(anchor) => openRowMenu(c, anchor)}
+                    onHighlight={() => {
+                      keyboardMoveRef.current = false;
+                      setHighlightIndex(index);
+                    }}
+                  />
+                );
+              });
+              // A search is one flat list: the options sit straight in the listbox.
+              if (section.label === null) return options;
+              const headerId = `${baseId}-section-${section.id}`;
+              return (
+                <div key={section.id} role="group" aria-labelledby={headerId} data-section={section.id}>
+                  <div
+                    id={headerId}
+                    // A listbox group owns options only; the header is its name.
+                    role="presentation"
+                    style={{
+                      position: 'sticky',
+                      top: 0,
+                      zIndex: 1,
+                      height: SECTION_HEADER_HEIGHT,
+                      boxSizing: 'border-box',
+                      padding: '0 12px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: T.gapXs,
+                      background: T.surfaceRaised,
+                      borderBottom: `1px solid ${T.border}`,
+                      fontSize: T.fsXs,
+                      fontWeight: 600,
+                      color: T.textMuted,
+                    }}
+                  >
+                    <span>{section.label}</span>{' '}
+                    <span style={{ fontWeight: 400 }}>{section.connections.length}</span>
+                  </div>
+                  {options}
+                </div>
+              );
+            })
           )}
         </div>
         {/*
@@ -749,7 +816,7 @@ export function ConnectionSwitcher({
           py={5}
           justify="space-between"
           wrap="nowrap"
-          style={{ borderTop: `1px solid ${T.border}`, background: T.surfaceRaised }}
+          style={{ flexShrink: 0, borderTop: `1px solid ${T.border}`, background: T.surfaceRaised }}
         >
           {onAdd ? (
             <Button
