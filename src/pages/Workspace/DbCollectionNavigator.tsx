@@ -717,6 +717,7 @@ export function DbCollectionNavigator({
 
   const reconnect = React.useCallback((id: string) => {
     void api.mongo.connect(id).catch((err) => logFailure('reconnect', err));
+    markConnectionUsed(id);
   }, []);
 
   const retryDatabases = React.useCallback((cid: string) => void loadDbs(cid), [loadDbs]);

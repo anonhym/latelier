@@ -23,12 +23,12 @@ branch `prototype/multi-connection`; variant BS won.
 
 - Remove the single-active policy from `MongoPool` so several Connections stay connected.
 - A Cancel action on a Connection that is still connecting.
-- One navigator root per Connection, as an accordion: one root expanded at a time.
+- One navigator root per Connection in use (open, with a tab, or pinned: §4.2), as an accordion: one root expanded at a time.
 - The Connection's colour as a spine down its navigator section and its strip header.
 - One shared tab strip, tabs grouped by Connection behind a named header; drag is constrained
   inside a group.
 - Dormant Connections: restored tabs and a greyed root with no data.
-- Disconnect confirms, closes that Connection's tabs, and leaves its root dimmed in the closed section.
+- Disconnect confirms, closes that Connection's tabs, and removes its root, unless the Connection is pinned: a pinned one keeps it below the rule.
 - Read-only marker on the tab and on the root.
 - A failed connect surfaces on the root, with Retry, and closes nothing.
 - Retire `ui.workspace.activeConnectionId`.
@@ -452,7 +452,7 @@ teardown.
 
 ## 13. Amendment — the header, the Switcher's trigger, and its rows
 
-> **Accepted, not built.** It supersedes the parts of §4.4 and §4.6 it names. The decision is recorded in the 2026-11-13 amendments to [ADR 0006](../docs/adr/0006-multi-connection-data-view.md) and [ADR 0001](../docs/adr/0001-data-view-home-connection-switcher.md).
+> **Implemented**, the Connection header and the title-bar breadcrumb gone again since 2026-12-18 ([W01 §16](./W01-workspace-shell.md)). It supersedes the parts of §4.4 and §4.6 it names. The decision is recorded in the 2026-11-13 amendments to [ADR 0006](../docs/adr/0006-multi-connection-data-view.md) and [ADR 0001](../docs/adr/0001-data-view-home-connection-switcher.md).
 
 ### 13.1 The Connection header is always drawn
 
@@ -469,8 +469,8 @@ teardown.
 
 > Amended on 2026-12-18 by [W01 §16.5](./W01-workspace-shell.md): the breadcrumb is gone from the title bar, and the Switcher's trigger moves to the navigator.
 
-- The Switcher's one trigger is `+ Open connection`, a full-width row above the navigator tree in Databases mode (accessible name `Open connection`), with a magnifier at its right. It is the same popover as before, anchored there. It never names a Connection.
-- The Focused Tab's Connection is stated by the status bar ([W01 §14.6](./W01-workspace-shell.md)) and by the dot on each tab. With no tab in front the status bar names none; the canvas says which Connection is open. `Select a connection` remains only on the empty state's own button, for the state it describes: saved Connections, none open.
+- The Switcher's trigger is `+ Open connection`, a full-width row above the navigator tree in Databases mode (accessible name `Open connection`), with a magnifier at its right. It is the same popover as before, anchored there. It never names a Connection.
+- The Focused Tab's Connection is stated by the status bar ([W01 §14.6](./W01-workspace-shell.md)) and by the dot on each tab. With no tab in front the status bar names none; the canvas says which Connection is open. Two buttons open the same list where nothing is open: `Select a connection` on the empty canvas, and `Open a connection` in a navigator with no root ([W01 §16.3](./W01-workspace-shell.md)).
 - Choosing a row connects it and reveals its root in the navigator.
 
 ### 13.3 Switcher rows
@@ -478,10 +478,10 @@ teardown.
 Supersedes the inline icon actions of §4.6's row content (the rest of that bullet, the version badge and pins, stands).
 
 - The four unlabelled icons side by side (manage, disconnect, edit, delete) are replaced by **one `⋯`** on hover or focus, opening: `Open server overview`, `Edit…`, `Disconnect`, `Copy connection string`, then after a divider `Delete…`. Delete sat one slip of the pointer from Edit inside a control meant for quick switching; it keeps its type-the-name confirmation ([ADR 0013](../docs/adr/0013-destructive-friction.md)).
-- **Sections** (amended on 2026-12-28). With an empty search the list has up to three sections, each a header with its count that stays in view while its rows scroll: **Pinned**; **Recent**, the five most recently used Connections that are not pinned; and **All, A to Z**, every saved Connection, those of the first two included, so it is always the complete list. A section with no row is not drawn. A Connection never used is not in Recent. Pinned and All are sorted by name with `localeCompare`, then by host, so `Master1` and `master1` keep their places; Recent by last use, newest first, and opening a Connection moves it there at once.
+- **Sections** (amended on 2026-12-28). With an empty search the list has up to three sections, each a header with its count that stays in view while its rows scroll: **Pinned**; **Recent**, the five most recently used Connections that are not pinned; and **All, A to Z**, every saved Connection, those of the first two included, so it is always the complete list. A section with no row is not drawn. A Connection never used is not in Recent. Pinned and All are sorted by name with `localeCompare`, then by host, so `Master1` and `master1` keep their places; Recent by last use, newest first, and opening an unpinned Connection, reconnecting and retrying included, moves it to the top at once.
 - **Searching** drops the sections: one flat list of the matches, sorted as All is, each Connection once.
 - **Columns** (amended on 2026-12-28; replaces the one-line `● {name} — {host}` row). A dot in the Connection's colour, filled while it is open, connecting or failed and a hollow ring once it is closed, as on its navigator root; the name (with the shared marker before it and the Family after it); the host, whose tooltip adds `· MongoDB {version}` while connected (in the column itself it would be cut off after any real host name); the status word; the read-only badge; the pin; and a slot for the `⋯`. Each column starts at the same place on every row, and highlighting a row moves none of them.
-- **Status word.** `Connected`, `Connecting`, `Failed`, `Connect ↵` on the highlighted row of one that is not open, and nothing on any other closed row: the ring says it, and the row's description says "Not connected" to assistive technology.
+- **Status word.** `Connected`, `Connecting`, `Failed`, `Connect ↵` on the highlighted row of one that is not open (a failed one included, since that is what ↵ does), and nothing on any other closed row: the ring says it, and the row's description says "Not connected" to assistive technology.
 - **Rows, not Connections, are what the keyboard walks.** A Connection listed twice is two options with two ids. The listbox holds a `group` per section, named by its header; the header is not an option. Arrowing up to a row never leaves it under the pinned header.
 - The popover is 460px wide; the list is at most 520px high, and never so high that the footer leaves the window.
 - The keyboard path is unchanged: `↑↓`, `↵` connect, `⌘↵` manage, `⌫` disconnect, `⌘E` the table. Shift+F10 or the ContextMenu key opens the row's `⋯`.
@@ -495,28 +495,30 @@ Supersedes the inline icon actions of §4.6's row content (the rest of that bull
 
 ### 13.5 A Connection that stops answering
 
-§2's "drops on its own → Dormant" is the contract: a server that stops answering turns its Connection Dormant, in the title bar, the navigator and the status bar, within one heartbeat plus the pool's grace window, without waiting for the user's next query.
+§2's "drops on its own → Dormant" is the contract: a server that stops answering turns its Connection Dormant (Saved when it has no tab, §2), in the title bar, the navigator and the status bar, within one heartbeat plus the pool's grace window, without waiting for the user's next query.
 
 ### 13.6 Acceptance criteria
+
+The criteria on the strip's Connection header and its groups held until 2026-12-18, when [W01 §16](./W01-workspace-shell.md) removed the header.
 
 - The strip draws the Connection header with tabs of one Connection open, and a header per group with two.
 - Closing the second Connection's last tab leaves a collapsed group collapsed behind its header; its header opens it.
 - A tab of a Read-Only Connection carries the marker, under its group's colour rule.
-- The breadcrumb's first segment opens the Switcher; no other Switcher trigger is in the title bar.
+- `+ Open connection` above the navigator opens the Switcher; no Switcher trigger is in the title bar.
 - With an empty search the Switcher lists Pinned, Recent (at most five, none pinned) and All, A to Z with every Connection; an empty section is not drawn, and a search shows each match once.
-- Opening a Connection puts it first in Recent the next time the list opens.
+- Opening an unpinned Connection, from wherever, puts it first in Recent the next time the list opens.
 - A Connection listed in two sections is two options with different ids; `aria-activedescendant` names exactly one, and that row is clear of the sticky header.
 - The host, status, read-only and pin columns line up across rows, highlighted or not.
 - No row reads `Dormant`.
 - A Switcher row shows no inline action icons; its `⋯` lists the five actions, Delete last after a divider.
 - Delete from the `⋯` opens the type-the-name confirmation.
 - The Connections table has `+ New` and `Import ▾` in its header; the bulk bar appears on the first check and leaves on the last uncheck.
-- Stopping a connected server turns its Connection Dormant with no user action.
+- Stopping a connected server turns its Connection Dormant, or Saved when it has no tab, with no user action.
 
 ### 13.7 Test cases
 
 - **Component** (`workspace-tab-groups`, `tab-strip`): the header with one Connection and with two, a group collapsing behind it and opening when one of its tabs becomes the Focused Tab; the colour rule and the read-only marker.
-- **Component** (`connection-switcher`): the trigger is the breadcrumb segment; a row has one `⋯` with the five items in order; `⌫`, `⌘↵` and `⌘E` still act; Delete opens its confirmation.
+- **Component** (`connection-switcher`): the trigger is `+ Open connection`; a row has one `⋯` with the five items in order; `⌫`, `⌘↵` and `⌘E` still act; Delete opens its confirmation.
 - **Unit** (`switcher-sections`): the three sections, the cap of five, pinned kept out of Recent, never-used kept out of Recent, the name then host order, the flat search.
 - **Component** (`switcher-sections`): headers and counts, a section left out when empty, unique option ids, the walk through a Connection listed twice, group names, the status words.
 - **E2E** (`navigator-connections-in-use`): after a relaunch, the roots drawn and the ones left out; the highlighted row clear of the sticky header, and the list inside a short window.

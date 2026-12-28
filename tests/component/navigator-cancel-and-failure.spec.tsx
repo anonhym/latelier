@@ -313,7 +313,8 @@ describe('DbCollectionNavigator — a failure surfaces where it happened (X16 §
 
   it('Retry re-attempts the connect for the Connection the error is shown on', async () => {
     const connect = vi.fn(async (id: string) => ({ id, status: 'connecting' as const }));
-    installAtelierMock({ mongo: { connect } });
+    const touchUsed = vi.fn(async (id: string) => ({ id }));
+    installAtelierMock({ mongo: { connect }, conn: { touchUsed } });
     mount({ connections: [PROD, { ...STAGING, status: 'error' }] });
 
     await act(async () => {
@@ -322,6 +323,8 @@ describe('DbCollectionNavigator — a failure surfaces where it happened (X16 §
 
     expect(connect).toHaveBeenCalledTimes(1);
     expect(connect).toHaveBeenCalledWith('c2');
+    // Every way to open a Connection moves it up in the Switcher's Recent.
+    expect(touchUsed).toHaveBeenCalledWith('c2');
   });
 
   it('a failed root shows its error instead of a second, vaguer "nothing to browse"', async () => {

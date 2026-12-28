@@ -59,6 +59,19 @@ describe('DetailPanel Overview', () => {
     expect(await screen.findByText('Connect')).toBeTruthy();
   });
 
+  it('Connect also marks the Connection as just used, so it leads the Switcher\'s Recent', async () => {
+    const connect = vi.fn(async (id: string) => ({ id, status: 'connecting' as const }));
+    const touchUsed = vi.fn(async (id: string) => ({ id }));
+    installAtelierMock({
+      mongo: { status: async (id) => ({ id, status: 'disconnected' }), connect },
+      conn: { touchUsed },
+    });
+    renderDetail({ ...baseConn, status: 'unknown' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    expect(connect).toHaveBeenCalledWith(baseConn.id);
+    expect(touchUsed).toHaveBeenCalledWith(baseConn.id);
+  });
+
   it('loads serverInfo when connected and renders version', async () => {
     installAtelierMock({
       mongo: {

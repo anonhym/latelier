@@ -51,7 +51,7 @@ A lightweight popup, opened from `+ Open connection` above the navigator, that l
 _Avoid_: database picker
 
 **Location Bar**:
-The breadcrumb in the title bar — Connection, Database, Collection — stating the Focused Tab's identity once. Each segment opens a list of its siblings; the first opens the Connection Switcher.
+The breadcrumb in the title bar — Connection, Database, Collection — stating the Focused Tab's identity once. Each segment opens a list of its siblings; the first opens the Connection Switcher. Removed on 2026-12-18: the status bar now names the Focused Tab's Connection.
 _Avoid_: switcher pill, header breadcrumb
 
 **Status Bar**:

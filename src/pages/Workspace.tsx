@@ -1898,7 +1898,7 @@ function WorkspaceInner() {
     connections,
     revealConnection: (id) => {
       changeSidebarMode('databases');
-      // A Saved Connection (closed, no tab) has no root to reveal (X16 §4.2): its server
+      // A Saved Connection (closed, no tab) has no root to reveal unless pinned (X16 §4.2): its server
       // overview tab gives it one, and shows it as not connected with its own Connect.
       const status = connectionsRef.current.find((c) => c.id === id)?.status;
       const hasRoot = status === 'connected' || status === 'connecting' || status === 'error' || connectionsWithTabs.has(id);
