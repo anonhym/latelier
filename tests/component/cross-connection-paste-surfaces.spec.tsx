@@ -118,10 +118,12 @@ function paste(target: Element, text: string): Event {
 const strip = () => screen.queryByTestId('paste-warning-strip');
 const pastedId = `{ _id: ObjectId("${ID}") }`;
 
+// The strip appears before the Connection names load, so wait for its text, not only for the strip.
 async function expectWarned() {
-  await waitFor(() => expect(strip()).not.toBeNull());
-  expect(strip()!.textContent).toContain('Copied from Client A · shop.orders.');
-  expect(strip()!.textContent).toContain('This tab is on Client B.');
+  await waitFor(() => {
+    expect(strip()?.textContent).toContain('Copied from Client A · shop.orders.');
+    expect(strip()?.textContent).toContain('This tab is on Client B.');
+  });
 }
 
 /** Lets the paste's async preference read settle, then says nothing showed. */
