@@ -21,17 +21,20 @@ export async function stubOpenDialog(app: ElectronApplication, filePath: string)
 }
 
 type Atelier = {
-  conn: {
-    create: (input: unknown) => Promise<{ id: string }>;
-    delete: (id: string) => Promise<unknown>;
+  secrets: {
+    status: () => Promise<{ columnKeyProtected: boolean }>;
+    setPlaintextFallback: (enabled: boolean) => Promise<{ enabled: boolean }>;
   };
-  secrets: { setPlaintextFallback: (enabled: boolean) => Promise<{ enabled: boolean }> };
 };
 
 /**
  * Where there is no OS keychain (Linux CI), opt into the plaintext fallback as
  * a user would, so imported passwords are stored and the result has no
  * "Secrets not stored" list. A no-op where the keychain works.
+ *
+ * Asks `secrets.status()` rather than saving a throwaway Connection: the app
+ * may load its list while that one exists, and then never shows the
+ * first-launch screen (#1031).
  */
 export async function allowSecretStorage(app: ElectronApplication, win: Page): Promise<void> {
   // 'Enable' is button 1 in main's plaintext-fallback warning.
@@ -40,32 +43,9 @@ export async function allowSecretStorage(app: ElectronApplication, win: Page): P
   });
   await win.evaluate(async () => {
     const api = (window as unknown as { atelier: Atelier }).atelier;
-    const probe = {
-      name: 'secret-store-probe',
-      color: '#1A6835',
-      connectionType: 'standard',
-      host: '127.0.0.1',
-      port: 27017,
-      authMech: 'scram256',
-      authUsername: 'u',
-      password: 'p',
-      tls: { enabled: false, verify: true },
-      advanced: {
-        connectTimeoutMs: 5000,
-        socketTimeoutMs: 5000,
-        serverSelectionTimeoutMs: 5000,
-        readPreference: 'primary',
-        maxPoolSize: 1,
-        directConnection: true,
-      },
-    };
-    try {
-      const c = await api.conn.create(probe);
-      await api.conn.delete(c.id);
-    } catch (err) {
-      if ((err as { code?: string }).code !== 'SECRETS_UNAVAILABLE') throw err;
-      await api.secrets.setPlaintextFallback(true);
-    }
+    if ((await api.secrets.status()).columnKeyProtected) return;
+    const { enabled } = await api.secrets.setPlaintextFallback(true);
+    if (!enabled) throw new Error('the plaintext fallback was not enabled');
   });
 }
 
