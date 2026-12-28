@@ -135,6 +135,9 @@ describe('UsersTab — render', () => {
     renderTab();
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
 
+    // The picker's options come from listDatabases, a separate request from
+    // user.list, so the listing above says nothing about them being there.
+    await screen.findByRole('option', { name: 'myapp' });
     await userEvent.selectOptions(screen.getByLabelText('Database'), 'myapp');
 
     await waitFor(() => {
