@@ -32,8 +32,21 @@ export class ConnectionSwitcherPage {
   // wrapper adds aria-haspopup="listbox"), not "textbox".
   get searchInput() { return this.win.getByRole('combobox', { name: 'Search connections' }); }
 
+  /**
+   * A Connection's row: the one in All, which lists every Connection once, or
+   * the one search result. With an empty search it can also be in Pinned or
+   * Recent (X16 §13.3); `sectionNames` reads those.
+   */
   item(name: string) {
-    return this.listbox.locator(`[role="option"][aria-label="${name}"]`);
+    const option = `[role="option"][aria-label="${name}"]`;
+    return this.listbox.locator(`:scope > ${option}, :scope > [data-section="all"] > ${option}`);
+  }
+
+  /** The names in one section of the list, top to bottom. */
+  sectionNames(section: 'pinned' | 'recent' | 'all') {
+    return this.listbox
+      .locator(`[data-section="${section}"] [role="option"]`)
+      .evaluateAll((rows) => rows.map((r) => r.getAttribute('aria-label')));
   }
 
   /**

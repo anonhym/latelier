@@ -6,7 +6,7 @@ import { AppShell } from '@mantine/core';
 import { type PanelImperativeHandle } from 'react-resizable-panels';
 import { useWorkspaceTabs } from '../state/workspaceTabs';
 import { reopenClosedTab } from './Workspace/reopenClosedTab';
-import { useConnections, isConnectionActive, isKnownNotConnected } from '../state/connections';
+import { useConnections, isConnectionActive, isKnownNotConnected, markConnectionUsed } from '../state/connections';
 import { setFocusedConnectionId as publishFocusedConnectionId } from '../state/focusedConnection';
 import { publishPaletteCollections } from '../state/paletteCollections';
 import { isSweepPending, sweepConnectionId } from './Workspace/collectionSweep';
@@ -1623,7 +1623,7 @@ function WorkspaceInner() {
   // and Collection. Not guarded on "already connected" — re-clicking retries
   // an errored Connection, and a re-connect must rebuild the client after edits.
   const openConnection = React.useCallback((id: string) => {
-    void api.conn.touchUsed(id).catch((err) => logFailure('marking the connection used', err));
+    markConnectionUsed(id);
     // The status event drives the UI; the log keeps the cause.
     void api.mongo.connect(id).catch((err) => logFailure('connect', err));
   }, []);
@@ -1638,7 +1638,7 @@ function WorkspaceInner() {
         const name = connectionsRef.current.find((c) => c.id === id)?.name ?? 'the connection';
         notify.error(`Could not open ${name}. ${reason}`);
       };
-      void api.conn.touchUsed(id).catch((err) => logFailure('marking the connection used', err));
+      markConnectionUsed(id);
       void api.mongo.connect(id).then(
         (runtime) => {
           if (runtime.status === 'error') fail(runtime.errorMessage ?? 'The connection failed.');
@@ -1898,7 +1898,7 @@ function WorkspaceInner() {
     connections,
     revealConnection: (id) => {
       changeSidebarMode('databases');
-      // A Saved Connection (closed, no tab) has no root to reveal (X16 §4.2): its server
+      // A Saved Connection (closed, no tab) has no root to reveal unless pinned (X16 §4.2): its server
       // overview tab gives it one, and shows it as not connected with its own Connect.
       const status = connectionsRef.current.find((c) => c.id === id)?.status;
       const hasRoot = status === 'connected' || status === 'connecting' || status === 'error' || connectionsWithTabs.has(id);
@@ -2155,6 +2155,7 @@ function WorkspaceInner() {
       }}
     >
       <ShellSection
+        connectionsWithTabs={connectionsWithTabs}
         focusedConnection={focusedConnection}
         switcherProps={switcherProps}
         settings={settings}

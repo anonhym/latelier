@@ -152,3 +152,9 @@ Considered and rejected: keeping the chip always and shrinking it to a dot. The 
 ## Amendment (2026-12-18) — a Disconnected root stays, and the tab strip loses its Connection header
 
 Two lines of the Decision no longer hold. "Disconnect ... removes its navigator root": the root now stays, dimmed, as the Connection's entry in the one list of every saved Connection, and one click on it connects again. "Tabs group by Connection ... behind a named Connection chip" (and the 2026-11-13 amendment that made the chip conditional): the strip draws no header; each tab wears a dot in its Connection's colour and the navigator names the Connection. Tabs are still grouped by Connection, a drag still stays inside its group, and Disconnect still closes that Connection's tabs after a confirmation. Detail in [W01 §16](../../specs/W01-workspace-shell.md).
+
+## Amendment (2026-12-28) — Disconnect removes the root again, unless it is pinned
+
+The 2026-12-18 amendment kept a disconnected root, dimmed, because the navigator had become the one list of every saved Connection. With many saved Connections that list buried the ones in use after every restart. The navigator goes back to the Connections in use, and the original line of the Decision holds again: Disconnect closes the Connection's tabs and removes its root. One exception is new: a pinned Connection keeps its root, dimmed, since pinning is how the user says "keep this one here".
+
+Dormant is unchanged for a Connection with tabs. One that drops on its own with no tab and no pin has nothing to hold a place for, so its root goes too. The complete list is the Switcher's. Detail in [W01 §16.3](../../specs/W01-workspace-shell.md) and [X16 §4.2](../../specs/X16-multi-connection.md).

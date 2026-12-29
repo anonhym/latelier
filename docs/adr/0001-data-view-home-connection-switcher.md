@@ -128,3 +128,11 @@ Two points of this ADR change. The Data View as home, the anchored popover, the 
 ## Amendment (2026-12-18) — the trigger is the navigator's `+ Open connection`
 
 The 2026-11-13 amendment made the breadcrumb's first segment the Switcher's trigger. The title bar no longer carries a breadcrumb: the Focused Tab's Connection is on its tab and in the status bar, and the Switcher opens from `+ Open connection`, a full-width row above the navigator tree in Databases mode. It is still one popover with one list of Connections, the same search-first keyboard contract, and the expanded table behind `⌘E` and `Manage all`. Choosing a row connects it and reveals its root in the navigator. The empty state's `Select a connection` stays as a second entry to the same popover. Detail in [W01 §16.5](../../specs/W01-workspace-shell.md) and [X16 §13.2](../../specs/X16-multi-connection.md).
+
+## Amendment (2026-12-28) — the empty search has sections
+
+The 2026-07-25 prototype findings rejected "grouping instead of search": sections did not earn their vertical space against typing three letters. Two things have changed since. People keep far more Connections than the nine the prototype was judged with, and the navigator no longer lists the ones that are not in use ([W01 §16.3](../../specs/W01-workspace-shell.md)), so the Switcher is now where a closed Connection is found, often by someone who does not remember its name.
+
+**Amended:** with an empty search the list has three sections, Pinned, Recent and All, A to Z. This is grouping as well as search, not instead of it: the field is still always there and still has the focus, and the first keystroke turns the list back into one flat run of matches. All repeats the rows of the other two, so nobody has to look in two places to be sure a Connection is not there. The host moves out of the name's line into a column of its own, which is what tells two similarly-named Connections apart.
+
+What it costs: a Connection can be listed twice, so the keyboard walks rows rather than Connections, and the popover is wider (460px) and taller. Detail in [X16 §13.3](../../specs/X16-multi-connection.md).

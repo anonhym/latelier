@@ -13,9 +13,12 @@ const listeners = new Set<(ids: string[]) => void>();
  */
 export function usePinnedConnections(connections: readonly { id: string }[]): {
   pinnedIds: ReadonlySet<string>;
+  /** The first read has settled, or failed: `pinnedIds` is no longer a placeholder. */
+  loaded: boolean;
   togglePin: (id: string) => Promise<void>;
 } {
   const [stored, setStored] = React.useState<string[]>([]);
+  const [loaded, setLoaded] = React.useState(false);
   // Mirrors `stored` so a toggle reads the latest list even before a re-render.
   const storedRef = React.useRef(stored);
   const apply = React.useCallback((ids: string[]) => {
@@ -41,6 +44,9 @@ export function usePinnedConnections(connections: readonly { id: string }[]): {
         loadFailed.current = true;
         console.warn('[pins] could not load the pinned connections', err);
         notify.error('Could not load pinned connections', { id: 'pins-load-failed' });
+      })
+      .finally(() => {
+        if (active) setLoaded(true);
       });
     listeners.add(apply);
     return () => {
@@ -80,5 +86,5 @@ export function usePinnedConnections(connections: readonly { id: string }[]): {
     [liveIds],
   );
 
-  return { pinnedIds, togglePin };
+  return { pinnedIds, loaded, togglePin };
 }

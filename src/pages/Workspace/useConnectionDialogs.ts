@@ -112,9 +112,17 @@ export function useConnectionDialogs(deps: {
     if (!disconnectTarget) return;
     const { id } = disconnectTarget;
     setDisconnectTarget(null);
+    setDisconnectReturnFocus(null);
+    // The dialog unmounts with the focus in it. The navigator's tree outlives
+    // the root this was opened from, so it takes the keyboard back.
+    if (disconnectReturnFocus) {
+      window.setTimeout(() => {
+        if (document.activeElement === document.body) disconnectReturnFocus.focus();
+      }, 0);
+    }
     void disconnectWithNotify(id);
     void closeTabsForConnection(id, 'Disconnected, but its tabs could not be closed');
-  }, [disconnectTarget, closeTabsForConnection]);
+  }, [disconnectTarget, disconnectReturnFocus, closeTabsForConnection]);
 
   const openAddConnectionModal = React.useCallback(() => setConnectionFormTarget('new'), []);
   const openEditConnectionModal = React.useCallback(

@@ -57,7 +57,11 @@ test('switcher: keyboard-only find-and-switch, and focus returns to the trigger'
     expect(await switcher.describedText('Alpha Cluster')).toMatch(/connected/i);
     expect(await switcher.describedText('Beta Cluster')).toMatch(/not connected/i);
 
-    // ↓ walks and wraps, without focus ever leaving the search field.
+    // ↓ walks and wraps, without focus ever leaving the search field. Alpha
+    // was just used, so it heads Recent and is met again in All.
+    expect(await switcher.sectionNames('recent')).toEqual(['Alpha Cluster']);
+    expect(await switcher.sectionNames('all')).toEqual(['Alpha Cluster', 'Beta Cluster']);
+    await win.keyboard.press('ArrowDown');
     await win.keyboard.press('ArrowDown');
     await expect
       .poll(() => switcher.highlightedName())

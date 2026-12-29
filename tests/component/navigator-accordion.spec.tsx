@@ -62,6 +62,9 @@ const spineOf = (el: HTMLElement) => el.parentElement?.getAttribute('style') ?? 
 
 const tree = () => screen.getByRole('tree');
 
+/** A tab open on Staging: what keeps its root while it has no client. */
+const STAGING_TAB = new Set(['c2']);
+
 afterEach(() => {
   uninstallAtelierMock();
   vi.restoreAllMocks();
@@ -144,6 +147,7 @@ describe('DbCollectionNavigator — an accordion of Connection roots', () => {
     mount({
       // Dormant, not Saved — no live client, but a tab keeps its root.
       connections: [PROD, { ...STAGING, status: 'unknown' }],
+      connectionsWithTabs: STAGING_TAB,
       focusedConnectionId: 'c1',
     });
 
@@ -170,15 +174,17 @@ describe('DbCollectionNavigator — an accordion of Connection roots', () => {
     expect(root('Prod').getAttribute('aria-label')).not.toContain('Read-only');
   });
 
-  it('says a root is not connected in words, not only by its rail', () => {
+  it('leaves "not connected" to the accessible name and the tooltip, not to visible text', () => {
     mockTree();
     mount({
+      connectionsWithTabs: STAGING_TAB,
       connections: [PROD, { ...STAGING, status: 'unknown' }],
     });
 
-    expect(within(root('Staging')).getByText('not connected')).toBeTruthy();
+    expect(within(root('Staging')).queryByText(/not connected/i)).toBeNull();
     expect(root('Staging').getAttribute('aria-label')).toContain('Not connected');
-    expect(within(root('Prod')).queryByText('not connected')).toBeNull();
+    expect(root('Staging').title).toBe('Not connected');
+    expect(root('Prod').getAttribute('aria-label')).not.toContain('Not connected');
   });
 
   it('lists no Databases and no Collections once the Connection loses its live client, however full the cache is', async () => {
@@ -205,6 +211,7 @@ describe('DbCollectionNavigator — an accordion of Connection roots', () => {
     rerender(
       <DbCollectionNavigator
         connections={[PROD, { ...STAGING, status: 'unknown' }]}
+        connectionsWithTabs={STAGING_TAB}
         focusedConnectionId="c2"
         activeDbName={null}
         activeCollection={null}
@@ -227,6 +234,7 @@ describe('DbCollectionNavigator — an accordion of Connection roots', () => {
     });
     mount({
       connections: [{ ...PROD, status: 'unknown' }],
+      connectionsWithTabs: new Set(['c1']),
       focusedConnectionId: 'c1',
     });
 
@@ -614,16 +622,17 @@ describe('DbCollectionNavigator — an accordion of Connection roots', () => {
 // connecting, failed) come first; Dormant and Saved ones follow, dimmed. These
 // cases pin each state down separately, so a section rule that is too eager is
 // as red as one that never fires.
-describe('DbCollectionNavigator — a Saved Connection has a dimmed root', () => {
+describe('DbCollectionNavigator — only a Connection in use has a root', () => {
   /** The names on the roots currently rendered, in order. */
   const rootNames = () =>
     screen.queryAllByTestId('nav-connection').map((r) => r.textContent ?? '');
   const hasRoot = (name: string) => rootNames().some((t) => t.includes(name));
 
-  it('Saved has a dimmed root below the open ones', () => {
+  it('Dormant has a dimmed root below the open ones', () => {
     mockTree();
     mount({
       connections: [{ ...STAGING, status: 'unknown' }, PROD],
+      connectionsWithTabs: STAGING_TAB,
     });
 
     expect(rootNames().map((t) => (t.includes('Prod') ? 'Prod' : 'Staging'))).toEqual(['Prod', 'Staging']);
@@ -652,6 +661,7 @@ describe('DbCollectionNavigator — a Saved Connection has a dimmed root', () =>
     mockTree();
     mount({
       connections: [PROD, { ...STAGING, status: 'unknown' }],
+      connectionsWithTabs: STAGING_TAB,
       focusedConnectionId: 'c2',
     });
 
@@ -662,14 +672,15 @@ describe('DbCollectionNavigator — a Saved Connection has a dimmed root', () =>
     expect(spineOf(root('Staging'))).toContain('var(--atelier-border)');
   });
 
-  // Spec §4.6 — Disconnect closes that Connection's tabs and leaves its root dimmed.
+  // Spec §4.6 — Disconnect closes that Connection's tabs, and its root goes with them.
   // Deliberately a rerender of a live tree rather than a fresh mount: the row
   // list is memoized, and only an in-place prop change can catch a stale
   // dependency list. A remount rebuilds the memo and would pass either way.
-  it('keeps a dimmed root when Disconnect leaves a Connection with no client and no tabs', async () => {
+  it('drops the root when Disconnect leaves a Connection with no client and no tabs', async () => {
     mockTree();
     const { rerender } = mount({
       connections: [PROD, STAGING],
+      connectionsWithTabs: STAGING_TAB,
       focusedConnectionId: 'c2',
     });
     await screen.findByTestId('nav-db-shop');
@@ -679,6 +690,7 @@ describe('DbCollectionNavigator — a Saved Connection has a dimmed root', () =>
     rerender(
       <DbCollectionNavigator
         connections={[PROD, { ...STAGING, status: 'unknown' }]}
+        connectionsWithTabs={new Set()}
         focusedConnectionId={null}
         activeDbName={null}
         activeCollection={null}
@@ -687,8 +699,7 @@ describe('DbCollectionNavigator — a Saved Connection has a dimmed root', () =>
       />,
     );
 
-    expect(hasRoot('Staging')).toBe(true);
-    expect(root('Staging').style.color).toBe('var(--atelier-text-muted)');
+    expect(hasRoot('Staging')).toBe(false);
     expect(hasRoot('Prod')).toBe(true);
   });
 
@@ -697,17 +708,19 @@ describe('DbCollectionNavigator — a Saved Connection has a dimmed root', () =>
   // a client. The same array instance goes into both renders on purpose: it
   // makes the tab set the single moving part, which is what a row memo that
   // forgot to depend on it would sleep through.
-  it('keeps the root when the last tab on a Dormant Connection closes', () => {
+  it('drops the root when the last tab on a Dormant Connection closes', () => {
     mockTree();
     const dormant: ConnectionSummary[] = [PROD, { ...STAGING, status: 'unknown' }];
     const { rerender } = mount({
       connections: dormant,
+      connectionsWithTabs: STAGING_TAB,
     });
     expect(hasRoot('Staging')).toBe(true);
 
     rerender(
       <DbCollectionNavigator
         connections={dormant}
+        connectionsWithTabs={new Set()}
         focusedConnectionId={null}
         activeDbName={null}
         activeCollection={null}
@@ -716,6 +729,6 @@ describe('DbCollectionNavigator — a Saved Connection has a dimmed root', () =>
       />,
     );
 
-    expect(hasRoot('Staging')).toBe(true);
+    expect(hasRoot('Staging')).toBe(false);
   });
 });
