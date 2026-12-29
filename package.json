@@ -54,7 +54,7 @@
     "fonts:fetch": "node scripts/fetch-fonts.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "@mongosh/async-rewriter2": "^2.6.0",
     "better-sqlite3": "^13.2.0",
     "bson": "^7.3.1",
