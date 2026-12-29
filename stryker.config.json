@@ -70,6 +70,8 @@
     "src/hooks/useRovingFocus.ts",
     "src/utils/contextMenuKey.ts",
     "src/state/connectionPins.ts",
+    "src/pages/Workspace/navigatorRoots.ts",
+    "src/features/connections/switcherSections.ts",
     "src/features/connections/welcomeName.ts",
     "src/features/connections/connectionFormState.ts",
     "src/state/closedTabs.ts",

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ConnectionStatus, ConnectionSummary } from '@shared/types';
 import type { IpcError } from '@shared/ipc';
 import { api, isIpcError } from '../api/atelier';
+import { logFailure } from '../utils/rendererLog';
 
 // Pool emits ConnectionStatus, which lacks the 'unknown' value the sidebar
 // uses to mark "never connected this session". Mirror the same mapping that
@@ -53,6 +54,17 @@ const connectionsChanged = new EventTarget();
 
 export function notifyConnectionsChanged(): void {
   connectionsChanged.dispatchEvent(new Event('changed'));
+}
+
+// Main stamps `lastUsedAt` when a Connection is opened, and the lists here
+// would only learn of it on the next refetch. They are told directly, so the
+// Switcher's Recent section is right the next time it opens.
+const connectionUsed = new EventTarget();
+
+/** Records that the user opened a Connection, in main and in every mounted list. */
+export function markConnectionUsed(id: string): void {
+  connectionUsed.dispatchEvent(new CustomEvent('used', { detail: { id, at: new Date().toISOString() } }));
+  void api.conn.touchUsed(id).catch((err) => logFailure('marking the connection used', err));
 }
 
 export interface ConnectionsState {
@@ -133,6 +145,17 @@ export function useConnections(): ConnectionsState {
       });
     });
     return off;
+  }, []);
+
+  // Patched in place: the array's order is the navigator's, and opening a
+  // Connection must not move the roots around under the pointer.
+  useEffect(() => {
+    const onUsed = (e: Event) => {
+      const { id, at } = (e as CustomEvent<{ id: string; at: string }>).detail;
+      setConnections((cs) => cs.map((c) => (c.id === id ? { ...c, lastUsedAt: at } : c)));
+    };
+    connectionUsed.addEventListener('used', onUsed);
+    return () => connectionUsed.removeEventListener('used', onUsed);
   }, []);
 
   const removeLocal = useCallback((id: string) => {

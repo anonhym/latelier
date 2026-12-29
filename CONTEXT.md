@@ -43,15 +43,15 @@ The view within a Collection tab showing the collection's *observed shape* (the 
 _Avoid_: schema (unqualified — that is the PostgreSQL level; this view's section is the *sampled schema*), info, overview (collides with the server tab's section of that name)
 
 **Data View** (a.k.a. **Workspace**):
-The tabbed, IDE-like screen where the user browses Databases/Collections and runs queries. It holds one navigator root per Open Connection, and one tab strip whose tabs may belong to different Connections.
+The tabbed, IDE-like screen where the user browses Databases/Collections and runs queries. It holds one navigator root per Connection in use (open, Dormant or pinned), and one tab strip whose tabs may belong to different Connections.
 _Avoid_: editor, explorer
 
 **Connection Switcher**:
-A lightweight popup, opened from the first segment of the Location Bar, that lists saved Connections and opens the full Connections table ("Manage connections"), where adding, importing and exporting live — the entry point that replaces bouncing out to a separate connections screen.
+A lightweight popup, opened from `+ Open connection` above the navigator, that lists every saved Connection (Pinned, Recent, then All) and opens the full Connections table ("Manage connections"), where adding, importing and exporting live — the entry point that replaces bouncing out to a separate connections screen.
 _Avoid_: database picker
 
 **Location Bar**:
-The breadcrumb in the title bar — Connection, Database, Collection — stating the Focused Tab's identity once. Each segment opens a list of its siblings; the first opens the Connection Switcher.
+The breadcrumb in the title bar — Connection, Database, Collection — stating the Focused Tab's identity once. Each segment opens a list of its siblings; the first opens the Connection Switcher. Removed on 2026-12-18: the status bar now names the Focused Tab's Connection.
 _Avoid_: switcher pill, header breadcrumb
 
 **Status Bar**:
@@ -73,7 +73,7 @@ A Connection with a live client, browsable in the Data View. Several Connections
 _Avoid_: active connection (retired — there is no longer a single one), current connection
 
 **Dormant Connection**:
-A Connection the Data View is holding a place for — it has tabs and a navigator root, but no live client. Produced by a launch restore, or by a Connection dropping on its own (network loss, server restart) — never by an explicit disconnect, which removes the Connection from the Data View entirely. A Dormant Connection shows no Databases, no Collections and no documents; one click on its root or one of its tabs wakes it into an Open Connection.
+A Connection the Data View is holding a place for — it has tabs and a navigator root, but no live client. Produced by a launch restore, or by a Connection dropping on its own (network loss, server restart) — never by an explicit disconnect, which removes the Connection from the Data View entirely (a pinned one keeps its navigator root). A Dormant Connection shows no Databases, no Collections and no documents; one click on its root or one of its tabs wakes it into an Open Connection.
 _Avoid_: greyed connection, stale connection, cached connection
 
 **Focused Tab**:

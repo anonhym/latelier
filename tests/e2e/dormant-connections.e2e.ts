@@ -131,7 +131,7 @@ test('quit + relaunch: every tab returns, only the Focused Tab Connection connec
 
       // The other two never connect — Dormant. `data-dormant="true"` is the
       // tab strip's e2e-reliable signal (TabStrip.tsx); the navigator root's
-      // own "not connected" ghost text is the same fact on the sidebar side.
+      // accessible name is the same fact on the sidebar side.
       await expect(win.getByRole('tab', { name: /coll-a/ })).toHaveAttribute(
         'data-dormant',
         'true',
@@ -145,12 +145,10 @@ test('quit + relaunch: every tab returns, only the Focused Tab Connection connec
       await expectStatusDot(win, ids.alpha.name, 'unknown');
       await expectStatusDot(win, ids.gamma.name, 'unknown');
 
-      const alphaRoot = win.locator(`[data-connection-id="${ids.alpha.id}"]`);
-      const gammaRoot = win.locator(`[data-connection-id="${ids.gamma.id}"]`);
-      const betaRoot = win.locator(`[data-connection-id="${ids.beta.id}"]`);
-      await expect(alphaRoot.getByText('not connected')).toBeVisible();
-      await expect(gammaRoot.getByText('not connected')).toBeVisible();
-      await expect(betaRoot.getByText('not connected')).toHaveCount(0);
+      const ws = new WorkspacePage(win);
+      await expect(ws.navigatorConnection(ids.alpha.id)).toHaveAccessibleName(/Not connected/);
+      await expect(ws.navigatorConnection(ids.gamma.id)).toHaveAccessibleName(/Not connected/);
+      await expect(ws.navigatorConnection(ids.beta.id)).toHaveAccessibleName(/^Dormant Beta\. Connected/);
     });
   } finally {
     fs.rmSync(userDataDir, { recursive: true, force: true });

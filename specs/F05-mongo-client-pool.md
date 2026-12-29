@@ -51,7 +51,7 @@ export class MongoPool {
     private log: Logger,
   );
 
-  /** Lazily connects if needed. Returns client or throws. */
+  /** Lazily connects if needed, but not after the user's Disconnect (X16 §4.3). Returns client or throws. */
   getClient(connectionId: string): Promise<MongoClient>;
 
   /** Convenience: getClient().db(dbName ?? default_db). */

@@ -8,7 +8,7 @@
 > model this spec assumes throughout: the "one connection browsed at a time" policy,
 > `browsingConnectionId` (§1b), `MongoPool`'s single-active-connection preemption loop, and
 > `tabs.closeAll()` (renamed `closeForConnection`, now scoped to one Connection's tabs). The
-> navigator renders **one root per Connection** as an accordion — see X16 §4.2. §1b in full, the
+> navigator renders **one root per Connection in use** as an accordion — see X16 §4.2. §1b in full, the
 > "Connection dropdown" row and "Multi-connection drawer... stays deferred" bullet below describe
 > the pre-X16 behavior and are historical. Row/menu/keyboard/context-menu content in §2–§13 is
 > otherwise unaffected and still accurate.
@@ -34,7 +34,7 @@ Snapshot of what's currently shipped in `src/pages/Workspace/DbCollectionNavigat
 | Persistent connection-expanded state                | ✅ live         | `prefs.set('ui.workspace.navigator.connExpanded:<id>', …)` |
 | Skeleton placeholders                               | ✅ live         | §8; simple greyed pills, not count-sized |
 | Clean-slate on connection switch                    | ✅ live         | §1b (new this iteration)           |
-| Connection dropdown (switch-to-other-connection)    | superseded     | See [X16](./X16-multi-connection.md) — shipped as one navigator root per Connection, not a dropdown |
+| Connection dropdown (switch-to-other-connection)    | superseded     | See [X16](./X16-multi-connection.md) — shipped as one navigator root per Connection in use, not a dropdown |
 | Inline error card per-DB (`listCollections` failure)| ❌ not built    | §8; only top-level `listDatabases` error is surfaced |
 | Sub-specs W02a / W02b / W02c / W02d                 | ❌ not authored | §13                                |
 | IPC: create / drop / rename collection, drop database, modify | ✅ live | §12; shipped as `collection:create`, `collection:drop`, `collection:rename`, `database:drop` and `collection:modify` rather than the `mongo:*` names below |
@@ -532,7 +532,7 @@ Documented so reviewers don't reopen these:
 - **RBAC gating** (`hasWriteActionsDisabled`, `canEditCollection`, `canDeleteDatabase`). Mongo-lab has no read-only preference and no role model. All destructive actions in §5 are always enabled (subject to their IPC existing).
 - **Per-item `colorCode`** on DB/collection rows. The connection dot is the only color affordance.
 - **Virtualized list.** Defer indefinitely; pure-flex layout (§1a of the redesign analysis) is simpler and sufficient.
-- **Multi-connection drawer.** Unchanged from v1 — stays deferred *as originally scoped here*. Shipped instead as one navigator root per Connection; see [X16](./X16-multi-connection.md).
+- **Multi-connection drawer.** Unchanged from v1 — stays deferred *as originally scoped here*. Shipped instead as one navigator root per Connection in use; see [X16](./X16-multi-connection.md).
 - **MongoDB shell, performance metrics, query insights, cluster overview.** Compass-only; do not port.
 - **Modify view in an aggregation tab.** Modify view edits the pipeline as JSON in a textarea dialog; editing it stage by stage in the aggregation builder is a later enhancement, not planned here.
 

@@ -111,6 +111,19 @@ describe('a latelier:// link on the Workspace', () => {
     expect(m.error).not.toHaveBeenCalled();
   });
 
+  it('gives a pinned closed Connection its server overview too, though it already has a root, and does not connect it', async () => {
+    const m = mountWithLink(
+      { kind: 'connection', connectionId: CLOSED_ID },
+      { prefs: { 'ui.connections.pinned': [CLOSED_ID] } },
+    );
+    await waitFor(() => expect(m.openServer).toHaveBeenCalledWith({ connectionId: CLOSED_ID }));
+    const item = await screen.findByRole('treeitem', { name: /Archive.*Not connected.*Pinned/ });
+    await waitFor(() => expect(item.getAttribute('aria-expanded')).toBe('true'));
+    expect(screen.getAllByRole('treeitem', { name: /Archive/ })).toHaveLength(1);
+    expect(m.connect).not.toHaveBeenCalled();
+    expect(m.error).not.toHaveBeenCalled();
+  });
+
   it('reveals an open Connection in the navigator, with no tab opened for it', async () => {
     const m = mountWithLink({ kind: 'connection', connectionId: OPEN_ID });
     const item = await screen.findByRole('treeitem', { name: /Shop/ });
