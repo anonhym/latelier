@@ -169,7 +169,7 @@ describe('pinned connections', () => {
     await waitFor(() => expect(tableNames()).toEqual(['Charlie', 'Alpha', 'Bravo']));
   });
 
-  it('the switcher lists a pinned connection first', async () => {
+  it('the switcher lists a pinned connection first, and again in All', async () => {
     installAtelierMock({ prefs: { get: async () => ['c2'] as never } });
     renderSwitcher(CONNS);
 
@@ -179,6 +179,7 @@ describe('pinned connections', () => {
       expect(within(listbox).getAllByRole('option').map((o) => o.getAttribute('aria-label'))).toEqual([
         'Bravo',
         'Alpha',
+        'Bravo',
         'Charlie',
       ]),
     );
@@ -201,15 +202,14 @@ describe('server version badge', () => {
     expect(screen.getAllByText(/^v\d/)).toHaveLength(1);
   });
 
-  it('shows it in the switcher rows by the same rule', async () => {
+  it('puts it in the host tooltip of the switcher rows by the same rule', async () => {
     installAtelierMock();
     renderSwitcher(VERSIONED);
 
     fireEvent.click(screen.getByRole('button', { name: 'Open connection' }));
     const listbox = await screen.findByRole('listbox', { name: 'Connections' });
-    // One line per row now: the version closes the muted "— host · v…" run.
-    expect(within(listbox).getByText(/ · v7\.0\.5$/)).toBeTruthy();
-    expect(within(listbox).queryByText(/v6\.0\.1/)).toBeNull();
-    expect(within(listbox).getAllByText(/ · v\d/)).toHaveLength(1);
+    expect(within(listbox).getByTitle(/ · MongoDB 7\.0\.5$/)).toBeTruthy();
+    expect(within(listbox).queryByTitle(/6\.0\.1/)).toBeNull();
+    expect(within(listbox).getAllByTitle(/ · MongoDB/)).toHaveLength(1);
   });
 });

@@ -313,7 +313,8 @@ describe('DbCollectionNavigator — a failure surfaces where it happened (X16 §
 
   it('Retry re-attempts the connect for the Connection the error is shown on', async () => {
     const connect = vi.fn(async (id: string) => ({ id, status: 'connecting' as const }));
-    installAtelierMock({ mongo: { connect } });
+    const touchUsed = vi.fn(async (id: string) => ({ id }));
+    installAtelierMock({ mongo: { connect }, conn: { touchUsed } });
     mount({ connections: [PROD, { ...STAGING, status: 'error' }] });
 
     await act(async () => {
@@ -322,6 +323,8 @@ describe('DbCollectionNavigator — a failure surfaces where it happened (X16 §
 
     expect(connect).toHaveBeenCalledTimes(1);
     expect(connect).toHaveBeenCalledWith('c2');
+    // Every way to open a Connection moves it up in the Switcher's Recent.
+    expect(touchUsed).toHaveBeenCalledWith('c2');
   });
 
   it('a failed root shows its error instead of a second, vaguer "nothing to browse"', async () => {
@@ -358,6 +361,25 @@ describe('DbCollectionNavigator — a failure surfaces where it happened (X16 §
       screen.getByRole('button', { name: 'Retry loading databases for Staging' }),
     ).toBeTruthy();
     expect(rootsAndFailuresInOrder()).toEqual(['root:c1', 'root:c2', 'failure:c2']);
+  });
+
+  it('a listing refused after a Disconnect does not stop the list loading on the next connect (#870)', async () => {
+    const stream = statusStream();
+    const listDatabases = vi.fn(async () => [{ name: 'shop', sizeOnDisk: 0, empty: false }]);
+    listDatabases.mockRejectedValueOnce({ code: 'DB_ERROR', message: 'The connection is closed.' });
+    installAtelierMock({
+      meta: { listDatabases, listCollections: async () => colls('orders') },
+      mongo: { onStatus: stream.onStatus },
+    });
+    mount({ connections: [PROD, STAGING], focusedConnectionId: 'c2' });
+    await waitFor(() => expect(failuresByConnection().c2).toContain('The connection is closed.'));
+
+    await stream.emit({ id: 'c2', status: 'disconnected' });
+    await stream.emit({ id: 'c2', status: 'connected' });
+
+    expect(await screen.findByText('shop')).toBeTruthy();
+    expect(failuresByConnection()).toEqual({});
+    expect(listDatabases).toHaveBeenCalledTimes(2);
   });
 
   // #66 — a failure row is a placeholder (like a skeleton or an empty

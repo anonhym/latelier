@@ -40,6 +40,8 @@ export interface ShellSectionProps {
   setShellOpen: React.Dispatch<React.SetStateAction<boolean>>;
   tabs: WorkspaceTabsState;
   connections: ConnectionSummary[];
+  /** Connections with a tab of any kind open. */
+  connectionsWithTabs: ReadonlySet<string>;
   /** True until the first Connections list arrives: an empty list then is not "none saved". */
   connectionsLoading: boolean;
   active: WorkspaceTab | null;
@@ -87,6 +89,7 @@ export function ShellSection({
   setShellOpen,
   tabs,
   connections,
+  connectionsWithTabs,
   connectionsLoading,
   active,
   scratchConnectionId,
@@ -178,6 +181,12 @@ export function ShellSection({
   };
 
   const openCollections = React.useMemo(() => tabs.tabs.filter((t) => t.kind === 'collection'), [tabs.tabs]);
+  // Connect, then land on that Connection's root so the next keys walk its databases.
+  const switchAndReveal = (id: string) => {
+    switcherProps.onSwitch(id);
+    navigatorData.dispatch({ type: 'expandedConnSet', id });
+    setNavigatorRevealRequest({ connectionId: id });
+  };
   // Nothing saved: the welcome canvas fills the window (C03 §13.1). Its bar
   // keeps the search field and Settings; there is no tab strip or navigator
   // around nothing.
@@ -241,18 +250,15 @@ export function ShellSection({
                 <ConnectionSwitcher
                   {...switcherProps}
                   variant="nav"
-                  // Connect, then land on that Connection's root so the next keys walk its databases.
-                  onSwitch={(id) => {
-                    switcherProps.onSwitch(id);
-                    navigatorData.dispatch({ type: 'expandedConnSet', id });
-                    setNavigatorRevealRequest({ connectionId: id });
-                  }}
+                  onSwitch={switchAndReveal}
                 />
               </div>
               {/* The navigator sizes itself to `height: 100%`: this box is what that resolves against. */}
               <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
               <DbCollectionNavigator
                 connections={connections}
+                connectionsWithTabs={tabs.loading ? undefined : connectionsWithTabs}
+                emptyAction={<ConnectionSwitcher {...switcherProps} variant="hint" onSwitch={switchAndReveal} />}
                 focusedConnectionId={focusedConnection?.id ?? null}
                 activeDbName={active?.dbName ?? null}
                 activeCollection={active?.collection ?? null}

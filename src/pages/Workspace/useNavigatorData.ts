@@ -187,6 +187,9 @@ export function useNavigatorStatusSync(
         sawDisconnectRef.current.add(runtime.id);
       } else if (runtime.status === 'connected') {
         dispatch({ type: 'expandedConnSetIfNull', id: runtime.id });
+        // A listing refused because the Connection was closed says nothing
+        // about the new one, and left in place it would stop the list loading.
+        dispatch({ type: 'dbsErrorClear', id: runtime.id });
         if (sawDisconnectRef.current.has(runtime.id)) {
           const snapshot = ownGet(expandedRef.current ?? {}, runtime.id) ?? {};
           for (const db of Object.keys(snapshot).filter((d) => snapshot[d])) {

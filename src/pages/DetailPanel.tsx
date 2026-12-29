@@ -5,6 +5,7 @@ import { I } from '../icons';
 import { Button, Table, UnstyledButton, VisuallyHidden } from '@mantine/core';
 import { api, isIpcError } from '../api/atelier';
 import { logFailure } from '../utils/rendererLog';
+import { markConnectionUsed } from '../state/connections';
 import { notify } from '../theme/notifications';
 import { disconnectConnection } from '../features/connections/disconnectConnection';
 import type {
@@ -160,6 +161,7 @@ function OverviewTab({ conn, runtime }: {
               onClick={() => {
                 // The status event updates the UI; the log keeps the cause.
                 void api.mongo.connect(conn.id).catch((err) => logFailure('connect', err));
+                markConnectionUsed(conn.id);
               }}
             >
               {hasError ? 'Retry' : 'Connect'}

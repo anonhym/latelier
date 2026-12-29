@@ -175,6 +175,13 @@ async function openSwitcher() {
   return screen.findByRole('listbox', { name: 'Connections' });
 }
 
+/** Walks ↓ from wherever the highlight is until it stands on `name`. */
+async function highlightRow(name: string): Promise<void> {
+  const rows = within(screen.getByRole('listbox', { name: 'Connections' })).getAllByRole('option').length;
+  for (let i = 0; i < rows && highlightedName() !== name; i += 1) await userEvent.keyboard('{ArrowDown}');
+  expect(highlightedName()).toBe(name);
+}
+
 function searchField() {
   // `combobox`, not `textbox`: the search field drives the listbox through
   // `aria-activedescendant`, and the role is what makes screen readers
@@ -710,8 +717,7 @@ describe('ConnectionSwitcher — add/edit', () => {
     mount({ mongo: { connect }, conn: { get: getSpy as never } });
 
     await openSwitcher();
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
-    expect(highlightedName()).toBe('Staging');
+    await highlightRow('Staging');
     await rowAction('Staging', 'Edit…');
 
     expect(getSpy).toHaveBeenCalledWith('c3');
@@ -729,9 +735,9 @@ describe('ConnectionSwitcher — add/edit', () => {
     mount({ mongo: { connect }, conn: { get: async () => CANNED_STAGING } });
 
     await openSwitcher();
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
-    expect(highlightedName()).toBe('Staging');
-    // search field → the highlighted row's ⋯, the first tab stop.
+    await highlightRow('Staging');
+    // search field → the connecting row's Cancel → the highlighted row's ⋯.
+    await userEvent.tab();
     await userEvent.tab();
     expect(screen.getByRole('button', { name: 'Actions for Staging' })).toBe(document.activeElement);
 
@@ -783,7 +789,7 @@ describe('ConnectionSwitcher — add/edit', () => {
     mount({ mongo: { connect }, conn: { get: async () => CANNED_STAGING, update: updateSpy as never } , focusedConnectionId: 'c1' });
 
     await openSwitcher();
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
+    await highlightRow('Staging');
     await rowAction('Staging', 'Edit…');
     const form = await screen.findByRole('dialog', { name: 'Edit Connection' });
     fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
@@ -818,6 +824,7 @@ describe('ConnectionSwitcher — add/edit', () => {
     // c1 ("Prod — US East") is the open Connection and the default highlight.
     await screen.findByLabelText('Close orders');
     await openSwitcher();
+    await highlightRow('Prod — US East');
     await rowAction('Prod — US East', 'Edit…');
     const form = await screen.findByRole('dialog', { name: 'Edit Connection' });
     fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
@@ -849,8 +856,7 @@ describe('ConnectionSwitcher — add/edit', () => {
     });
 
     await openSwitcher();
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}');
-    expect(highlightedName()).toBe('QA Sandbox');
+    await highlightRow('QA Sandbox');
     await rowAction('QA Sandbox', 'Edit…');
     const form = await screen.findByRole('dialog', { name: 'Edit Connection' });
     fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
@@ -885,8 +891,9 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
   it('the highlighted row carries one ⋯ and no other row does; its menu lists five actions, Delete last after a divider', async () => {
     mount();
     const listbox = await openSwitcher();
-    // c1 ("Prod — US East") is highlighted on open and is connected. One
-    // button on it, not a strip of icons one slip of the pointer from Delete.
+    // One
+    // button on the highlighted row, not a strip of icons one slip of the pointer from Delete.
+    await highlightRow('Prod — US East');
     const row = within(listbox).getByRole('option', { name: 'Prod — US East' });
     expect(within(row).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
       'Actions for Prod — US East',
@@ -911,8 +918,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     const connect = vi.fn(async (id: string) => ({ id, status: 'connecting' as const }));
     mount({ tabs: { list: async () => [], openServer: openServer as never }, mongo: { connect } });
     await openSwitcher();
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
-    expect(highlightedName()).toBe('Staging');
+    await highlightRow('Staging');
 
     fireEvent.keyDown(searchField(), { key: 'F10', shiftKey: true });
 
@@ -929,25 +935,25 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     mount({ conn: { getUri: getUri as never } });
     await openSwitcher();
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
-
+    await highlightRow('Staging');
     await rowAction('Staging', 'Copy connection string');
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('mongodb://ana@staging.internal:27017/'));
     expect(getUri).toHaveBeenCalledWith('c3');
   });
 
-  it('says in words what each row is: Connected, Connecting, Dormant, and Connect ↵ on the highlighted row that is not open', async () => {
+  it('says in words what each row is: Connected, Connecting, Failed, and Connect ↵ on the highlighted row that is not open; any other closed row says nothing', async () => {
     mount();
     const listbox = await openSwitcher();
     const status = (name: string) =>
       within(within(listbox).getByRole('option', { name })).getByTestId('connection-row-status').textContent;
     expect(status('Prod — US East')).toBe('Connected');
     expect(status('Customer Support Read Replica (us-west-2)')).toBe('Connecting');
-    expect(status('Staging')).toBe('Dormant');
+    expect(status('QA Sandbox')).toBe('Failed');
+    expect(status('Staging')).toBe('');
+    expect(within(listbox).queryByText('Dormant')).toBeNull();
 
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
-    expect(highlightedName()).toBe('Staging');
+    await highlightRow('Staging');
     expect(status('Staging')).toMatch(/^Connect /);
     expect(status('Prod — US East')).toBe('Connected');
   });
@@ -958,8 +964,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     mount({ tabs: { list: async () => [], openServer: openServer as never }, mongo: { connect } });
 
     await openSwitcher();
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
-    expect(highlightedName()).toBe('Staging');
+    await highlightRow('Staging');
     await rowAction('Staging', 'Open server overview');
 
     await waitFor(() => expect(openServer).toHaveBeenCalledWith({ connectionId: 'c3' }));
@@ -972,8 +977,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     const disconnect = vi.fn(async (id: string) => ({ id }));
     mount({ mongo: { disconnect } });
     await openSwitcher();
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}'); // c3, Staging — never tried this session
-    expect(highlightedName()).toBe('Staging');
+    await highlightRow('Staging');
 
     const menu = await openRowMenu('Staging');
     const item = within(menu).getByRole('menuitem', { name: 'Disconnect' });
@@ -992,7 +996,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
   it('offers Cancel on a Connection that is still connecting, without waiting for the highlight to reach it', async () => {
     mount();
     const listbox = await openSwitcher();
-    expect(highlightedName()).toBe('Prod — US East');
+    expect(highlightedName()).not.toBe('Customer Support Read Replica (us-west-2)');
 
     expect(
       within(listbox).getByRole('button', {
@@ -1039,7 +1043,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     mount({ mongo: { disconnect }, tabs: store });
 
     await openSwitcher();
-    expect(highlightedName()).toBe('Prod — US East');
+    await highlightRow('Prod — US East');
     await rowAction('Prod — US East', 'Disconnect');
 
     const dialog = await screen.findByRole('dialog', { name: 'Disconnect "Prod — US East"?' });
@@ -1063,7 +1067,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
 
     await screen.findByLabelText('Close orders');
     await openSwitcher();
-    // c1 ("Prod — US East") is highlighted on open.
+    await highlightRow('Prod — US East');
     await rowAction('Prod — US East', 'Disconnect');
     const dialog = await screen.findByRole('dialog', { name: 'Disconnect "Prod — US East"?' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
@@ -1080,13 +1084,13 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     mount({ mongo: { disconnect } });
 
     await openSwitcher();
-    expect(highlightedName()).toBe('Prod — US East');
+    await highlightRow('Prod — US East');
     await rowAction('Prod — US East', 'Disconnect');
     const dialog = await screen.findByRole('dialog', { name: 'Disconnect "Prod — US East"?' });
     // Zero-tabs case gets its own sentence, not "closes 0 open tabs".
     expect(within(dialog).getByText(/has no open tabs/)).toBeTruthy();
-    // The Connection stays in the navigator as a dimmed root: the copy never says it leaves.
-    expect(within(dialog).getByText(/dimmed root/)).toBeTruthy();
+    // Its root goes from the navigator, so the copy says where to open it again.
+    expect(within(dialog).getByText(/again from \+ Open connection/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
 
     await waitFor(() => expect(disconnect).toHaveBeenCalledWith('c1'));
@@ -1129,6 +1133,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     });
 
     await openSwitcher();
+    await highlightRow('Prod — US East');
     await rowAction('Prod — US East', 'Disconnect');
 
     expect(screen.queryByRole('dialog', { name: 'Disconnect "Prod — US East"?' })).toBeNull();
@@ -1142,6 +1147,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
 
     // Reopened: the refused click cost the popover, as every menu action does.
     await openSwitcher();
+    await highlightRow('Prod — US East');
     await rowAction('Prod — US East', 'Disconnect');
     const dialog = await screen.findByRole('dialog', { name: 'Disconnect "Prod — US East"?' });
     expect(within(dialog).getByText(/closes 2 open tabs/)).toBeTruthy();
@@ -1171,6 +1177,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     });
 
     await openSwitcher();
+    await highlightRow('Prod — US East');
     await rowAction('Prod — US East', 'Delete…');
 
     expect(screen.queryByRole('dialog', { name: 'Delete "Prod — US East"?' })).toBeNull();
@@ -1187,6 +1194,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     // the right trade against destroying a Connection under a confirm that
     // undercounted its tabs.
     await openSwitcher();
+    await highlightRow('Prod — US East');
     await rowAction('Prod — US East', 'Delete…');
     const dialog = await screen.findByRole('dialog', { name: 'Delete "Prod — US East"?' });
     expect(within(dialog).getByText(/2 open tabs/)).toBeTruthy();
@@ -1202,6 +1210,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     mount({ mongo: { disconnect }, tabs: store });
 
     await openSwitcher();
+    await highlightRow('Prod — US East');
     await rowAction('Prod — US East', 'Disconnect');
     const dialog = await screen.findByRole('dialog', { name: 'Disconnect "Prod — US East"?' });
     fireEvent.click(within(dialog).getByText('Cancel'));
@@ -1223,6 +1232,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     // into the still-open popover — Escape included — would go dead.
     mount();
     const listbox = await openSwitcher();
+    await highlightRow('Prod — US East');
     const actions = within(listbox).getByRole('button', { name: 'Actions for Prod — US East' });
     actions.focus();
     expect(actions).toBe(document.activeElement);
@@ -1239,6 +1249,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
   it('Delete… opens the type-the-name confirmation and closes the popover', async () => {
     mount();
     await openSwitcher();
+    await highlightRow('Prod — US East');
     await rowAction('Prod — US East', 'Delete…');
 
     expect(screen.queryByRole('listbox', { name: 'Connections' })).toBeNull();
@@ -1253,6 +1264,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     mount({ conn: { delete: deleteSpy as never } , focusedConnectionId: 'c1' });
 
     await openSwitcher();
+    await highlightRow('Prod — US East');
     await rowAction('Prod — US East', 'Delete…');
     const dialog = await screen.findByRole('dialog', { name: 'Delete "Prod — US East"?' });
     fireEvent.click(within(dialog).getByText('Cancel'));
@@ -1267,8 +1279,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     mount({ connections: backing, conn: { delete: deleteSpy as never } , focusedConnectionId: 'c1' });
 
     await openSwitcher();
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}'); // c3, Staging — not the Focused Tab's
-    expect(highlightedName()).toBe('Staging');
+    await highlightRow('Staging');
     await rowAction('Staging', 'Delete…');
     await screen.findByRole('dialog', { name: 'Delete "Staging"?' });
     // docs/adr/0013 — Delete stays disabled until the name is typed back.
@@ -1306,7 +1317,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
 
     await screen.findByLabelText('Close orders');
     await openSwitcher();
-    // c1 ("Prod — US East") is highlighted on open.
+    await highlightRow('Prod — US East');
     await rowAction('Prod — US East', 'Delete…');
     const dialog = await screen.findByRole('dialog', { name: 'Delete "Prod — US East"?' });
     // the count is c1's own tab (1), not both Connections' combined (2).
@@ -1352,6 +1363,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     // `stopPropagation` on the button ever runs.
     mount();
     const listbox = await openSwitcher();
+    await highlightRow('Prod — US East');
     const manageButton = within(listbox).getByRole('button', { name: 'Actions for Prod — US East' });
     manageButton.focus();
     expect(manageButton).toBe(document.activeElement);
@@ -1371,6 +1383,7 @@ describe('ConnectionSwitcher — the row ⋯ menu', () => {
     // one of these buttons.
     mount();
     const listbox = await openSwitcher();
+    await highlightRow('Prod — US East');
     const manageButton = within(listbox).getByRole('button', { name: 'Actions for Prod — US East' });
     manageButton.focus();
 
@@ -1923,7 +1936,7 @@ describe('ConnectionSwitcher keyboard contract', () => {
     mount();
 
     await openSwitcher();
-    expect(highlightedName()).toBe('Prod — US East');
+    expect(highlightedName()).toBe('Analytics Warehouse Replica Set Primary');
   });
 
   it('starts the highlight back at the top when the popover is reopened', async () => {
@@ -1931,7 +1944,7 @@ describe('ConnectionSwitcher keyboard contract', () => {
 
     await openSwitcher();
     await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
-    expect(highlightedName()).toBe('Local Dev');
+    expect(highlightedName()).toBe('Legacy Reporting');
 
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Connections' })).toBeNull());
@@ -1940,7 +1953,7 @@ describe('ConnectionSwitcher keyboard contract', () => {
     // highlight left three rows down would still be there on reopen — pointing
     // a fresh ↵ at whatever happens to sit at that index now.
     await openSwitcher();
-    expect(highlightedName()).toBe('Prod — US East');
+    expect(highlightedName()).toBe('Analytics Warehouse Replica Set Primary');
   });
 
   it('↓ moves the highlight down and wraps past the last row', async () => {
@@ -1950,13 +1963,13 @@ describe('ConnectionSwitcher keyboard contract', () => {
     // Narrow to a two-row list so the wrap is two keystrokes away rather than
     // nine — the wrap is the assertion, not the walk.
     await userEvent.type(searchField(), 'prod');
-    expect(highlightedName()).toBe('Prod — US East');
-
-    await userEvent.keyboard('{ArrowDown}');
     expect(highlightedName()).toBe('Prod — EU West');
 
     await userEvent.keyboard('{ArrowDown}');
     expect(highlightedName()).toBe('Prod — US East');
+
+    await userEvent.keyboard('{ArrowDown}');
+    expect(highlightedName()).toBe('Prod — EU West');
   });
 
   it('↑ moves the highlight up and wraps past the first row', async () => {
@@ -1966,10 +1979,10 @@ describe('ConnectionSwitcher keyboard contract', () => {
     await userEvent.type(searchField(), 'prod');
 
     await userEvent.keyboard('{ArrowUp}');
-    expect(highlightedName()).toBe('Prod — EU West');
+    expect(highlightedName()).toBe('Prod — US East');
 
     await userEvent.keyboard('{ArrowUp}');
-    expect(highlightedName()).toBe('Prod — US East');
+    expect(highlightedName()).toBe('Prod — EU West');
   });
 
   it('keeps the highlight on a row that still exists when filtering shrinks the list beneath it', async () => {
@@ -1977,9 +1990,8 @@ describe('ConnectionSwitcher keyboard contract', () => {
     mount({ mongo: { connect } });
 
     const listbox = await openSwitcher();
-    // Walk down to row 4 ("QA Sandbox"), then type a filter that excludes it.
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}');
-    expect(highlightedName()).toBe('QA Sandbox');
+    // Walk down to "QA Sandbox", then type a filter that excludes it.
+    await highlightRow('QA Sandbox');
 
     await userEvent.type(searchField(), 'prod');
 
@@ -1987,11 +1999,11 @@ describe('ConnectionSwitcher keyboard contract', () => {
     // a stale index would either point at nothing or, worse, at a Connection
     // the user can no longer see, and ↵ would then switch to it.
     const highlighted = highlightedName();
-    expect(highlighted).toBe('Prod — US East');
+    expect(highlighted).toBe('Prod — EU West');
     expect(within(listbox).getByRole('option', { name: highlighted! })).toBeTruthy();
 
     await userEvent.keyboard('{Enter}');
-    await waitFor(() => expect(connect).toHaveBeenCalledWith('c1'));
+    await waitFor(() => expect(connect).toHaveBeenCalledWith('c2'));
     expect(connect).not.toHaveBeenCalledWith('c5');
   });
 
@@ -2002,8 +2014,7 @@ describe('ConnectionSwitcher keyboard contract', () => {
 
     await screen.findByLabelText('Close orders');
     await openSwitcher();
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
-    expect(highlightedName()).toBe('Staging');
+    await highlightRow('Staging');
 
     await userEvent.keyboard('{Enter}');
 
@@ -2019,8 +2030,7 @@ describe('ConnectionSwitcher keyboard contract', () => {
     mount({ tabs: { list: async () => [], openServer: openServer as never }, mongo: { connect } });
 
     await openSwitcher();
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
-    expect(highlightedName()).toBe('Staging');
+    await highlightRow('Staging');
 
     await userEvent.keyboard('{Meta>}{Enter}{/Meta}');
 
@@ -2037,8 +2047,8 @@ describe('ConnectionSwitcher keyboard contract', () => {
     mount({ mongo: { disconnect } });
 
     await openSwitcher();
-    // c1 is highlighted on open and is the one row with a live client.
-    expect(highlightedName()).toBe('Prod — US East');
+    // c1 is the one connected row.
+    await highlightRow('Prod — US East');
 
     await userEvent.keyboard('{Backspace}');
 
@@ -2057,8 +2067,7 @@ describe('ConnectionSwitcher keyboard contract', () => {
     mount({ mongo: { disconnect } });
 
     await openSwitcher();
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
-    expect(highlightedName()).toBe('Staging'); // never tried this session
+    await highlightRow('Staging'); // never tried this session
 
     await userEvent.keyboard('{Backspace}');
 
@@ -2076,8 +2085,7 @@ describe('ConnectionSwitcher keyboard contract', () => {
     await openSwitcher();
     await userEvent.type(searchField(), 'cluster9'); // c7, mid-connect
     await userEvent.clear(searchField());
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}');
-    expect(highlightedName()).toBe('Customer Support Read Replica (us-west-2)');
+    await highlightRow('Customer Support Read Replica (us-west-2)');
 
     await userEvent.keyboard('{Backspace}');
 
@@ -2154,7 +2162,7 @@ describe('ConnectionSwitcher keyboard contract', () => {
     mount();
 
     const listbox = await openSwitcher();
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
+    await highlightRow('Staging');
 
     const manage = screen.getByRole('button', { name: 'Manage all' });
     expect(manage.textContent).toContain('Ctrl+E');
@@ -2243,7 +2251,7 @@ describe('ConnectionSwitcher keyboard contract', () => {
     // Once the composition ends, ⏎ is the Switcher's again.
     fireEvent.compositionEnd(search);
     await userEvent.keyboard('{Enter}');
-    await waitFor(() => expect(connect).toHaveBeenCalledWith('c1'));
+    await waitFor(() => expect(connect).toHaveBeenCalledWith('c6'));
   });
 
   it('does not intercept arrow keys pressed in an input outside the popover', async () => {
@@ -2256,7 +2264,7 @@ describe('ConnectionSwitcher keyboard contract', () => {
     mount({ extra: <textarea aria-label="Elsewhere in the Data View" /> });
 
     await openSwitcher();
-    expect(highlightedName()).toBe('Prod — US East');
+    expect(highlightedName()).toBe('Analytics Warehouse Replica Set Primary');
 
     const elsewhere = screen.getByLabelText('Elsewhere in the Data View');
     const down = fireEvent.keyDown(elsewhere, { key: 'ArrowDown' });
@@ -2264,7 +2272,7 @@ describe('ConnectionSwitcher keyboard contract', () => {
 
     expect(down).toBe(true); // not preventDefault()-ed
     expect(up).toBe(true);
-    expect(highlightedName()).toBe('Prod — US East');
+    expect(highlightedName()).toBe('Analytics Warehouse Replica Set Primary');
   });
 });
 
@@ -2358,9 +2366,19 @@ describe('ConnectionSwitcher — the navigator’s + Open connection (W01 §16.5
   });
 
   it('Enter on a closed row connects it and reveals its root in the navigator', async () => {
-    const connect = vi.fn(async (id: string) => ({ id, status: 'connecting' as const }));
-    mount({ mongo: { connect }, focusedConnectionId: 'c1' });
+    // The root is drawn by the status event the pool sends, as in the app.
+    const listeners = new Set<(r: ConnectionRuntime) => void>();
+    const connect = vi.fn(async (id: string) => {
+      listeners.forEach((fn) => fn({ id, status: 'connecting' }));
+      return { id, status: 'connecting' as const };
+    });
+    const onStatus = (fn: (r: ConnectionRuntime) => void) => {
+      listeners.add(fn);
+      return () => void listeners.delete(fn);
+    };
+    mount({ mongo: { connect, onStatus }, focusedConnectionId: 'c1' });
     await openSwitcher();
+    expect(screen.getAllByTestId('nav-connection').some((r) => r.textContent?.includes('Staging'))).toBe(false);
     await userEvent.keyboard('Staging');
     await userEvent.keyboard('{Enter}');
 

@@ -116,6 +116,7 @@ const actionArb: fc.Arbitrary<NavigatorTreeAction> = fc.oneof(
   }),
   fc.record({ type: fc.constant<'collsLoadError'>('collsLoadError'), id: nameArb, dbName: nameArb }),
   fc.record({ type: fc.constant<'cacheReset'>('cacheReset'), id: nameArb }),
+  fc.record({ type: fc.constant<'dbsErrorClear'>('dbsErrorClear'), id: nameArb }),
   fc.record({
     type: fc.constant<'connectErrorSet'>('connectErrorSet'),
     id: nameArb,
@@ -202,6 +203,7 @@ describe('navigatorTreeReducer property: connection isolation', () => {
     }),
     fc.record({ type: fc.constant<'collsLoadError'>('collsLoadError'), id: nameArb, dbName: nameArb }),
     fc.record({ type: fc.constant<'cacheReset'>('cacheReset'), id: nameArb }),
+    fc.record({ type: fc.constant<'dbsErrorClear'>('dbsErrorClear'), id: nameArb }),
     fc.record({
       type: fc.constant<'connectErrorSet'>('connectErrorSet'),
       id: nameArb,
