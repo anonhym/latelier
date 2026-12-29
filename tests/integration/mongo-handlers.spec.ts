@@ -74,7 +74,7 @@ describe('mongo:* handlers via router', () => {
   function setupWith(overrides: Partial<MongoPool> = {}) {
     const base: Partial<MongoPool> = {
       connect: async () => fakeRuntime(),
-      disconnect: async () => undefined,
+      disconnectByUser: async () => undefined,
       status: () => fakeRuntime(),
       ping: async () => 5,
       serverInfo: async () => fakeServerInfo(),
@@ -109,9 +109,9 @@ describe('mongo:* handlers via router', () => {
     if (!env.ok) expect(env.error.code).toBe('VALIDATION');
   });
 
-  it('mongo:disconnect calls pool.disconnect and returns { id }', async () => {
+  it('mongo:disconnect calls pool.disconnectByUser and returns { id }', async () => {
     const disconnectSpy = vi.fn(async () => undefined);
-    setupWith({ disconnect: disconnectSpy });
+    setupWith({ disconnectByUser: disconnectSpy });
     const env = await shim.invoke<{ id: string }>(IPC_CHANNELS.mongoDisconnect, { id: 'c1' });
     expect(env).toEqual({ ok: true, data: { id: 'c1' } });
     expect(disconnectSpy).toHaveBeenCalledWith('c1');

@@ -360,6 +360,25 @@ describe('DbCollectionNavigator — a failure surfaces where it happened (X16 §
     expect(rootsAndFailuresInOrder()).toEqual(['root:c1', 'root:c2', 'failure:c2']);
   });
 
+  it('a listing refused after a Disconnect does not stop the list loading on the next connect (#870)', async () => {
+    const stream = statusStream();
+    const listDatabases = vi.fn(async () => [{ name: 'shop', sizeOnDisk: 0, empty: false }]);
+    listDatabases.mockRejectedValueOnce({ code: 'DB_ERROR', message: 'The connection is closed.' });
+    installAtelierMock({
+      meta: { listDatabases, listCollections: async () => colls('orders') },
+      mongo: { onStatus: stream.onStatus },
+    });
+    mount({ connections: [PROD, STAGING], focusedConnectionId: 'c2' });
+    await waitFor(() => expect(failuresByConnection().c2).toContain('The connection is closed.'));
+
+    await stream.emit({ id: 'c2', status: 'disconnected' });
+    await stream.emit({ id: 'c2', status: 'connected' });
+
+    expect(await screen.findByText('shop')).toBeTruthy();
+    expect(failuresByConnection()).toEqual({});
+    expect(listDatabases).toHaveBeenCalledTimes(2);
+  });
+
   // #66 — a failure row is a placeholder (like a skeleton or an empty
   // state): it carries no `id` and nothing an `aria-activedescendant` could
   // land on, so arrow navigation now steps over it entirely instead of

@@ -195,6 +195,11 @@ Cancel calls the existing `mongo:disconnect` for that id, which force-closes the
 and drains the driver's wait queue — the same mechanism the deleted preemption loop relied on.
 No new IPC channel.
 
+**A Disconnect or a Cancel holds.** After either, a read or a write on that Connection is refused
+rather than opening a new client, until the user connects again or the app restarts: a listing the navigator sent just before the
+Disconnect can be handled just after it. A client the app drops itself, as after an edit, is still
+reopened by the next read.
+
 ### 4.4 The tab strip
 
 > Amended on 2026-12-18 by [W01 §16](./W01-workspace-shell.md): the group header and its colour rule are gone; a dot on each tab names the Connection.
@@ -379,6 +384,8 @@ rewritten, not extended. Prior art: `conn-connect-disconnect.e2e.ts`, `connect-r
 2. `connect(a)`, then `disconnect(a)` while it is still connecting; the pending `connect` rejects
    rather than running to `serverSelectionTimeoutMs`.
 3. `disconnect(a)` leaves `b` connected and its `getDb` still usable.
+   A read on `a` after the user's Disconnect is refused and leaves `a` closed; after the next
+   connect it works.
 
 **Component — navigator**
 

@@ -45,6 +45,7 @@ export type NavigatorTreeAction =
   | { type: 'dbsLoadStart'; id: string }
   | { type: 'dbsLoadSuccess'; id: string; dbs: DbInfo[] }
   | { type: 'dbsLoadError'; id: string; err: IpcError }
+  | { type: 'dbsErrorClear'; id: string }
   | { type: 'collsLoadStart'; id: string; dbName: string }
   | { type: 'collsLoadSuccess'; id: string; dbName: string; colls: CollectionInfo[] }
   | { type: 'collsLoadError'; id: string; dbName: string }
@@ -88,6 +89,11 @@ export function navigatorTreeReducer(
           [action.id]: { ...c, dbsLoading: false, err: action.err },
         },
       };
+    }
+    case 'dbsErrorClear': {
+      const c = ownGet(state.caches, action.id);
+      if (!c || c.err === null) return state;
+      return { ...state, caches: { ...state.caches, [action.id]: { ...c, err: null } } };
     }
     case 'collsLoadStart': {
       const c = ownGet(state.caches, action.id) ?? emptyCache();

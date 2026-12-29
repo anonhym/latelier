@@ -19,7 +19,7 @@ export function registerMongoChannels(
     IPC_CHANNELS.mongoDisconnect,
     zodValidator(IdInputSchema),
     async ({ id }) => {
-      await pool.disconnect(id);
+      await pool.disconnectByUser(id);
       return { id };
     },
   );

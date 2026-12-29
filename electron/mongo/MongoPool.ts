@@ -129,6 +129,8 @@ export class MongoPool extends EventEmitter {
   private debugDriverEvents: boolean;
   private connectionLossGraceMs: number;
   private entries = new Map<string, Entry>();
+  /** Connections whose last explicit action was the user's Disconnect. */
+  private closedByUser = new Set<string>();
 
   constructor(opts: MongoPoolOpts) {
     super();
@@ -338,6 +340,12 @@ export class MongoPool extends EventEmitter {
   }
 
   private async getClientInternal(id: string): Promise<MongoClient> {
+    // A read never undoes a Disconnect. Listings the renderer sent just before
+    // it can be handled just after, and connecting here would silently reopen
+    // the Connection the user closed, for the app and for Agents (#870).
+    if (this.closedByUser.has(id)) {
+      throw new SystemError('DB_ERROR', 'The connection is closed. Connect to it again first.');
+    }
     const existing = this.entries.get(id);
     if (existing?.status === 'connected' && existing.client) return existing.client;
     if (existing?.connectPromise) return existing.connectPromise;
@@ -511,6 +519,7 @@ export class MongoPool extends EventEmitter {
   async connect(id: string): Promise<ConnectionRuntime> {
     const conn = this.repo.findById(id);
     if (!conn) throw new NotFoundError(`connection ${id} not found`);
+    this.closedByUser.delete(id);
     // Fail closed before any entry or status exists: a stored ssh_enabled row
     // (legacy data, or a patch that kept the flag) must never fall through to a
     // direct connection that bypasses the tunnel the user expected.
@@ -652,6 +661,17 @@ export class MongoPool extends EventEmitter {
       // swallow — caller reads status()
     }
     return this.status(id);
+  }
+
+  /**
+   * The user's own Disconnect or Cancel: closes the Connection and keeps it
+   * closed until the next `connect(id)`. Plain `disconnect(id)` is the app
+   * dropping a client it no longer trusts, as after an edit, and the next read
+   * may open a new one.
+   */
+  async disconnectByUser(id: string): Promise<void> {
+    this.closedByUser.add(id);
+    await this.disconnect(id);
   }
 
   async disconnect(id: string): Promise<void> {

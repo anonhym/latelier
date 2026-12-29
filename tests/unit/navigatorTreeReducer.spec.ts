@@ -81,6 +81,27 @@ describe('dbsLoadStart / dbsLoadSuccess / dbsLoadError', () => {
   });
 });
 
+describe('dbsErrorClear', () => {
+  it('drops the listing error and keeps the rest of that cache and every other one', () => {
+    const start: NavigatorTreeState = {
+      ...initialNavigatorTreeState,
+      caches: {
+        c1: { ...emptyCache(), dbs: DBS, colls: { admin: COLLS }, err: ERR },
+        c2: { ...emptyCache(), err: ERR },
+      },
+    };
+    const next = navigatorTreeReducer(start, { type: 'dbsErrorClear', id: 'c1' });
+    expect(next.caches.c1).toEqual({ ...emptyCache(), dbs: DBS, colls: { admin: COLLS } });
+    expect(next.caches.c2).toEqual({ ...emptyCache(), err: ERR });
+  });
+
+  it('with no error, or no cache, hands back the same state', () => {
+    const start: NavigatorTreeState = { ...initialNavigatorTreeState, caches: { c1: emptyCache() } };
+    expect(navigatorTreeReducer(start, { type: 'dbsErrorClear', id: 'c1' })).toBe(start);
+    expect(navigatorTreeReducer(start, { type: 'dbsErrorClear', id: 'c2' })).toBe(start);
+  });
+});
+
 describe('collsLoadStart / collsLoadSuccess / collsLoadError', () => {
   it('starting a load sets collsLoading for that db only', () => {
     const next = navigatorTreeReducer(initialNavigatorTreeState, {
