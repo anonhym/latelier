@@ -120,8 +120,8 @@ function printConstructor(obj: Record<string, unknown>, dateText: DateText): str
     case '$numberDecimal':
       return typeof v === 'string' ? `NumberDecimal(${JSON.stringify(v)})` : null;
     case '$date':
-      // The value was lost when the driver read it. mongosh refuses this text;
-      // it takes `NumberLong("NaN")` as 0.
+      // mongosh has no date for it, and would store `{ $date: NumberLong(…) }`
+      // as a document holding a number. It refuses this text.
       if (isOutOfRangeDate(obj)) return 'ISODate("out of range")';
       return typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? `ISODate(${JSON.stringify(dateText(v))})` : null;
     case '$regularExpression':

@@ -38,6 +38,11 @@ test('a date outside the JavaScript range shows as such in every view and opens 
       await ws.viewTableButton.click();
       await expect(results.getByText('Date out of range').first()).toBeVisible();
 
+      // The copy holds the stored number.
+      await win.locator('#table-row-0').click({ button: 'right' });
+      await win.getByRole('menuitem', { name: 'Copy document' }).click();
+      await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toContain('"$numberLong": "9000000000000000"');
+
       await win.locator('#table-row-0').hover();
       await results.getByRole('button', { name: /^Edit document/ }).click();
       await expect(win.getByRole('dialog').getByText('"NaN"', { exact: false })).toBeVisible();

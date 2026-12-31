@@ -38,15 +38,19 @@ export function isExactSentinel(obj: Record<string, unknown>): boolean {
   return false;
 }
 
+/** The last millisecond a JavaScript Date can hold, either side of 1970. */
+const MAX_DATE_MS = 8.64e15;
+
 /**
- * MongoDB stores dates JavaScript cannot hold. bson reads one as an Invalid
- * Date, writes that as `"NaN"`, and then refuses its own text, which would keep
- * a document holding one from opening at all. Read back here it is written as
- * the same text again, so an edit elsewhere in the document leaves it alone;
- * main refuses to write it (`electron/mongo/ejson.ts`).
+ * MongoDB stores dates JavaScript cannot hold. Main sends the stored number;
+ * bson reads it as an Invalid Date, writes that as `"NaN"`, and then refuses
+ * its own text, which would keep a document holding one from opening at all.
+ * Read here it stays an Invalid Date, so an edit elsewhere in the document
+ * leaves it alone; main refuses to write it (`electron/mongo/ejson.ts`).
  */
 export function isOutOfRangeDate(obj: Record<string, unknown>): boolean {
-  return (obj.$date as { $numberLong?: unknown } | null | undefined)?.$numberLong === 'NaN';
+  const ms = (obj.$date as { $numberLong?: unknown } | null | undefined)?.$numberLong;
+  return ms === 'NaN' || (typeof ms === 'string' && Math.abs(Number(ms)) > MAX_DATE_MS);
 }
 
 function walkRevive(node: unknown): unknown {

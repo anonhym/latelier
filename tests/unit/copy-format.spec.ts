@@ -296,14 +296,22 @@ describe('toShownMongosh', () => {
   });
 });
 
-// bson reads `NumberLong("NaN")` as 0, so a paste would store a wrong value (#1113).
+// As `$date`, mongosh would store a document with a number in it, and bson reads
+// `NumberLong("NaN")` as 0 (#1113).
 describe('a date JavaScript cannot hold', () => {
-  const far = { at: { $date: { $numberLong: 'NaN' } } };
-  it('is copied as mongosh text that fails when run', () => {
+  it.each(['9000000000000000', '-8640000000000001', 'NaN'])('is copied as mongosh text that fails when run (%s ms)', (ms) => {
+    const far = { at: { $date: { $numberLong: ms } } };
     expect(toMongoshLiteral(far, 'inline')).toBe('{ at: ISODate("out of range") }');
     expect(toShownMongosh(far, 'UTC')).toContain('ISODate("out of range")');
   });
-  it('leaves other EJSON dates alone', () => {
+  it('keeps its stored number in both EJSON copies', () => {
+    const far = { at: { $date: { $numberLong: '9000000000000000' } } };
+    for (const format of ['readable', 'canonical'] as const) {
+      expect(JSON.parse(formatDocsForCopy([far], format))).toEqual(far);
+    }
+  });
+  it('leaves the last date it can hold, and text that is no date, alone', () => {
+    expect(toMongoshLiteral({ at: { $date: { $numberLong: '8640000000000000' } } }, 'inline')).not.toContain('out of range');
     expect(toMongoshLiteral({ at: { $date: 'soon' } }, 'inline')).toBe('{ at: { $date: "soon" } }');
   });
 });

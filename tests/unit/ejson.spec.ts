@@ -24,6 +24,7 @@ import {
   isPlainDocument as isPlainDocumentRenderer,
   isEjsonDocument as isEjsonDocumentRenderer,
   ejsonStringifyReadable,
+  isOutOfRangeDate,
 } from '../../src/utils/ejson';
 import { diff, isEmptyDiff } from '../../src/pages/Workspace/documentDiff';
 
@@ -1332,5 +1333,20 @@ describe('a Double past 2^53 through the Document editor JSON view', () => {
       d: { $numberDouble: '1760000000000000768.0' },
       l: { $numberLong: '9007199254740993' },
     });
+  });
+});
+
+describe('isOutOfRangeDate', () => {
+  it.each([
+    ['NaN', true],
+    ['8640000000000001', true],
+    ['-8640000000000001', true],
+    ['8640000000000000', false],
+    ['0', false],
+  ])('%s ms: %s', (ms, expected) => {
+    expect(isOutOfRangeDate({ $date: { $numberLong: ms } })).toBe(expected);
+  });
+  it('is false for the text form', () => {
+    expect(isOutOfRangeDate({ $date: '2026-01-01T00:00:00Z' })).toBe(false);
   });
 });
