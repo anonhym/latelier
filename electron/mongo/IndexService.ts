@@ -9,7 +9,7 @@ import { classifyMongoOpError } from './errors.ts';
 import { ValidationError } from '../errors.ts';
 import { ownSet } from '../ownProperty.ts';
 import type { MongoPool } from './MongoPool.ts';
-import { ADMIN_LONG_TIMEOUT_MS, STATS_TIMEOUT_MS } from './timeouts.ts';
+import { ADMIN_LONG_TIMEOUT_MS, STATS_TIMEOUT_MS, queryBounds } from './timeouts.ts';
 
 const VALID_DIRECTIONS = new Set<IndexFieldDirection>([
   1,
@@ -86,18 +86,20 @@ export class IndexService {
     const w = this.pool.write(input.connectionId);
     validateCreateInput(input);
     const opts = buildCreateOpts(input.options);
-    // A foreground build on a large collection legitimately runs for
-    // minutes, so this needs the admin-long budget rather than the stats
-    // one — verified empirically (probe against mongodb-memory-server):
-    // createIndex's maxTimeMS is honoured server-side (aborts with
-    // MongoServerError code 50 / MaxTimeMSExpired, index rolled back
-    // cleanly, nothing partial left behind), and this codebase never sets
-    // `background` so the build is foreground, not fire-and-forget.
-    opts.maxTimeMS = ADMIN_LONG_TIMEOUT_MS;
     const keySpec = buildKeySpec(input.fields);
     const db = await w.db(input.dbName);
     try {
-      const name = await db.collection(input.collection).createIndex(keySpec, opts);
+      // A foreground build on a large collection legitimately runs for
+      // minutes, so this needs the admin-long budget rather than the stats
+      // one — verified empirically (probe against mongodb-memory-server):
+      // createIndex's maxTimeMS is honoured server-side (aborts with
+      // MongoServerError code 50 / MaxTimeMSExpired, index rolled back
+      // cleanly, nothing partial left behind), and this codebase never sets
+      // `background` so the build is foreground, not fire-and-forget.
+      const name = await db.collection(input.collection).createIndex(keySpec, {
+        ...opts,
+        ...queryBounds(ADMIN_LONG_TIMEOUT_MS, db.client.options.socketTimeoutMS),
+      });
       return { name };
     } catch (err) {
       throw classifyMongoOpError(err);
@@ -111,7 +113,9 @@ export class IndexService {
     }
     const db = await w.db(input.dbName);
     try {
-      await db.collection(input.collection).dropIndex(input.name, { maxTimeMS: STATS_TIMEOUT_MS });
+      await db.collection(input.collection).dropIndex(input.name, {
+        ...queryBounds(STATS_TIMEOUT_MS, db.client.options.socketTimeoutMS),
+      });
       return { dropped: true };
     } catch (err) {
       throw classifyMongoOpError(err);

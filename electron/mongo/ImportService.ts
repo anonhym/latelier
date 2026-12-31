@@ -19,7 +19,7 @@ import {
   type ImportRecord,
 } from './importParse.ts';
 import type { MongoPool } from './MongoPool.ts';
-import { QUERY_TIMEOUT_MS } from './timeouts.ts';
+import { QUERY_TIMEOUT_MS, queryBounds } from './timeouts.ts';
 import { attachUndo, importDigest, MAX_IMPORT_CAPTURE_DOCS } from './undo.ts';
 
 const DEFAULT_BATCH_SIZE = 1000;
@@ -141,6 +141,7 @@ export class ImportService {
     const db = await w.db(input.dbName);
     await this.assertCollection(db, input);
     const coll = db.collection(input.collection);
+    const bounds = queryBounds(QUERY_TIMEOUT_MS, db.client.options.socketTimeoutMS);
     const report = emptyReport(path.basename(input.path), format);
 
     const token = input.cancelToken;
@@ -206,7 +207,7 @@ export class ImportService {
           }
           batch.push(record);
           if (batch.length >= this.batchSize) {
-            captureLanded(await this.insertBatch(coll, batch, report));
+            captureLanded(await this.insertBatch(coll, bounds, batch, report));
             batch = [];
             emitProgress();
             // Never mid-batch: an aborted in-flight `insertMany` would leave the
@@ -219,7 +220,7 @@ export class ImportService {
           }
         }
         if (batch.length > 0) {
-          captureLanded(await this.insertBatch(coll, batch, report));
+          captureLanded(await this.insertBatch(coll, bounds, batch, report));
           emitProgress();
         }
       } catch (err) {
@@ -296,11 +297,12 @@ export class ImportService {
   /** Inserts `batch`, returning the documents that actually landed — the driver mutates each with its `_id` in place. */
   private async insertBatch(
     coll: Collection,
+    bounds: ReturnType<typeof queryBounds>,
     batch: { at: number; doc: Record<string, unknown> }[],
     report: ImportReport,
   ): Promise<Record<string, unknown>[]> {
     try {
-      const result = await coll.insertMany(batch.map((r) => r.doc), { ordered: false, maxTimeMS: QUERY_TIMEOUT_MS });
+      const result = await coll.insertMany(batch.map((r) => r.doc), { ordered: false, ...bounds });
       report.inserted += result.insertedCount;
       return batch.map((r) => r.doc);
     } catch (err) {

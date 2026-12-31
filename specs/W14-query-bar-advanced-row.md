@@ -369,6 +369,8 @@ and parse them main-side (`parseEjsonDocument`), like `filter` and `sort`;
   readPreference: `query:count` (the result bar's total and the drawer's live
   count), `query:explain` (the plan badge and the Explain menu) and
   `query:export`. `query:find` carries all four; `maxTimeMS` is find-only.
+  A query that sets no read preference reads with the Connection's, and its
+  read concern, on every op, a `$where` or `$near` count included.
 - **History.** `recordFind` stores the four options in the recorded builder,
   as it stores `projectionRaw` (collation and hint trimmed as sent, a blank
   one not at all), so a Recent rerun is the run in the list.

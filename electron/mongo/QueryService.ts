@@ -23,12 +23,14 @@ import {
   isValidEjson,
   parseEjsonDocument,
 } from './ejson.ts';
+import { countMatches } from './countMatches.ts';
+import { boundEveryBatch } from './cursorBounds.ts';
 import { classifyMongoOpError } from './errors.ts';
 import { SystemError, ValidationError, type AppError } from '../errors.ts';
 import type { MongoPool } from './MongoPool.ts';
 import type { Logger } from '../log.ts';
 import { logRecentWriteFailure, type RecentQueryService } from '../services/RecentQueryService.ts';
-import { ADMIN_LONG_TIMEOUT_MS, PROBE_TIMEOUT_MS, QUERY_TIMEOUT_MS } from './timeouts.ts';
+import { ADMIN_LONG_TIMEOUT_MS, QUERY_TIMEOUT_MS, queryBounds } from './timeouts.ts';
 import { EXACT_BSON } from './undo.ts';
 // The main process has no `src/` precedent, but `exportFormat.ts` is a pure
 // module (no React/Mantine — verified: it imports only `bson`, `utils/ejson`
@@ -124,14 +126,6 @@ function matchOptions(input: FindMatchOptions): {
     ...(hint ? { hint: parseHint(hint) } : {}),
     ...(input.readPreference ? { readPreference: input.readPreference } : {}),
   };
-}
-
-/** Filter operators `countDocuments` (an aggregation `$match`) refuses. */
-const MATCH_FORBIDDEN = new Set(['$where', '$near', '$nearSphere']);
-
-function usesMatchForbidden(node: unknown): boolean {
-  if (node === null || typeof node !== 'object') return false;
-  return Object.entries(node).some(([k, v]) => MATCH_FORBIDDEN.has(k) || usesMatchForbidden(v));
 }
 
 export class QueryService {
@@ -261,26 +255,7 @@ export class QueryService {
     const options = matchOptions(input);
     const db = await this.pool.readDb(input.connectionId, input.dbName);
     try {
-      if (usesMatchForbidden(filter)) {
-        // The legacy `count` command runs a find-style match, so it takes
-        // $where/$near/$nearSphere, which countDocuments' $match rejects.
-        const { collation, hint, readPreference } = options;
-        const res = await db.command(
-          {
-            count: input.collection,
-            query: filter,
-            maxTimeMS: PROBE_TIMEOUT_MS,
-            ...(collation ? { collation } : {}),
-            ...(hint ? { hint } : {}),
-          },
-          readPreference ? { readPreference } : undefined,
-        );
-        return { count: res.n as number };
-      }
-      const count = await db
-        .collection(input.collection)
-        .countDocuments(filter, { ...options, maxTimeMS: PROBE_TIMEOUT_MS });
-      return { count };
+      return { count: await countMatches(db, input.collection, filter, options) };
     } catch (err) {
       throw classifyReadError(err, input.readPreference);
     }
@@ -380,6 +355,7 @@ export class QueryService {
 
     const db = await this.pool.readDb(input.connectionId, input.dbName);
     const coll = db.collection(input.collection);
+    const bounds = queryBounds(ADMIN_LONG_TIMEOUT_MS, db.client.options.socketTimeoutMS);
     const cursor = coll.find(filter, {
       ...EXACT_BSON,
       ...options,
@@ -387,8 +363,9 @@ export class QueryService {
       projection,
       limit: cursorLimit,
       ...(input.skip ? { skip: input.skip } : {}),
-      maxTimeMS: ADMIN_LONG_TIMEOUT_MS,
+      ...bounds,
     });
+    boundEveryBatch(cursor, bounds);
 
     // Disk failures (`fs.open`/`write`) are not Mongo driver errors, so they
     // must not be relabelled `MONGO_ERROR` by `classifyMongoOpError` below.

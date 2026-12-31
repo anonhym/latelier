@@ -10,7 +10,7 @@ import { ejsonParse, isPlainDocument, parseEjsonDocument, parseEjsonField } from
 import { classifyMongoOpError } from './errors.ts';
 import { ConflictError, ValidationError } from '../errors.ts';
 import type { MongoPool } from './MongoPool.ts';
-import { ADMIN_LONG_TIMEOUT_MS, STATS_TIMEOUT_MS } from './timeouts.ts';
+import { ADMIN_LONG_TIMEOUT_MS, STATS_TIMEOUT_MS, queryBounds } from './timeouts.ts';
 import { attachUndo } from './undo.ts';
 import { isWriteStage } from './writeStages.ts';
 
@@ -65,7 +65,9 @@ export class CollectionAdminService {
 
     try {
       // Metadata op — creating a namespace, not scanning one.
-      await db.createCollection(input.collection, { ...opts, maxTimeMS: STATS_TIMEOUT_MS });
+      await w.outlasting(STATS_TIMEOUT_MS, db, (own) =>
+        own.createCollection(input.collection, { ...opts, maxTimeMS: STATS_TIMEOUT_MS }),
+      );
       return { name: input.collection };
     } catch (err) {
       throw classifyMongoOpError(err);
@@ -79,7 +81,9 @@ export class CollectionAdminService {
       // Override: dropping a large collection means WiredTiger frees every
       // page, which can legitimately outrun the metadata-op budget above —
       // give it the long admin budget instead of STATS_TIMEOUT_MS.
-      const dropped = await db.dropCollection(input.collection, { maxTimeMS: ADMIN_LONG_TIMEOUT_MS });
+      const dropped = await db.dropCollection(input.collection, {
+        ...queryBounds(ADMIN_LONG_TIMEOUT_MS, db.client.options.socketTimeoutMS),
+      });
       return { dropped };
     } catch (err) {
       throw classifyMongoOpError(err);
@@ -94,7 +98,9 @@ export class CollectionAdminService {
       // Same-database rename is a catalog-only metadata op (CollectionRenameInput
       // forbids a cross-db target), so it belongs on the metadata budget, not
       // the long one drop needs.
-      await db.renameCollection(input.collection, input.newName, { maxTimeMS: STATS_TIMEOUT_MS });
+      await db.renameCollection(input.collection, input.newName, {
+        ...queryBounds(STATS_TIMEOUT_MS, db.client.options.socketTimeoutMS),
+      });
       return attachUndo({ name: input.newName }, { fromName: input.collection, toName: input.newName });
     } catch (err) {
       throw classifyMongoOpError(err);
@@ -114,7 +120,7 @@ export class CollectionAdminService {
     const db = await w.db(input.dbName);
     try {
       // Catalog-only metadata op, on the same budget as rename.
-      await db.command({ ...cmd, maxTimeMS: STATS_TIMEOUT_MS });
+      await w.outlasting(STATS_TIMEOUT_MS, db, (own) => own.command({ ...cmd, maxTimeMS: STATS_TIMEOUT_MS }));
       return { ok: true };
     } catch (err) {
       throw classifyMongoOpError(err);
@@ -127,7 +133,7 @@ export class CollectionAdminService {
     try {
       // Override, same reason as drop() above: freeing every collection's
       // storage in the database can legitimately take a while.
-      await db.dropDatabase({ maxTimeMS: ADMIN_LONG_TIMEOUT_MS });
+      await db.dropDatabase({ ...queryBounds(ADMIN_LONG_TIMEOUT_MS, db.client.options.socketTimeoutMS) });
       return { dropped: true };
     } catch (err) {
       throw classifyMongoOpError(err);

@@ -519,6 +519,52 @@ in the same diff.
 - The bound is overridable per call for the operations that legitimately need
   longer, and each override says why.
 
+### 6.1 The Connection's Socket timeout must not end an operation first
+
+`maxTimeMS` is only what ends an operation if the client is still listening when it
+expires. The driver closes a socket that has been silent for the Connection's Socket
+timeout (30 s by default), and a server is silent while it works. A bulk update given
+120 s was therefore reported as a dropped connection after 30, and the server
+finished it anyway: the user was told that a write had failed when it had not.
+
+`queryBounds(limitMs, connectionSocketTimeoutMs)` in `electron/mongo/timeouts.ts`
+returns both driver options for one call: `maxTimeMS`, and a `socketTimeoutMS` of the
+limit plus 5 s, or the Connection's own value when that is longer. A Connection value
+of 0, which the driver reads as no timeout, stays 0. The Connection's setting itself is
+never changed, so it still decides for every call that does not pass these options.
+
+- **Writes.** Every `DocumentService` write, every write Undo makes, an import's
+  inserts, building or dropping an index, renaming a collection, and dropping a
+  collection or a database.
+- **Reads that take many batches.** `query:export`, the Pre-images and Post-images a bulk
+  write captures, and the documents Undo compares before it deletes. The driver gives a
+  per-call `socketTimeoutMS` to a cursor's first batch only, so `boundEveryBatch`
+  (`electron/mongo/cursorBounds.ts`) also sets it on the cursor's internal options, from
+  which the driver builds each `getMore`. That relies on a driver internal, and the
+  slow-second-batch tests are what catch a driver release that changes it. `updateOne`'s
+  Pre-image is one document, so the per-call value is enough.
+- **Creating a collection or a view, `collMod`, writing users and roles, and setting the
+  profiler level.** Neither driver call behind these can carry the value: `command` drops
+  it, and `createCollection` sends it to the server, which refuses the command.
+  `WriteGrant.outlasting` runs them on a client of their own, built like the control client
+  (A04) and closed as soon as the operation settles, and only when the Connection's Socket
+  timeout is too short. At the default 30 s nothing extra is opened.
+  `killOp` stays on its control client (ADR 0005), because in the pool it could queue
+  behind the operation it is meant to stop.
+
+An export does not use a client of its own because it can run for minutes, and would then
+need its own handling for Disconnect. The operations above that do are over in seconds.
+
+Acceptance criteria:
+
+- Each operation above, when slower than the Socket timeout but inside its own limit,
+  reports its real result (`tests/integration/socket-timeout.spec.ts`).
+- An export whose second batch is slower than the Socket timeout writes every document.
+- A slow Pre-image or Post-image read keeps its write undoable.
+- The extra client is opened only for a short Socket timeout, and is closed whether the
+  operation succeeds or fails.
+- A user's password reaches no log line and no error through that client.
+
 ## 7. Error classification on the handle
 
 Twenty-three raw-driver-error classifications across four separate classifiers.

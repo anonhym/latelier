@@ -64,6 +64,9 @@ describe('Agent read tools', () => {
       Array.from({ length: 60 }, (_, i) => ({ _id: i + 1, n: i + 1, group: (i + 1) % 3, label: `order-${i + 1}`, secret: 'keep-out' })) as never,
     );
     await f.db.collection('types').insertOne(typedDoc() as never);
+    // Points one degree (about 111 km) apart: 150 km around the first takes 0 and 1.
+    await f.db.collection('places').insertMany([0, 1, 2, 3].map((n) => ({ _id: n, loc: { type: 'Point', coordinates: [n, 0] } })) as never);
+    await f.db.collection('places').createIndex({ loc: '2dsphere' });
     await f.db.collection('big').insertMany(
       Array.from({ length: 5 }, (_, i) => ({ _id: i + 1, blob: 'x'.repeat(20_000) })) as never,
     );
@@ -295,6 +298,32 @@ describe('Agent read tools', () => {
     it('matches a canonical $date and $oid in the filter', async () => {
       const r = await f.call('count', { ...f.on('types'), filter: { _id: { $oid: ID }, date: { $date: '2024-01-02T03:04:05.678Z' } } });
       expect(metaOf(r)).toMatchObject({ count: 1 });
+    });
+
+    // `countDocuments` runs a $match, which refuses both operators; `find` takes them.
+    describe.each(['$near', '$nearSphere'])('with a %s filter', (operator) => {
+      const filter = { loc: { [operator]: { $geometry: { type: 'Point', coordinates: [0, 0] }, $maxDistance: 150_000 } } };
+
+      it('counts the documents find returns', async () => {
+        const found = docsIn(await f.call('find', { ...f.on('places'), filter }));
+        expect(found.map((d) => d._id)).toEqual([0, 1]);
+        const r = await f.call('count', { ...f.on('places'), filter });
+        expect(textOf(r)).toContain('{"count":2,"estimate":false}');
+        expect(metaOf(r)).toMatchObject({ count: 1, estimate: false });
+        expect(f.rows().at(-1)).toMatchObject({ tool: 'count', outcome: 'ok', doc_count: 2 });
+      });
+
+      it('sends comment and maxTimeMS', async () => {
+        await f.call('count', { ...f.on('places'), filter });
+        expect(f.m.commands.map((c) => c.name)).toEqual(['count']);
+        expect(f.m.commands[0]?.command).toMatchObject({ count: 'places', query: filter, comment: 'latelier-agent', maxTimeMS: 10_000 });
+      });
+
+      it('still refuses $where beside it, before anything is sent', async () => {
+        const r = await f.call('count', { ...f.on('places'), filter: { ...filter, $where: 'true' } });
+        expect(textOf(r)).toMatch(/^JS_NOT_ALLOWED: /);
+        expect(f.m.commands).toEqual([]);
+      });
     });
 
     it('logs the count as the document count', async () => {

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
 import { Collection, MongoClient, ObjectId } from 'mongodb';
 import { Int32, Long } from 'bson';
 import { repairToCanonicalEjson } from '../../src/utils/shellSyntax';
@@ -37,6 +37,7 @@ function spyOnWriteHandle(p: MongoPool) {
   vi.spyOn(p, 'write').mockImplementation((id: string) => {
     const grant = real(id);
     return {
+      ...grant,
       db: (dbName?: string) => {
         acquired();
         return grant.db(dbName);
@@ -1694,6 +1695,98 @@ describe('DocumentService.updateMany — read-only connection guard', () => {
       confirmToken: rwToken,
     });
     expect(res.matchedCount).toBe(2);
+  });
+});
+
+// `countDocuments` refuses these operators; find, updateMany and deleteMany
+// take them, so the confirm step has to count them another way.
+describe('DocumentService — bulk confirms take the filters countDocuments refuses', () => {
+  let hp: { host: string; port: number };
+  let pool: MongoPool;
+  let svc: DocumentService;
+  let tmp: TempDb;
+  let verify: MongoClient;
+  const rwConnId = 'bulk-find-only-rw';
+  const roConnId = 'bulk-find-only-ro';
+  const dbName = 'bulk_find_only_db';
+  const collection = 'places';
+  const near = { $geometry: { type: 'Point', coordinates: [0, 0] }, $maxDistance: 150_000 };
+
+  // Points one degree (about 111 km) apart: 150 km around the first takes n 0 and 1.
+  const cases: [string, Record<string, unknown>, number[]][] = [
+    ['$where', { $where: 'return this.n > 0' }, [1, 2, 3]],
+    ['$where inside $or', { $or: [{ $where: 'return this.n > 2' }, { n: 0 }] }, [0, 3]],
+    ['$near', { loc: { $near: near } }, [0, 1]],
+    ['$nearSphere', { loc: { $nearSphere: near } }, [0, 1]],
+  ];
+
+  beforeAll(async () => {
+    hp = uriToHostPort(getSharedMongoUri());
+    verify = new MongoClient(getSharedMongoUri());
+    await verify.connect();
+    tmp = createTempDb();
+    pool = new MongoPool({
+      repo: makeReader([makeConnection(rwConnId, hp), makeConnection(roConnId, hp, { readOnly: true })]),
+      vault: new SecretsVault(tmp.db, createSafeStorageMock()),
+    });
+    svc = new DocumentService(pool);
+  });
+
+  beforeEach(async () => {
+    const coll = verify.db(dbName).collection(collection);
+    await coll.drop().catch(() => {});
+    await coll.insertMany([0, 1, 2, 3].map((n) => ({ n, loc: { type: 'Point', coordinates: [n, 0] } })));
+    await coll.createIndex({ loc: '2dsphere' });
+  });
+
+  afterAll(async () => {
+    svc.dispose();
+    await pool.disconnectAll();
+    await verify.db(dbName).dropDatabase();
+    await verify.close();
+    tmp.cleanup();
+  });
+
+  const numbers = async (filter: Record<string, unknown>) =>
+    (await verify.db(dbName).collection(collection).find(filter).sort({ n: 1 }).toArray()).map((d) => d.n as number);
+
+  it.each(cases)('delete with %s: the confirmed count is what gets deleted', async (_label, filter, matched) => {
+    const target = { connectionId: rwConnId, dbName, collection, filterJson: JSON.stringify(filter) };
+    const { count, confirmToken } = await svc.confirmDeleteMany(target);
+    expect(count).toBe(matched.length);
+    const res = await svc.deleteMany({ ...target, confirmToken });
+    expect(res.deletedCount).toBe(count);
+    expect(await numbers({})).toEqual([0, 1, 2, 3].filter((n) => !matched.includes(n)));
+  });
+
+  it.each(cases)('update with %s: the confirmed count is what gets updated', async (_label, filter, matched) => {
+    const target = {
+      connectionId: rwConnId,
+      dbName,
+      collection,
+      filterJson: JSON.stringify(filter),
+      updateJson: '{"$set":{"seen":true}}',
+    };
+    const { count, confirmToken } = await svc.confirmUpdateMany(target);
+    expect(count).toBe(matched.length);
+    const res = await svc.updateMany({ ...target, confirmToken });
+    expect(res).toMatchObject({ matchedCount: count, modifiedCount: count });
+    expect(await numbers({ seen: true })).toEqual(matched);
+  });
+
+  it('a read-only connection counts a $where filter but still refuses both writes', async () => {
+    const target = { connectionId: roConnId, dbName, collection, filterJson: '{"$where":"return this.n > 0"}' };
+    const updateJson = '{"$set":{"seen":true}}';
+    const del = await svc.confirmDeleteMany(target);
+    const upd = await svc.confirmUpdateMany({ ...target, updateJson });
+    expect([del.count, upd.count]).toEqual([3, 3]);
+    await expect(svc.deleteMany({ ...target, confirmToken: del.confirmToken })).rejects.toMatchObject({
+      code: 'READ_ONLY',
+    });
+    await expect(svc.updateMany({ ...target, updateJson, confirmToken: upd.confirmToken })).rejects.toMatchObject({
+      code: 'READ_ONLY',
+    });
+    expect(await numbers({ seen: { $exists: false } })).toEqual([0, 1, 2, 3]);
   });
 });
 

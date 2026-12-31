@@ -1,5 +1,6 @@
 import { calculateObjectSize } from 'bson';
-import type { AbstractCursor, Document, Filter } from 'mongodb';
+import type { AbstractCursor, Collection, Document, Filter } from 'mongodb';
+import { usesMatchForbidden } from '../mongo/countMatches.ts';
 import { reviveEjsonDocument } from '../mongo/ejson.ts';
 import { EXACT_BSON } from '../mongo/undo.ts';
 import type { AgentLease } from './AgentGate.ts';
@@ -185,6 +186,31 @@ export async function runFind(input: FindInput, ctx: ToolContext): Promise<ToolO
   });
 }
 
+/**
+ * A read as a command, where the `Collection` method cannot carry what the call needs.
+ *
+ * `Db.command` inherits nothing, so the Connection's read preference and read
+ * concern are handed over; otherwise it could read another member than `find`.
+ */
+function readCommand(lease: AgentLease, collection: Collection, command: Document): Promise<Document> {
+  const { readConcern, readPreference } = collection;
+  return lease.client
+    .db(collection.dbName)
+    .command({ ...command, ...readOptions, ...(readConcern ? { readConcern } : {}) }, { signal: lease.signal, readPreference });
+}
+
+/**
+ * Counts a filter holding `$near` or `$nearSphere`, which `find` takes and an
+ * aggregation's `$match` refuses: the `count` command matches as `find` does.
+ *
+ * The command, not `Collection.count`, which drops `comment` (driver 7.7).
+ * `count` has no `allowDiskUse` to turn off.
+ */
+async function countAsFind(lease: AgentLease, collection: Collection, filter: Filter<Document>): Promise<number> {
+  const reply = await readCommand(lease, collection, { count: collection.collectionName, query: filter });
+  return reply.n as number;
+}
+
 export async function runCount(input: CountInput, ctx: ToolContext): Promise<ToolOutcome> {
   guardFilterShape(input);
   // `{}` matches everything, exactly as no filter does, so it gets the same free answer from the collection's metadata.
@@ -197,10 +223,11 @@ export async function runCount(input: CountInput, ctx: ToolContext): Promise<Too
     const options = { ...readOptions, signal: lease.signal };
     // No filter: the collection's own metadata, which costs nothing and says so.
     const estimate = filter === undefined;
+    let total: number;
+    if (estimate) total = await collection.estimatedDocumentCount(options);
+    else if (usesMatchForbidden(filter)) total = await countAsFind(lease, collection, filter);
     // `countDocuments` is an aggregation underneath: it takes the same no-spill rule as every other.
-    const total = estimate
-      ? await collection.estimatedDocumentCount(options)
-      : await collection.countDocuments(filter, { ...options, allowDiskUse: false });
+    else total = await collection.countDocuments(filter, { ...options, allowDiskUse: false });
     lease.assertStill();
     const missing = total === 0 ? await missingCollectionNote(lease, ctx, input.database, input.collection) : null;
     return { text: wrap(JSON.stringify({ count: total, estimate }), { truncationNote: missing ?? undefined }), count: total, returned: 1, estimate };
@@ -457,9 +484,8 @@ export async function runDistinct(input: DistinctInput, ctx: ToolContext): Promi
   const filter = input.filter === undefined ? {} : revive(input.filter, 'filter');
   return withLease(input, ctx, async (lease) => {
     // The command, not `Collection.distinct`: its options (driver 7.7) take no abort signal, and `Db.command` does.
-    const reply = await lease.client
-      .db(input.database)
-      .command({ distinct: input.collection, key: input.field, query: filter, ...readOptions }, { signal: lease.signal });
+    const collection = lease.client.db(input.database).collection(input.collection);
+    const reply = await readCommand(lease, collection, { distinct: input.collection, key: input.field, query: filter });
     lease.assertStill();
     const values: unknown[] = Array.isArray((reply as { values?: unknown }).values) ? (reply as { values: unknown[] }).values : [];
     // Every value the server sent is read, so a cut at the limit means more exist.

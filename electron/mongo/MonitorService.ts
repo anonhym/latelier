@@ -126,7 +126,7 @@ export class MonitorService {
     if (input.slowms !== undefined) cmd.slowms = input.slowms;
     const client = await w.client();
     try {
-      await client.db(input.dbName).command(cmd);
+      await w.outlasting(STATS_TIMEOUT_MS, client.db(input.dbName), (db) => db.command(cmd));
       return { ok: true };
     } catch (err) {
       throw classifyMongoOpError(err);

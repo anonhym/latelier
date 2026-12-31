@@ -43,3 +43,30 @@ export const STATS_TIMEOUT_MS = 3_000;
  * interactive query.
  */
 export const ADMIN_LONG_TIMEOUT_MS = 120_000;
+
+/** How long past its limit an operation still waits for the server to say it stopped it. */
+const SOCKET_GRACE_MS = 5_000;
+
+/**
+ * The driver options that make `limitMs` what really ends an operation.
+ *
+ * `maxTimeMS` alone does not: the Connection's socket timeout (30 s by
+ * default) closes a socket the server is silent on, which it is while it works,
+ * so an operation allowed 120 s would die at 30 as a network error. A write
+ * carries on after that, so the user is told it failed when it did not. A
+ * Connection whose socket timeout is 0 never closes one, and keeps that.
+ *
+ * The driver takes `socketTimeoutMS` per call but does not declare it on its
+ * option types, and drops it for a cursor's `getMore`: a caller that reads rows
+ * asks for them in one batch, or sets it on the cursor as `exportToFile` does.
+ */
+export function queryBounds(
+  limitMs: number,
+  connectionSocketTimeoutMs: number,
+): { maxTimeMS: number; socketTimeoutMS: number } {
+  return {
+    maxTimeMS: limitMs,
+    socketTimeoutMS:
+      connectionSocketTimeoutMs === 0 ? 0 : Math.max(connectionSocketTimeoutMs, limitMs + SOCKET_GRACE_MS),
+  };
+}
