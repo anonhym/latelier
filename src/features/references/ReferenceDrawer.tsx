@@ -3,6 +3,7 @@ import { ActionIcon, Button, Group, Text, Tooltip } from '@mantine/core';
 import { themeVars } from '../../theme/themeVars';
 import { I } from '../../icons';
 import { api, getErrorMessage, isIpcError } from '../../api/atelier';
+import { ejsonStringify } from '../../utils/ejson';
 import { isRecord, shownText, toDisplayValue } from '../../utils/displayValue';
 import type { ReferenceResolveResult, ReferenceRule } from '@shared/types';
 import { isSameReferenceTarget, makeFrameId, renderDisplayTemplate } from './display';
@@ -14,9 +15,11 @@ import { useTimeZone } from '../../state/timeZone';
 export interface ReferenceFrame {
   id: string;
   rule: ReferenceRule;
-  /** Value from the source field — still in EJSON-encoded object shape. */
+  /** Value from the source field: EJSON-encoded as the results carry it, or BSON objects in a restored frame. */
   value: unknown;
   label: string;
+  /** A document picked from a list, shown from the list's own copy. */
+  picked?: boolean;
   /**
    * The Connection the frame was opened on. A shared (Family-owned) rule names
    * no server, so a drawer pinned across a tab switch must keep reading through
@@ -101,7 +104,7 @@ export function ReferenceDrawer({
           ruleId: topFrame.rule.id,
           // A shared rule names no server, so it is read through the Connection the frame belongs to.
           connectionId: frameConnectionId(topFrame, connectionId),
-          valueEjson: JSON.stringify(topFrame.value),
+          valueEjson: ejsonStringify(topFrame.value),
         });
         if (cancelled) return;
         setLoaded((prev) => ({
@@ -171,6 +174,7 @@ export function ReferenceDrawer({
       value: doc[topFrame.rule.targetField] ?? doc._id,
       // Kept with the tab, so its dates are UTC; the trail writes them in the shown zone.
       label: pickedLabel(topFrame.rule, doc, 'UTC'),
+      picked: true,
       connectionId: frameConnectionId(topFrame, connectionId),
     });
   };

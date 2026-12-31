@@ -4,6 +4,8 @@ import { ReferenceDrawer } from '../../src/features/references/ReferenceDrawer';
 import type { IpcApi } from '@shared/ipc';
 import type { ReferenceRule } from '@shared/types';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
+import { Long, ObjectId } from 'bson';
+import { ejsonParse } from '../../src/utils/ejson';
 
 afterEach(() => uninstallAtelierMock());
 
@@ -22,11 +24,11 @@ const BASE: ReferenceRule = {
   updatedAt: '2026-04-01T00:00:00Z',
 };
 
-function mount(rule: ReferenceRule, resolve: IpcApi['refs']['resolve'], frameConnectionId?: string) {
+function mount(rule: ReferenceRule, resolve: IpcApi['refs']['resolve'], frameConnectionId?: string, value: unknown = 'u1') {
   installAtelierMock({ refs: { resolve } });
   render(
     <ReferenceDrawer
-      stack={[{ id: 'f1', rule, value: 'u1', label: 'userId', connectionId: frameConnectionId }]}
+      stack={[{ id: 'f1', rule, value, label: 'userId', connectionId: frameConnectionId }]}
       connectionId="tab-conn"
       pinned={false}
       onPush={vi.fn()}
@@ -44,6 +46,21 @@ describe('ReferenceDrawer — resolving a frame', () => {
     mount(BASE, resolve);
     await waitFor(() => expect(resolve).toHaveBeenCalledOnce());
     expect(resolve.mock.calls[0]![0].connectionId).toBe('tab-conn');
+  });
+
+  // A restored frame holds BSON objects, a fresh one the EJSON the results carry (#1123).
+  it.each([
+    ['an ObjectId', new ObjectId('64a7f0e1b1d4e8f2c3a45678'), '{"$oid":"64a7f0e1b1d4e8f2c3a45678"}'],
+    ['a date', new Date(5), '{"$date":{"$numberLong":"5"}}'],
+    ['a long', Long.fromString('9007199254740993'), '{"$numberLong":"9007199254740993"}'],
+    ['several ObjectIds', [new ObjectId('64a7f0e1b1d4e8f2c3a45678')], '[{"$oid":"64a7f0e1b1d4e8f2c3a45678"}]'],
+  ])('looks up %s by its own type, restored or fresh', async (_, restored, ejson) => {
+    for (const value of [restored, JSON.parse(ejson), ejsonParse(ejson)]) {
+      const resolve = vi.fn<IpcApi['refs']['resolve']>(async () => ({ ruleId: 'r1', found: false, documents: [], durationMs: 0 }));
+      mount(BASE, resolve, undefined, value);
+      await waitFor(() => expect(resolve).toHaveBeenCalledOnce());
+      expect(JSON.parse(resolve.mock.calls[0]![0].valueEjson)).toEqual(JSON.parse(ejson));
+    }
   });
 
   it('reads a Connection-owned rule through its owner', async () => {

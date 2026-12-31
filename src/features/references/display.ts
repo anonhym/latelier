@@ -1,5 +1,6 @@
 import type { ReferenceRule } from '@shared/types';
 import type { TimeZone } from '../../utils/dateTime';
+import { ejsonStringify } from '../../utils/ejson';
 import { shownText, toDisplayValue } from '../../utils/displayValue';
 
 /** Unique per push so re-clicking the same ref still stacks. */
@@ -21,7 +22,7 @@ export function isSameReferenceTarget(
   if (frame.rule.id !== rule.id) return false;
   // A shared rule has one id across a Family's members, so the same rule and value on another Connection is another document.
   if (frame.connectionId !== undefined && connectionId !== undefined && frame.connectionId !== connectionId) return false;
-  return JSON.stringify(frame.value) === JSON.stringify(value);
+  return ejsonStringify(frame.value) === ejsonStringify(value);
 }
 
 /**

@@ -123,7 +123,11 @@ export function useReferenceDrawer(
     if (refDrawerPinned) return;
     const targetId = activeCollectionIdRef.current;
     if (!targetId) return;
-    const persisted: PersistedReferenceFrame[] = refStack.map((f) => ({
+    // A picked document is looked up again when its tab returns. Only `_id` is
+    // sure to find it: another target field may be shared or outside the
+    // projection. The list below it stays, one click away.
+    const kept = refStack.filter((f) => !f.picked || f.rule.targetField === '_id');
+    const persisted: PersistedReferenceFrame[] = kept.map((f) => ({
       id: f.id,
       rule: f.rule,
       valueEjson: ejsonStringify(f.value),

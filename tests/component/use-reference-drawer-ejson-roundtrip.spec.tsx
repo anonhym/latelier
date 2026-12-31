@@ -168,6 +168,24 @@ describe('useReferenceDrawer — EJSON persistence round-trip', () => {
     expect((back as ObjectId).toHexString()).toBe(oid.toHexString());
   });
 
+  it.each([
+    ['_id', 2],
+    ['code', 1],
+  ])('keeps a document picked from a list with the tab only when its %s finds it again (#1123)', (targetField, kept) => {
+    installAtelierMock();
+    const patch = vi.fn();
+    const { result } = renderHook(() => useReferenceDrawer('t1', [makeCollectionTab('t1')], patch, 't1'));
+    const rule = { ...RULE, targetField };
+    act(() =>
+      result.current.setRefStack([
+        { id: 'list', rule, value: ['a', 'b'], label: 'codes' },
+        { id: 'one', rule, value: 'a', label: 'users', picked: true },
+      ]),
+    );
+    const { referenceDrawer } = patch.mock.calls.at(-1)![1] as Partial<CollectionTabState>;
+    expect(referenceDrawer?.stack.map((f) => f.id)).toEqual(['list', 'one'].slice(0, kept));
+  });
+
   it('skips a persisted frame whose valueEjson is unparseable, keeps the rest', async () => {
     installAtelierMock();
     const oid = new ObjectId('64a7f0e1b1d4e8f2c3a45680');
