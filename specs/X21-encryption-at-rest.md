@@ -16,6 +16,7 @@ X21 encrypts those values at the repository boundary, with a key wrapped by the 
 
 - **Same-user code.** Any process running as the user can ask the keychain for the key: DPAPI on Windows decrypts for the whole user session, an unlocked libsecret/KWallet answers any caller, and a macOS Keychain grant follows the user's Allow. The column key is exactly as exposed as the connection passwords already in `connection_secrets`.
 - **Backups taken before the upgrade.** They keep their plaintext; nothing in-app reaches them.
+- **The copy made before migrating** ([F02](./F02-sqlite-persistence.md) §2.2). It holds the database as it was, so a copy of a database from before migration 016 has plaintext values. It is owner-only and is deleted, not overwritten, at the end of the next successful boot that runs no migration.
 - **Schema names.** `db_name`, `collection`, `field`, `reference_rules` and `schema.entries[].path` stay plaintext. They are SQL predicates on every lookup; protecting them means encrypting the whole file (§9).
 - **Linux hosts without a usable keychain** (§5): the key is stored unprotected, so the data is obfuscated, not protected.
 

@@ -69,6 +69,7 @@ app.whenReady().then(async () => {
   await createWindow(appSvc);                           // X01 restores bounds
 
   log.info('boot', 'ready');
+  if (!migrated) removeMigrationCopies(db, userDataDir, log); // F02 §2.2
 });
 ```
 
@@ -171,6 +172,7 @@ Before the sequence above starts, `before-quit` checks for work that quitting wo
 - Quitting with a dirty connection form asks first and names the form; dirty pipelines are named only when "Reopen tabs on launch" is off. A reload or a renderer crash forgets the form's report and recounts dirty pipelines from the saved tabs.
 - A tab edit made just before quitting or closing the window is there after a relaunch.
 - A DB file that fails to open (corrupt) produces an error dialog naming the file path and tells the user how to reset.
+- A database upgraded by a newer app produces a dialog that says so and asks for that version, without telling the user to move files ([F02](./F02-sqlite-persistence.md) §2.1).
 - `app:log` IPC entries appear in the log file with the correct process tag.
 - A renderer that logs in a loop writes at most 50 lines and one rate-limit notice per minute.
 - No log file grows past 10 MiB, except for a single line that is larger than the cap.
