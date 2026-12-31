@@ -1,3 +1,4 @@
+import { ownGet } from '../../utils/ownProperty';
 import type { ReferenceRule } from '@shared/types';
 import type { TimeZone } from '../../utils/dateTime';
 import { ejsonStringify } from '../../utils/ejson';
@@ -40,7 +41,7 @@ export function renderDisplayTemplate(
     let current: unknown = doc;
     for (const p of parts) {
       if (current === null || typeof current !== 'object') return '';
-      current = (current as Record<string, unknown>)[p];
+      current = ownGet(current as Record<string, unknown>, p);
     }
     if (current === null || current === undefined) return '';
     if (typeof current === 'object') {

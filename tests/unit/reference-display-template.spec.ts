@@ -22,6 +22,14 @@ describe('renderDisplayTemplate', () => {
     expect(out).toBe('Paris');
   });
 
+  it.each(['constructor', 'toString', '__proto__', 'addr.constructor'])('prints nothing for {%s} when the document has no such field', (path) => {
+    expect(renderDisplayTemplate(`[{${path}}]`, { addr: {} }, undefined)).toBe('[]');
+  });
+
+  it('prints a field of its own with such a name', () => {
+    expect(renderDisplayTemplate('{constructor}', { constructor: 'Renault' }, undefined)).toBe('Renault');
+  });
+
   it('canonical EJSON $oid → hex string', () => {
     const out = renderDisplayTemplate('id={_id}', {
       _id: { $oid: '507f1f77bcf86cd799439011' },
