@@ -156,6 +156,19 @@ describe('documentToShow', () => {
     expect(show({ ...others, d: MARKED })).toEqual({ ...others, d: { $date: { $numberLong: '8640000000000001' } } });
   });
 
+  // MongoDB can store the same name twice, and bson keeps the last one.
+  it.each<[string, unknown, unknown, unknown]>([
+    ['a number, then the date', new Int32(1), MARKED, { $date: { $numberLong: '8640000000000001' } }],
+    ['eight other bytes, then the date', new Double(1.5), MARKED, { $date: { $numberLong: '8640000000000001' } }],
+    ['the date twice', MARKED, MARKED, { $date: { $numberLong: '8640000000000001' } }],
+    ['text, then an object holding the date', 'text', { d: MARKED }, { d: { $date: { $numberLong: '8640000000000001' } } }],
+    ['the date, then a number', MARKED, new Int32(1), new Int32(1)],
+  ])('reads a name stored twice as its last value: %s', (_, first, last, expected) => {
+    const bytes = Buffer.from(withDates({ far: MARKED, name1: first, name2: last }, 8_640_000_000_000_001n));
+    bytes.write('name1', bytes.indexOf('name2'));
+    expect(documentToShow(bytes)).toEqual({ far: { $date: { $numberLong: '8640000000000001' } }, name1: expected });
+  });
+
   it('leaves a DBRef a DBRef, without looking inside it', () => {
     const { d, ref } = show({ d: MARKED, ref: new DBRef('c', new ObjectId(), 'db', { at: MARKED }) });
     expect(d).toEqual({ $date: { $numberLong: '8640000000000001' } });

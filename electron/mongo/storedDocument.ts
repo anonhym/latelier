@@ -99,7 +99,10 @@ const holdsLostDate = (v: unknown): boolean =>
   isLostDate(v) || (isContainer(v) && Object.values(v).some(holdsLostDate));
 
 function restoreDates(container: Record<string, unknown>, bytes: Uint8Array): void {
-  for (const { name, value } of elementsOf(bytes)) {
+  // A stored document can hold a name twice. bson keeps the last one, so only
+  // that element's bytes are the ones `read` came from.
+  const lastOfEachName = new Map(elementsOf(bytes).map(({ name, value }) => [name, value]));
+  for (const [name, value] of lastOfEachName) {
     const read = container[name];
     if (isLostDate(read)) {
       container[name] = { $date: { $numberLong: Buffer.from(value).readBigInt64LE().toString() } };
