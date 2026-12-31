@@ -7,6 +7,7 @@ import { fieldValueEntriesFromFilter } from '../../features/fieldSuggestions/fie
 import { queryRunKey } from '../../utils/queryRunKey';
 import { repairOnCommit } from '../../utils/shellSyntax';
 import { cancelRunClock, settleRunClock, startRunClock } from './runClock';
+import { latestPaste } from '../../state/pasteClock';
 import { settlePasteWarning } from '../../state/pasteWarning';
 import { settleReferenceDiscovery } from './referenceDiscovery';
 import {
@@ -83,7 +84,10 @@ export function useQueryRunner({
   useEffect(() => {
     recordRef.current = recordSessionEvent;
   }, [recordSessionEvent]);
-  const runRef = useRef<UseQueryRunnerResult['run'] | null>(null);
+  // `pasteAtStart` is the runner's own: a run that follows up on another passes on the paste that one started after.
+  const runRef = useRef<
+    ((override: Partial<CollectionTabState>, target: RunnerTarget, pasteAtStart: number) => Promise<void>) | null
+  >(null);
   // Keyed by target.id, not a single flag — a pinned drawer's refresh of
   // another tab must not block on or bleed a spinner onto the focused one.
   const runningIdsRef = useRef<Set<string>>(new Set());
@@ -154,8 +158,12 @@ export function useQueryRunner({
     [clearRunning],
   );
 
-  const run = useCallback(
-    async (override?: Partial<CollectionTabState>, explicitTarget?: RunnerTarget) => {
+  const runAfterPaste = useCallback(
+    async (
+      override: Partial<CollectionTabState> | undefined,
+      explicitTarget: RunnerTarget | undefined,
+      pasteAtStart: number,
+    ) => {
       const target = explicitTarget ?? activeRef.current;
       if (!target) return;
       // A newer Run supersedes an older in-flight one for the same target:
@@ -283,7 +291,8 @@ export function useQueryRunner({
           const lastPage = Math.max(0, Math.ceil(reachableCount(total, compiled.skip) / state.pageSize) - 1);
           if (page <= lastPage) return;
           patchState(target.id, { page: lastPage });
-          void runRef.current!({ ...override, ...patch, page: lastPage }, target);
+          // The same query again, so a value pasted since this run started is not in it either.
+          void runRef.current!({ ...override, ...patch, page: lastPage }, target, pasteAtStart);
         };
         const { skip, limit } = effectivePageLimit(userLimit, page, state.pageSize, compiled.skip);
 
@@ -351,7 +360,7 @@ export function useQueryRunner({
           lastValidQuery: { queryRaw: state.queryRaw, builder: state.builder },
         });
         // A Cross-Connection Paste warning ends with the Run it was waiting for.
-        settlePasteWarning(target.id, findResult.documents.length);
+        settlePasteWarning(target.id, findResult.documents.length, pasteAtStart);
         // A value pasted from another Collection of this Connection is looked for in what came back.
         void settleReferenceDiscovery(
           {
@@ -361,6 +370,7 @@ export function useQueryRunner({
             collection: target.collection,
           },
           findResult.documents,
+          pasteAtStart,
         );
         // Fire-and-forget, like the count below: the plan badge's data. The
         // result never waits on it, and a failed explain only means no badge.
@@ -477,8 +487,12 @@ export function useQueryRunner({
     [loadingDelayMs, clearRunning],
   );
   useEffect(() => {
-    runRef.current = run;
-  }, [run]);
+    runRef.current = runAfterPaste;
+  }, [runAfterPaste]);
+  const run = useCallback<UseQueryRunnerResult['run']>(
+    (override, target) => runAfterPaste(override, target, latestPaste()),
+    [runAfterPaste],
+  );
 
   const isLoading = active ? loadingIds.has(active.id) : false;
   const isRunning = useCallback((id: string) => runningIdsRef.current.has(id), []);

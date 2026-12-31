@@ -57,6 +57,7 @@ import { SavePipelineModal } from './SavePipelineModal';
 import { pipelineJsonForCopy } from '../builderToPipeline';
 import { aggregateCode, CODE_LANGS, type CodeLang } from '../../../utils/driverCode';
 import { copyToClipboard } from '../../../utils/clipboard';
+import { latestPaste } from '../../../state/pasteClock';
 import { settlePasteWarning } from '../../../state/pasteWarning';
 import { consumeTabRequest, subscribeTabRequests, tabRequested } from '../tabRequest';
 
@@ -346,6 +347,7 @@ export function AggregationTab({
   const executeRun = React.useCallback(
     async (allowWrite: boolean) => {
       if (!validation.ok) return;
+      const pasteAtStart = latestPaste();
       const runStages = repairStageBodies();
       const runSigs = pipelineSigs(runStages);
       const startedFor = tabKey;
@@ -378,7 +380,7 @@ export function AggregationTab({
           };
           onPatch({ lastRun });
           // A Cross-Connection Paste warning ends with the Run it was waiting for.
-          if (tabId !== undefined) settlePasteWarning(tabId, result.rows.length);
+          if (tabId !== undefined) settlePasteWarning(tabId, result.rows.length, pasteAtStart);
           previewGenRef.current += 1;
           setPreviews({});
         }

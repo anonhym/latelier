@@ -23,6 +23,8 @@ import { registerFlusher } from './pendingFlush';
 import { keepsPreview, nextScriptTitle } from '../pages/Workspace/tabActions';
 import { migrateHiddenColumns, migrateHiddenSeed, migrationPatch } from '../pages/Workspace/projectionWriter';
 import { forgetScroll } from '../pages/Workspace/views/scrollMemory';
+import { forgetPasteWarning } from './pasteWarning';
+import { forgetDiscovery } from './referenceDiscovery';
 import { closedTabOf, pushClosed, liveClosed, withoutClosed, type ClosedTab } from './closedTabs';
 
 /**
@@ -269,6 +271,14 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
         });
         return { ...t, state };
       });
+      // A tab gone from the list has closed, whoever closed it: main does so
+      // itself when its Connection is deleted, or a rename lands on an open tab.
+      const open = new Set(migrated.map((t) => t.id));
+      for (const { id } of listed.current) {
+        if (open.has(id)) continue;
+        forgetPasteWarning(id);
+        forgetDiscovery(id);
+      }
       listed.current = migrated;
       setTabs((prev) => carryResultFields(prev, migrated));
       setError(null);
