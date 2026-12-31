@@ -13,7 +13,7 @@ import type {
 import { ejsonParse, ejsonStringifyDriverValue } from './ejson.ts';
 import { classifyMongoOpError } from './errors.ts';
 import { ValidationError } from '../errors.ts';
-import type { MongoPool } from './MongoPool.ts';
+import type { MongoPool, WriteGrant } from './MongoPool.ts';
 import { QUERY_TIMEOUT_MS, STATS_TIMEOUT_MS } from './timeouts.ts';
 
 const USERNAME_MAX = 128;
@@ -99,22 +99,15 @@ export class UserService {
     const customData = input.customData
       ? parseEjsonField(input.customData, 'customData')
       : undefined;
-    const client = await w.client();
-    const db = client.db(input.dbName);
-    try {
-      const cmd: Record<string, unknown> = {
-        createUser: input.username,
-        pwd: input.password,
-        roles: input.roles,
-        mechanisms: input.mechanisms ?? ['SCRAM-SHA-256'],
-        maxTimeMS: STATS_TIMEOUT_MS,
-      };
-      if (customData !== undefined) cmd.customData = customData;
-      await db.command(cmd);
-      return { ok: true };
-    } catch (err) {
-      throw classifyMongoOpError(err);
-    }
+    const cmd: Record<string, unknown> = {
+      createUser: input.username,
+      pwd: input.password,
+      roles: input.roles,
+      mechanisms: input.mechanisms ?? ['SCRAM-SHA-256'],
+    };
+    if (customData !== undefined) cmd.customData = customData;
+    await this.runWrite(w, input.dbName, cmd);
+    return { ok: true };
   }
 
   async update(input: UserUpdateInput): Promise<{ ok: true }> {
@@ -138,27 +131,14 @@ export class UserService {
     if (Object.keys(cmd).length === 1) {
       throw new ValidationError('patch is empty', { username });
     }
-    // Added after the empty-patch check above, which counts cmd's own keys
-    // to detect a no-op patch — maxTimeMS must not count toward that.
-    cmd.maxTimeMS = STATS_TIMEOUT_MS;
-    const client = await w.client();
-    try {
-      await client.db(dbName).command(cmd);
-      return { ok: true };
-    } catch (err) {
-      throw classifyMongoOpError(err);
-    }
+    await this.runWrite(w, dbName, cmd);
+    return { ok: true };
   }
 
   async drop(input: UserDropInput): Promise<{ dropped: true }> {
     const w = this.pool.write(input.connectionId);
-    const client = await w.client();
-    try {
-      await client.db(input.dbName).command({ dropUser: input.username, maxTimeMS: STATS_TIMEOUT_MS });
-      return { dropped: true };
-    } catch (err) {
-      throw classifyMongoOpError(err);
-    }
+    await this.runWrite(w, input.dbName, { dropUser: input.username });
+    return { dropped: true };
   }
 
   async listRoles(input: { connectionId: string; dbName: string }): Promise<RoleInfo[]> {
@@ -183,18 +163,8 @@ export class UserService {
     validateRoleRefs(input.roles);
     // createRole requires both arrays on the command, even when empty.
     const privileges = parsePrivileges(input.privileges);
-    const client = await w.client();
-    try {
-      await client.db(input.dbName).command({
-        createRole: input.role,
-        privileges,
-        roles: input.roles,
-        maxTimeMS: STATS_TIMEOUT_MS,
-      });
-      return { ok: true };
-    } catch (err) {
-      throw classifyMongoOpError(err);
-    }
+    await this.runWrite(w, input.dbName, { createRole: input.role, privileges, roles: input.roles });
+    return { ok: true };
   }
 
   async updateRole(input: RoleUpdateInput): Promise<{ ok: true }> {
@@ -209,23 +179,26 @@ export class UserService {
     if (Object.keys(cmd).length === 1) {
       throw new ValidationError('patch is empty', { role });
     }
-    // After the empty-patch check, which counts cmd's own keys.
-    cmd.maxTimeMS = STATS_TIMEOUT_MS;
-    const client = await w.client();
-    try {
-      await client.db(dbName).command(cmd);
-      return { ok: true };
-    } catch (err) {
-      throw classifyMongoOpError(err);
-    }
+    await this.runWrite(w, dbName, cmd);
+    return { ok: true };
   }
 
   async dropRole(input: RoleDropInput): Promise<{ dropped: true }> {
     const w = this.pool.write(input.connectionId);
+    await this.runWrite(w, input.dbName, { dropRole: input.role });
+    return { dropped: true };
+  }
+
+  /**
+   * Runs one user or role write under the metadata limit. `cmd` can hold a
+   * plaintext password, so it must never go into a log or an error.
+   */
+  private async runWrite(w: WriteGrant, dbName: string, cmd: Record<string, unknown>): Promise<void> {
     const client = await w.client();
     try {
-      await client.db(input.dbName).command({ dropRole: input.role, maxTimeMS: STATS_TIMEOUT_MS });
-      return { dropped: true };
+      await w.outlasting(STATS_TIMEOUT_MS, client.db(dbName), (db) =>
+        db.command({ ...cmd, maxTimeMS: STATS_TIMEOUT_MS }),
+      );
     } catch (err) {
       throw classifyMongoOpError(err);
     }

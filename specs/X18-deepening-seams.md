@@ -543,11 +543,14 @@ never changed, so it still decides for every call that does not pass these optio
   which the driver builds each `getMore`. That relies on a driver internal, and the
   slow-second-batch tests are what catch a driver release that changes it. `updateOne`'s
   Pre-image is one document, so the per-call value is enough.
-- **Creating a collection or a view, and `collMod`.** Neither driver call can carry the
-  value: `command` drops it, and `createCollection` sends it to the server, which refuses
-  the command. `WriteGrant.outlasting` runs them on a client of their own, built like the
-  control client (A04) and closed as soon as the operation settles, and only when the
-  Connection's Socket timeout is too short. At the default 30 s nothing extra is opened.
+- **Creating a collection or a view, `collMod`, writing users and roles, and setting the
+  profiler level.** Neither driver call behind these can carry the value: `command` drops
+  it, and `createCollection` sends it to the server, which refuses the command.
+  `WriteGrant.outlasting` runs them on a client of their own, built like the control client
+  (A04) and closed as soon as the operation settles, and only when the Connection's Socket
+  timeout is too short. At the default 30 s nothing extra is opened.
+  `killOp` stays on its control client (ADR 0005), because in the pool it could queue
+  behind the operation it is meant to stop.
 
 An export does not use a client of its own because it can run for minutes, and would then
 need its own handling for Disconnect. The operations above that do are over in seconds.
@@ -560,6 +563,7 @@ Acceptance criteria:
 - A slow Pre-image or Post-image read keeps its write undoable.
 - The extra client is opened only for a short Socket timeout, and is closed whether the
   operation succeeds or fails.
+- A user's password reaches no log line and no error through that client.
 
 ## 7. Error classification on the handle
 

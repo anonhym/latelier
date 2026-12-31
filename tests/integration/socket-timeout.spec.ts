@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { inspect } from 'node:util';
 import { MongoClient } from 'mongodb';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
 import { CollectionAdminService } from '../../electron/mongo/CollectionAdminService';
@@ -9,6 +10,7 @@ import { DocumentService } from '../../electron/mongo/DocumentService';
 import { ImportService } from '../../electron/mongo/ImportService';
 import { IndexService } from '../../electron/mongo/IndexService';
 import { MongoPool } from '../../electron/mongo/MongoPool';
+import { MonitorService } from '../../electron/mongo/MonitorService';
 import { QueryService } from '../../electron/mongo/QueryService';
 import { AuditRepo } from '../../electron/db/repositories/AuditRepo';
 import type { SecretsVault } from '../../electron/secrets/SecretsVault';
@@ -19,6 +21,7 @@ import { IPC_CHANNELS } from '../../shared/ipc';
 import { createTempCipher, createTempDb, type TempDb } from '../helpers/db';
 import { makeConnection, makeReader, uriToHostPort } from '../helpers/mongo';
 import { undoCaptureOf } from '../../electron/mongo/undo';
+import { UserService } from '../../electron/mongo/UserService';
 import { startMongoMemoryServer } from '../helpers/startMongoMemoryServer';
 
 /**
@@ -236,6 +239,83 @@ describe('operations slower than the Socket timeout', () => {
         expect(closed).toEqual([false, ...Array.from({ length: extraClients * 2 }, () => true)]);
       } finally {
         await counted.disconnectAll();
+      }
+    });
+  });
+
+  describe('users, roles and the profiler', () => {
+    const where = { connectionId: target.connectionId, dbName };
+    const password = 'pw-that-must-not-leak';
+    const newUser = { ...where, username: 'ann', password, roles: [{ role: 'read', db: dbName }] };
+
+    afterEach(async () => {
+      await admin.db(dbName).command({ dropAllUsersFromDatabase: 1 });
+      await admin.db(dbName).command({ dropAllRolesFromDatabase: 1 });
+    });
+
+    it('creating a user reports the user it made', async () => {
+      await holdBack('createUser');
+      expect(await new UserService(pool).create(newUser)).toEqual({ ok: true });
+      expect((await admin.db(dbName).command({ usersInfo: 'ann' })).users).toHaveLength(1);
+    });
+
+    it('creating a role reports the role it made', async () => {
+      await holdBack('createRole');
+      const role = { ...where, role: 'reader', privileges: '[]', roles: [{ role: 'read', db: dbName }] };
+      expect(await new UserService(pool).createRole(role)).toEqual({ ok: true });
+      expect((await admin.db(dbName).command({ rolesInfo: 'reader' })).roles).toHaveLength(1);
+    });
+
+    it('setting the profiler reports the new level', async () => {
+      await holdBack('profile');
+      try {
+        expect(await new MonitorService(pool).setProfileLevel({ ...where, level: 1 })).toEqual({ ok: true });
+        expect(await admin.db(dbName).command({ profile: -1 })).toMatchObject({ was: 1 });
+      } finally {
+        await admin.db(dbName).command({ profile: 0 });
+      }
+    });
+
+    it('keeps the password out of every log line and error', async () => {
+      const logged: unknown[][] = [];
+      const log = (...line: unknown[]) => void logged.push(line);
+      const conn = makeConnection(target.connectionId, uriToHostPort(server.getUri()));
+      let clients = 0;
+      const logging = new MongoPool({
+        repo: makeReader([{ ...conn, advanced: { ...conn.advanced, socketTimeoutMs: SOCKET_TIMEOUT_MS } }]),
+        vault: { get: () => null } as unknown as SecretsVault,
+        log: { debug: log, info: log, warn: log, error: log },
+        // A failed close is the one thing the extra client's path logs, so make every one fail.
+        clientFactory: (uri, options) => {
+          const client = new MongoClient(uri, options);
+          if (clients++ === 0) return client;
+          const close = client.close.bind(client);
+          client.close = async () => {
+            await close();
+            throw new Error('close failed on purpose');
+          };
+          return client;
+        },
+      });
+      const failure = (run: Promise<unknown>) => run.then(() => expect.unreachable('should have failed'), (err: unknown) => err);
+      try {
+        const users = new UserService(logging);
+        await users.create(newUser);
+        const refused = await failure(users.create(newUser));
+        await admin.db('admin').command({
+          configureFailPoint: 'failCommand',
+          mode: { times: 1 },
+          data: { failCommands: ['updateUser'], closeConnection: true },
+        });
+        const cutOff = await failure(users.update({ ...where, username: 'ann', patch: { password } }));
+
+        expect(refused).toMatchObject({ code: 'CONFLICT' });
+        expect(cutOff).toMatchObject({ code: 'NETWORK' });
+        expect(logged.filter(([, msg]) => msg === 'close failed (long-wait client)')).toHaveLength(3);
+        const everything = inspect([logged, refused, cutOff], { depth: Infinity, showHidden: true });
+        expect(everything).not.toContain(password);
+      } finally {
+        await logging.disconnectAll();
       }
     });
   });
