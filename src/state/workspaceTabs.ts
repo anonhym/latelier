@@ -483,7 +483,7 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
     [setClosedList],
   );
 
-  const close = useCallback(
+  const closeOnce = useCallback(
     async (id: string) => {
       keepTab(id);
       const closing = openTabsNow().find((t) => t.id === id);
@@ -506,6 +506,21 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
       }
     },
     [refresh, keepTab, openTabsNow, noteClosed, forgetClosed],
+  );
+
+  // A tab stays listed until main has closed it and the list is read again. A
+  // second ⌘W or × in between joins the close under way: main no longer knows
+  // the tab and would refuse it.
+  const closing = useRef(new Map<string, Promise<void>>());
+  const close = useCallback(
+    (id: string): Promise<void> => {
+      const underWay = closing.current.get(id);
+      if (underWay) return underWay;
+      const started = closeOnce(id).finally(() => closing.current.delete(id));
+      closing.current.set(id, started);
+      return started;
+    },
+    [closeOnce],
   );
 
   const closeForConnection = useCallback(async (connectionId: string) => {
