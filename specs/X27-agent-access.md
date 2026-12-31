@@ -277,7 +277,7 @@ Every tool has a short `title` (also in `annotations.title`, for clients that re
 | `list_indexes` | `connectionId`, `database`, `collection` | Index names, keys and options. No `$indexStats`. |
 | `collection_schema` | `connectionId`, `database`, `collection`, `sampleSize?` (default 50, max 200) | Field paths, BSON types per path, and how often each appears in the sample. **No values.** Inferred in main. |
 | `find` | target + §7.1 + `maxKiB?` (integer 1 to 1,024, default 64) | Documents (§9). |
-| `count` | target + `filter?` | A count. Without a filter, or with an empty one (`{}`), `estimatedDocumentCount`, labelled as an estimate. |
+| `count` | target + `filter?` | A count. Without a filter, or with an empty one (`{}`), `estimatedDocumentCount`, labelled as an estimate. A `$near` or `$nearSphere` filter, which an aggregation's `$match` refuses, is counted with the `count` command, so `count` takes every filter `find` does. |
 | `aggregate` | target + `pipeline` + `maxKiB?` (as `find`) | Documents (§9). A `$limit` is appended. |
 | `explain_find` | target + §7.1, without `maxKiB` | The `queryPlanner` plan only. Never `executionStats`, which runs the query. |
 | `explain_aggregate` | target + `pipeline` | The same, for a pipeline. |
@@ -483,7 +483,7 @@ None block implementation. Each was decided before it started:
 - Every tool call, refused ones included, writes one Agent Read Log row before any data is returned, and a call whose row cannot be written returns no data. `request_json` is encrypted and capped at 16 KiB, and rows survive Connection and token deletion. They are pruned after 90 days.
 - The renderer is still denied `clipboard-read`.
 - On macOS and Linux the socket's directory is `0700` and the socket `0600`, with the short-path fallback when needed.
-- Every operation carries `comment: "latelier-agent"`, `maxTimeMS: 10000` and `allowDiskUse: false`. The per-Connection concurrency cap returns `BUSY` beyond the queue.
+- Every operation carries `comment: "latelier-agent"`, `maxTimeMS: 10000` and, where the command takes it, `allowDiskUse: false`. The per-Connection concurrency cap returns `BUSY` beyond the queue.
 - The new pure modules (stage and namespace validation, JS-operator scan, schema inference, byte-budgeted encoding, gate logic) are in `stryker.config.json`'s `mutate` list at 90% or higher.
 
 ## Test cases
@@ -520,7 +520,7 @@ None block implementation. Each was decided before it started:
   - each tool end to end through an in-process MCP client over a socket pair;
   - nothing lands in `recent_queries`;
   - the concurrency cap returns `BUSY`;
-  - `comment`, `maxTimeMS` and `allowDiskUse: false` appear on every command the driver sends, observed through the driver's command monitoring (the server's `currentOp` is not used: the operations are too short to catch reliably).
+  - `comment`, `maxTimeMS` and, where the command takes it, `allowDiskUse: false` appear on every command the driver sends, observed through the driver's command monitoring (the server's `currentOp` is not used: the operations are too short to catch reliably).
 - `agent-privilege-check.spec.ts`: read-only user, readWrite user and auth-off server, each giving its §3.3 result.
 - `agent-read-log.spec.ts`:
   - one row per call, including refusals;
