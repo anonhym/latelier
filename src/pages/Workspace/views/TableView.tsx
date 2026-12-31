@@ -419,7 +419,9 @@ function TableCell({
         position: 'relative',
         borderBottom: '1px solid var(--atelier-border)',
         borderRight: '1px solid var(--atelier-border)',
-        padding: '6px 8px',
+        // The hover buttons sit over the right end of the cell, where the chip
+        // of a value that fills its column would be.
+        padding: rule && !editing ? '6px 40px 6px 8px' : '6px 8px',
         overflow: 'hidden',
         whiteSpace: 'nowrap',
         textOverflow: 'ellipsis',
