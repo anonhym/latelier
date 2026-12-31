@@ -1,6 +1,7 @@
-import type { IpcMain } from 'electron';
+import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { ChannelIn, ChannelOut, Envelope, InvokeChannel } from '@shared/ipc';
 import { describeShape, type Logger } from '../log.ts';
+import { isAudited } from './auditChannels.ts';
 import type { SenderCheck } from './senderGuard.ts';
 import { success, toIpcError } from './envelope.ts';
 import { classifyIfDriverError } from '../mongo/errors.ts';
@@ -68,6 +69,16 @@ export interface Router {
     handler: Handler<I, ChannelOut<C>>,
     opts?: RegisterOptions,
   ): void;
+}
+
+/** What `createRouter` returns: the part `main.ts` alone uses rides beside `register`. */
+export interface AppRouter extends Router {
+  /**
+   * Resolves once every audited call now running has been recorded. Quitting
+   * waits for it before it closes the database the Audit log lives in: a write
+   * may land on the server as its connection closes, and its row is what says so.
+   */
+  auditedCallsSettled(): Promise<void>;
 }
 
 const MAX_LOGGED_FIELD_LEN = 200;
@@ -145,8 +156,12 @@ export function createRouter(
   isTrustedSender: SenderCheck,
   log?: Logger,
   audit?: AuditSink,
-): Router {
+): AppRouter {
+  const auditedCalls = new Set<Promise<unknown>>();
   return {
+    async auditedCallsSettled() {
+      await Promise.all(auditedCalls);
+    },
     register<I, O>(
       channel: string,
       validate: Validator<I>,
@@ -154,7 +169,7 @@ export function createRouter(
       opts: RegisterOptions = {},
     ): void {
       const quiet = opts.quiet === true;
-      ipcMain.handle(channel, async (evt, raw: unknown): Promise<Envelope<O>> => {
+      const answer = async (evt: IpcMainInvokeEvent, raw: unknown): Promise<Envelope<O>> => {
         // Before anything else — before the payload is even logged, since an
         // untrusted payload is not ours to write down.
         if (!isTrustedSender(evt)) {
@@ -221,6 +236,14 @@ export function createRouter(
           }
         }
         return envelope;
+      };
+      ipcMain.handle(channel, (evt, raw: unknown) => {
+        const call = answer(evt, raw);
+        if (isAudited(channel)) {
+          auditedCalls.add(call);
+          void call.finally(() => auditedCalls.delete(call));
+        }
+        return call;
       });
     },
   };
