@@ -108,7 +108,7 @@ Per ADR 0012. Everything in this section is a pure function in a plain `.ts` mod
 - `matchedCount === 0` → **conflict**. One of the guarded fields changed since the editor opened, or the document was deleted. The editor stays open with the draft intact and says so, offering:
   - **Reload**: fetch the document by `_id`, make it the new `original`, and re-apply the user's diff onto it. Where the user and the server changed the same path, the user's value wins in the draft and the row is marked edited, so the next Save proves it again. If the fetch finds no document, say the document was deleted and offer only Cancel.
   - **Overwrite**: resend the same update with only `{ _id }` as the filter.
-- An IPC error → shown inline. The editor stays open; the draft is never discarded on failure.
+- An IPC error → shown inline. The editor stays open; the draft is never discarded on failure. On `NETWORK` the write may have landed, so the grid behind the editor also refreshes and the collection's older undo is dropped ([W08 §6](./W08-document-write-ops.md)), including the undo of a document saved earlier in the same editor.
 
 ## 6. Creating a document
 
@@ -131,7 +131,7 @@ Quick Edit (the inline Table cell) keeps its behavior for strings and gains:
 - **numbers**: a numeric input that keeps the loaded numeric type, saved as a one-path diff through the same save path (§5) with its compare-and-set guard;
 - **booleans**: a toggle, saved the same way.
 
-A string or number cell stays open, read-only, until its write settles. A failed write (an error, or a compare-and-set that matched nothing) keeps the cell open with the typed value and the reason in an inline alert, as well as the toast; Enter, or editing the value first, tries again, and losing focus does not re-send the failed write. Escape, or the table swapping to other documents, drops a write still in flight: its late result touches nothing.
+A string or number cell stays open, read-only, until its write settles. A failed write (an error, or a compare-and-set that matched nothing) keeps the cell open with the typed value and the reason in an inline alert, as well as the toast; Enter, or editing the value first, tries again, and losing focus does not re-send the failed write. A write that lost its connection is the exception: it may have landed, so the table is read again ([W08 §6](./W08-document-write-ops.md)), which closes the cell on what the server holds now, and the toast carries the reason. Escape, or the table swapping to other documents, drops a write still in flight: its late result touches nothing.
 
 Any other type (Date, ObjectId, Object, Array, …) opens the Document Editor on that field: scrolled into view, focused, and expanded if nested. `isInlineEditable` widens to match; `_id` stays non-editable.
 
@@ -166,7 +166,7 @@ None new. `doc:updateOne` already returns `{ matchedCount, modifiedCount }`, whi
 - ⌘↵ saves; ⌘S does nothing; Escape closes a popup before the editor.
 - `E` on a focused row opens the editor in all three views; focus returns to the row on close.
 - Quick Edit edits numbers and booleans in place with types preserved; other types open the editor on that field.
-- A Quick Edit write that fails keeps the cell open with the typed value and an inline error.
+- A Quick Edit write that fails keeps the cell open with the typed value and an inline error, except on a lost connection, which refreshes the table and closes the cell.
 
 ## 12. Test cases
 

@@ -20,6 +20,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { render, screen, fireEvent, waitFor, within } from '../helpers/render';
 import Workspace from '../../src/pages/Workspace';
 import { installAtelierMock, multiConnectionMock, uninstallAtelierMock } from '../helpers/atelierMock';
+import { clearUndoStore, latestUndo, recordUndo } from '../../src/pages/Workspace/undoStore';
 import type { CollectionWorkspaceActions } from '../../src/pages/Workspace/context';
 
 const NOW = '2026-08-01T12:00:00.000Z';
@@ -99,7 +100,8 @@ const FILTER = '{"status":"pending"}';
 /** Mounts the page with `orders` (focused) and `users` open and every write held in flight until `land` is called. */
 async function mountOrdersAndUsers() {
   let finish!: (v: unknown) => void;
-  const inFlight = () => new Promise((r) => { finish = r; });
+  let fail!: (e: unknown) => void;
+  const inFlight = () => new Promise((r, j) => { finish = r; fail = j; });
   const find = vi.fn(async () => ({ documents: [DOC], durationMs: 1, hasMore: false }));
   const undo = vi.fn(async () => ({ restored: 1, skipped: 0 }));
   const state = {
@@ -126,6 +128,8 @@ async function mountOrdersAndUsers() {
       deleteMany: inFlight as never,
       confirmUpdateMany: (async () => ({ count: 2, confirmToken: 'tok' })) as never,
       updateMany: inFlight as never,
+      updateOne: inFlight as never,
+      insert: inFlight as never,
     },
     audit: { undo: undo as never },
   });
@@ -139,7 +143,9 @@ async function mountOrdersAndUsers() {
     act(async () => {
       finish(kind === 'update-all' ? { matchedCount: 2, modifiedCount: 2, auditId: 'a1' } : { deletedCount: 2, auditId: 'a1' });
     });
-  return { find, undo, land };
+  /** The connection drops with the write in flight. */
+  const lose = () => act(async () => fail({ code: 'NETWORK', message: 'connection closed' }));
+  return { find, undo, land, lose };
 }
 
 /**
@@ -183,6 +189,44 @@ describe('a write that lands after focus moved to another tab', () => {
     await waitFor(() => expect(undo).toHaveBeenCalledWith({ entryId: 'a1' }));
     await waitFor(() => expect(find).toHaveBeenCalled());
     expect(collectionsQueried(find)).toEqual(['orders']);
+  });
+});
+
+// Nothing says whether the write landed, so the grid is read again and the
+// older undo may no longer reverse the last change. The dialog stays, with the
+// reason, for another try.
+describe('a write whose connection drops', () => {
+  const ORDERS = { connectionId: 'c1', dbName: 'shop', collection: 'orders' };
+  const start: Record<string, () => Promise<void>> = {
+    delete: async () => confirmDialog('delete', await openDialog('delete'), 'orders'),
+    'delete-all': async () => confirmDialog('delete-all', await openDialog('delete-all'), 'orders'),
+    'update-all': async () => confirmDialog('update-all', await openDialog('update-all'), 'orders'),
+    edit: async () => {
+      act(() => capturedActions.at(-1)!.openEdit(DOC));
+      const dialog = await screen.findByRole('dialog', { name: 'Edit document' });
+      fireEvent.change(within(dialog).getByRole('textbox', { name: 'sku' }), { target: { value: 'gadget' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    },
+    insert: async () => {
+      act(() => capturedActions.at(-1)!.openInsert());
+      const dialog = await screen.findByRole('dialog', { name: 'Insert document' });
+      fireEvent.click(within(dialog).getByRole('button', { name: /^Insert/ }));
+    },
+  };
+  afterEach(() => act(() => clearUndoStore()));
+
+  it.each(Object.keys(start))('%s refreshes the collection, drops its older undo and keeps the dialog', async (kind) => {
+    const { find, lose } = await mountOrdersAndUsers();
+    act(() => recordUndo(ORDERS, { auditId: 'older', label: 'Undo: field updated', onUndone: () => {} }));
+    await start[kind]!();
+    find.mockClear();
+    expect(latestUndo(ORDERS)).toBeDefined();
+
+    await lose();
+
+    await waitFor(() => expect(collectionsQueried(find)).toEqual(['orders']));
+    expect(latestUndo(ORDERS)).toBeUndefined();
+    expect(within(screen.getByRole('dialog')).getByText(/connection closed/)).toBeTruthy();
   });
 });
 

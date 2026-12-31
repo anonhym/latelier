@@ -10,7 +10,7 @@ import { useConnections, isConnectionActive, isKnownNotConnected, markConnection
 import { setFocusedConnectionId as publishFocusedConnectionId } from '../state/focusedConnection';
 import { publishPaletteCollections } from '../state/paletteCollections';
 import { isSweepPending, sweepConnectionId } from './Workspace/collectionSweep';
-import { api, getErrorMessage, isIpcError } from '../api/atelier';
+import { api, getErrorMessage, isIpcError, mayHaveWritten } from '../api/atelier';
 import { logFailure } from '../utils/rendererLog';
 import { notify } from '../theme/notifications';
 import { ejsonParse, isPlainDocument } from '../utils/ejson';
@@ -35,7 +35,7 @@ import { useQueryRunner } from './Workspace/useQueryRunner';
 import { recordFilterStep } from './Workspace/filterStep';
 import { parsePastedObjectId } from '../commands/pastedId';
 import type { RunnerTarget } from './Workspace/useQueryRunner';
-import { registerCollectionRerun, type UndoTarget } from './Workspace/undoStore';
+import { forgetUndo, registerCollectionRerun, type UndoTarget } from './Workspace/undoStore';
 import { useWorkspacePanelPrefs } from './Workspace/useWorkspacePanelPrefs';
 import { useNavigatorData, useNavigatorStatusSync } from './Workspace/useNavigatorData';
 import { ownGet } from '../utils/ownProperty';
@@ -863,6 +863,14 @@ function WorkspaceInner() {
         return Promise.resolve({ ok: false, message });
       }
       if (request === null) return Promise.resolve(OK); // unchanged — same field, same value
+      // Re-runs the tab edited, not whichever has focus when the write
+      // lands: a bare `run()` would refresh the wrong tab if focus moved
+      // while the request was in flight. Resolved live, so a tab closed
+      // meanwhile resolves without running anything else.
+      const rerunEdited = (): Promise<void> => {
+        const target = resolveRunnerTarget(a.id);
+        return target ? run(undefined, target) : Promise.resolve();
+      };
       return api.doc
         .updateOne({
           connectionId: a.connectionId,
@@ -882,14 +890,6 @@ function WorkspaceInner() {
           // Quick Edit can change a field's type, and never passes through
           // `useDocumentDialogs`, so it drops the field-suggestion sample itself.
           invalidateSampleSchemaCache(a.connectionId, a.dbName, a.collection);
-          // Re-runs the tab edited, not whichever has focus when the write
-          // lands: a bare `run()` would refresh the wrong tab if focus moved
-          // while the request was in flight. Resolved live, so a tab closed
-          // meanwhile resolves without running anything else.
-          const rerunEdited = (): Promise<void> => {
-            const target = resolveRunnerTarget(a.id);
-            return target ? run(undefined, target) : Promise.resolve();
-          };
           // Returned (not fired-and-forgotten): the boolean Quick Edit
           // toggle stays disabled off this same promise (`TableCell`'s
           // `pendingBoolean`) until the row it reads its checked state from
@@ -910,10 +910,17 @@ function WorkspaceInner() {
           );
           return refreshed.then(() => OK);
         })
-        .catch((e: unknown): UpdateFieldOutcome => {
+        .catch((e: unknown): Promise<UpdateFieldOutcome> | UpdateFieldOutcome => {
           const message = getErrorMessage(e, 'Update failed');
           notify.error(message, { title: 'Update failed' });
-          return { ok: false, message };
+          const failed: UpdateFieldOutcome = { ok: false, message };
+          if (!mayHaveWritten(e)) return failed;
+          // The edit may have landed: show what the server holds now, and
+          // stop offering an undo of the change before it. Returned after the
+          // re-run for the same reason as a write that landed.
+          invalidateSampleSchemaCache(a.connectionId, a.dbName, a.collection);
+          forgetUndo(a);
+          return rerunEdited().then(() => failed);
         });
     },
     [activeCollectionRef, resolveNamespaceTargets, resolveRunnerTarget, run],

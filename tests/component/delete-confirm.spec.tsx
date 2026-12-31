@@ -719,6 +719,57 @@ describe('DeleteConfirm — field-suggestion sample', () => {
 });
 
 // W08 §10: three tiers, by how the documents were chosen.
+// The server may have deleted before the connection dropped, so the caller
+// refreshes and drops the older undo; any other failure is a refusal.
+describe('DeleteConfirm — a lost connection', () => {
+  const lost = (code: string) =>
+    vi.fn(async () => {
+      throw { code, message: 'delete failed' };
+    });
+  function mount(props: Pick<React.ComponentProps<typeof DeleteConfirm>, 'docs' | 'source' | 'filter'>) {
+    const spies = { onClose: vi.fn(), onDeleted: vi.fn(), onMaybeWritten: vi.fn() };
+    render(<DeleteConfirm connectionId="c1" dbName="app" collection="orders" connectionName="Prod" {...props} {...spies} />);
+    return spies;
+  }
+
+  it.each([
+    ['NETWORK', 1],
+    ['UNAUTHORIZED', 0],
+  ])('a single delete failing with %s reports a possible write %i time(s) and stays open', async (code, times) => {
+    installAtelierMock({ doc: { deleteOne: lost(code) } });
+    const { onClose, onDeleted, onMaybeWritten } = mount({ docs: [{ _id: '1' }], source: 'document' });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    expect((await screen.findByRole('alert')).textContent).toMatch(/delete failed/);
+    expect(onMaybeWritten).toHaveBeenCalledTimes(times);
+    expect(onDeleted).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['NETWORK', 1],
+    ['UNAUTHORIZED', 0],
+  ])('a delete by filter failing with %s reports a possible write %i time(s)', async (code, times) => {
+    const confirmDeleteMany = vi.fn(async () => ({ count: 5, confirmToken: 'tok' }));
+    installAtelierMock({ doc: { confirmDeleteMany, deleteMany: lost(code) } });
+    const { onMaybeWritten } = mount({ docs: [], source: 'filter', filter: '{"status":"pending"}' });
+    await screen.findByText(/Delete 5 matching documents/);
+    fireEvent.change(screen.getByPlaceholderText('orders'), { target: { value: 'orders' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    expect((await screen.findByRole('alert')).textContent).toMatch(/delete failed/);
+    expect(onMaybeWritten).toHaveBeenCalledTimes(times);
+  });
+
+  it('a connection lost while counting reports nothing: no delete was sent', async () => {
+    installAtelierMock({ doc: { confirmDeleteMany: lost('NETWORK') } });
+    const { onMaybeWritten } = mount({ docs: [], source: 'filter', filter: '{"status":"pending"}' });
+
+    await screen.findByRole('alert');
+    expect(onMaybeWritten).not.toHaveBeenCalled();
+  });
+});
+
 describe('DeleteConfirm — a confirmation sized to what it deletes', () => {
   const ids = (n: number) => Array.from({ length: n }, (_, i) => ({ _id: i + 1 }));
   const inFilter = (n: number) => JSON.stringify({ _id: { $in: ids(n).map((d) => d._id) } });
