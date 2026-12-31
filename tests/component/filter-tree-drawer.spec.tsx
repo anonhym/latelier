@@ -974,6 +974,21 @@ describe('Filter drawer — type-aware value editors', () => {
       expect(input.value).toBe(isoToWallInput(START, undefined));
     });
 
+    it.each(['its button', 'the picker'])('Escape on %s closes the picker, not the builder', async (from) => {
+      mountWith(makeState({ queryRaw: `{"d":{"$gte":{"$date":"${START}"}}}` }));
+      const button = await screen.findByRole('button', { name: 'Pick date' });
+      button.focus();
+      fireEvent.click(button);
+      const input = await screen.findByLabelText('Date and time');
+      if (from === 'the picker') input.focus();
+
+      fireEvent.keyDown(from === 'the picker' ? input : button, { key: 'Escape' });
+
+      await waitFor(() => expect(screen.queryByLabelText('Date and time')).toBeNull());
+      expect(screen.getByTestId('inspector')).toBeTruthy();
+      expect(document.activeElement).toBe(button);
+    });
+
     it('a preset writes its timestamp to queryRaw', async () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(new Date('2026-10-15T12:00:00.000Z'));

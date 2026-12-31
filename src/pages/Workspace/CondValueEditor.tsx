@@ -798,6 +798,14 @@ export function CondValueEditor({
                 aria-expanded={datePickerOpen}
                 disabled={readOnly}
                 onClick={() => setDatePickerOpen((o) => !o)}
+                // Mantine closes a popover on Escape only from inside it, and
+                // opening this one leaves focus here.
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape' || !datePickerOpen) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDatePickerOpen(false);
+                }}
                 style={{ marginTop: 2 }}
               >
                 {I.clock}
