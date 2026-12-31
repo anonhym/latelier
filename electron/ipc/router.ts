@@ -1,7 +1,7 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { ChannelIn, ChannelOut, Envelope, InvokeChannel } from '@shared/ipc';
 import { describeShape, type Logger } from '../log.ts';
-import { isAudited } from './auditChannels.ts';
+import { writesAuditLog } from './auditChannels.ts';
 import type { SenderCheck } from './senderGuard.ts';
 import { success, toIpcError } from './envelope.ts';
 import { classifyIfDriverError } from '../mongo/errors.ts';
@@ -239,7 +239,7 @@ export function createRouter(
       };
       ipcMain.handle(channel, (evt, raw: unknown) => {
         const call = answer(evt, raw);
-        if (isAudited(channel)) {
+        if (writesAuditLog(channel)) {
           auditedCalls.add(call);
           void call.finally(() => auditedCalls.delete(call));
         }

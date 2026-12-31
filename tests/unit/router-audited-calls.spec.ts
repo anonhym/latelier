@@ -30,8 +30,14 @@ describe('auditedCallsSettled', () => {
     const running = deferred<{ matchedCount: number; modifiedCount: number }>();
     router.register(IPC_CHANNELS.docUpdateOne, zodValidator(input), () => running.promise);
     router.register(IPC_CHANNELS.docsOpenExternal, zodValidator(z.object({ url: z.string() })), () => new Promise<never>(() => {}));
+    const undone = vi.fn();
+    const finishUndo = deferred<void>();
+    router.register(IPC_CHANNELS.auditUndo, zodValidator(z.object({ entryId: z.string() })), async () => {
+      await finishUndo.promise;
+      undone();
+    });
     const call = (channel: string, raw: unknown) => handlers.get(channel)!(invokeEvent, raw);
-    return { router, record, running, call };
+    return { router, record, running, call, undone, finishUndo };
   }
 
   it('waits for a write in flight to be recorded', async () => {
@@ -50,6 +56,16 @@ describe('auditedCallsSettled', () => {
     running.reject(new Error('client was closed'));
     await router.auditedCallsSettled();
     expect(record).toHaveBeenCalledTimes(1);
+  });
+
+  // It leaves no entry of its own, but marks the one it reversed (#1120).
+  it('waits for an Undo in flight', async () => {
+    const { router, call, undone, finishUndo } = setup();
+    void call(IPC_CHANNELS.auditUndo, { entryId: 'e1' });
+    const undoneBy = router.auditedCallsSettled().then(() => undone.mock.calls.length);
+    await new Promise((r) => setTimeout(r, 10));
+    finishUndo.resolve();
+    expect(await undoneBy).toBe(1);
   });
 
   it('does not wait for a call the Audit log never records, or for one already answered', async () => {

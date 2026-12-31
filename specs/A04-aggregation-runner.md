@@ -176,7 +176,7 @@ Each stage body parsed as EJSON; unparseable → VALIDATION with `details.stageI
 - **run-disabled.spec.ts**: disable stage 1 → execution skips it; stageCounts omits disabled ids.
 - **write-stage-gate.spec.ts**: `$out` without `allowWrite` → VALIDATION `details.writeStageOp == '$out'`.
 - **write-stage-allow.spec.ts**: `$out` with `allowWrite: true` → data written.
-- **cancel.spec.ts**: long `$lookup` → cancel token → agg:run rejects with internal "cancelled"; subsequent runs unaffected.
+- **cancel.spec.ts**: long `$lookup` → cancel token → agg:run rejects with `TIMEOUT` "cancelled"; subsequent runs unaffected.
 - **cancel-write**: slow `$out` → cancel → rejects "cancelled" `{ writeStageOp: '$out', partialWrite: false }`, target unchanged, no `tmp.agg_out.*` left, gone from `currentOp`. Slow `$merge` over large documents, cancelled after its first batch is written → `partialWrite: true`, with a target count between 0 and the source count. The same `$out` on a connection with `maxPoolSize: 1` is still killed. `killOp` or `currentOp` refused (code 13) → the run resolves, the target is fully written and the refusal is logged.
 - **facet-fallback.spec.ts**: seed a pipeline whose `$facet` variant fails → service falls back to separate runs; stageCounts still populated.
 - **run-limit**: exactly `limit`, `limit + 1` and fewer than `limit` rows → `hasMore` false, true, false.
