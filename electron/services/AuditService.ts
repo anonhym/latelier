@@ -8,6 +8,7 @@ import { AppError, NotFoundError, SystemError } from '../errors.ts';
 import type { MongoPool } from '../mongo/MongoPool.ts';
 import type { Logger } from '../log.ts';
 import { ejsonParse, ejsonStringify } from '../mongo/ejson.ts';
+import { boundEveryBatch } from '../mongo/cursorBounds.ts';
 import { classifyMongoOpError } from '../mongo/errors.ts';
 import { QUERY_TIMEOUT_MS, queryBounds } from '../mongo/timeouts.ts';
 import type { UndoStore } from './UndoStore.ts';
@@ -18,8 +19,8 @@ const UNDO_ID_CHUNK = 1000;
 
 const DEFAULT_LIST_LIMIT = 100;
 
-/** What every Undo write runs under, so a slow one that lands is not reported as failed and left to be undone twice. */
-type WriteBounds = ReturnType<typeof queryBounds>;
+/** What every Undo read and write runs under, so a slow one that lands is not reported as failed and left to be undone twice. */
+type UndoBounds = ReturnType<typeof queryBounds>;
 
 function toEntry(row: AuditRow, undoable: boolean): AuditEntry {
   return {
@@ -179,7 +180,7 @@ export class AuditService {
    * numerically equal type change (1 → 1.0) slips past it. Returns the
    * matched count, 0 meaning the target changed since.
    */
-  private async compareAndReplace(coll: Collection, bounds: WriteBounds, postImage: Document, preImage: Document): Promise<number> {
+  private async compareAndReplace(coll: Collection, bounds: UndoBounds, postImage: Document, preImage: Document): Promise<number> {
     const result = await coll.replaceOne(
       { _id: postImage._id, $expr: { $eq: ['$$ROOT', { $literal: postImage }] } },
       preImage,
@@ -195,10 +196,13 @@ export class AuditService {
    * `restoreDeleted`/`restoreUpdated`; Undo must never discard an edit made
    * after the insert it didn't know about.
    */
-  private async restoreInserted(coll: Collection, bounds: WriteBounds, docs: Document[]): Promise<UndoResult> {
+  private async restoreInserted(coll: Collection, bounds: UndoBounds, docs: Document[]): Promise<UndoResult> {
     if (docs.length === 0) return { restored: 0, skipped: 0 };
     const ids = docs.map((d) => d._id);
-    const current = await coll.find({ _id: { $in: ids } } as Document, { ...EXACT_BSON, maxTimeMS: QUERY_TIMEOUT_MS }).toArray();
+    const current = await boundEveryBatch(
+      coll.find({ _id: { $in: ids } } as Document, { ...EXACT_BSON, ...bounds }),
+      bounds,
+    ).toArray();
     const currentById = new Map(current.map((d) => [ejsonStringify(d._id), d]));
     const toDelete: Document[] = [];
     let skipped = 0;
@@ -228,7 +232,7 @@ export class AuditService {
    * document, unordered, so the driver splits the batch by size instead of
    * one `$or` filter growing past a command's limit. Returns how many went.
    */
-  private async deleteIfUnchanged(coll: Collection, bounds: WriteBounds, docs: Document[]): Promise<number> {
+  private async deleteIfUnchanged(coll: Collection, bounds: UndoBounds, docs: Document[]): Promise<number> {
     if (docs.length === 0) return 0;
     const result = await coll.bulkWrite(
       docs.map((doc) => ({
@@ -244,7 +248,7 @@ export class AuditService {
    * `ordered: false` so one revived `_id` doesn't block the rest, and reports
    * `{restored, skipped}` honestly rather than failing the whole batch.
    */
-  private async restoreDeleted(coll: Collection, bounds: WriteBounds, docs: Document[]): Promise<UndoResult> {
+  private async restoreDeleted(coll: Collection, bounds: UndoBounds, docs: Document[]): Promise<UndoResult> {
     if (docs.length === 0) return { restored: 0, skipped: 0 };
     try {
       const result = await coll.insertMany(docs, { ordered: false, ...bounds });
@@ -274,16 +278,17 @@ export class AuditService {
    * A document edited or removed since counts as `skipped`, same honesty as
    * `restoreInserted`/`restoreDeleted`.
    */
-  private async restoreImported(coll: Collection, bounds: WriteBounds, ids: unknown[], digests: string[]): Promise<UndoResult> {
+  private async restoreImported(coll: Collection, bounds: UndoBounds, ids: unknown[], digests: string[]): Promise<UndoResult> {
     if (ids.length === 0) return { restored: 0, skipped: 0 };
     let restored = 0;
     let skipped = 0;
     for (let i = 0; i < ids.length; i += UNDO_ID_CHUNK) {
       const idChunk = ids.slice(i, i + UNDO_ID_CHUNK);
       const digestByKey = new Map(idChunk.map((id, j) => [ejsonStringify(id), digests[i + j]!]));
-      const current = await coll
-        .find({ _id: { $in: idChunk } } as Document, { ...EXACT_BSON, maxTimeMS: QUERY_TIMEOUT_MS })
-        .toArray();
+      const current = await boundEveryBatch(
+        coll.find({ _id: { $in: idChunk } } as Document, { ...EXACT_BSON, ...bounds }),
+        bounds,
+      ).toArray();
       const toDelete: Document[] = [];
       for (const doc of current) {
         const key = ejsonStringify(doc._id);
@@ -304,7 +309,7 @@ export class AuditService {
    * `restoreDeleted`. Bounded to the same ≤1000-document capture ceiling, so
    * this never runs unbounded.
    */
-  private async restoreUpdated(coll: Collection, bounds: WriteBounds, preImages: Document[], postImages: Document[]): Promise<UndoResult> {
+  private async restoreUpdated(coll: Collection, bounds: UndoBounds, preImages: Document[], postImages: Document[]): Promise<UndoResult> {
     let restored = 0;
     let skipped = 0;
     for (let i = 0; i < preImages.length; i++) {
