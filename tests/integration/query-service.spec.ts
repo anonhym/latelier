@@ -518,7 +518,7 @@ describe('QueryService', () => {
     await new Promise((r) => setTimeout(r, 50));
     svc.cancel(token);
 
-    await expect(promise).rejects.toBeTruthy();
+    await expect(promise).rejects.toMatchObject({ code: 'TIMEOUT', message: 'The query was cancelled.' });
     expect(Date.now() - t0).toBeLessThan(4000);
   });
 
