@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  assertExplainFinished,
   classifyIfDriverError,
   classifyMongoOpError,
   isMaxTimeMSExpired,
@@ -310,4 +311,23 @@ describe('isMaxTimeMSExpired', () => {
       expect(isMaxTimeMSExpired(c.err)).toBe(c.expected);
     });
   }
+});
+
+describe('assertExplainFinished', () => {
+  it('throws TIMEOUT with the server message for an explain the time limit cut short', () => {
+    const cut = { executionStats: { executionSuccess: false, errorCode: 50, errorMessage: 'operation exceeded time limit' } };
+    let thrown: unknown;
+    try {
+      assertExplainFinished(cut);
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toMatchObject({ code: 'TIMEOUT', message: 'operation exceeded time limit' });
+  });
+
+  it('accepts a finished explain, one with no execution stats, and one that failed for another reason', () => {
+    for (const plan of [{}, { executionStats: {} }, { executionStats: { errorCode: 292, errorMessage: 'memory' } }]) {
+      expect(() => assertExplainFinished(plan)).not.toThrow();
+    }
+  });
 });

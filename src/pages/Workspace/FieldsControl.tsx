@@ -12,6 +12,7 @@ import { themeVars } from '../../theme/themeVars';
 import { I } from '../../icons';
 import { useCollectionWorkspace } from './context';
 import { useCrossPaste } from './crossPaste';
+import { useQueryTimeLimit } from '../../state/queryTimeLimit';
 import { useProjectionDraft, type ProjectionDraft } from './useProjectionDraft';
 import { EMPTY_DOCUMENTS } from './resultSelection';
 import { requestColumnScroll } from './views/columnScroll';
@@ -82,6 +83,7 @@ export function FieldsControl({
 } = {}) {
   const T = themeVars;
   const { state, actions, meta } = useCollectionWorkspace();
+  const timeLimit = useQueryTimeLimit();
   const onProjectionPaste = useCrossPaste('projection');
   const isTableView = state.view === 'Table';
   const documents = state.lastRun?.documents ?? EMPTY_DOCUMENTS;
@@ -294,7 +296,7 @@ export function FieldsControl({
   // The pill is the projection's only sign while the control is closed — it
   // changes what Run returns, so it states the value, and is drawn in the
   // error colour while a refused draft is still waiting inside (W15 §2.4).
-  const pill = optionPills(state).find((p) => p.key === 'project')!;
+  const pill = optionPills(state, timeLimit * 1000).find((p) => p.key === 'project')!;
   const pillStatus = projection.message !== null ? 'invalid' : pill.status;
 
   const noticeStyle: React.CSSProperties = {

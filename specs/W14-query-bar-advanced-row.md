@@ -355,10 +355,10 @@ index name) and `readPreference?` (the driver's five modes) — plus
 and parse them main-side (`parseEjsonDocument`), like `filter` and `sort`;
 `readPreference` is a `z.enum`; `maxTimeMS` is an integer of at least 1.
 
-- **Timeout.** `maxTimeMS = min(input.maxTimeMS ?? cap, cap)` with the 30 s
-  `QUERY_TIMEOUT_MS` cap. A user value can only lower the cap; a larger one
-  is clamped, and the row says it runs at 30000. A find stopped by the user's
-  limit names that limit, not 30 s.
+- **Timeout.** `maxTimeMS = min(input.maxTimeMS ?? cap, cap)`, where the cap is
+  Query time limit in Settings (X01 §4), 30 s by default. A query's own value
+  can only lower the cap; a larger one is clamped, and the row says it runs at
+  the cap. A find stopped by its own limit names that limit, not the cap.
 - **A read preference no server can serve** fails server selection after
   `serverSelectionTimeoutMS`. Find, count, explain and export name it ("No
   server can serve the read preference secondary: …") as `MONGO_ERROR`, with
@@ -400,7 +400,7 @@ server refusal.
 
 Two grid rows, `collation | hint` and `maxTimeMS | read pref`: plain inputs
 for the first three (placeholders `{"locale":"en","strength":2}`,
-`_id_ or {"a":1}` and `max 30000`) and a native `<select>` whose first entry
+`_id_ or {"a":1}` and `max 30000`, the cap) and a native `<select>` whose first entry
 is the connection default. Each is named by `aria-labelledby` off its label
 cell and has its own `role="alert"` notice, as sort and limit do. The
 collapsed badge counts set options and their problems (§2).
@@ -432,7 +432,7 @@ collapsed badge counts set options and their problems (§2).
 - A hint by index name and by key pattern reaches the plan; an index that does
   not exist is refused by the server as `VALIDATION`.
 - `maxTimeMS` 40000 runs with 30000; 2000 runs with 2000; the row says a value
-  over 30000 runs at 30000.
+  over the cap (30000 by default) runs at the cap.
 - The chosen read preference reaches find, count, explain and export.
 - Count, explain and export carry collation, hint and readPreference;
   `maxTimeMS` reaches only the find.

@@ -12,7 +12,8 @@
 
 /**
  * An operation the user is waiting on right now: find/findOne/explain, an
- * aggregation Run, or a document write. 30s is long enough to survive an
+ * aggregation Run, or a document write. For find, explain and a Run it is only
+ * the default: Query time limit in Settings replaces it (X01 §4). 30s is long enough to survive an
  * unindexed scan of a medium collection but short enough that an
  * unresponsive server surfaces to the user instead of pinning an IPC
  * handler and a pool connection indefinitely.

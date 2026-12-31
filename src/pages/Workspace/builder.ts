@@ -150,13 +150,6 @@ export const READ_PREFERENCE_MODES: readonly ReadPreferenceMode[] = [
   'nearest',
 ];
 
-/**
- * The find's own server-side cap, `QUERY_TIMEOUT_MS` in
- * `electron/mongo/timeouts.ts` (the renderer cannot import it). A larger
- * maxTimeMS is clamped to it there: a user value can only lower the cap.
- */
-export const MAX_TIME_MS_CAP = 30_000;
-
 function isReadPreference(raw: string | undefined): raw is ReadPreferenceMode {
   return (READ_PREFERENCE_MODES as readonly (string | undefined)[]).includes(raw);
 }
@@ -298,11 +291,14 @@ export function optionsProblem(state: BuilderState): string | null {
   return Object.values(findOptionProblems(state))[0] ?? null;
 }
 
-/** A runnable maxTimeMS over the cap still runs, at the cap: say so rather than clamp silently. */
-export function maxTimeMSWarning(raw: string | undefined): string | null {
+/**
+ * A runnable maxTimeMS over the cap (Query time limit in Settings) still runs,
+ * at the cap, where main clamps it: say so rather than clamp silently.
+ */
+export function maxTimeMSWarning(raw: string | undefined, capMs: number): string | null {
   const n = parseMaxTimeMS(raw);
-  if (n === undefined || n <= MAX_TIME_MS_CAP) return null;
-  return `Running with maxTimeMS ${MAX_TIME_MS_CAP}, the most a query may run.`;
+  if (n === undefined || n <= capMs) return null;
+  return `Running with maxTimeMS ${capMs}, the most a query may run.`;
 }
 
 /** Shared by the Run button and useQueryRunner so sort-validity can't drift between them. */

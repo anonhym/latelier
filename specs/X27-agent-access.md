@@ -199,7 +199,7 @@ A small main-process module in front of the pool, with the same `readDb`/`readCl
 The Agent path does not call `QueryService.find`, `AggregationService.run` or `MetaService.sampleSchema` as they are:
 
 - They record to `recent_queries`. Agent reads never appear in the user's recent queries.
-- `AggregationService.run` increments the quit-prompt counter, hard-codes a 30 s `maxTimeMS` and `allowDiskUse: true`, and runs `instrument()` alongside every run. None of that applies to Agents.
+- `AggregationService.run` increments the quit-prompt counter, takes its `maxTimeMS` from the user's Query time limit (X01 §4), hard-codes `allowDiskUse: true`, and runs `instrument()` alongside every run. None of that applies to Agents.
 - `QueryService.find` loads the whole batch and then throws when it exceeds the byte cap. Agents get a truncated result instead (§9.2).
 - `MetaService.sampleSchema` turns every error into an empty sample. Agents get the error.
 

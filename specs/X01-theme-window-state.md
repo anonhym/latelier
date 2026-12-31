@@ -80,13 +80,25 @@ Specific, typed helpers are exposed on `window.atelier.prefs`:
 
 The Settings modal exposes the stored mode as a Light / Dark / System segmented control. It reads and writes through `useThemeMode()` (`api.prefs.getTheme`, `onThemeChanged`, `setTheme`), so the header toggle and any other `useTheme()` caller follow it through the main-process broadcast. A rejected save reverts the control and shows a toast.
 
-Settings also holds three renderer preferences, each an allow-listed `prefs` key (`electron/ipc/prefKeys.ts`):
+Settings also holds these preferences, each an allow-listed `prefs` key (`electron/ipc/prefKeys.ts`):
 
 | Key                            | Shape                           | Effect                                                           |
 | ------------------------------ | ------------------------------- | ---------------------------------------------------------------- |
 | `ui.workspace.defaultPageSize` | one of 10, 25, 50, 100, 250, 500 | seeds a new collection tab's page size                           |
+| `query.timeLimitSeconds`       | one of 10, 30, 60, 120          | how long the server may work on a query before it is stopped; 30 when unset |
 | `ui.workspace.defaultView`     | `'Table' \| 'Tree' \| 'JSON'`   | seeds a new collection tab's result view                         |
 | `ui.editor.fontSize`           | integer 10–20                   | read at boot and set live as `--atelier-editor-font-size` (px)   |
+
+#### Query time limit
+
+`query.timeLimitSeconds` is the one preference in the table the main process reads too: it is where the limit is enforced. An absent or unlisted stored value reads as 30, the limit the app always had.
+
+- **What follows it**: `query:find`, `query:explain`, an aggregation Run (its writes and per-stage counts included) and `agg:explain`. Each reads the preference when it starts, so a change applies to the next run, in every open tab, without a reconnect. An explain carries it on the `explain` command itself; inside the explained command the server ignores it. An explain cut short comes back from the server as a plan with partial counts, which is reported as `TIMEOUT` rather than shown.
+- **What keeps its own bound**: counts and stage previews (5 s), exports and Update all / Delete all (120 s), other document writes, single-document reads and reference lookups (30 s), Scripts (their own Timeout field) and Agents (X27).
+- **It bounds each command, not a whole Run.** A Run sends its rows (or its write) and its per-stage counts separately, each with the same limit.
+- **It is a ceiling.** A query's own `maxTimeMS` (W14 §9) can lower it, never raise it.
+- **There is no "unlimited", and nothing above 120 s.** An unresponsive server must not hold a pool connection forever, and an export is bounded at 120 s, so a longer page could be read but never exported.
+- **It outlasts the Connection's Socket timeout.** That timeout (30 s by default) closes a socket that has been silent, which a server busy with a slow query is, so on its own it would end a 60 s query at 30 s and report a dropped connection. A query that follows the limit waits at least the limit plus 5 s for its answer; a longer Socket timeout still stands. The driver applies that per-call value to a cursor's first batch only, so a page is asked for in one batch. A result over the server's 16 MB reply size still needs a second one, which falls back to the Connection's own Socket timeout.
 
 ### Migration
 On first start after upgrade, if `localStorage['ml-theme']` exists, migrate it to `app_state['theme.mode']` and clear the localStorage key. (One-time in renderer code.)
@@ -124,6 +136,7 @@ On first start after upgrade, if `localStorage['ml-theme']` exists, migrate it t
 ### E2E
 - **theme-persist.e2e.ts**: toggle to dark → quit → relaunch → dark still applied. Pick System in Settings → quit → relaunch → still System.
 - **window-bounds.e2e.ts**: move + resize → quit → relaunch → same bounds.
+- **Query time limit** (`query-service`, `aggregation-service`, `query-caps`, `query-bar-find-options`, `settings-modal-preferences`, E2E `w14-find-options`): on a Connection whose Socket timeout is shorter than the limit, a slower find, Run, write and explain still succeed, and one past the limit is `TIMEOUT`; a change applies to the next run and to the open Query bar's text.
 
 ## 8. Amendment — the theme toggle leaves the title bar
 

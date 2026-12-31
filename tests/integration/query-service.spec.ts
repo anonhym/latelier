@@ -529,7 +529,7 @@ describe('QueryService', () => {
   // #28 — the caps a user can hit say what they are and what to do, instead
   // of an `INTERNAL` byte count or a raw driver "MaxTimeMS" message.
   describe('caps explain themselves', () => {
-    const limited = (limits: { maxFindBytes?: number; queryTimeoutMs?: number }) =>
+    const limited = (limits: { maxFindBytes?: number; queryTimeoutMs?: () => number }) =>
       new QueryService(pool, new RecentQueryService(new RecentQueryRepo(tmp.db, createTempCipher())), undefined, undefined, limits);
 
     it('a result over the byte cap is refused as VALIDATION with what to change', async () => {
@@ -555,7 +555,7 @@ describe('QueryService', () => {
     });
 
     it('a query stopped by the time limit is a TIMEOUT that says how long and what to do', async () => {
-      const err = await limited({ queryTimeoutMs: 50 })
+      const err = await limited({ queryTimeoutMs: () => 50 })
         .find({
           connectionId: connId,
           dbName,
@@ -570,6 +570,67 @@ describe('QueryService', () => {
       expect((err as Error).message).toMatch(/stopped after 0\.05 s/);
       expect((err as Error).message).toMatch(/index|filter/);
       expect((err as Error).message).not.toMatch(/MaxTimeMS/i);
+    });
+  });
+
+  // X01 §4 — Query time limit decides when a query stops, not the Connection's
+  // Socket timeout, which is shorter than the limit here.
+  describe('query time limit', () => {
+    const slowConn = 'short-socket-conn';
+    const slowColl = 'slow_items';
+    // Only the last four of 110 documents are slow (2 s together), so a page
+    // read in the default batches of 101 would wait on its second one.
+    const slowFilter = '{"$where":"if (this.n > 105) sleep(500); return true"}';
+    const target = { connectionId: slowConn, dbName, collection: slowColl, filter: slowFilter };
+    let slowPool: MongoPool;
+    let limitMs: number;
+    let slowSvc: QueryService;
+
+    beforeAll(async () => {
+      const uri = new URL(getSharedMongoUri());
+      const hp = { host: uri.hostname, port: Number(uri.port) };
+      const conn = makeConnection(slowConn, hp);
+      slowPool = new MongoPool({
+        repo: makeReader([{ ...conn, advanced: { ...conn.advanced, socketTimeoutMs: 1000 } }]),
+        vault: { get: () => null } as unknown as import('../../electron/secrets/SecretsVault').SecretsVault,
+      });
+      const recent = { recordFind: async () => {} } as unknown as RecentQueryService;
+      slowSvc = new QueryService(slowPool, recent, undefined, undefined, { queryTimeoutMs: () => limitMs });
+      const db = (await pool.write(connId).client()).db(dbName);
+      await db.collection(slowColl).deleteMany({});
+      await db.collection(slowColl).insertMany(Array.from({ length: 110 }, (_, n) => ({ n })));
+    });
+    beforeEach(() => {
+      limitMs = 20_000;
+    });
+    afterAll(async () => {
+      await slowPool.disconnectAll();
+    });
+
+    it('a find slower than the Socket timeout but inside the limit returns its whole page', async () => {
+      const result = await slowSvc.find({ ...target, limit: 500, skip: 0 });
+      expect(JSON.parse(result.documentsJson)).toHaveLength(110);
+      expect(result.durationMs).toBeGreaterThan(1000);
+    });
+
+    it('an explain slower than the Socket timeout but inside the limit returns its plan', async () => {
+      const { plan } = await slowSvc.explain({ ...target, verbosity: 'executionStats' });
+      expect(plan).toMatchObject({ executionStats: { executionSuccess: true, nReturned: 110 } });
+    });
+
+    it('a change of the limit applies to the next find, which stops as TIMEOUT and names it', async () => {
+      limitMs = 1500;
+      const err = await slowSvc.find({ ...target, limit: 500, skip: 0 }).catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: 'TIMEOUT', message: expect.stringMatching(/stopped after 1\.5 s/) });
+      await expect(slowSvc.explain({ ...target, verbosity: 'executionStats' })).rejects.toMatchObject({ code: 'TIMEOUT' });
+    });
+
+    it("a query's own maxTimeMS lowers the limit and never raises it", async () => {
+      const stopped = (maxTimeMS: number) =>
+        slowSvc.find({ ...target, limit: 500, skip: 0, maxTimeMS }).catch((e: unknown) => e);
+      expect(await stopped(100)).toMatchObject({ code: 'TIMEOUT', message: expect.stringContaining('after 0.1 s') });
+      limitMs = 200;
+      expect(await stopped(60_000)).toMatchObject({ code: 'TIMEOUT', message: expect.stringContaining('after 0.2 s') });
     });
   });
 

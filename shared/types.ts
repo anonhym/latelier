@@ -476,7 +476,7 @@ export interface FindInput extends FindMatchOptions {
   skip: number;
   ejsonRelaxed?: boolean;
   cancelToken?: string;
-  /** Lowers the find's 30 s server-side cap; a larger value is clamped to it. */
+  /** Lowers Query time limit (X01 §4) for this find; a larger value is clamped to it. */
   maxTimeMS?: number;
 }
 

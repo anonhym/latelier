@@ -1,5 +1,6 @@
 import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { act, cleanup } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import {
   render,
@@ -16,6 +17,7 @@ import Workspace from '../../src/pages/Workspace';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import type { BuilderState, CollectionTab, CollectionTabState } from '@shared/types';
 import type { IpcApi } from '@shared/ipc';
+import { applyQueryTimeLimit } from '../../src/state/queryTimeLimit';
 
 /**
  * W14 §9 — the find's options: collation, hint, maxTimeMS and readPreference.
@@ -160,6 +162,41 @@ describe('QueryBar options row', () => {
     expect(screen.getByTestId('query-bar-maxtime').getAttribute('aria-invalid')).toBe('false');
     expect(runDisabled()).toBe(false);
     expect(runButton().textContent).toContain('Run');
+  });
+
+  it('follows a change of Query time limit while the bar is open', async () => {
+    try {
+      mountBar(b({ maxTimeMS: '40000' }));
+      expect(strip()?.textContent).toContain('30000');
+      act(() => applyQueryTimeLimit(60));
+      expect(screen.getByTestId('query-bar-maxtime').getAttribute('placeholder')).toBe('max 60000');
+      // 40000 now runs as typed, so the notice raised under the old limit is gone.
+      expect(strip()).toBeNull();
+      expect(document.getElementById('query-bar-limit-help')?.textContent).toContain('Queries stop after 60 s');
+      cleanup();
+      mountBar(b({ maxTimeMS: '40000' }), false);
+      expect(screen.getByTestId('option-pill-maxTimeMS').textContent).toBe('Max time: 40000 ms');
+      act(() => applyQueryTimeLimit(10));
+      expect(screen.getByTestId('option-pill-maxTimeMS').textContent).toBe('Max time: 10000 ms');
+    } finally {
+      act(() => applyQueryTimeLimit(30));
+    }
+  });
+
+  it('re-judges what the bar says when the limit changes: a new warning shows, a refusal stays', () => {
+    try {
+      mountBar(b({ maxTimeMS: '20000' }));
+      expect(strip()).toBeNull();
+      act(() => applyQueryTimeLimit(10));
+      expect(strip()?.textContent).toContain('Running with maxTimeMS 10000');
+      cleanup();
+      mountBar(b({ collation: 'en' }));
+      expect(strip()?.textContent).toContain("Can't parse this collation");
+      act(() => applyQueryTimeLimit(120));
+      expect(strip()?.textContent).toContain("Can't parse this collation");
+    } finally {
+      act(() => applyQueryTimeLimit(30));
+    }
   });
 
   it('says each set option, and the one that cannot run, on its pill', () => {

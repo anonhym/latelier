@@ -57,7 +57,12 @@ import { registerUpdatesChannels } from './ipc/handlers/updates.ts';
 import { UpdateService, shouldCheckForUpdates } from './services/UpdateService.ts';
 import { loadUpdater } from './updater/loadUpdater.ts';
 import { registerSecretsChannels } from './ipc/handlers/secrets.ts';
-import { NOTIFY_OUTSIDE_WINDOW_KEY, PLAINTEXT_FALLBACK_KEY } from './ipc/prefKeys.ts';
+import {
+  NOTIFY_OUTSIDE_WINDOW_KEY,
+  PLAINTEXT_FALLBACK_KEY,
+  QUERY_TIME_LIMIT_KEY,
+  queryTimeLimitMs,
+} from './ipc/prefKeys.ts';
 import { registerTabsChannels } from './ipc/handlers/tabs.ts';
 import { registerQueryChannels } from './ipc/handlers/query.ts';
 import { registerDocChannels } from './ipc/handlers/doc.ts';
@@ -1072,9 +1077,11 @@ app.whenReady().then(() => {
   const recentSvc = new RecentQueryService(recentRepo, log);
   const recentFieldValueRepo = new RecentFieldValueRepo(db, cipher, log);
   const recentFieldValueSvc = new RecentFieldValueService(recentFieldValueRepo);
-  const querySvc = new QueryService(pool, recentSvc, DEFAULT_EXPORT_CAP, log);
+  const prefs = appState;
+  const queryTimeoutMs = () => queryTimeLimitMs(prefs.get(QUERY_TIME_LIMIT_KEY));
+  const querySvc = new QueryService(pool, recentSvc, DEFAULT_EXPORT_CAP, log, { queryTimeoutMs });
   docSvc = new DocumentService(pool, { log });
-  aggSvc = new AggregationService(pool, recentSvc, log);
+  aggSvc = new AggregationService(pool, recentSvc, log, queryTimeoutMs);
   const metaSvc = new MetaService(pool, log);
   const indexSvc = new IndexService(pool);
   const collectionAdminSvc = new CollectionAdminService(pool);

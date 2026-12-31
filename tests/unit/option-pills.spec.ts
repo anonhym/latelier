@@ -25,13 +25,15 @@ const query = (overrides: Partial<BuilderState> = {}, queryRaw = '{}') => ({
   builder: builder(overrides),
 });
 
-function pills(overrides: Partial<BuilderState> = {}, page = 0, pageSize = 50) {
+const CAP_MS = 30_000;
+
+function pills(overrides: Partial<BuilderState> = {}, page = 0, pageSize = 50, capMs = CAP_MS) {
   const state: Pick<CollectionTabState, 'builder' | 'page' | 'pageSize'> = {
     builder: builder(overrides),
     page,
     pageSize,
   };
-  return optionPills(state);
+  return optionPills(state, capMs);
 }
 
 function pill(key: OptionKey, overrides: Partial<BuilderState> = {}, page = 0) {
@@ -41,6 +43,12 @@ function pill(key: OptionKey, overrides: Partial<BuilderState> = {}, page = 0) {
 }
 
 describe('optionPills', () => {
+  it('shows the max time a query really runs with under the given cap', () => {
+    const label = (capMs: number) => pills({ maxTimeMS: '40000' }, 0, 50, capMs).find((p) => p.key === 'maxTimeMS')?.label;
+    expect(label(10_000)).toBe('Max time: 10000 ms');
+    expect(label(60_000)).toBe('Max time: 40000 ms');
+  });
+
   it('draws every option in row order, each a bare name while unset', () => {
     expect(pills()).toEqual([
       { key: 'sort', name: 'Sort', label: 'Sort', status: 'unset' },
@@ -301,22 +309,22 @@ describe('runProblem', () => {
 
 describe('runWarning', () => {
   it('is null when every value runs as typed', () => {
-    expect(runWarning(query({ limit: '10', maxTimeMS: '10' }))).toBeNull();
+    expect(runWarning(query({ limit: '10', maxTimeMS: '10' }), CAP_MS)).toBeNull();
   });
 
   it('says what a coerced limit runs as', () => {
-    expect(runWarning(query({ limit: 'abc' }))).toEqual({
+    expect(runWarning(query({ limit: 'abc' }), CAP_MS)).toEqual({
       clause: 'limit',
       message: '"abc" is not a positive number — running with no limit.',
     });
   });
 
   it('says a max time over the cap runs at the cap, after any limit warning', () => {
-    expect(runWarning(query({ maxTimeMS: '999999999999' }))).toEqual({
+    expect(runWarning(query({ maxTimeMS: '999999999999' }), CAP_MS)).toEqual({
       clause: 'maxTimeMS',
       message: 'Running with maxTimeMS 30000, the most a query may run.',
     });
-    expect(runWarning(query({ limit: 'abc', maxTimeMS: '999999999999' }))?.clause).toBe('limit');
+    expect(runWarning(query({ limit: 'abc', maxTimeMS: '999999999999' }), CAP_MS)?.clause).toBe('limit');
   });
 });
 
