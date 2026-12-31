@@ -21,7 +21,7 @@ Held on the active collection tab as `state.lastRun`, in renderer memory only: m
 
 ```ts
 interface LastRun {
-  documents: unknown[];      // EJSON canonical
+  documents: unknown[];      // EJSON canonical; a date outside JavaScript's range keeps its stored number ($numberLong)
   totalCount?: number;
   durationMs: number;
   ranAt: string;             // ISO

@@ -35,7 +35,7 @@ export function exportColumnsFrom(resolved: ResolvedColumn[]): ExportColumn[] {
  * past 2^53 inside a Code's scope exact where this module rounds it.
  */
 export function revive(doc: unknown): unknown {
-  return keepWideNumbersExact(ejsonParse(JSON.stringify(doc)));
+  return keepExact(ejsonParse(JSON.stringify(doc)), doc);
 }
 
 // Past this magnitude a number's printed digits no longer fit int64, so an
@@ -66,7 +66,10 @@ const INT64_LIMIT = 2 ** 63;
  * so a number inside a `Code`'s `$scope` (CodeWithScope is deprecated) is not
  * reached and still rounds.
  */
-function keepWideNumbersExact(node: unknown): unknown {
+function keepExact(node: unknown, wire: unknown): unknown {
+  // A date outside JavaScript's range has no Date to become: its stored
+  // number is only in the sentinel it came as.
+  if (node instanceof Date) return Number.isNaN(node.getTime()) ? wire : node;
   // bson's Timestamp extends Long, and a real epoch (t >= 2^21) is no safe
   // integer, so without this it would be written as a Long and re-imported as
   // one. Relaxed already prints it as `$timestamp`, which round-trips.
@@ -79,11 +82,13 @@ function keepWideNumbersExact(node: unknown): unknown {
     const wide = Number.isInteger(v) && !Number.isSafeInteger(v) && Math.abs(v) < INT64_LIMIT;
     return wide ? { $numberDouble: BigInt(v).toString() } : node;
   }
-  if (Array.isArray(node)) return node.map(keepWideNumbersExact);
+  if (Array.isArray(node)) return node.map((v, i) => keepExact(v, (wire as unknown[])[i]));
   if (!isPlainDocument(node)) return node; // a BSON value of some other type
   // Object.create(null), not {}: see `walkRevive` in utils/ejson.ts.
   const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-  for (const [k, v] of Object.entries(node as Record<string, unknown>)) out[k] = keepWideNumbersExact(v);
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    out[k] = keepExact(v, (wire as Record<string, unknown>)[k]);
+  }
   return out;
 }
 
@@ -92,7 +97,7 @@ function keepWideNumbersExact(node: unknown): unknown {
  * through bson's own Relaxed EJSON writer so ints/doubles/dates come out
  * unwrapped rather than copying `ejsonStringifyReadable`'s lossless-only
  * subset (a deliberate export mode, not a display convenience). It still
- * keeps a Long or a Double past 2^53 exact: see `keepWideNumbersExact`. */
+ * keeps a Long or a Double past 2^53 exact: see `keepExact`. */
 export function serializeJsonArray(documents: unknown[], relaxed: boolean): string {
   if (!relaxed) return JSON.stringify(documents, null, 2);
   const revived = documents.map(revive);

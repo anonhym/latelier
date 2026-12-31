@@ -1,10 +1,11 @@
-import { BSON, BSONRegExp, Double, Int32, Long, ObjectId, Timestamp, serialize } from 'bson';
+import { BSON, BSONRegExp, DBRef, Double, Int32, Long, ObjectId, Timestamp, serialize } from 'bson';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { SystemError } from '../../electron/errors';
 import {
   asStored,
   documentFrom,
+  documentToShow,
   idKey,
   idKeyOf,
   idOf,
@@ -116,5 +117,49 @@ describe('the timestamps the server fills in', () => {
     expect(sameBytes(emptied, serialize({ a: EMPTY, b: new Timestamp({ t: 9, i: 9 }), c: Long.fromNumber(9) }))).toBe(true);
     expect(sameBytes(filled, before)).toBe(true);
     expect(withEmptyTimestamps(filled, [])).toBe(filled);
+  });
+});
+
+describe('documentToShow', () => {
+  // The driver writes no date past JavaScript's range, so one is patched in
+  // over a date it can write.
+  const withDates = (doc: Record<string, unknown>, ms: bigint): Uint8Array => {
+    const bytes = Buffer.from(serialize(doc));
+    const marker = Buffer.alloc(8);
+    marker.writeBigInt64LE(123_456_789n);
+    for (let at = bytes.indexOf(marker); at !== -1; at = bytes.indexOf(marker)) bytes.writeBigInt64LE(ms, at);
+    return bytes;
+  };
+  const MARKED = new Date(123_456_789);
+  const show = (doc: Record<string, unknown>, ms = 8_640_000_000_000_001n) => documentToShow(withDates(doc, ms));
+
+  it.each([8_640_000_000_000_001n, -8_640_000_000_000_001n, 2n ** 63n - 1n, -(2n ** 63n)])(
+    'carries the stored number of a date out of range: %s',
+    (ms) => {
+      const far = { $date: { $numberLong: ms.toString() } };
+      expect(show({ _id: 1, d: MARKED, list: [MARKED, { d: MARKED }], sub: { d: MARKED } }, ms)).toEqual({
+        _id: new Int32(1),
+        d: far,
+        list: [far, { d: far }],
+        sub: { d: far },
+      });
+    },
+  );
+
+  it.each([8_640_000_000_000_000n, -8_640_000_000_000_000n])('keeps a date at the edge of the range a Date: %s', (ms) => {
+    expect(show({ d: MARKED }, ms)).toEqual({ d: new Date(Number(ms)) });
+  });
+
+  it('keeps every other value beside such a date', () => {
+    const id = new ObjectId();
+    const others = { id, n: Long.fromNumber(2), none: null, day: new Date(5), re: new BSONRegExp('a', 'i') };
+    expect(show({ ...others, d: MARKED })).toEqual({ ...others, d: { $date: { $numberLong: '8640000000000001' } } });
+  });
+
+  it('leaves a DBRef a DBRef, without looking inside it', () => {
+    const { d, ref } = show({ d: MARKED, ref: new DBRef('c', new ObjectId(), 'db', { at: MARKED }) });
+    expect(d).toEqual({ $date: { $numberLong: '8640000000000001' } });
+    expect(ref).toBeInstanceOf(DBRef);
+    expect((ref as DBRef).fields.at).toBeInstanceOf(Date);
   });
 });

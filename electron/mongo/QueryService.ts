@@ -31,7 +31,7 @@ import type { MongoPool } from './MongoPool.ts';
 import type { Logger } from '../log.ts';
 import { logRecentWriteFailure, type RecentQueryService } from '../services/RecentQueryService.ts';
 import { ADMIN_LONG_TIMEOUT_MS, QUERY_TIMEOUT_MS, queryBounds } from './timeouts.ts';
-import { EXACT_BSON } from './storedDocument.ts';
+import { documentToShow, RAW_BSON } from './storedDocument.ts';
 // The main process has no `src/` precedent, but `exportFormat.ts` is a pure
 // module (no React/Mantine — verified: it imports only `bson`, `utils/ejson`
 // and `views/tableColumns`'s types/`getValueAtPath`), and duplicating its CSV
@@ -187,7 +187,7 @@ export class QueryService {
       // or a whole Double promoted to a JS number would read as an Int32, and
       // writing an array back whole would store its untouched numbers as one.
       const cursor = coll.find(filter, {
-        ...EXACT_BSON,
+        ...RAW_BSON,
         ...options,
         sort,
         projection,
@@ -201,7 +201,7 @@ export class QueryService {
       });
       const found = await boundEveryBatch(cursor, bounds).toArray();
       const durationMs = Date.now() - t0;
-      const docs = found.slice(0, limit);
+      const docs = found.slice(0, limit).map(documentToShow);
       const documentsJson = ejsonEncodeArrayJson(docs, {
         relaxed: input.ejsonRelaxed ?? false,
         maxBytes: this.maxFindBytes,
@@ -279,13 +279,13 @@ export class QueryService {
         .collection(input.collection)
         // Exact like `find`: the editor compares this with the row it opened.
         .findOne(filter, {
-          ...EXACT_BSON,
+          ...RAW_BSON,
           projection,
           sort,
           ...queryBounds(QUERY_TIMEOUT_MS, db.client.options.socketTimeoutMS),
         });
       return {
-        document: doc ? ejsonEncode(doc, false) : null,
+        document: doc ? ejsonEncode(documentToShow(doc), false) : null,
         durationMs: Date.now() - t0,
       };
     } catch (err) {
@@ -366,7 +366,7 @@ export class QueryService {
     const coll = db.collection(input.collection);
     const bounds = queryBounds(ADMIN_LONG_TIMEOUT_MS, db.client.options.socketTimeoutMS);
     const cursor = coll.find(filter, {
-      ...EXACT_BSON,
+      ...RAW_BSON,
       ...options,
       sort,
       projection,
@@ -419,7 +419,7 @@ export class QueryService {
           truncated = true;
           break;
         }
-        const wire = ejsonEncode(doc, false);
+        const wire = ejsonEncode(documentToShow(doc), false);
         if (input.format === 'csv') {
           await write(csvRowLine(wire, columns!) + '\n');
         } else if (input.format === 'jsonl') {

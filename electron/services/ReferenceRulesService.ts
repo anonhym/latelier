@@ -19,7 +19,7 @@ import { classifyMongoOpError } from '../mongo/errors.ts';
 import { ejsonEncode, parseEjsonField } from '../mongo/ejson.ts';
 import type { MongoPool } from '../mongo/MongoPool.ts';
 import { matchKey, pairInSourceOrder, valuesAtPath } from './referencePairing.ts';
-import { EXACT_BSON } from '../mongo/storedDocument.ts';
+import { documentToShow, EXACT_BSON, RAW_BSON } from '../mongo/storedDocument.ts';
 import { PROBE_TIMEOUT_MS, QUERY_TIMEOUT_MS, queryBounds, STATS_TIMEOUT_MS } from '../mongo/timeouts.ts';
 import { ownSet } from '../ownProperty.ts';
 import type {
@@ -228,7 +228,7 @@ export class ReferenceRulesService {
           return { ruleId: input.ruleId, found: false, documents: [], durationMs: Date.now() - t0 };
         }
         const filter = { [rule.targetField]: { $in: value } } as Record<string, unknown>;
-        const docs = await coll.find(filter, { ...EXACT_BSON, projection, ...bounds }).toArray();
+        const docs = (await coll.find(filter, { ...RAW_BSON, projection, ...bounds }).toArray()).map(documentToShow);
         // The pairing reads each document's targetField. When the user's
         // projection leaves it out, read it in a second query that only pairs
         // and is never shown, so a projection that overlaps the path cannot
@@ -255,12 +255,12 @@ export class ReferenceRulesService {
       }
       const doc = await coll.findOne(
         { [rule.targetField]: value } as Record<string, unknown>,
-        { ...EXACT_BSON, projection, ...bounds },
+        { ...RAW_BSON, projection, ...bounds },
       );
       return {
         ruleId: input.ruleId,
         found: doc !== null,
-        documents: doc ? [ejsonEncode(doc, false)] : [],
+        documents: doc ? [ejsonEncode(documentToShow(doc), false)] : [],
         durationMs: Date.now() - t0,
       };
     } catch (err) {
