@@ -872,6 +872,7 @@ describe('ReferenceRulesService', () => {
       const refused = new MongoServerError({ message: 'not authorized', code: 13, codeName: 'Unauthorized' });
       const failingCursor = { limit: () => failingCursor, toArray: () => Promise.reject(refused) };
       const db = {
+        client: monitored,
         collection: (name: string) => (failing === 'find' ? { find: () => failingCursor } : real.collection(name)),
         listCollections: (...args: Parameters<Db['listCollections']>) =>
           failing === 'listCollections' ? failingCursor : real.listCollections(...args),

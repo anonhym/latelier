@@ -294,11 +294,12 @@ export class AggregationService {
       input.collection,
       null,
     );
+    const bounds = queryBounds(PROBE_TIMEOUT_MS, coll.db.client.options.socketTimeoutMS);
     try {
       const sampleCursor = coll.aggregate([...pipeline, { $limit: limit }], {
         ...EXACT_BSON,
         allowDiskUse: true,
-        maxTimeMS: PROBE_TIMEOUT_MS,
+        ...bounds,
       });
       const sampleDocs = await sampleCursor.toArray();
       const sample = ejsonEncodeArray(sampleDocs, false);
@@ -307,7 +308,7 @@ export class AggregationService {
       try {
         const countCursor = coll.aggregate([...pipeline, { $count: 'c' }], {
           allowDiskUse: true,
-          maxTimeMS: PROBE_TIMEOUT_MS,
+          ...bounds,
         });
         const arr = (await countCursor.toArray()) as Array<{ c?: number }>;
         count = arr[0]?.c ?? 0;
@@ -523,7 +524,7 @@ export class AggregationService {
       const db = await this.pool.readDb(input.connectionId, input.target.dbName);
       return await db
         .collection(input.target.collection)
-        .countDocuments({}, { maxTimeMS: PROBE_TIMEOUT_MS });
+        .countDocuments({}, { ...queryBounds(PROBE_TIMEOUT_MS, db.client.options.socketTimeoutMS) });
     } catch (err) {
       this.log?.warn('agg', 'counting the save target failed', {
         connectionId: input.connectionId,

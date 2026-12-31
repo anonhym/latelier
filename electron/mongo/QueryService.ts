@@ -279,7 +279,12 @@ export class QueryService {
       const doc = await db
         .collection(input.collection)
         // Exact like `find`: the editor compares this with the row it opened.
-        .findOne(filter, { ...EXACT_BSON, projection, sort, maxTimeMS: QUERY_TIMEOUT_MS });
+        .findOne(filter, {
+          ...EXACT_BSON,
+          projection,
+          sort,
+          ...queryBounds(QUERY_TIMEOUT_MS, db.client.options.socketTimeoutMS),
+        });
       return {
         document: doc ? ejsonEncode(doc, false) : null,
         durationMs: Date.now() - t0,

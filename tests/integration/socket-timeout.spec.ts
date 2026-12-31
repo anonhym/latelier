@@ -113,6 +113,45 @@ describe('operations slower than the Socket timeout', () => {
     });
   });
 
+  // Allowed 5 s or more by their own limit (#1104). Held back twice, because
+  // the driver retries a read once.
+  describe('slow reads', () => {
+    const twice = { times: 2 };
+    const reads = () => new QueryService(pool, {} as unknown as RecentQueryService);
+    const pipelines = () => new AggregationService(pool, {} as unknown as RecentQueryService);
+
+    beforeEach(() => seed(3));
+
+    it('a count answers', async () => {
+      await holdBack('aggregate', twice);
+      expect(await reads().count({ ...target, filter: '{}' })).toEqual({ count: 3 });
+    });
+
+    it('a count of a filter only the count command takes answers', async () => {
+      await holdBack('count', twice);
+      expect(await reads().count({ ...target, filter: '{"$where":"true"}' })).toEqual({ count: 3 });
+    });
+
+    it('the count behind a bulk delete answers', async () => {
+      await holdBack('aggregate', twice);
+      expect(await docs.confirmDeleteMany({ ...target, filterJson: '{}' })).toMatchObject({ count: 3 });
+    });
+
+    it('one document is read', async () => {
+      await holdBack('find', twice);
+      expect((await reads().findOne({ ...target, filter: '{"n":1}' })).document).toMatchObject({ n: { $numberInt: '1' } });
+    });
+
+    it.each([
+      ['sample', 0],
+      ['count', 1],
+    ])('a stage preview has its %s', async (_what, skip) => {
+      await holdBack('aggregate', { skip });
+      const preview = await pipelines().previewUpToStage({ ...target, stages: [{ id: 1, op: '$match', body: '{}', enabled: true }] });
+      expect(preview).toMatchObject({ count: 3, sample: expect.objectContaining({ length: 3 }) });
+    });
+  });
+
   it('an export whose second batch is slow writes every document', async () => {
     // The first batch holds 101 documents, so the wait falls on a getMore.
     await seed(111);
