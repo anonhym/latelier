@@ -98,6 +98,32 @@ describe('QueryService', () => {
     expect(result.durationMs).toBeGreaterThanOrEqual(0);
   });
 
+  it('a page with more after it is read in one batch', async () => {
+    const client = await pool.write(connId).client();
+    const probe = client.db('find_one_batch');
+    await probe.dropDatabase();
+    await probe.collection('rows').insertMany(Array.from({ length: 12 }, (_, n) => ({ n })));
+    // Only the first batch waits on the socket as long as the time limit allows.
+    await probe.command({ profile: 2 });
+    try {
+      const res = await svc.find({
+        connectionId: connId,
+        dbName: 'find_one_batch',
+        collection: 'rows',
+        filter: '{}',
+        limit: 5,
+        skip: 0,
+      });
+      expect(res.hasMore).toBe(true);
+      const seen = await probe.collection('system.profile').find({ ns: 'find_one_batch.rows' }).toArray();
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.filter((op) => op.op === 'getmore')).toEqual([]);
+    } finally {
+      await probe.command({ profile: 0 });
+      await probe.dropDatabase();
+    }
+  });
+
   it.each([
     ['a page the result exactly fills', 10, 0, 10, false],
     ['an exactly full last page', 5, 5, 5, false],

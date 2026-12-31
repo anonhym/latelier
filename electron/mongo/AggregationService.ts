@@ -193,8 +193,9 @@ export class AggregationService {
           ...EXACT_BSON,
           allowDiskUse: true,
           ...bounds,
-          // One batch: the longer socket wait does not reach a second one.
-          batchSize: limit + 1,
+          // One batch: the longer socket wait does not reach a second one. One more
+          // than the rows asked for, because a batch that fills leaves the cursor open.
+          batchSize: limit + 2,
           signal: controller.signal,
         });
         const [rawRows, instrumented] = await Promise.all([

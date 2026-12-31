@@ -169,6 +169,31 @@ describe('AggregationService', () => {
     ).rejects.toMatchObject({ code: 'VALIDATION' });
   });
 
+  it('a run cut at its limit is read in one batch', async () => {
+    const client = await pool.write(connId).client();
+    const probe = client.db('agg_one_batch');
+    await probe.dropDatabase();
+    await probe.collection('rows').insertMany(Array.from({ length: 12 }, (_, n) => ({ n })));
+    // Only the first batch waits on the socket as long as the time limit allows.
+    await probe.command({ profile: 2 });
+    try {
+      const res = await svc.run({
+        connectionId: connId,
+        dbName: 'agg_one_batch',
+        collection: 'rows',
+        stages: [{ id: 1, op: '$match', body: '{}', enabled: true }],
+        limit: 5,
+      });
+      expect(res.hasMore).toBe(true);
+      const seen = await probe.collection('system.profile').find({ ns: 'agg_one_batch.rows' }).toArray();
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.filter((op) => op.op === 'getmore')).toEqual([]);
+    } finally {
+      await probe.command({ profile: 0 });
+      await probe.dropDatabase();
+    }
+  });
+
   it.each([
     ['exactly the row limit', 5, false],
     ['one row more than the limit', 4, true],
