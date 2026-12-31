@@ -687,6 +687,7 @@ describe('ScriptService — runner lifecycle', () => {
     pool = new MongoPool({ repo: makeReader([authed]), vault });
     const direct = new MongoClient(getSharedMongoUri());
     vi.spyOn(pool, 'readClient').mockResolvedValue(direct);
+    vi.spyOn(pool, 'openScriptClient').mockResolvedValue(direct);
     svc = new ScriptService({ pool, spawner });
     try {
       const r = await svc.run({

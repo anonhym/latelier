@@ -500,6 +500,7 @@ describe('no credential is ever sent to the child', () => {
     // server, so hand it an unauthenticated client: what is under test is what
     // main sends the child, not how the pool connects.
     vi.spyOn(pool, 'readClient').mockResolvedValue(direct);
+    vi.spyOn(pool, 'openScriptClient').mockResolvedValue(direct);
     spawner = createTestSpawner();
     svc = new ScriptService({ pool, spawner });
 

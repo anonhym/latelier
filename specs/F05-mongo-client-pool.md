@@ -144,7 +144,7 @@ function buildUri(c: Connection, password?: string): string {
 }
 ```
 
-`socketTimeoutMS` is the client's default. An operation with a longer time limit of its own passes a longer one for that call (X18 §6.1).
+`socketTimeoutMS` is the client's default. An operation with a longer time limit of its own passes a longer one for that call (X18 §6.1), and a script run or shell session has a client of its own without one (X18 §6.2).
 
 ## 4. Lifecycle
 

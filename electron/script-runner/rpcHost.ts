@@ -31,13 +31,13 @@ import {
  * whatever it wants to the parent port. So a frame never selects *what* runs,
  * only *which of a fixed list of things* runs:
  *  - `target` picks one of four objects, each built here with `makeDbProxy`
- *    over main's own client and a live read-only check, never reached by name;
+ *    over the run's client and a live read-only check, never reached by name;
  *  - `method` must be a member of that object's allowlist (`rpcSurface.ts`);
  *  - a cursor is found in this run's own table by an id main minted.
  * There is no generic "call property X" path, so the driver's internals (a
  * cursor's `cursorClient`, a collection's `s` bag) are not addressable at all.
  *
- * Nothing here holds a credential either: the client comes from the pool, and
+ * Nothing here holds a credential either: the client is built by the pool, and
  * a result only leaves as EJSON after a check that it is plain data.
  */
 
@@ -62,7 +62,7 @@ type Callable = (...args: unknown[]) => unknown;
 type Bag = Record<string, unknown>;
 
 export interface RpcHostOpts {
-  /** Main's own client for the run's connection. */
+  /** The run's own client, held in main. */
   client: MongoClient;
   /** Read fresh on every call: a flip mid-run must refuse the next write. */
   isReadOnly: () => boolean;

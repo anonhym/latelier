@@ -18,8 +18,8 @@ This spec implements GitHub.
 
 - **In**: `ShellService` in main that starts one runner child per
   session, which hosts a `node:repl.REPLServer`, and answers the child's
-  database calls over the existing `MongoPool` `MongoClient` so the
-  shell never re-authenticates; IPC channels for start / write / stop
+  database calls over a `MongoClient` that `MongoPool` opens for the session, so the
+  user is not asked to connect again; IPC channels for start / write / stop
   and an output event stream; renderer pane that renders the output as a
   monospace stream and forwards keystrokes to stdin; a "Shell" toggle
   button on the workspace chrome.
@@ -50,9 +50,13 @@ now runs in the same runner child that scripts use (ADR 0014):
 - **The child holds no `MongoClient`, URI or credentials.** Its `db` is
   the script runner's RPC facade: each call becomes a frame to main, which
   answers it through an `rpcHost` that `ShellService` creates per
-  session, over the pool's own client, with the connection's read-only
-  flag read live on every call. No new connection is opened, and
-  nothing connection-related is ever posted to the child.
+  session, with the connection's read-only flag read live on every call.
+  Nothing connection-related is ever posted to the child.
+- **Each session has a client of its own** (`MongoPool.openScriptClient`),
+  opened in main when the session starts and closed when it ends. A shell
+  line has no time limit, and this client never closes a socket for being
+  silent, so a slow line prints its real result however long it takes
+  (X18 §6.2). Interrupt is still the way to stop waiting for one.
 - **Main keeps the rest.** Input is rewritten by `rewriteShellSugar` in
   main and posted to the child as `shell-in` messages; the child posts
   the REPL's output back as `shell-out` messages and main forwards them,
@@ -142,7 +146,10 @@ Behaviour:
 - `start` refuses a read-only connection (section 5), then calls
   `pool.readClient(connectionId)` so a connect failure surfaces as a
   clean error before anything is spawned or any session state is
-  allocated.
+  allocated. It then opens the session's client. A disconnect, a flip to
+  read-only or a quit that lands before the session exists fails the
+  start and closes that client, and a second `start` for the connection
+  meanwhile gets the same session.
 - The database the session opens on is the first that exists of: the
   `dbName` the caller passes (blank counts as unset), the connection's
   default database, and `test` (mongosh's own default).
@@ -205,8 +212,8 @@ Behaviour:
 - Sessions are scoped per connection — calling `start` for a connection
   that already has a live session reuses it. Idempotent toggle.
 - **Lifecycle lives in main.** Ending a session kills the child and
-  closes its host (which closes the session's cursors and aborts
-  in-flight driver work), then emits the `exit` event. A session ends
+  closes its host (which closes the session's cursors, aborts in-flight
+  driver work and closes the session's client), then emits the `exit` event. A session ends
   when:
   - it is stopped (`mshell:stop`, or the pane closing);
   - its connection reports `disconnected` on the pool's `status` event
@@ -256,8 +263,8 @@ Behaviour:
 ## 5. Security
 
 - No credentials cross the IPC boundary, and none reach the child. The
-  shell binds to the already-authenticated `MongoClient` from the pool,
-  and that client stays in main; the child's `db` only sends requests
+  shell binds to a `MongoClient` that main builds from the stored
+  connection, and that client stays in main; the child's `db` only sends requests
   for it. The child's environment is an allowlist (`PATH`, `HOME`, the
   temp dirs), not a copy of main's, and an escape that dumps
   `process.env` or `process.argv` finds no URI, user or password.

@@ -14,6 +14,7 @@ import {
   isRunnerMessage,
   type RunRequest,
 } from '../script-runner/protocol.ts';
+import { endRpcHost } from '../script-runner/endRpcHost.ts';
 import { createRpcHost } from '../script-runner/rpcHost.ts';
 import type { RunnerHandle, RunnerSpawner } from './runner/spawner.ts';
 
@@ -41,10 +42,11 @@ interface Run {
  * stall its own process, never the main one.
  *
  * The runner holds no database client and no credentials. Its `db` sends every
- * call back as an RPC frame, and `rpcHost` executes it here over the pool's own
- * client, through the read-only guard, with the flag read live from the
- * connection. That is what makes read-only a property of main rather than of
- * the script's process.
+ * call back as an RPC frame, and `rpcHost` executes it here, through the
+ * read-only guard, with the flag read live from the connection. That is what
+ * makes read-only a property of main rather than of the script's process. The
+ * calls go over a client opened for the run and closed with it, so the run's
+ * own limit is what ends a slow one (`MongoPool.openScriptClient`).
  *
  * Main also keeps the pieces that must survive a runner: the cancel-token
  * bookkeeping, the connect pre-flight (clean connect errors, connection status
@@ -69,7 +71,7 @@ export class ScriptService {
     // Cancel, delete, a host edit), should not carry on.
     //
     // The 'disconnected' status also comes from MongoPool.markConnectionLost:
-    // when main's own client sees no known servers for the loss grace window,
+    // when the pooled client sees no known servers for the loss grace window,
     // running scripts are killed with DB_ERROR. That is deliberate and
     // fail-closed (the deployment is unreachable, so a script on it is
     // suspect); do not narrow this to user-initiated disconnects.
@@ -141,12 +143,16 @@ export class ScriptService {
       // controller is already wired and `aborted` is checked in the catch.
       let client: MongoClient;
       try {
-        client = await this.pool.readClient(input.connectionId);
+        await this.pool.readClient(input.connectionId);
+        client = await this.pool.openScriptClient(input.connectionId, run.ctrl.signal);
       } catch (err) {
         if (run.ctrl.signal.aborted) throw stopError(run);
         throw err;
       }
-      if (run.ctrl.signal.aborted) throw stopError(run);
+      if (run.ctrl.signal.aborted) {
+        void client.close().catch(this.onCloseError);
+        throw stopError(run);
+      }
 
       const dbName = this.pool.resolveDbName(input.connectionId, input.dbName);
       return await this.runInChild(run, client, input, dbName, maxTimeMs);
@@ -159,9 +165,9 @@ export class ScriptService {
   /**
    * Spawn the runner, hand it the request, answer its database calls, and
    * settle on the first of: its result, its exit, the wall clock, or an abort.
-   * Every path kills the process and ends the host (aborting its in-flight
-   * driver work and closing its cursors); whatever arrives after settling is
-   * ignored.
+   * Every path kills the process and ends the host (closing its cursors,
+   * aborting its in-flight driver work and closing `client`); whatever arrives
+   * after settling is ignored.
    */
   private runInChild(
     run: Run,
@@ -171,7 +177,13 @@ export class ScriptService {
     maxTimeMs: number,
   ): Promise<ScriptRunResultWire> {
     return new Promise<ScriptRunResultWire>((resolve, reject) => {
-      const handle = this.spawner.spawn();
+      let handle: RunnerHandle;
+      try {
+        handle = this.spawner.spawn();
+      } catch (err) {
+        void client.close().catch(this.onCloseError);
+        throw err;
+      }
       this.live.add(handle);
       let settled = false;
 
@@ -182,8 +194,7 @@ export class ScriptService {
         client,
         isReadOnly: () => this.pool.isReadOnly(run.connectionId),
         signal: hostCtrl.signal,
-        onCloseError: (err) =>
-          this.logger?.warn('script', 'closing a script cursor failed', { error: String(err) }),
+        onCloseError: this.onCloseError,
       });
 
       const settle = (finish: () => void): void => {
@@ -192,8 +203,7 @@ export class ScriptService {
         clearTimeout(timer);
         run.ctrl.signal.removeEventListener('abort', onAbort);
         handle.kill();
-        // Close first so the close commands go out before the abort reaches them.
-        void host.close().finally(() => hostCtrl.abort());
+        void endRpcHost({ host, ctrl: hostCtrl, client, onCloseError: this.onCloseError });
         finish();
       };
       const onAbort = (): void => settle(() => reject(stopError(run)));
@@ -261,6 +271,9 @@ export class ScriptService {
       handle.postMessage(request);
     });
   }
+
+  private readonly onCloseError = (err: unknown): void =>
+    this.logger?.warn('script', "closing a script's cursor or client failed", { error: String(err) });
 
   cancel(token: string): void {
     this.active.get(token)?.abort();

@@ -96,7 +96,7 @@ On mount in edit mode: `api.conn.get(id)` → populate form. Password, SSH passw
 - All sub-fields preserved in state so a future iteration can enable them without re-designing.
 
 ### Advanced
-- **Connect timeout / Socket timeout / Server selection timeout (ms)**. Socket timeout does not cut short the operations listed in X18 §6.1, which wait for their own time limit.
+- **Connect timeout / Socket timeout / Server selection timeout (ms)**. Socket timeout does not cut short the operations listed in X18 §6.1, which wait for their own time limit, or a script or shell call (X18 §6.2).
 - **Read preference** select.
 - **Max pool size** numeric.
 - **Direct connection** toggle.

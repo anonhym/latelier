@@ -531,7 +531,8 @@ finished it anyway: the user was told that a write had failed when it had not.
 returns both driver options for one call: `maxTimeMS`, and a `socketTimeoutMS` of the
 limit plus 5 s, or the Connection's own value when that is longer. A Connection value
 of 0, which the driver reads as no timeout, stays 0. The Connection's setting itself is
-never changed, so it still decides for every call that does not pass these options.
+never changed, so it still decides for every call that does not pass these options,
+except the calls of a script or the shell (§6.2).
 
 - **Writes.** Every `DocumentService` write, every write Undo makes, an import's
   inserts, building or dropping an index, renaming a collection, and dropping a
@@ -564,6 +565,54 @@ Acceptance criteria:
 - The extra client is opened only for a short Socket timeout, and is closed whether the
   operation succeeds or fails.
 - A user's password reaches no log line and no error through that client.
+
+### 6.2 Scripts and the shell
+
+A script or shell call has no limit of its own to derive a socket timeout from: the
+run's Timeout, or the end of the shell session, is what ends it. So each run and each
+session works through a client of its own, `MongoPool.openScriptClient`, whose
+`socketTimeoutMS` is 0, and closes it at the end.
+
+**Why a client and not a per-call value.** The driver has no per-call way to cover the
+script surface. `Db.command` and `Admin.command` build their options from a fixed list
+and drop `socketTimeoutMS`, so `runCommand` could not be fixed at all, and a cursor's
+`getMore` needs the internal that §6.1 uses for the export. The rest would need a table
+of every method and its options slot, where a missed one fails silently. A client also
+injects nothing into a call: `dbProxy`, its read-only guard and the options a script can
+set are untouched.
+
+**Why 0 is safe.** Closing the client destroys its sockets, so a call that takes no
+abort signal cannot outlive the run. On the shared pool it would have held one of the
+user's connections for as long as the server took. Run limit plus 5 s was the
+alternative for scripts; the client is already closed by then, so it would change nothing.
+
+**A server that vanishes without closing.** A shell line has no limit, so something else
+has to end the wait. Three things do:
+
+- The driver's monitor on this client. Its heartbeat gives up after the Connection's
+  Connect timeout, plus 10 s when the server streams them, and the driver then closes
+  every socket in use to that server.
+- The pooled client's monitor, the same way. With no server left, the Connection is
+  marked lost 5 s later, which ends the run or session.
+- TCP keepalive, which the driver turns on for every socket after 120 s of silence. It is
+  what notices when only the one socket is dead, or when there is no heartbeat timeout: a
+  Connect timeout of 0, or a load-balanced deployment, which the driver does not monitor.
+  The operating system decides how many probes it takes, usually several minutes.
+
+**Every Connection gets one**, also one whose Socket timeout is 0 or already long enough.
+Sharing the pooled client there would save the connect, and would let a stopped
+`runCommand` or index build go on holding a pooled connection.
+
+**What it costs.** One connect and login per run or session, and the monitoring
+connections of one more client while it is open. ADR 0014 has the measurements.
+
+Acceptance criteria (`tests/integration/script-socket-timeout.spec.ts`):
+
+- A script or shell call slower than the Socket timeout returns its real result: a
+  write, a read whose later batch is slow, and a call that takes no abort signal.
+- Stopping a run, disconnecting, or ending a session during such a call answers at once
+  and closes the client's connections, also when the call holds the only one.
+- A Disconnect, a read-only flip or a quit while a shell is starting leaves no client open.
 
 ## 7. Error classification on the handle
 
