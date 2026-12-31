@@ -124,10 +124,12 @@ Each view is one tab stop (`role="tree"` for Tree and JSON, the grid for Table) 
 
 ### Performance
 - Table, Tree and JSON rows are always virtualized with `react-window` (no row-count threshold).
+- Mounting a row schedules no state update. A steady scroll mounts rows on every frame, and state set while they mount (a tooltip or popover storing its trigger, for one) links the frames into one chain of nested updates that React aborts at 50, taking the app down. So a row, here and in the navigator, renders only its buttons: its tooltips (`RowTooltip`) and the full-value popover mount beside the button on first use, and the button itself is never remounted.
 
 ## 6. Acceptance criteria
 
 - All three views render the same underlying `documents` array without re-running the query.
+- Scrolling steadily through a 500-document page reaches the last document in every view with no error.
 - Changing preview fields updates Tree and Table header order without a new run.
 - Selection state persists while switching view modes.
 - Expanding a row in Tree persists across tab switches (top-level only).

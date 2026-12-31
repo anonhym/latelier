@@ -265,8 +265,9 @@ export function useRovingFocus({
 
   // Keys pressed faster than the list renders used to crash the workspace.
   // React only zeroes its nested-update count on a commit that leaves no sync,
-  // input or default work pending. Rows mounting schedule that work from their
-  // refs and from ResizeObserver, so with an urgent update per key press no
+  // input or default work pending. Measuring a mounted row schedules that work
+  // from ResizeObserver, as any row that sets state from a ref or an effect
+  // does, so with an urgent update per key press no
   // commit ever qualifies, and the count reaches 50 and throws "Maximum update
   // depth exceeded" with nothing actually looping. Past a few moves with no
   // pause between them, the rest become transitions, which React can coalesce,

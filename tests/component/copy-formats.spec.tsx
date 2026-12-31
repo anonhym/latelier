@@ -340,7 +340,8 @@ describe('the JSON card copy button follows the format', () => {
     await settle();
     const [button] = screen.getAllByRole('button', { name });
     expect(button).toBeTruthy();
-    fireEvent.focus(button!);
+    // Really focused: the tooltip asks the button whether its focus is the keyboard's.
+    act(() => button!.focus());
     expect((await screen.findByRole('tooltip')).textContent).toBe(tooltip);
   });
 });

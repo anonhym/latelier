@@ -1,5 +1,5 @@
 import React from 'react';
-import { ActionIcon, Tooltip, UnstyledButton } from '@mantine/core';
+import { ActionIcon, UnstyledButton } from '@mantine/core';
 import {
   List,
   useDynamicRowHeight,
@@ -28,6 +28,7 @@ import { useResultSelection } from '../resultSelection';
 import { DocFieldTree, type FieldMenuOpenPayload } from './DocFieldTree';
 import { getDocId, getFullDocId, isInlineEditableKind, reviveTableValue } from './docId';
 import { kindOf, parseAs, textOf, type FieldKind } from '../documentFieldTypes';
+import { RowTooltip } from '../../../components/RowTooltip';
 import { SelectToggle } from './SelectToggle';
 import { FullValuePopover } from './FullValuePopover';
 import { docMenuItems, fieldMenuItems, headerMenuItems } from './menuItems';
@@ -1022,7 +1023,7 @@ function TableRowImpl({
               pointerEvents: actionsVisible ? 'auto' : 'none',
             }}
           >
-            <Tooltip label={isView ? 'View document' : 'Edit document'} withArrow openDelay={400}>
+            <RowTooltip label={isView ? 'View document' : 'Edit document'}>
               <ActionIcon
                 variant="default"
                 size="sm"
@@ -1036,8 +1037,8 @@ function TableRowImpl({
               >
                 {I.edit}
               </ActionIcon>
-            </Tooltip>
-            <Tooltip label="More actions" withArrow openDelay={400}>
+            </RowTooltip>
+            <RowTooltip label="More actions">
               <ActionIcon
                 variant="default"
                 size="sm"
@@ -1058,7 +1059,7 @@ function TableRowImpl({
               >
                 {I.more}
               </ActionIcon>
-            </Tooltip>
+            </RowTooltip>
           </div>
         </div>
       </div>

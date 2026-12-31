@@ -1,5 +1,5 @@
 import React from 'react';
-import { ActionIcon, Tooltip } from '@mantine/core';
+import { ActionIcon } from '@mantine/core';
 import {
   List,
   useDynamicRowHeight,
@@ -17,6 +17,7 @@ import { useRovingFocus } from '../../../hooks/useRovingFocus';
 import { useCollectionWorkspace } from '../context';
 import { useResultSelection } from '../resultSelection';
 import { getDocId } from './docId';
+import { RowTooltip } from '../../../components/RowTooltip';
 import { SelectToggle } from './SelectToggle';
 import { ContextMenu } from '../../../components/ContextMenu';
 import { docMenuItems } from './menuItems';
@@ -405,7 +406,7 @@ function DocCard({
           onToggle={() => onToggle(idx)}
           tabIndex={buttonTabIndex}
         />
-        <Tooltip label={copyLabel} withArrow openDelay={400}>
+        <RowTooltip label={copyLabel}>
           <ActionIcon
             variant="default"
             size="sm"
@@ -419,8 +420,8 @@ function DocCard({
           >
             {isCopied ? I.check : I.copy}
           </ActionIcon>
-        </Tooltip>
-        <Tooltip label={isView ? 'View document' : 'Edit document'} withArrow openDelay={400}>
+        </RowTooltip>
+        <RowTooltip label={isView ? 'View document' : 'Edit document'}>
           <ActionIcon
             variant="default"
             size="sm"
@@ -434,8 +435,8 @@ function DocCard({
           >
             {I.edit}
           </ActionIcon>
-        </Tooltip>
-        <Tooltip label="More actions" withArrow openDelay={400}>
+        </RowTooltip>
+        <RowTooltip label="More actions">
           <ActionIcon
             variant="default"
             size="sm"
@@ -452,7 +453,7 @@ function DocCard({
           >
             {I.more}
           </ActionIcon>
-        </Tooltip>
+        </RowTooltip>
       </div>
       <HighlightedJson
         json={json}

@@ -1,5 +1,6 @@
-import { ActionIcon, Tooltip } from '@mantine/core';
+import { ActionIcon } from '@mantine/core';
 import { IconCheck } from '@tabler/icons-react';
+import { RowTooltip } from '../../../components/RowTooltip';
 
 interface SelectToggleProps {
   selected: boolean;
@@ -26,7 +27,7 @@ interface SelectToggleProps {
 export function SelectToggle({ selected, docLabel, onToggle, tabIndex }: SelectToggleProps) {
   const label = `${selected ? 'Deselect' : 'Select'} document ${docLabel}`;
   return (
-    <Tooltip label={label} withArrow openDelay={400}>
+    <RowTooltip label={label}>
       <ActionIcon
         type="button"
         tabIndex={tabIndex}
@@ -55,6 +56,6 @@ export function SelectToggle({ selected, docLabel, onToggle, tabIndex }: SelectT
       >
         {selected ? <IconCheck size={12} stroke={3} /> : null}
       </ActionIcon>
-    </Tooltip>
+    </RowTooltip>
   );
 }
