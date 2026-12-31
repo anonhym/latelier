@@ -171,7 +171,7 @@ Every date and time the app shows for reading is written in one zone, picked in 
 - Aggregation results: a Table or Tree cell that is itself a date.
 - The Document Editor's hint under a date field ([W18](./W18-document-editor.md)).
 - The ids listed before a delete, when `_id` is a date.
-- References: the drawer's fields and trail, the hover preview, and the display template's dates.
+- References: the drawer's fields and trail, the hover preview, and the display template's dates. The trail's label for a document picked from a list is kept with the tab in UTC, and reads in UTC once the tab is restored.
 - Lists and logs: Indexes, Monitor, collection details, saved queries, the activity and audit logs, Agents mode, and the time an update was downloaded.
 - Relative times ("3d ago") in the connections table, collection details, History, an Agent's page and a Proposal carry the exact date and time as a tooltip; everywhere, past five weeks the date they turn into is the zone's.
 
