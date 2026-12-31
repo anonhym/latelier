@@ -156,6 +156,14 @@ describe('#323 — drop a field onto Sort', () => {
     expect(pill.textContent).toBe('Sort: name ↑');
   });
 
+  it('refuses a field with an empty name, and says why (#1129)', async () => {
+    mount();
+    const pill = await screen.findByTestId('option-pill-sort');
+    fireEvent.drop(screen.getByTestId('query-bar-sort-drop'), { dataTransfer: fieldDrag('') });
+    expect(await screen.findByText(/^Sort not changed\. .* a path can't hold an empty name\.$/)).toBeTruthy();
+    expect(pill.textContent).toBe('Sort: name ↑');
+  });
+
   it('still sorts by a nested path, which has no segments', async () => {
     mount();
     const pill = await screen.findByTestId('option-pill-sort');
@@ -180,7 +188,6 @@ describe('#323 — drop a field onto Sort', () => {
       transfer([DRAGGED_FIELD_MIME], '{not json'),
       transfer([DRAGGED_FIELD_MIME], 'null'),
       transfer([DRAGGED_FIELD_MIME], '"age"'),
-      fieldDrag(''),
       fieldDrag(3),
     ]) {
       fireEvent.drop(cell, { dataTransfer });

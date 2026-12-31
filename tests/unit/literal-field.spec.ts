@@ -190,6 +190,11 @@ describe('a dragged value a row cannot hold (#1107)', () => {
 
 // A row with a blank field is one still being filled in, and prints nothing (#1108).
 describe('a field whose name is blank', () => {
+  it.each(['', ' '])('%j holding an empty string takes over an empty row it is dropped on', (name) => {
+    // The empty row has the same blank name, which is no reason to add to its list.
+    const pending: CondNode = { kind: 'cond', field: name, op: '$eq', valType: 'string', value: '' };
+    expect(jsonOf(dropOnRow(pending, { field: name, value: '' }))).toEqual({ [name]: { $eq: '' } });
+  });
   it.each(['', ' '])('keeps a typed clause on %j when the filter is printed again', (name) => {
     const text = JSON.stringify({ [name]: 1, b: 1 });
     const parsed = parseFilter(text);

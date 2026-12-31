@@ -179,6 +179,19 @@ describe(' merge/replace on drop onto an existing row', () => {
     });
   });
 
+  it('a field with an empty name replaces the row with a clause that finds it (#1129)', async () => {
+    const { updateSpy } = mountWith(makeState({ queryRaw: '{"status":{"$eq":"active"}}' }));
+    await screen.findAllByPlaceholderText('field');
+
+    fireEvent.drop(rowFieldInput('0'), { dataTransfer: dataTransferFor('', 5) });
+
+    await waitFor(() => {
+      const raw = lastWrittenQueryRaw(updateSpy);
+      expect(raw).toBeDefined();
+      expect(JSON.parse(raw!)).toEqual({ '': { $eq: 5 } });
+    });
+  });
+
   it('same field, existing $in row → extends the list', async () => {
     const { updateSpy } = mountWith(
       makeState({ queryRaw: '{"status":{"$in":["active","archived"]}}' }),

@@ -423,7 +423,7 @@ function QueryBarInner({
     } catch {
       return;
     }
-    if (typeof dragged?.field !== 'string' || !dragged.field) return;
+    if (typeof dragged?.field !== 'string') return;
     const refused = pathRefusal('sort', dragged.field, dragged.segments);
     if (refused) {
       notify.error(`Sort not changed. ${refused}`);

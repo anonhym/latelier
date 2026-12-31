@@ -688,11 +688,13 @@ export function mergeOrReplaceDragged(target: FilterNode, dragged: DraggedField)
 /**
  * What a drop on an existing row leaves there. A clause no row can hold always
  * replaces: a row on `a.b` means `a` → `b`, and a list has no chip for an
- * object, so there is nothing to merge into. A list does take `""`.
+ * object, so there is nothing to merge into. A list does take `""`, but not
+ * for a blank name: the row it matches is one still being filled in.
  */
 export function dropOnRow(target: FilterNode, dragged: DraggedField): CondNode | RawNode {
   const fresh = nodeFromDragged(dragged);
-  if (fresh.kind === 'raw' && (dragged.segments || dragged.value !== '')) return fresh;
+  const named = dragged.field.trim() !== '';
+  if (fresh.kind === 'raw' && (dragged.segments || dragged.value !== '' || !named)) return fresh;
   const merged = mergeOrReplaceDragged(target, dragged);
   return merged.valType === 'array' ? merged : fresh;
 }

@@ -533,8 +533,8 @@ interface RowMoveProps {
  */
 /**
  * The dropped field, or `null` for a payload no drop target should act on:
- * one that is missing, not JSON, or not a named field with a value. `null`
- * and bare scalars parse too; the field check refuses them. A dragged field
+ * one that is missing, not JSON, or not a field with a value. `null` and bare
+ * scalars parse too; the field check refuses them. An empty name is a real one. A dragged field
  * can legitimately hold `undefined` (BSON's Undefined type) — `DocFieldTree`'s
  * drag source guards against starting such a drag at all, but this is
  * defense in depth for any other payload source, since `condFromDragged`
@@ -549,7 +549,7 @@ function readDragged(e: React.DragEvent): DraggedField | null {
   } catch {
     return null;
   }
-  if (typeof dragged?.field !== 'string' || !dragged.field || dragged.value === undefined) return null;
+  if (typeof dragged?.field !== 'string' || dragged.value === undefined) return null;
   return dragged;
 }
 
