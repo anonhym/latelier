@@ -28,7 +28,7 @@ import { SystemError, ValidationError, type AppError } from '../errors.ts';
 import type { MongoPool } from './MongoPool.ts';
 import type { Logger } from '../log.ts';
 import { logRecentWriteFailure, type RecentQueryService } from '../services/RecentQueryService.ts';
-import { ADMIN_LONG_TIMEOUT_MS, PROBE_TIMEOUT_MS, QUERY_TIMEOUT_MS } from './timeouts.ts';
+import { ADMIN_LONG_TIMEOUT_MS, PROBE_TIMEOUT_MS, QUERY_TIMEOUT_MS, queryBounds } from './timeouts.ts';
 import { EXACT_BSON } from './undo.ts';
 // The main process has no `src/` precedent, but `exportFormat.ts` is a pure
 // module (no React/Mantine — verified: it imports only `bson`, `utils/ejson`
@@ -374,6 +374,7 @@ export class QueryService {
 
     const db = await this.pool.readDb(input.connectionId, input.dbName);
     const coll = db.collection(input.collection);
+    const bounds = queryBounds(ADMIN_LONG_TIMEOUT_MS, db.client.options.socketTimeoutMS);
     const cursor = coll.find(filter, {
       ...EXACT_BSON,
       ...options,
@@ -381,8 +382,14 @@ export class QueryService {
       projection,
       limit: cursorLimit,
       ...(input.skip ? { skip: input.skip } : {}),
-      maxTimeMS: ADMIN_LONG_TIMEOUT_MS,
+      ...bounds,
     });
+    // The driver gives `find`'s socket timeout to the first batch only and builds
+    // every later `getMore` from the cursor's own options, which have no public
+    // way to carry it. Without this, one batch slower than the Connection's
+    // socket timeout fails the whole export.
+    (cursor as unknown as { cursorOptions: { socketTimeoutMS?: number } }).cursorOptions.socketTimeoutMS =
+      bounds.socketTimeoutMS;
 
     // Disk failures (`fs.open`/`write`) are not Mongo driver errors, so they
     // must not be relabelled `MONGO_ERROR` by `classifyMongoOpError` below.

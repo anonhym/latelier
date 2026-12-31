@@ -7,7 +7,7 @@ import { ValidationError } from '../errors.ts';
 import type { MongoPool } from './MongoPool.ts';
 import type { Logger } from '../log.ts';
 import { EXACT_BSON, asStored, attachUndo, boundedCapture, MAX_BULK_CAPTURE_DOCS } from './undo.ts';
-import { ADMIN_LONG_TIMEOUT_MS, PROBE_TIMEOUT_MS, QUERY_TIMEOUT_MS } from './timeouts.ts';
+import { ADMIN_LONG_TIMEOUT_MS, PROBE_TIMEOUT_MS, QUERY_TIMEOUT_MS, queryBounds } from './timeouts.ts';
 
 const DEFAULT_TOKEN_TTL_MS = 5 * 60 * 1000;
 // updateOne's capture puts the whole Pre-image in the write's filter. Past
@@ -164,7 +164,7 @@ export class DocumentService {
     try {
       const result = await db
         .collection(input.collection)
-        .insertOne(doc, { maxTimeMS: QUERY_TIMEOUT_MS });
+        .insertOne(doc, { ...queryBounds(QUERY_TIMEOUT_MS, db.client.options.socketTimeoutMS) });
       return { insertedId: ejsonEncode(result.insertedId) };
     } catch (err) {
       throw classifyMongoOpError(err);
@@ -200,7 +200,10 @@ export class DocumentService {
     try {
       result = await db
         .collection(input.collection)
-        .insertMany(docs as Record<string, unknown>[], { ordered: true, maxTimeMS: QUERY_TIMEOUT_MS });
+        .insertMany(docs as Record<string, unknown>[], {
+          ordered: true,
+          ...queryBounds(QUERY_TIMEOUT_MS, db.client.options.socketTimeoutMS),
+        });
     } catch (err) {
       // `ordered:true` stops at the first write error, so a bulk-write
       // failure can still carry a nonzero prefix of documents that landed —
@@ -249,7 +252,9 @@ export class DocumentService {
     const filter = parseEjsonDocument<Record<string, unknown>>(input.filterJson, 'filterJson');
     const update = parseEjsonField<Record<string, unknown>>(input.updateJson, 'updateJson');
     assertNonEmptyFilter(filter, 'filterJson');
-    const coll = (await w.db(input.dbName)).collection(input.collection);
+    const db = await w.db(input.dbName);
+    const coll = db.collection(input.collection);
+    const bounds = queryBounds(QUERY_TIMEOUT_MS, db.client.options.socketTimeoutMS);
     // A Pre-image read that fails costs the Operation its Undo, never its
     // result (ADR 0002).
     const preImage = await coll
@@ -266,7 +271,7 @@ export class DocumentService {
         const postImage = await coll.findOneAndUpdate(
           { $and: [filter, { _id: preImage._id, $expr: { $eq: ['$$ROOT', { $literal: preImage }] } }] },
           update,
-          { returnDocument: 'after', maxTimeMS: QUERY_TIMEOUT_MS, ...EXACT_BSON },
+          { returnDocument: 'after', ...bounds, ...EXACT_BSON },
         );
         if (postImage) {
           const modifiedCount = ejsonStringify(postImage) === ejsonStringify(preImage) ? 0 : 1;
@@ -279,7 +284,7 @@ export class DocumentService {
       } else if (preImage) {
         this.captureFailed(new Error('Pre-image too large to pin the write to'));
       }
-      const result = await coll.updateOne(filter, update, { maxTimeMS: QUERY_TIMEOUT_MS });
+      const result = await coll.updateOne(filter, update, bounds);
       return { matchedCount: result.matchedCount, modifiedCount: result.modifiedCount };
     } catch (err) {
       throw classifyMongoOpError(err);
@@ -309,7 +314,10 @@ export class DocumentService {
       // same atomic step, and that document is the Pre-image Undo puts back.
       preImage = await db
         .collection(input.collection)
-        .findOneAndDelete(filter, { maxTimeMS: QUERY_TIMEOUT_MS, ...EXACT_BSON });
+        .findOneAndDelete(filter, {
+          ...queryBounds(QUERY_TIMEOUT_MS, db.client.options.socketTimeoutMS),
+          ...EXACT_BSON,
+        });
     } catch (err) {
       throw classifyMongoOpError(err);
     }
@@ -394,7 +402,9 @@ export class DocumentService {
       // bulk delete, the same class of structural operation as dropping a
       // collection. It is also not atomic, so a bound that fires mid-run
       // leaves documents already deleted and reports only a timeout.
-      const result = await coll.deleteMany(filter, { maxTimeMS: ADMIN_LONG_TIMEOUT_MS });
+      const result = await coll.deleteMany(filter, {
+        ...queryBounds(ADMIN_LONG_TIMEOUT_MS, db.client.options.socketTimeoutMS),
+      });
       const response = { deletedCount: result.deletedCount };
       return preImages ? attachUndo(response, { preImages }) : response;
     } catch (err) {
@@ -504,7 +514,9 @@ export class DocumentService {
       // Same admin budget as deleteMany — the confirm-gated bulk write, not
       // atomic, so a bound firing mid-run leaves some documents already
       // updated.
-      const result = await coll.updateMany(filter, update, { maxTimeMS: ADMIN_LONG_TIMEOUT_MS });
+      const result = await coll.updateMany(filter, update, {
+        ...queryBounds(ADMIN_LONG_TIMEOUT_MS, db.client.options.socketTimeoutMS),
+      });
       counts = { matchedCount: result.matchedCount, modifiedCount: result.modifiedCount };
     } catch (err) {
       throw classifyMongoOpError(err);

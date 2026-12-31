@@ -519,6 +519,35 @@ in the same diff.
 - The bound is overridable per call for the operations that legitimately need
   longer, and each override says why.
 
+### 6.1 The Connection's Socket timeout must not end an operation first
+
+`maxTimeMS` is only what ends an operation if the client is still listening when it
+expires. The driver closes a socket that has been silent for the Connection's Socket
+timeout (30 s by default), and a server is silent while it works. A bulk update given
+120 s was therefore reported as a dropped connection after 30, and the server
+finished it anyway: the user was told that a write had failed when it had not.
+
+`queryBounds(limitMs, connectionSocketTimeoutMs)` in `electron/mongo/timeouts.ts`
+returns both driver options for one call: `maxTimeMS`, and a `socketTimeoutMS` of the
+limit plus 5 s, or the Connection's own value when that is longer. A Connection value
+of 0, which the driver reads as no timeout, stays 0. The Connection's setting itself is
+never changed, so it still decides for every call that does not pass these options.
+
+- **Writes.** Every `DocumentService` write, an import's inserts, an index build, and
+  dropping a collection or a database.
+- **`query:export`.** It reads many batches, and the driver gives a per-call
+  `socketTimeoutMS` to a cursor's first batch only. The export also sets it on the
+  cursor's internal options, from which the driver builds each `getMore`. That relies on
+  a driver internal, and the slow-second-batch test is what catches a driver release that
+  changes it. A client of its own for each export was the alternative; it would need its
+  own handling for Disconnect and for a Connection the user closed.
+
+Acceptance criteria:
+
+- Each operation above, when slower than the Socket timeout but inside its own limit,
+  reports its real result (`tests/integration/socket-timeout.spec.ts`).
+- An export whose second batch is slower than the Socket timeout writes every document.
+
 ## 7. Error classification on the handle
 
 Twenty-three raw-driver-error classifications across four separate classifiers.

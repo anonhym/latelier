@@ -10,7 +10,7 @@ import { ejsonParse, isPlainDocument, parseEjsonDocument, parseEjsonField } from
 import { classifyMongoOpError } from './errors.ts';
 import { ConflictError, ValidationError } from '../errors.ts';
 import type { MongoPool } from './MongoPool.ts';
-import { ADMIN_LONG_TIMEOUT_MS, STATS_TIMEOUT_MS } from './timeouts.ts';
+import { ADMIN_LONG_TIMEOUT_MS, STATS_TIMEOUT_MS, queryBounds } from './timeouts.ts';
 import { attachUndo } from './undo.ts';
 import { isWriteStage } from './writeStages.ts';
 
@@ -79,7 +79,9 @@ export class CollectionAdminService {
       // Override: dropping a large collection means WiredTiger frees every
       // page, which can legitimately outrun the metadata-op budget above —
       // give it the long admin budget instead of STATS_TIMEOUT_MS.
-      const dropped = await db.dropCollection(input.collection, { maxTimeMS: ADMIN_LONG_TIMEOUT_MS });
+      const dropped = await db.dropCollection(input.collection, {
+        ...queryBounds(ADMIN_LONG_TIMEOUT_MS, db.client.options.socketTimeoutMS),
+      });
       return { dropped };
     } catch (err) {
       throw classifyMongoOpError(err);
@@ -127,7 +129,7 @@ export class CollectionAdminService {
     try {
       // Override, same reason as drop() above: freeing every collection's
       // storage in the database can legitimately take a while.
-      await db.dropDatabase({ maxTimeMS: ADMIN_LONG_TIMEOUT_MS });
+      await db.dropDatabase({ ...queryBounds(ADMIN_LONG_TIMEOUT_MS, db.client.options.socketTimeoutMS) });
       return { dropped: true };
     } catch (err) {
       throw classifyMongoOpError(err);
