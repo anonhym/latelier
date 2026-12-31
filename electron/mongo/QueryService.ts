@@ -187,7 +187,7 @@ export class QueryService {
     const t0 = Date.now();
 
     try {
-      const docs = await coll
+      const found = await coll
         // Exact, because the Document Editor saves what this returns: a Long
         // or a whole Double promoted to a JS number would read as an Int32, and
         // writing an array back whole would store its untouched numbers as one.
@@ -196,13 +196,15 @@ export class QueryService {
           ...options,
           sort,
           projection,
-          limit,
+          // One document past the page tells a full last page from a cut one.
+          limit: limit + 1,
           skip: input.skip,
           signal: ctrl.signal,
           maxTimeMS,
         })
         .toArray();
       const durationMs = Date.now() - t0;
+      const docs = found.slice(0, limit);
       const documentsJson = ejsonEncodeArrayJson(docs, {
         relaxed: input.ejsonRelaxed ?? false,
         maxBytes: this.maxFindBytes,
@@ -213,7 +215,7 @@ export class QueryService {
       void this.recent
         .recordFind(input, durationMs, docs.length)
         .catch((e: unknown) => logRecentWriteFailure(this.log, e));
-      return { documentsJson, durationMs, hasMore: docs.length === limit };
+      return { documentsJson, durationMs, hasMore: found.length > limit };
     } catch (err) {
       const durationMs = Date.now() - t0;
       const classified = this.explainFindCap(classifyReadError(err, input.readPreference), maxTimeMS);

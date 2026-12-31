@@ -98,17 +98,21 @@ describe('QueryService', () => {
     expect(result.durationMs).toBeGreaterThanOrEqual(0);
   });
 
-  it('find with limit 10 returns all 10 docs', async () => {
-    const result = await svc.find({
-      connectionId: connId,
-      dbName,
-      collection: collName,
-      filter: '{}',
-      limit: 10,
-      skip: 0,
-    });
-    expect(parseDocs(result.documentsJson)).toHaveLength(10);
-    // hasMore=true is valid when exactly limit docs returned (service can't know collection size)
+  it.each([
+    ['a page the result exactly fills', 10, 0, 10, false],
+    ['an exactly full last page', 5, 5, 5, false],
+    ['one document past the page', 9, 0, 9, true],
+    ['one document past a later page', 4, 5, 4, true],
+  ])('find reports hasMore from whether documents remain: %s', async (_case, limit, skip, shown, hasMore) => {
+    const record = vi.spyOn(RecentQueryService.prototype, 'recordFind');
+    try {
+      const result = await svc.find({ connectionId: connId, dbName, collection: collName, filter: '{}', limit, skip });
+      expect(result.hasMore).toBe(hasMore);
+      expect(parseDocs(result.documentsJson)).toHaveLength(shown);
+      expect(record).toHaveBeenCalledWith(expect.anything(), expect.any(Number), shown);
+    } finally {
+      record.mockRestore();
+    }
   });
 
   it('find with limit 20 on 10-doc collection returns hasMore=false', async () => {
