@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { beforeAll, describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { render, fireEvent, screen, within, act } from '../helpers/render';
 import { StageAccordion } from '../../src/pages/Workspace/Aggregation/StageAccordion';
@@ -7,6 +7,7 @@ import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock
 import { DEFAULT_BODIES, KNOWN_STAGE_OPS } from '../../src/pages/Workspace/Aggregation/pipeline';
 import type { Stage } from '@shared/types';
 import type { ScriptEditorProps } from '../../src/components/ScriptEditor';
+import { loadScriptEditor } from '../helpers/loadScriptEditor';
 
 /**
  * `ScriptEditor` mounts a real CodeMirror 6 view, which needs layout APIs
@@ -105,6 +106,8 @@ async function stageMenu(n: number) {
 /**
  * P1-12 coverage for StageAccordion.
  */
+beforeAll(loadScriptEditor);
+
 describe('StageAccordion — stage rendering and operations', () => {
   it('renders source header with collection name and document count', () => {
     const { container } = renderAccordion([]);

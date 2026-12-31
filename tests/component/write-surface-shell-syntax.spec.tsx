@@ -6,11 +6,12 @@
 // operation always shows the Canonical EJSON it will actually run — so the
 // assertions below are as much about what is on screen before the write as
 // about the write itself.
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { beforeAll, describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '../helpers/render';
 import { DocumentEditor } from '../../src/pages/Workspace/DocumentEditor';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import type { ScriptEditorProps } from '../../src/components/ScriptEditor';
+import { loadScriptEditor } from '../helpers/loadScriptEditor';
 
 // The JSON view mounts a real CodeMirror 6 `ScriptEditor`, which needs
 // layout APIs jsdom doesn't implement (see `document-editor.spec.tsx`). This
@@ -68,6 +69,8 @@ function insertBuffer(): HTMLTextAreaElement {
 }
 
 const insertButton = () => screen.getByRole('button', { name: /^Insert/ });
+
+beforeAll(loadScriptEditor);
 
 describe('DocumentEditor — insert mode — Shell Syntax input (JSON view)', () => {
   it('rewrites Shell Syntax in the box, on blur', () => {

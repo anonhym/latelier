@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { clearUndoStore, latestUndo, recordUndo } from '../../src/pages/Workspace/undoStore';
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { beforeAll, describe, it, expect, afterEach, vi } from 'vitest';
 import type { IpcApi } from '@shared/ipc';
 import {
   render,
@@ -20,6 +20,7 @@ import { ScriptTab } from '../../src/pages/Workspace/ScriptTab';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { invalidateSampleSchemaCache } from '../../src/features/fieldSuggestions/sources/sampleSchemaSource';
 import { invalidateSchemaEnumCache } from '../../src/features/fieldSuggestions/sources/schemaEnumSource';
+import { loadScriptEditor } from '../helpers/loadScriptEditor';
 
 // Spied so each write path can be checked for dropping the cached enum suggestions.
 vi.mock('../../src/features/fieldSuggestions/sources/schemaEnumSource', async (importOriginal) => ({
@@ -62,6 +63,8 @@ function tab(over: Partial<ScriptTabModel> = {}): ScriptTabModel {
     ...over,
   };
 }
+
+beforeAll(loadScriptEditor);
 
 describe('ScriptTab', () => {
   it('renders the title and the empty output text before any run', () => {

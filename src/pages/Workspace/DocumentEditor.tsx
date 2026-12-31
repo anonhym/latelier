@@ -10,7 +10,7 @@ import { ejsonParse, ejsonStringify, ejsonStringifyReadable, isPlainDocument } f
 import { refusalMessage } from '../../utils/shellSyntax';
 import { useShellSyntaxField } from './useShellSyntaxField';
 import { classifyInsertPayload, type InsertPayloadClassification } from '../../utils/insertPayload';
-import { ScriptEditor } from '../../components/ScriptEditor';
+import { ScriptEditor } from '../../components/LazyScriptEditor';
 import { copyToClipboard } from '../../utils/clipboard';
 import { formatDocsForCopy } from '../../utils/copyFormat';
 import { useCopyFormat } from './views/useCopyFormat';

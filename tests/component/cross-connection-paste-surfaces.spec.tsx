@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { beforeAll, describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   render,
   screen,
@@ -22,6 +22,7 @@ import { clearCopyOrigin, recordCopyOrigin } from '../../src/utils/copyOrigin';
 import { getPasteWarning } from '../../src/state/pasteWarning';
 import type { CollectionTabState, ConnectionSummary, Stage } from '@shared/types';
 import type { IpcApi } from '@shared/ipc';
+import { loadScriptEditor } from '../helpers/loadScriptEditor';
 
 /**
  * A value copied on Connection A and pasted into a query surface of a tab on
@@ -132,6 +133,8 @@ async function expectNotWarned() {
   expect(strip()).toBeNull();
   expect(getPasteWarning('t1')).toBeUndefined();
 }
+
+beforeAll(loadScriptEditor);
 
 describe('Cross-Connection Paste: Filter Bar', () => {
   const mountBar = (connectionId?: string) =>

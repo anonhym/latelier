@@ -376,7 +376,9 @@ split survives relaunch).
   theme tokens, and a controlled `value` / `onChange` API. Buffer
   changes flow through the same 250 ms-debounced
   `api.tabs.update({ stateJson })` path the rest of the workspace
-  uses.
+  uses. The editor's code loads the first time an editor is shown, not at
+  startup (`components/LazyScriptEditor.tsx`, which every surface with an
+  editor imports); a blank box of the editor's size stands in meanwhile.
 - **Run / Cancel toolbar**: Run is `Cmd/Ctrl+Enter`. While a run is
   in flight the button flips to Cancel and dispatches
   `script:cancel`.

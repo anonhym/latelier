@@ -1,7 +1,7 @@
 import React from 'react';
 import { notifications } from '@mantine/notifications';
 import userEvent from '@testing-library/user-event';
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { beforeAll, describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '../helpers/render';
 import { DocumentEditor } from '../../src/pages/Workspace/DocumentEditor';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
@@ -10,6 +10,7 @@ import { invalidateSampleSchemaCache } from '../../src/features/fieldSuggestions
 import type { IpcApi } from '@shared/ipc';
 import type { ScriptEditorProps } from '../../src/components/ScriptEditor';
 import { formatDateTime } from '../../src/utils/dateTime';
+import { loadScriptEditor } from '../helpers/loadScriptEditor';
 
 /**
  * `ScriptEditor` mounts a real CodeMirror 6 view, which needs layout APIs
@@ -179,6 +180,8 @@ const settle = async () => {
 
 /** Lets Mantine's focus trap finish its own initial-focus pass (a `setTimeout(0)` after mount). */
 const trapSettled = () => act(async () => void (await new Promise((r) => setTimeout(r, 5))));
+
+beforeAll(loadScriptEditor);
 
 describe('DocumentEditor — the surface', () => {
   it('is a dialog named "Edit document" with the namespace beneath the title', () => {

@@ -1,6 +1,6 @@
 import { Button, Group, Modal, Stack, Text } from '@mantine/core';
 import { useDialogFocusReturn } from '../../hooks/useDialogFocusReturn';
-import { ScriptEditor } from '../../components/ScriptEditor';
+import { ScriptEditor } from '../../components/LazyScriptEditor';
 import { ejsonParse, ejsonStringifyReadable } from '../../utils/ejson';
 import { themeVars } from '../../theme/themeVars';
 import { useCollectionDetails } from './useCollectionDetails';
