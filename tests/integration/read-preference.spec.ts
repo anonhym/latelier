@@ -31,8 +31,10 @@ describe('which member a count or distinct reads on a Connection set to secondar
     ['a $where', '{"$where":"this.n >= 1"}'],
   ] as const;
 
-  /** The reads of the collection each member has served since the last reset. */
-  async function served(): Promise<{ primary: number; secondary: number }> {
+  let before = { primary: 0, secondary: 0 };
+
+  /** The reads of the collection each member has profiled so far. */
+  async function profiled(): Promise<{ primary: number; secondary: number }> {
     const count = (client: MongoClient) =>
       client
         .db(target.dbName)
@@ -41,6 +43,12 @@ describe('which member a count or distinct reads on a Connection set to secondar
           $or: [{ 'command.count': target.collection }, { 'command.aggregate': target.collection }, { 'command.distinct': target.collection }],
         });
     return { primary: await count(primary), secondary: await count(secondary) };
+  }
+
+  /** The reads each member has served since the test began. A secondary refuses to drop its profile, hence the difference. */
+  async function served(): Promise<{ primary: number; secondary: number }> {
+    const now = await profiled();
+    return { primary: now.primary - before.primary, secondary: now.secondary - before.secondary };
   }
 
   beforeAll(async () => {
@@ -59,6 +67,8 @@ describe('which member a count or distinct reads on a Connection set to secondar
       .collection(target.collection)
       .insertMany([{ n: 0 }, { n: 1 }, { n: 2 }], { writeConcern: { w: 2 } });
 
+    for (const member of [primary, secondary]) await member.db(target.dbName).command({ profile: 2 });
+
     tmp = createTempDb();
     const base = makeConnection('rs', uriToHostPort(replSet.getUri()));
     const connection = {
@@ -71,12 +81,7 @@ describe('which member a count or distinct reads on a Connection set to secondar
   }, 120_000);
 
   beforeEach(async () => {
-    for (const member of [primary, secondary]) {
-      const db = member.db(target.dbName);
-      await db.command({ profile: 0 });
-      await db.collection('system.profile').drop();
-      await db.command({ profile: 2 });
-    }
+    before = await profiled();
   });
 
   afterAll(async () => {
