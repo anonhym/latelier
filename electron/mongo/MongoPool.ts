@@ -127,6 +127,10 @@ export interface WriteGrant {
    * `queryBounds` per call, but the driver drops a socket timeout given to
    * `command` and sends one given to `createCollection` to the server, which
    * refuses it. The extra client is closed as soon as `op` settles.
+   *
+   * Its callers create and modify collections, write users and roles, and set
+   * the profiler. `killOp` must not use it: with a long enough socket timeout
+   * `op` runs in the pool, where a kill can queue behind the op it targets.
    */
   outlasting<T>(limitMs: number, db: Db, op: (db: Db) => Promise<T>): Promise<T>;
 }
