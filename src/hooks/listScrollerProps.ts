@@ -14,4 +14,4 @@ export const listScrollerProps = {
     if (e.target !== e.currentTarget) return;
     e.currentTarget.parentElement?.focus({ preventScroll: true });
   },
-} as const;
+};
