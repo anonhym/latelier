@@ -60,6 +60,19 @@ describe('classifyMongoOpError', () => {
     // stop the drawer's live count asking that collection again.
     { what: 'MongoServerSelectionError', err: { name: 'MongoServerSelectionError' }, code: 'MONGO_ERROR' },
 
+    // Every way the driver says the connection went away under an operation.
+    // Only NETWORK tells the renderer that a write may have landed.
+    ...[
+      'MongoClientClosedError',
+      'MongoTopologyClosedError',
+      'MongoExpiredSessionError',
+      'MongoNotConnectedError',
+      'MongoServerClosedError',
+      'MongoPoolClosedError',
+      'MongoPoolClearedError',
+      'PoolClearedOnNetworkError',
+    ].map((name) => ({ what: name, err: { name }, code: 'NETWORK' })),
+
     { what: 'anything unrecognized', err: { code: 999999 }, code: 'MONGO_ERROR' },
   ];
 
