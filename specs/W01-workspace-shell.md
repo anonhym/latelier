@@ -341,8 +341,8 @@ The canvas shows a 560px column: `{connection} is connected`, up to eight of its
 
 ### 14.10 Restore and focus
 
-- After a launch restore, when the Focused Tab is a collection tab on Documents, its Connection is connected and its query can run, it runs once, whatever its filter. Other tabs stay lazy.
-- Focus then rests in that tab's filter editor rather than on `<body>`.
+- After a launch restore, when the Focused Tab is a collection tab on Documents, its Connection is connected and its query can run, it runs once, whatever its filter. Other tabs stay lazy. A tab holding an Agent's query the user has not run (X30 §5.2), or opened by a link or an Agent surface and not run since (X32 §6), stays unrun.
+- After that run, focus rests in that tab's filter editor rather than on `<body>`.
 - After a Connection is opened from the palette with no tab in front, focus moves to that Connection's root in the navigator.
 
 ### 14.11 Keyboard
