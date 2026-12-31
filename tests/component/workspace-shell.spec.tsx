@@ -347,7 +347,8 @@ describe('NewTabPicker — dialog shell (X15 T5)', () => {
       listCollections: () => new Promise<never>(() => undefined),
     });
 
-    await waitFor(() => expect(within(picker()).getByLabelText('Collection')).toBeTruthy());
+    // Both lists start as "Loading…": wait for the databases, so that the one left is the collections'.
+    await waitFor(() => expect((within(picker()).getByLabelText('Database') as HTMLSelectElement).value).toBe(DB.name));
     expect(within(picker()).getByText('Loading…')).toBeTruthy();
     expect(openButton().disabled).toBe(true);
   });
