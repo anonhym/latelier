@@ -15,6 +15,9 @@ export function usesMatchForbidden(node: unknown): boolean {
  * matches. Those three take `$where`, `$near` and `$nearSphere`, so a count that
  * refused them would refuse a filter the operation itself accepts.
  *
+ * It reads with the Connection's read preference and read concern, unless
+ * `options.readPreference` names another member.
+ *
  * Driver errors are thrown as they are: each caller classifies its own.
  */
 export async function countMatches(
@@ -28,7 +31,11 @@ export async function countMatches(
   }
   // The legacy `count` command runs a find-style match, so it takes the
   // operators countDocuments' $match rejects.
-  const { collation, hint, readPreference } = options;
+  const { collation, hint } = options;
+  // `Db.command` inherits nothing from the client, so both are handed over.
+  const target = db.collection(collection);
+  const readPreference = options.readPreference ?? target.readPreference;
+  const { readConcern } = target;
   const res = await db.command(
     {
       count: collection,
@@ -36,6 +43,7 @@ export async function countMatches(
       maxTimeMS: PROBE_TIMEOUT_MS,
       ...(collation ? { collation } : {}),
       ...(hint ? { hint } : {}),
+      ...(readConcern ? { readConcern } : {}),
     },
     readPreference ? { readPreference } : undefined,
   );

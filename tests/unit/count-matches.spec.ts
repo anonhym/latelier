@@ -1,11 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { Db } from 'mongodb';
+import { ReadConcern, ReadPreference, type Db } from 'mongodb';
 import { countMatches, usesMatchForbidden } from '../../electron/mongo/countMatches';
 import { PROBE_TIMEOUT_MS } from '../../electron/mongo/timeouts';
 
-function stubDb() {
+function stubDb(inherited: { readPreference?: ReadPreference; readConcern?: ReadConcern } = {}) {
   const countDocuments = vi.fn().mockResolvedValue(3);
-  const collection = vi.fn(() => ({ countDocuments }));
+  const collection = vi.fn(() => ({ countDocuments, ...inherited }));
   const command = vi.fn().mockResolvedValue({ n: 7, ok: 1 });
   return { db: { collection, command } as unknown as Db, collection, countDocuments, command };
 }
@@ -54,6 +54,24 @@ describe('countMatches', () => {
       ],
     ]);
     expect(s.countDocuments).not.toHaveBeenCalled();
+  });
+
+  it("reads with the Connection's read preference and read concern when the query sets none", async () => {
+    const readPreference = ReadPreference.secondaryPreferred;
+    const readConcern = new ReadConcern('majority');
+    const s = stubDb({ readPreference, readConcern });
+    const filter = { $where: 'true' };
+    await countMatches(s.db, 'things', filter);
+    expect(s.collection).toHaveBeenCalledWith('things');
+    expect(s.command.mock.calls).toStrictEqual([
+      [{ count: 'things', query: filter, maxTimeMS: PROBE_TIMEOUT_MS, readConcern }, { readPreference }],
+    ]);
+  });
+
+  it("lets the query's own read preference win over the Connection's", async () => {
+    const s = stubDb({ readPreference: ReadPreference.secondary });
+    await countMatches(s.db, 'things', { $where: 'true' }, { readPreference: 'nearest' });
+    expect(s.command.mock.calls[0]?.[1]).toStrictEqual({ readPreference: 'nearest' });
   });
 
   it('leaves unset options out of the command rather than sending them undefined', async () => {
