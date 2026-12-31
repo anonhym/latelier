@@ -149,8 +149,14 @@ has answered.
   unexpectedly …')`.
 - **Connect in main first.** `run` calls `pool.readClient` before
   spawning, so connect failures and connection status events surface as
-  before. That client is the one the run then uses: there is no second
-  connection per run.
+  before.
+- **Each run has a client of its own** (`MongoPool.openScriptClient`),
+  opened in main after that connect and closed when the run ends,
+  whichever way it ends. It never closes a socket for being silent, so
+  the run's Timeout is what ends a slow call, not the Connection's Socket
+  timeout (X18 §6.2). It has the Connection's own Max pool size. A run
+  that cannot open it fails with the connect error, before any process
+  is spawned, and cancelling works while it opens.
 - **The runner holds no `MongoClient`, connection string or
   credentials.** Its request (`RunRequest`) carries the source, the
   starting database name and the EJSON mode, nothing about the
@@ -158,7 +164,7 @@ has answered.
   Windows `SystemRoot`), not a copy of main's. Every database call it
   makes is an RPC to main (below).
 - **Read-only is enforced in main, for every route a script can take.**
-  Main executes each call through `makeDbProxy` over its own client with
+  Main executes each call through `makeDbProxy` over the run's client with
   the connection's flag read live from the stored connection on every
   call, so a write is refused whatever the script does and whatever the
   child's state: `insertOne`, `getCollection`/`collection`, a cached
@@ -173,7 +179,7 @@ has answered.
   on a writable connection does not carry on after the flip.
 - **A connection that goes away mid-run stops its scripts.** Disconnect,
   Cancel-connect, deleting the connection, or an edit that reconnects
-  would otherwise leave a script running against a client main has
+  would otherwise leave a script running on a connection the user has
   closed. `ScriptService` listens for the pool's `disconnected` status
   and kills that connection's runners with a `DB_ERROR`. That status also
   fires when the pool decides the deployment is unreachable (its own
@@ -231,7 +237,7 @@ Main answers in `electron/script-runner/rpcHost.ts`. A frame never says
   `rpc-error` ('rpc: too many calls in flight') and the run goes on. An
   `argsEjson` longer than 16 MiB characters (`MAX_RPC_ARGS_CHARS`) is
   refused before it is parsed. These bound the work one run can queue on
-  the shared pool client; they are not a rate limit.
+  the run's client; they are not a rate limit.
 - **Arguments** are parsed with the shape-exact EJSON parser, so a
   filter such as `{ $regex, $options }` stays a filter. Numbers keep the
   type the driver would have given them (`rpcCodec.ts`): results are
@@ -243,7 +249,12 @@ Main answers in `electron/script-runner/rpcHost.ts`. A frame never says
   `Long`.
 - **A kill aborts the work main started.** Each run has its own abort
   signal, threaded into every call, and the run's cursors are closed at
-  settle, whichever way it ends.
+  settle, whichever way it ends. The run's client is closed last, which
+  destroys the sockets of the calls that take no signal (`runCommand`, an
+  index build, a drop). The cursors get at most a second to close first,
+  because a slow call can hold every connection they could close on. The
+  caller is told of the kill at once and waits for none of this. A write
+  the server has already started can still finish there.
 
 What the facade does not carry, because it would hand back a live driver
 object or bypass the check: `watch` (change streams), the bulk builders

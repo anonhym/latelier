@@ -1,11 +1,19 @@
 import { randomUUID } from 'node:crypto';
+import type { MongoClient } from 'mongodb';
 import type {
   ShellOutputEvent,
   ShellSessionInfo,
 } from '@shared/types';
-import { NotFoundError, ValidationError } from '../errors.ts';
+import {
+  NotFoundError,
+  ReadOnlyConnectionError,
+  SystemError,
+  ValidationError,
+  type AppError,
+} from '../errors.ts';
 import type { Logger } from '../log.ts';
 import type { MongoPool } from '../mongo/MongoPool.ts';
+import { endRpcHost } from '../script-runner/endRpcHost.ts';
 import { createRpcHost } from '../script-runner/rpcHost.ts';
 import {
   isShellMessage,
@@ -13,7 +21,7 @@ import {
   type ShellStartRequest,
 } from '../script-runner/shellProtocol.ts';
 import { isRunnerMessage } from '../script-runner/protocol.ts';
-import type { RunnerSpawner } from './runner/spawner.ts';
+import type { RunnerHandle, RunnerSpawner } from './runner/spawner.ts';
 
 type EmitFn = (event: ShellOutputEvent) => void;
 
@@ -44,15 +52,15 @@ interface Session {
  *
  *  - the connection: the child holds no client and no credentials, and its
  *    `db` sends every call back as an RPC frame that this service answers
- *    through an `rpcHost` over the pool's own client, with the read-only flag
- *    read live from the connection;
+ *    through an `rpcHost`, with the read-only flag read live from the
+ *    connection. The calls go over a client opened for the session and closed
+ *    with it, so a slow one is never cut short (`MongoPool.openScriptClient`);
  *  - the input rewriting (`rewriteShellSugar`), applied before a line is
  *    posted;
  *  - the lifecycle: a session ends when it is stopped, when its connection
  *    disconnects or goes read-only, or when the app quits, and ending it kills
- *    the child and closes the host (which aborts in-flight work and closes its
- *    cursors). A child that dies on its own ends the session with an error
- *    event.
+ *    the child and ends the host (its cursors, in-flight work and client). A
+ *    child that dies on its own ends the session with an error event.
  *
  * Output reaches the renderer as `mshell:output-event`, unchanged.
  */
@@ -63,6 +71,8 @@ export class ShellService {
   private readonly log?: Logger;
   private readonly sessions = new Map<string, Session>();
   private readonly byConnection = new Map<string, string>();
+  /** Sessions still opening their client, by connection. Aborting one fails its start with the abort's reason. */
+  private readonly starting = new Map<string, { ctrl: AbortController; info: Promise<ShellSessionInfo> }>();
 
   constructor(opts: ShellServiceOpts) {
     this.pool = opts.pool;
@@ -76,12 +86,14 @@ export class ShellService {
     // than leaving a REPL that only refuses.
     this.pool.on('status', (runtime: { id: string; status: string }) => {
       if (runtime.status === 'disconnected') {
-        this.endForConnection(runtime.id, 'the connection was disconnected');
+        const reason = 'the connection was disconnected';
+        this.endForConnection(runtime.id, reason, new SystemError('DB_ERROR', notStarted(reason)));
       }
     });
-    this.pool.on('read-only-enabled', (id: string) =>
-      this.endForConnection(id, 'the connection was set to read-only'),
-    );
+    this.pool.on('read-only-enabled', (id: string) => {
+      const reason = 'the connection was set to read-only';
+      this.endForConnection(id, reason, new ReadOnlyConnectionError(notStarted(reason)));
+    });
   }
 
   async start(input: { connectionId: string; dbName?: string }): Promise<ShellSessionInfo> {
@@ -92,15 +104,34 @@ export class ShellService {
     const existing = this.sessions.get(this.byConnection.get(input.connectionId) ?? '');
     if (existing && !existing.isExited) return existing.info;
 
+    // Opening yields, so a second start() can arrive before the first has
+    // registered its session. It gets the same one.
+    const underWay = this.starting.get(input.connectionId);
+    if (underWay) return underWay.info;
+    const ctrl = new AbortController();
+    const info = this.open(input, ctrl.signal).finally(() => this.starting.delete(input.connectionId));
+    this.starting.set(input.connectionId, { ctrl, info });
+    return info;
+  }
+
+  private async open(
+    input: { connectionId: string; dbName?: string },
+    signal: AbortSignal,
+  ): Promise<ShellSessionInfo> {
     // Force a connect — MongoPool.readClient throws SystemError if the
     // connection can't be established. Do this before spawning anything so
     // the renderer sees a clean error instead of a half-initialised session.
-    const client = await this.pool.readClient(input.connectionId);
-
-    // The connect above yields, so a second start() for this connection may
-    // have registered its session meanwhile.
-    const raced = this.sessions.get(this.byConnection.get(input.connectionId) ?? '');
-    if (raced && !raced.isExited) return raced.info;
+    let client: MongoClient;
+    try {
+      await this.pool.readClient(input.connectionId);
+      client = await this.pool.openScriptClient(input.connectionId, signal);
+    } catch (err) {
+      throw signal.aborted ? signal.reason : err;
+    }
+    if (signal.aborted) {
+      void client.close().catch(this.onCloseError);
+      throw signal.reason;
+    }
 
     const dbName = this.pool.resolveDbName(input.connectionId, input.dbName);
     const sessionId = randomUUID();
@@ -111,7 +142,13 @@ export class ShellService {
       startedAt: new Date().toISOString(),
     };
 
-    const handle = this.spawner.spawn();
+    let handle: RunnerHandle;
+    try {
+      handle = this.spawner.spawn();
+    } catch (err) {
+      void client.close().catch(this.onCloseError);
+      throw err;
+    }
     // Its own controller: ending the session must stop driver work already
     // started for it, after the cursors are closed.
     const hostCtrl = new AbortController();
@@ -119,8 +156,7 @@ export class ShellService {
       client,
       isReadOnly: () => this.pool.isReadOnly(input.connectionId),
       signal: hostCtrl.signal,
-      onCloseError: (err) =>
-        this.log?.warn('mshell', 'closing a shell cursor failed', { error: String(err) }),
+      onCloseError: this.onCloseError,
     });
 
     let resolveExit!: () => void;
@@ -138,8 +174,7 @@ export class ShellService {
         if (session.isExited) return;
         session.isExited = true;
         handle.kill();
-        // Close first so the close commands go out before the abort reaches them.
-        void host.close().finally(() => hostCtrl.abort());
+        void endRpcHost({ host, ctrl: hostCtrl, client, onCloseError: this.onCloseError });
         if (reason !== undefined) {
           this.emit({ sessionId, kind: 'stderr', data: `shell session ended: ${reason}\n` });
         }
@@ -200,6 +235,9 @@ export class ShellService {
     return info;
   }
 
+  private readonly onCloseError = (err: unknown): void =>
+    this.log?.warn('mshell', "closing a shell's cursor or client failed", { error: String(err) });
+
   write(sessionId: string, data: string): void {
     const s = this.sessions.get(sessionId);
     if (!s) throw new NotFoundError(`shell session ${sessionId} not found`);
@@ -234,15 +272,24 @@ export class ShellService {
 
   /** Ends every session and kills its child. Wired to `app.before-quit`. */
   async disposeAll(): Promise<void> {
+    for (const { ctrl } of this.starting.values()) {
+      ctrl.abort(new SystemError('DB_ERROR', notStarted('the app is closing')));
+    }
     const all = [...this.sessions.values()];
     for (const s of all) s.end();
     await Promise.allSettled(all.map((s) => s.exited));
   }
 
-  private endForConnection(connectionId: string, reason: string): void {
+  /** Ends the connection's session, or fails with `notStartedError` the one that is still opening. */
+  private endForConnection(connectionId: string, reason: string, notStartedError: AppError): void {
+    this.starting.get(connectionId)?.ctrl.abort(notStartedError);
     const id = this.byConnection.get(connectionId);
     if (id !== undefined) this.sessions.get(id)?.end(reason);
   }
+}
+
+function notStarted(reason: string): string {
+  return `The shell did not start: ${reason}.`;
 }
 
 // ─── Input rewriting ────────────────────────────────────────────────────────

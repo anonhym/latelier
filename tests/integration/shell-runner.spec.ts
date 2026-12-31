@@ -735,6 +735,7 @@ describe('ShellService — what the child can see', () => {
     // tests inspect is what main hands the child.
     const direct = new MongoClient(getSharedMongoUri());
     pool.readClient = () => Promise.resolve(direct);
+    pool.openScriptClient = () => Promise.resolve(direct);
     spawner = createTestSpawner();
     events = [];
     svc = new ShellService({ pool, spawner, emit: (e) => events.push(e) });

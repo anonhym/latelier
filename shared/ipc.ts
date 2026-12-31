@@ -786,7 +786,7 @@ export interface IpcApi {
     clear: (input: RowSummaryClearInput) => Promise<void>;
   };
 
-  /** In-process Node REPL reusing the pool's already-open MongoClient — no external mongosh. */
+  /** A Node REPL in a child process; main runs its database calls over a client opened for the session. No external mongosh. */
   mshell: {
     start: (input: { connectionId: string; dbName?: string }) => Promise<ShellSessionInfo>;
     write: (input: { sessionId: string; data: string }) => Promise<void>;

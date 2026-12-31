@@ -34,6 +34,7 @@ function fakeClient(): MongoClient {
     },
   };
   return {
+    close: async () => {},
     db(name?: string) {
       if (name === 'admin') return adminDb as unknown;
       return {
@@ -54,6 +55,7 @@ function fakePool(client: MongoClient, opts: { readOnly?: boolean } = {}): Mongo
   const readOnly = opts.readOnly ?? false;
   return poolStub({
     readClient: async () => client,
+    openScriptClient: async () => client,
     isReadOnly: () => readOnly,
     assertWritable: () => {
       if (readOnly) {
@@ -72,6 +74,7 @@ function mutableFakePool(client: MongoClient): { pool: MongoPool; setReadOnly: (
   let readOnly = false;
   const pool = poolStub({
     readClient: async () => client,
+    openScriptClient: async () => client,
     isReadOnly: () => readOnly,
     assertWritable: () => {
       if (readOnly) {

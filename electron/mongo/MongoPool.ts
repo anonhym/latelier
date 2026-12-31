@@ -16,7 +16,7 @@ import type {
   ProbeResult,
 } from '@shared/types';
 import { AGENT_OPEN_TIMEOUT_MS } from '../agent/agentLimits.ts';
-import { NotFoundError, ReadOnlyConnectionError, SystemError, ValidationError } from '../errors.ts';
+import { AppError, NotFoundError, ReadOnlyConnectionError, SystemError, ValidationError } from '../errors.ts';
 import type { Logger } from '../log.ts';
 import type { SecretsVault } from '../secrets/SecretsVault.ts';
 import { classifyMongoError, classifyMongoOpError, isMaxTimeMSExpired } from './errors.ts';
@@ -466,6 +466,34 @@ export class MongoPool extends EventEmitter {
       serverSelectionTimeoutMS: limit(own.serverSelectionTimeoutMS),
       connectTimeoutMS: limit(own.connectTimeoutMS),
     });
+  }
+
+  /**
+   * The client one script run or one shell session works through (X18 §6.1).
+   * Built like the control client and never entered in `entries`; the caller
+   * owns it and closes it when the run or the session ends.
+   *
+   * It never closes a socket for being silent. A server is silent while it
+   * works, so the Connection's socket timeout would report a slow write as
+   * failed when it had gone through. What ends a call instead is the end of the
+   * run or session, which closes this client and every socket in it. A server
+   * that stopped answering is noticed by the driver's own monitoring, here and
+   * on the pooled client, whose loss ends the run or session.
+   *
+   * It takes a client because the driver has no per-call way to do this:
+   * `Db.command` keeps a fixed list of options and drops `socketTimeoutMS`.
+   */
+  async openScriptClient(id: string, signal: AbortSignal): Promise<MongoClient> {
+    // The Connection's own pool size, so a script can run as much at once as it asks for there.
+    const maxPoolSize = this.repo.findById(id)?.advanced.maxPoolSize ?? 1;
+    try {
+      return await this.openOwnClient(id, maxPoolSize, 'script client', signal, { socketTimeoutMS: 0 });
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      // Reported the way a failed connect of the pooled client is.
+      const cls = classifyMongoError(err);
+      throw new SystemError('DB_ERROR', cls.message, { errorCode: cls.code });
+    }
   }
 
   private async openOwnClient(

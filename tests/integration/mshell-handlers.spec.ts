@@ -31,12 +31,13 @@ function poolStub(stub: object): MongoPool {
 
 /** Fake MongoClient: the router specs never run a query, so no surface is needed. */
 function fakeClient(): MongoClient {
-  return { db: () => ({}) } as unknown as MongoClient;
+  return { db: () => ({}), close: async () => {} } as unknown as MongoClient;
 }
 
 function fakePool(client: MongoClient): MongoPool {
   return poolStub({
     readClient: async () => client,
+    openScriptClient: async () => client,
     isReadOnly: () => false,
     assertWritable: () => {},
   });
