@@ -390,6 +390,10 @@ describe('buildUri', () => {
 });
 
 describe('buildOptions', () => {
+  it('reads a stored regex as BSON, which keeps the options JavaScript lacks', () => {
+    expect(buildOptions(mk()).bsonRegExp).toBe(true);
+  });
+
   it('propagates timeouts and maxPoolSize', () => {
     const opts = buildOptions(
       mk({

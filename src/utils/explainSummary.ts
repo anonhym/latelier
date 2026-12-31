@@ -44,15 +44,14 @@ function collectStageChain(stage: unknown, acc: string[]): void {
 }
 
 /** Stages that read an index, by name when the plan gives one. */
-const INDEX_STAGES: ReadonlySet<string> = new Set(['IXSCAN', 'EXPRESS_IXSCAN', 'DISTINCT_SCAN', 'COUNT_SCAN']);
+const INDEX_STAGES: ReadonlySet<unknown> = new Set(['IXSCAN', 'EXPRESS_IXSCAN', 'DISTINCT_SCAN', 'COUNT_SCAN']);
 /** Stages that read by `_id`. Their plans name no index. */
-const ID_STAGES: ReadonlySet<string> = new Set(['IDHACK', 'CLUSTERED_IXSCAN', 'EXPRESS_CLUSTERED_IXSCAN']);
+const ID_STAGES: ReadonlySet<unknown> = new Set(['IDHACK', 'CLUSTERED_IXSCAN', 'EXPRESS_CLUSTERED_IXSCAN']);
 
 function findIndexInfo(stage: unknown): { indexName?: string; keyPattern?: unknown } | null {
   if (!isRecord(stage)) return null;
-  const name = typeof stage.stage === 'string' ? stage.stage : '';
-  if (ID_STAGES.has(name)) return { indexName: '_id_' };
-  if (INDEX_STAGES.has(name)) {
+  if (ID_STAGES.has(stage.stage)) return { indexName: '_id_' };
+  if (INDEX_STAGES.has(stage.stage)) {
     return {
       indexName: typeof stage.indexName === 'string' ? stage.indexName : undefined,
       keyPattern: stage.keyPattern,
