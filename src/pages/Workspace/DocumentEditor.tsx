@@ -107,9 +107,9 @@ interface InsertModeProps extends DocumentEditorBaseProps {
   /**
    * Called instead of `onInserted`/`onClose` when an ordered `insertMany`
    * fails partway through the batch (a duplicate-key error on doc N of an
-   * array leaves docs 0..N-1 persisted). Refresh the grid so the
-   * partially-inserted rows are visible, but keep the editor open so the
-   * user's unresolved text isn't discarded.
+   * array leaves docs 0..N-1 persisted), or loses the connection, when some
+   * may have landed. Refresh the grid so any inserted rows are visible, but
+   * keep the editor open so the user's unresolved text isn't discarded.
    */
   onPartialInsert?: () => void;
 }
@@ -1084,6 +1084,8 @@ export function DocumentEditor(props: DocumentEditorProps) {
         onPartialInsert?.();
       } else {
         setErr(base);
+        // The batch in flight when the connection dropped may have landed.
+        if (cls.kind === 'array' && code === 'NETWORK') onPartialInsert?.();
       }
     } finally {
       setBusy(false);

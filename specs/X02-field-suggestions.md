@@ -420,9 +420,9 @@ break, since the caret is inside a quoted string.
   earlier part may already have landed and an extra resample costs
   nothing: a rejected delete-many, update-many, `$merge` or Revert, a
   script that threw, and an import whose error carries
-  `details.insertedCount > 0` (a refusal before any batch carries none, as
-  does a connection lost before any batch was acknowledged, and both
-  leave the sample alone).
+  `details.insertedCount > 0` or is `NETWORK` (the batch in flight may
+  have landed, even with none acknowledged). A refusal before any batch
+  carries no count and leaves the sample alone.
 - Not wired, on purpose: the Mongo shell (a fire-and-forget stream with
   no completion point to hook), and collection create / drop / rename and
   database drop. The 5-minute TTL bounds these; a collection dropped and
