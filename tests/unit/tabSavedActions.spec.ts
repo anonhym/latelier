@@ -6,7 +6,8 @@ vi.mock('../../src/utils/confirm', () => ({ confirmDestructive: (opts: never) =>
 vi.mock('../../src/theme/notifications', () => ({ notify: { error: (...a: unknown[]) => notifyError(...a) } }));
 
 const { closeTabGuarded } = await import('../../src/pages/Workspace/tabActions');
-const { confirmDeleteSaved, openSavedPipeline, renameOpenPipelines, renameOpenScript } = await import('../../src/pages/Workspace/savedActions');
+const { confirmDeleteSaved, openSavedPipeline, openSavedScript, renameOpenPipelines, renameOpenScript, unlinkOpenScript } =
+  await import('../../src/pages/Workspace/savedActions');
 
 afterEach(() => vi.clearAllMocks());
 
@@ -72,6 +73,37 @@ describe('renameOpenScript', () => {
 
   it('leaves a title the user has edited', () => {
     expect(rename(linked('Mine'))).toEqual([['t', { stored: { name: 'New', source: '1' } }]]);
+  });
+});
+
+describe('unlinkOpenScript', () => {
+  it('breaks the link of that script’s tab and touches nothing else', () => {
+    const patchScriptState = vi.fn();
+    const tabs = [
+      { id: 'a', kind: 'script', state: { savedId: 's' } },
+      { id: 'b', kind: 'script', state: { savedId: 'another' } },
+      { id: 'c', kind: 'script', state: {} },
+      { id: 'd', kind: 'collection', state: { savedId: 's' } },
+    ] as never;
+    unlinkOpenScript({ tabs, patchScriptState }, 's');
+    // The two keys are named, or the patch would leave the old link in the tab.
+    expect(patchScriptState.mock.calls).toStrictEqual([['a', { savedId: undefined, stored: undefined }]]);
+  });
+});
+
+describe('openSavedScript', () => {
+  const script = { id: 's', name: 'Nightly', connectionId: 'c1' };
+
+  it('opens it by id on its Connection', async () => {
+    const openScript = vi.fn(async () => ({ id: 't1' }) as never);
+    await expect(openSavedScript({ openScript }, script)).resolves.toEqual({ id: 't1' });
+    expect(openScript).toHaveBeenCalledWith({ connectionId: 'c1', savedId: 's' });
+  });
+
+  it('says a deleted script no longer exists', async () => {
+    const openScript = vi.fn(async () => Promise.reject({ code: 'NOT_FOUND', message: 'row s' }));
+    await expect(openSavedScript({ openScript }, script)).resolves.toBeNull();
+    expect(notifyError).toHaveBeenLastCalledWith('It no longer exists.', { title: 'Could not open “Nightly”' });
   });
 });
 
