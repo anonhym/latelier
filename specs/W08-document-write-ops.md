@@ -70,6 +70,8 @@ Errors:
 - `DuplicateKey` (E11000) → `CONFLICT` with readable message naming the duplicate index.
 - `DocumentValidationFailure` → `VALIDATION` with `details.schemaErrors`.
 - `Unauthorized` → `UNAUTHORIZED`.
+- Connection lost → `NETWORK`, including one `insertMany` rethrows as a
+  `MongoBulkWriteError`.
 - Other Mongo errors → `MONGO_ERROR`.
 - `insertMany` only: because `ordered: true` stops the batch at the first write
   error, every error branch above additionally folds `err.result.insertedCount`
@@ -77,7 +79,9 @@ Errors:
   `details.insertedCount` — the count of documents that landed before the
   batch stopped. This lets the renderer distinguish a *partial* failure (some
   docs inserted, refresh the grid, keep the drawer open) from a *total*
-  failure (nothing inserted, same behavior as single-doc `insert`).
+  failure (nothing inserted, same behavior as single-doc `insert`). The one
+  exception is `NETWORK`: a count of zero is left out, because the batch in
+  flight may have landed.
 
 ## 3. Replace vs updateOne semantics
 

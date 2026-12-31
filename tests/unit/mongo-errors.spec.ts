@@ -6,7 +6,13 @@ import {
 } from '../../electron/mongo/errors';
 import { ObjectId, Decimal128 } from 'bson';
 import { AppError, MongoOpError, ValidationError } from '../../electron/errors';
-import { MongoNetworkTimeoutError } from 'mongodb';
+import {
+  type BulkWriteResult,
+  MongoBulkWriteError,
+  MongoNetworkError,
+  MongoNetworkTimeoutError,
+  MongoRuntimeError,
+} from 'mongodb';
 
 /**
  * `classifyMongoOpError` is the single seam a raw driver error crosses on its
@@ -190,6 +196,40 @@ describe('classifyMongoOpError', () => {
     const out = classifyMongoOpError({ name: 'MongoNetworkError', message: 'connection lost' }, { insertedCount: 5 });
     expect(out.code).toBe('NETWORK');
     expect(out.details).toMatchObject({ insertedCount: 5 });
+  });
+
+  const bulkError = (cause: ConstructorParameters<typeof MongoBulkWriteError>[0]) =>
+    new MongoBulkWriteError(cause, { insertedCount: 0 } as BulkWriteResult);
+
+  it.each([
+    ['MongoNetworkError', new MongoNetworkError('connection closed')],
+    ['MongoNetworkTimeoutError', new MongoNetworkTimeoutError('timed out')],
+  ])('classifies a %s wrapped by a bulk write as NETWORK, keeping a known count', (_name, cause) => {
+    const out = classifyMongoOpError(bulkError(cause), { insertedCount: 5 });
+    expect(out.code).toBe('NETWORK');
+    expect(out.message).toBe(cause.message);
+    expect(out.details).toEqual({ insertedCount: 5 });
+  });
+
+  it('leaves out a count of zero after a lost connection, and keeps it otherwise', () => {
+    const lost = classifyMongoOpError(bulkError(new MongoNetworkError('x')), { insertedCount: 0 });
+    expect(lost.details).toBeUndefined();
+    const refused = classifyMongoOpError(bulkError({ message: 'dup', code: 11000 }), { insertedCount: 0 });
+    expect(refused.details).toEqual({ insertedCount: 0, mongoCode: 11000 });
+  });
+
+  it.each([
+    ['a duplicate key', bulkError({ message: 'dup', code: 11000 }), 'CONFLICT'],
+    ['a refused document', bulkError({ message: 'failed validation', code: 121 }), 'VALIDATION'],
+    ['another driver error', bulkError(new MongoRuntimeError('x')), 'MONGO_ERROR'],
+    ['no wrapped error', { name: 'MongoBulkWriteError', message: 'x' }, 'MONGO_ERROR'],
+  ])('keeps the code of %s from a bulk write', (_what, err, code) => {
+    expect(classifyMongoOpError(err).code).toBe(code);
+  });
+
+  it('reads the wrapped name only from a bulk write error', () => {
+    const err = { name: 'MongoServerError', message: 'x', errorResponse: { name: 'MongoNetworkError' } };
+    expect(classifyMongoOpError(err).code).toBe('MONGO_ERROR');
   });
 
   it('classifies a real MongoNetworkTimeoutError instance as NETWORK', () => {

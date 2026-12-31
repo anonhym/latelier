@@ -131,7 +131,8 @@ export function ImportDialog({
     } catch (err) {
       // A failure that stops the import part-way says how many documents had
       // landed by then (same shape as DocumentEditor's partial insert); a
-      // refusal before any batch carries none and leaves the sample alone.
+      // refusal before any batch carries none, as does a connection lost before
+      // any batch was acknowledged, and both leave the sample alone.
       const details = (err as { details?: unknown }).details;
       const insertedCount =
         details !== null && typeof details === 'object'
