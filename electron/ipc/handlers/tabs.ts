@@ -37,6 +37,7 @@ const TabStateShape = z
     lastRunQueryKey: z.string().optional(),
     lastValidQuery: z.object({ queryRaw: z.string(), builder: z.record(z.string(), z.unknown()) }).optional(),
     agentSeeded: z.boolean().optional(),
+    heldUnrun: z.boolean().optional(),
     lastRun: z.record(z.string(), z.unknown()).optional(),
     columns: z.record(z.string(), z.object({ width: z.number() })).optional(),
     expandedRows: z.record(z.string(), z.boolean()).optional(),

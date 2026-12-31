@@ -524,9 +524,15 @@ function WorkspaceInner() {
   // id until it has run; every other tab stays lazy.
   const restoredTabRef = React.useRef<string | null | undefined>(undefined);
   const focusFilterRef = React.useRef(false);
+  // Opens that must run nothing (a link, an Agent surface) still waiting for main. Leaving the Agents tab
+  // puts the stored tab in front at once, before the open can mark it, so no tab runs by itself meanwhile.
+  const unrunOpensRef = React.useRef(0);
+  // Bumped when such an open fails, so the tab left in front gets the automatic run it was denied.
+  const [unrunOpenFailures, setUnrunOpenFailures] = React.useState(0);
   React.useEffect(() => {
     if (tabs.loading) return;
     if (restoredTabRef.current === undefined) restoredTabRef.current = activeCollection?.id ?? null;
+    if (unrunOpensRef.current > 0) return;
     if (!activeCollection) return;
     if (activeView !== 'documents') return;
     if (skipAutoRunRef.current === activeCollection.id) {
@@ -534,8 +540,9 @@ function WorkspaceInner() {
       return;
     }
     if (activeCollection.state.lastRun) return;
-    // An Agent's query waits for the user's Run, even in the launch-restored tab, on a connect, after a relaunch.
-    if (activeCollection.state.agentSeeded) {
+    // An Agent's query, or a tab opened without one (`heldUnrun`), waits for the user's Run, even in the
+    // launch-restored tab, on a connect, after a relaunch.
+    if (activeCollection.state.agentSeeded || activeCollection.state.heldUnrun) {
       if (restoredTabRef.current === activeCollection.id) restoredTabRef.current = null;
       return;
     }
@@ -554,7 +561,7 @@ function WorkspaceInner() {
     }
     void queryRunner.run();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tabs.loading, activeCollection?.id, activeView, queryRunner.run, focusedConnection]);
+  }, [tabs.loading, activeCollection?.id, activeView, queryRunner.run, focusedConnection, unrunOpenFailures]);
   // After the run above, once the Filter Bar is on screen. Only from <body>:
   // a dialog or a field the user already reached keeps the focus.
   React.useEffect(() => {
@@ -709,7 +716,7 @@ function WorkspaceInner() {
   // Stable callbacks for the major panels, reading state via the `*Ref` bag
   // so an unrelated re-render doesn't cascade through every child.
   // `useQueryRunner` returns a fresh object each render; depend on `run` alone.
-  const { run, cancel: cancelRun } = queryRunner;
+  const { run, cancel: cancelRun, isRunning } = queryRunner;
   const collectionTabActions = useCollectionTabActions({
     activeCollectionRef,
     activeScriptRef,
@@ -763,13 +770,17 @@ function WorkspaceInner() {
     },
     [tabsRef],
   );
+  // The tabs a write elsewhere refreshes (an Undo, an Import). One still waiting for the user's first Run
+  // shows no result to refresh, and a refresh would run it for them.
   const resolveNamespaceTargets = React.useCallback(
     (ns: UndoTarget): RunnerTarget[] =>
       tabsRef.current.tabs.flatMap((t) =>
         t.kind === 'collection' &&
         t.connectionId === ns.connectionId &&
         t.dbName === ns.dbName &&
-        t.collection === ns.collection
+        t.collection === ns.collection &&
+        !t.state.agentSeeded &&
+        !t.state.heldUnrun
           ? (resolveRunnerTarget(t.id) ?? [])
           : [],
       ),
@@ -1811,8 +1822,9 @@ function WorkspaceInner() {
     }
     pendingSavedRef.current = null;
     if (pending.kind === 'hold') {
-      // The auto-run above re-fires once after this clears; it must not run the default find.
-      skipAutoRunRef.current = tab.id;
+      // Stored with the tab, so it holds across tab switches and a relaunch until the user's first Run. A tab
+      // that has run, or is running, has nothing to hold: marking it would only stop its next restore.
+      if (!tab.state.lastRun && !isRunning(tab.id)) tabs.patchCollectionState(tab.id, { heldUnrun: true });
       return;
     }
     if (pending.kind === 'rename') {
@@ -1849,7 +1861,22 @@ function WorkspaceInner() {
     // The saved list's `onLoaded`: clears the query bar's held complaints and reseeds the drawer.
     setSavedLoadGen((n) => n + 1);
     if (pending.run) void run(patch, { ...tab, state: { ...tab.state, ...patch } });
-  }, [tabs, pendingSavedTick, run, expandBuilder]);
+  }, [tabs, pendingSavedTick, run, isRunning, expandBuilder]);
+  /** Opens a collection's tab, reused when it has one, with no automatic run before `onOpen` has set what holds it. */
+  const openUnrun = React.useCallback(
+    async (target: { connectionId: string; dbName: string; collection: string }, onOpen: (tab: { id: string }) => void) => {
+      unrunOpensRef.current += 1;
+      try {
+        onOpen(await tabsRef.current.openCollection({ ...target, reuseExisting: true }));
+      } catch (e) {
+        setUnrunOpenFailures((n) => n + 1);
+        throw e;
+      } finally {
+        unrunOpensRef.current -= 1;
+      }
+    },
+    [tabsRef, setUnrunOpenFailures],
+  );
   // X30 §5.2 Open as query: an Agent's find or count lands in its collection's
   // tab through the saved-query load, without the run; a pipeline opens on the
   // Aggregation view, which never runs by itself. The user reads it and runs it.
@@ -1864,32 +1891,30 @@ function WorkspaceInner() {
           if (opened) t.patchAggregationState(opened.id, { agentSeeded: true });
           return true;
         }
-        const tab = await t.openCollection({ ...target, reuseExisting: true });
-        // From here on the tab runs only on the user's Run; the load below marks it so for good.
-        if (restoredTabRef.current === tab.id) restoredTabRef.current = null;
-        pendingSavedRef.current = { kind: 'saved', tabId: tab.id, payload: findSeedPayload(seed), run: false, agentSeeded: true };
-        setPendingSavedTick((n) => n + 1);
+        await openUnrun(target, (tab) => {
+          // From here on the tab runs only on the user's Run; the load below marks it so for good.
+          if (restoredTabRef.current === tab.id) restoredTabRef.current = null;
+          pendingSavedRef.current = { kind: 'saved', tabId: tab.id, payload: findSeedPayload(seed), run: false, agentSeeded: true };
+          setPendingSavedTick((n) => n + 1);
+        });
         return true;
       } catch (e) {
         notify.error(getErrorMessage(e, String(e)), { title: 'Could not open the query' });
         return false;
       }
     },
-    [tabsRef, setPendingSavedTick],
+    [tabsRef, openUnrun, setPendingSavedTick],
   );
   // A collection opened from an Agent surface (X30 §5.2) or from a link (X32 §6): its tab, reused when it
   // has one, held back from the automatic first find: neither carries a query.
   const openLinkedCollection = React.useCallback(
     (target: CollectionTarget) => {
-      tabsRef.current
-        .openCollection({ connectionId: target.connectionId, dbName: target.database, collection: target.collection, reuseExisting: true })
-        .then((tab) => {
-          pendingSavedRef.current = { kind: 'hold', tabId: tab.id };
-          setPendingSavedTick((n) => n + 1);
-        })
-        .catch((e: unknown) => notify.error(getErrorMessage(e, String(e)), { title: 'Could not open the collection' }));
+      openUnrun({ connectionId: target.connectionId, dbName: target.database, collection: target.collection }, (tab) => {
+        pendingSavedRef.current = { kind: 'hold', tabId: tab.id };
+        setPendingSavedTick((n) => n + 1);
+      }).catch((e: unknown) => notify.error(getErrorMessage(e, String(e)), { title: 'Could not open the collection' }));
     },
-    [tabsRef, setPendingSavedTick],
+    [openUnrun, setPendingSavedTick],
   );
   // X32 §6: a `latelier://` link lands once Connections and tabs have loaded.
   // Main holds the link; the mount and each ping take it, so it lands once.
