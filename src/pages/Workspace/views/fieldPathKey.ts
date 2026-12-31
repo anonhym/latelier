@@ -30,6 +30,32 @@ export function childKey(parentKey: string, name: string): string {
 }
 
 /**
+ * The field names a row key was built from, outermost first: the inverse of
+ * `rootKey`/`childKey`, without the docId. A name keeps the dots that are its
+ * own, which `fieldPath` cannot tell from nesting.
+ */
+export function keySegments(key: string): string[] {
+  const segments: string[] = [];
+  let current = '';
+  let inDocId = true;
+  for (let i = 0; i < key.length; i++) {
+    const c = key[i];
+    if (c === '\\') current += key[++i];
+    else if (inDocId && c === ':') {
+      // An unescaped `:` is only ever the first half of the `::` divider.
+      i++;
+      inDocId = false;
+      current = '';
+    } else if (!inDocId && c === '.') {
+      segments.push(current);
+      current = '';
+    } else current += c;
+  }
+  segments.push(current);
+  return segments;
+}
+
+/**
  * True iff `child` names `parent`'s own row or a row anywhere in its
  * subtree. `child` is nullable so callers can pass an `activePath`/
  * `copiedPath` that may not point at any row at all (`null` always reads as

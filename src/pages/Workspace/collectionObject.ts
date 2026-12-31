@@ -6,6 +6,7 @@ import type { NavigatorDialogRequest } from './DbCollectionNavigator';
 import { requestTab, type FilterRequest } from './tabRequest';
 import { FILTER_TEMPLATES } from './filterTemplates';
 import { FIELD_OPS, valTypeFromDisplayType } from './builder';
+import { existsNode } from './literalField';
 import { notify } from '../../theme/notifications';
 
 // `inferType`'s vocabulary (schemaSummary.ts) as the field step's type tag.
@@ -91,6 +92,8 @@ export function collectionObject(args: {
   };
   // The dominant type of each sampled path, for the condition a choice appends.
   const sampledTypes = new Map<string, string>();
+  // The spellings of each path that has a name holding a dot, which a condition row cannot say.
+  const spellings = new Map<string, string[][]>();
   return {
     // Connection-qualified, so the same namespace on another Connection is
     // not "recent". The id of the v1 row, so a stored MRU still names it.
@@ -132,12 +135,16 @@ export function collectionObject(args: {
                   return entries.map((e) => {
                     const type = dominantType(e.types);
                     sampledTypes.set(e.path, type);
+                    if (e.segmentations) spellings.set(e.path, e.segmentations);
                     return { path: e.path, type: TYPE_LABEL[type] ?? type };
                   });
                 },
                 starters: FILTER_TEMPLATES.map(({ id, label }) => ({ id, label })),
-                chooseField: (field) =>
-                  appendTo({ node: fieldCondition(field.path, sampledTypes.get(field.path)), focus: 'value' }),
+                chooseField: (field) => {
+                  const spelled = spellings.get(field.path);
+                  const node = spelled ? existsNode(field.path, spelled) : fieldCondition(field.path, sampledTypes.get(field.path));
+                  return appendTo({ node, focus: 'value' });
+                },
                 chooseStarter: (id) => {
                   const tpl = FILTER_TEMPLATES.find((t) => t.id === id);
                   if (!tpl) throw new Error(`No filter starter "${id}"`);

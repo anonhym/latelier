@@ -106,11 +106,11 @@ function mountWith(state: CollectionTabState) {
   return { ...utils, findSpy, updateSpy };
 }
 
-function dataTransferFor(field: string, value: unknown) {
+function dataTransferFor(field: string, value: unknown, segments?: string[]) {
   return {
     types: [DRAGGED_FIELD_MIME],
     getData: (type: string) =>
-      type === DRAGGED_FIELD_MIME ? JSON.stringify({ field, value }) : '',
+      type === DRAGGED_FIELD_MIME ? JSON.stringify({ field, value, segments }) : '',
   };
 }
 
@@ -163,6 +163,19 @@ describe(' merge/replace on drop onto an existing row', () => {
       const raw = lastWrittenQueryRaw(updateSpy);
       expect(raw).toBeDefined();
       expect(JSON.parse(raw!)).toEqual({ status: { $in: ['active', 'archived'] } });
+    });
+  });
+
+  it('a field literally named "a.b" replaces a row on the nested a.b, as a $getField clause', async () => {
+    const { updateSpy } = mountWith(makeState({ queryRaw: '{"a.b":{"$eq":1}}' }));
+    await screen.findAllByPlaceholderText('field');
+
+    fireEvent.drop(rowFieldInput('0'), { dataTransfer: dataTransferFor('a.b', 2, ['a.b']) });
+
+    await waitFor(() => {
+      const raw = lastWrittenQueryRaw(updateSpy);
+      expect(raw).toBeDefined();
+      expect(JSON.parse(raw!)).toEqual({ $expr: { $eq: [{ $getField: 'a.b' }, 2] } });
     });
   });
 
@@ -407,6 +420,24 @@ function groupWithStrip(path: string): HTMLElement | null {
 }
 
 describe('group-with strip under a row', () => {
+  it('a field literally named "a.b" joins the row as a $getField clause', async () => {
+    const { updateSpy } = mountWith(makeState({ queryRaw: '{"status":{"$eq":"active"}}' }));
+    await screen.findAllByPlaceholderText('field');
+    const dataTransfer = dataTransferFor('a.b', 2, ['a.b']);
+
+    fireEvent.dragOver(rowFieldInput('0'), { dataTransfer });
+    await waitFor(() => expect(groupWithStrip('0')).not.toBeNull());
+    fireEvent.drop(groupWithStrip('0')!, { dataTransfer });
+
+    await waitFor(() => {
+      const raw = lastWrittenQueryRaw(updateSpy);
+      expect(raw).toBeDefined();
+      expect(JSON.parse(raw!)).toEqual({
+        $or: [{ status: { $eq: 'active' } }, { $expr: { $eq: [{ $getField: 'a.b' }, 2] } }],
+      });
+    });
+  });
+
   it('is hidden until a field is over the row, then names the OR group a drop makes', async () => {
     mountWith(makeState({ queryRaw: '{"status":{"$eq":"active"}}' }));
     await screen.findAllByPlaceholderText('field');

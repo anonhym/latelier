@@ -22,6 +22,18 @@ describe('summarizeSchema', () => {
     expect(byPath.count!.frequency).toBeCloseTo(2 / 3);
   });
 
+  it('records how a path was spelled only when a name holds a dot', () => {
+    const byPath = (docs: unknown[]) => Object.fromEntries(summarizeSchema(docs).map((e) => [e.path, e]));
+
+    const mixed = byPath([{ 'a.b': 1, a: { b: 2 } }, { 'a.b': 3 }]);
+    expect(mixed['a.b']!.segmentations).toEqual([['a.b'], ['a', 'b']]);
+    expect(mixed['a.b']!.frequency).toBe(1);
+    expect(mixed.a).not.toHaveProperty('segmentations');
+
+    expect(byPath([{ a: { b: 1 } }])['a.b']).not.toHaveProperty('segmentations');
+    expect(byPath([{ items: [{ 'q.r': 1 }, { 'q.r': 2 }] }])['items.q.r']!.segmentations).toEqual([['items', 'q.r']]);
+  });
+
   it('puts _id first regardless of frequency', () => {
     const docs = [{ _id: 1, b: 2, a: 3 }];
     const out = summarizeSchema(docs);

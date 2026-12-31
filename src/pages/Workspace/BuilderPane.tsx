@@ -16,8 +16,8 @@ import { notify } from '../../theme/notifications';
 import {
   emptyBuilder,
   DRAGGED_FIELD_MIME,
-  condFromDragged,
-  mergeOrReplaceDragged,
+  dropOnRow,
+  nodeFromDragged,
   valTypeFromDisplayType,
   type DraggedField,
 } from './builder';
@@ -404,15 +404,21 @@ function focusRowFieldAfterRender(path: NodePath): void {
 
 /**
  * Puts the caret in the row's field box, or its value box. A row whose value
- * has no text box (a boolean's switch, a null) takes it in the field box.
+ * has no text box (a boolean's switch, a null) takes it in the field box, and
+ * a raw clause, which has neither, in its text. `path` may name a group, whose
+ * first row takes it.
  */
 function focusRowInput(path: NodePath, which: 'field' | 'value'): void {
-  const row = document.querySelector(`[data-row-path="${pathKey(path)}"]`);
+  const row = document.querySelector(`[data-row-path="${pathKey(path)}"], [data-group-path="${pathKey(path)}"]`);
   const value =
     which === 'value'
       ? row?.querySelector<HTMLElement>('textarea[placeholder="value"], input[placeholder="add a value, Enter"]')
       : null;
-  (value ?? row?.querySelector<HTMLElement>('input[placeholder="field"]'))?.focus();
+  (
+    value ??
+    row?.querySelector<HTMLElement>('input[placeholder="field"]') ??
+    row?.querySelector<HTMLElement>('textarea')
+  )?.focus();
 }
 
 /** The filter's first field box, or `+ Condition` when it has no row (the palette's Query…). */
@@ -510,7 +516,7 @@ interface RowMoveProps {
 
 /**
  * Row-level drop handlers, shared by `CondRow` and `RawRow`. A drop landing
- * exactly on a row merges/replaces that row (`mergeOrReplaceDragged`)
+ * exactly on a row merges/replaces that row (`dropOnRow`)
  * instead of bubbling up to the parent `GroupView`'s handler, which would
  * insert a fresh sibling. `stopPropagation()` is what wins that race — same
  * bubbling-intercepts-parent shape the group level uses between nested
@@ -601,7 +607,7 @@ function useRowDropHandlers(
         if (!claim(e)) return;
         setActiveDropPath(null);
         const dragged = readDragged(e);
-        if (dragged) applyEdit(groupWithAt(root, path, condFromDragged(dragged)));
+        if (dragged) applyEdit(groupWithAt(root, path, nodeFromDragged(dragged)));
       },
     },
     onDragOver: over(key),
@@ -623,11 +629,11 @@ function useRowDropHandlers(
           body: 'Dropping a field here replaces this hand-typed clause with a new condition. Undo puts it back.',
           confirmLabel: 'Replace',
         }).then((proceed) => {
-          if (proceed) applyEdit(updateAt(root, path, sameRow(node, carryDisabled(node, mergeOrReplaceDragged(node, dragged)))));
+          if (proceed) applyEdit(updateAt(root, path, sameRow(node, carryDisabled(node, dropOnRow(node, dragged)))));
         });
         return;
       }
-      applyEdit(updateAt(root, path, sameRow(node, carryDisabled(node, mergeOrReplaceDragged(node, dragged)))));
+      applyEdit(updateAt(root, path, sameRow(node, carryDisabled(node, dropOnRow(node, dragged)))));
     },
   };
 }
@@ -1490,7 +1496,7 @@ function GroupView({
     e.stopPropagation();
     setActiveDropPath(null);
     const dragged = readDragged(e);
-    if (dragged) applyEdit(insertAt(root, path, condFromDragged(dragged)));
+    if (dragged) applyEdit(insertAt(root, path, nodeFromDragged(dragged)));
   };
 
   // `insertAt` appends, so whatever is added next lands at this index.

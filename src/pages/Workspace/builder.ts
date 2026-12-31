@@ -7,7 +7,9 @@ import {
   parseJsonArrayLenient,
   type CondNode,
   type FilterNode,
+  type RawNode,
 } from './filterTree';
+import { literalEquals } from './literalField';
 import { isRawProjection } from './projection';
 import { ownGet, ownSet } from '../../utils/ownProperty';
 import { repairToCanonicalEjson } from '../../utils/shellSyntax';
@@ -507,6 +509,13 @@ export const DRAGGED_FIELD_MIME = 'application/x-atelier-field';
 export interface DraggedField {
   field: string;
   value: unknown;
+  /** The field's names from the document root, set only when one holds a dot, which `field` would read as nesting. */
+  segments?: string[];
+}
+
+/** The filter node for a dragged or menu-added field: a cond, or a raw `$expr` clause for a name holding a dot. */
+export function nodeFromDragged(dragged: DraggedField): CondNode | RawNode {
+  return dragged.segments ? literalEquals(dragged.segments, dragged.value) : condFromDragged(dragged);
 }
 
 /** Builds a `$eq` CondNode from a dragged field/value, inferring ValType from the value's shape. */
@@ -657,6 +666,14 @@ export function mergeOrReplaceDragged(target: FilterNode, dragged: DraggedField)
     valType: 'array',
     value: JSON.stringify(nextArray),
   };
+}
+
+/**
+ * What a drop on an existing row leaves there. A name holding a dot always
+ * replaces: a row on `a.b` means `a` → `b`, so there is nothing to merge into.
+ */
+export function dropOnRow(target: FilterNode, dragged: DraggedField): CondNode | RawNode {
+  return dragged.segments ? nodeFromDragged(dragged) : mergeOrReplaceDragged(target, dragged);
 }
 
 export function emptyBuilder(): BuilderState {

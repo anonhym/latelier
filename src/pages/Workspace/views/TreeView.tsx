@@ -515,6 +515,7 @@ export function TreeView({
     x: number;
     y: number;
     fieldPath: string;
+    segments?: string[];
     value: unknown;
     // #68/#69 — `DocFieldTree` sets `returnFocusTo` on both the mouse and
     // keyboard open paths.
@@ -555,11 +556,11 @@ export function TreeView({
   const handleCollapseAll = React.useCallback((doc: unknown) => setDocSubtree(doc, false), [setDocSubtree]);
 
   const handleOpenMenu = React.useCallback(
-    ({ anchor, fieldPath, value, returnFocusTo }: FieldMenuOpenPayload) => {
+    ({ anchor, fieldPath, segments, value, returnFocusTo }: FieldMenuOpenPayload) => {
       // Symmetric with handleOpenRowMenu below: only one of the field-level
       // and doc-level menus should ever be open at once.
       closeDocMenu();
-      setContextMenu({ ...anchor, fieldPath, value, returnFocusTo });
+      setContextMenu({ ...anchor, fieldPath, segments, value, returnFocusTo });
     },
     [closeDocMenu],
   );
@@ -867,6 +868,7 @@ export function TreeView({
             returnFocusTo: contextMenu.returnFocusTo,
             items: fieldMenuItems({
               fieldPath: contextMenu.fieldPath,
+              segments: contextMenu.segments,
               value: contextMenu.value,
               hasValue: contextMenu.value !== undefined,
               isReadOnly: meta.isReadOnly,

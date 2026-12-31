@@ -20,7 +20,7 @@ interface Props {
   state: SchemaTabState;
   onPatch: (patch: Partial<SchemaTabState>) => void;
   /** Adds the field to the Documents filter, running nothing. Omitted: no such menu item. */
-  onFilterField?: (path: string) => void;
+  onFilterField?: (path: string, segmentations?: string[][]) => void;
   /** Opens the create-index drawer on the field. Omitted (a view, a Read-Only Connection): no such menu item. */
   onCreateIndex?: (path: string) => void;
 }
@@ -55,7 +55,10 @@ export function SchemaView({
       label: hasNote ? 'Edit note' : 'Add note',
       onClick: () => setOpenSignals((s) => ({ ...s, [notePath]: (s[notePath] ?? 0) + 1 })),
     });
-    if (onFilterField) items.push({ kind: 'item', label: 'Filter by this field', onClick: () => onFilterField(path) });
+    if (onFilterField) {
+      const segmentations = state.entries?.find((e) => e.path === path)?.segmentations;
+      items.push({ kind: 'item', label: 'Filter by this field', onClick: () => onFilterField(path, segmentations) });
+    }
     // An index on `_id` always exists.
     if (onCreateIndex && path !== '_id') items.push({ kind: 'item', label: 'Create index on this field', onClick: () => onCreateIndex(path) });
     setMenu({ x, y, items, returnFocusTo });

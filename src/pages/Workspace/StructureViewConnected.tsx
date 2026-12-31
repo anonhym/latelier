@@ -1,6 +1,7 @@
 import React from 'react';
 import { StructureView } from './StructureView';
 import { useCollectionWorkspace } from './context';
+import { existsNode } from './literalField';
 import { useAddToFilter } from './views/useAddToFilter';
 
 type Props = Omit<React.ComponentProps<typeof StructureView>, 'onFilterField'>;
@@ -18,9 +19,9 @@ export function StructureViewConnected(props: Props) {
   // result is visible, and the "filter drawer is open" prompt concerns a drawer the user can see.
   const openDocuments = actions.openDocuments;
   const onFilterField = React.useCallback(
-    (path: string) => {
+    (path: string, segmentations?: string[][]) => {
       openDocuments?.();
-      void addToFilter(path, true, '$exists');
+      void addToFilter(existsNode(path, segmentations));
     },
     [addToFilter, openDocuments],
   );

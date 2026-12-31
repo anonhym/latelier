@@ -578,6 +578,33 @@ unchanged.
 - The advanced grid (projection / sort / skip / limit) stays and becomes the
   **sole** editor for those fields — see §7.
 
+### 6b. A field whose own name holds a dot
+
+MongoDB allows a dot inside a field name. A query path reads every dot as
+nesting, so `{ "a.b": 1 }` matches the field `b` under `a` and never a field
+literally named `a.b`. Only an aggregation expression names that field.
+
+- *Add to filter* (tree, table cell, column header) and a drop into the drawer
+  know the field's names, not only its dot-joined path. When one of those names
+  holds a dot, they add a Raw Clause:
+  `{ "$expr": { "$eq": [{ "$getField": "a.b" }, 1] } }` (`literalField.ts`).
+  Every other field gets the condition it always got.
+- The schema's *Filter by this field* (W16 §16.6) and the palette's *Filter by
+  field…* (X07 §13.6) have no value to compare, so they add a Raw Clause that
+  requires the field to be present. When the sample also held the nested path,
+  that clause and the nested path's `$exists` go in one OR group.
+- It is a Raw Clause, edited as JSON, not a condition row: a row's field box
+  holds a query path, which cannot say this name.
+- A drop of such a field on an existing row replaces it, asking first only when
+  that row is itself a non-empty Raw Clause, as any drop does. It never merges:
+  a row on `a.b` is a condition on the nested path.
+- The value is compared whole. A number in the path is an array index, or a key
+  where the document holds an object there, as in a query path.
+- `$getField` needs MongoDB 5.0; an older server refuses the query and the
+  results show its error. No index serves the clause, because none can be built
+  on such a name.
+- A path typed by hand, in the bar or in a row, still means nesting.
+
 ## 7. Single owner, single Run
 
 Today sort, limit, and projection are editable in both the drawer and the bar,
@@ -752,6 +779,7 @@ Retired test ids and controls, so the churn isn't a surprise:
 - *Negate (NOT)* and *Negate group* wrap the node in a one-child `$nor`, shown as NOT; *Remove negation* restores the node.
 - A NOT re-parses as the same NOT group, a top-level one included.
 - *Add to filter* from Tree or Table view requires the new condition of the whole filter: with a root `$or` or `$nor` it is ANDed beside the root group, never added inside it.
+- *Add to filter* on, or a drop of, a field literally named `a.b` writes a `$getField` clause that finds that field and not a nested `a` → `b`; dropped on a row for the nested `a.b` it replaces that row (§6b).
 - *Insert condition above / below* adds a blank row at that position, focused, without changing `queryRaw`.
 - Undo and redo step the tree and `queryRaw` back and forth; typing into one box is one step; an outside text edit clears the history.
 - An edit whose print fails leaves `queryRaw` untouched and shows the message on that row.
@@ -807,6 +835,9 @@ Retired test ids and controls, so the churn isn't a surprise:
 - `unwrapGroup(wrapInGroup(t, p, '$nor'), p)` is `t` for any node of any tree.
 - `k` undos then `k` redos return the same present; `past` never exceeds the cap.
 
+### Unit and integration — `tests/unit/literal-field.spec.ts`, `tests/integration/literal-field-match.spec.ts`
+- §6b's clause for each kind of name and value; on a real server it matches the literal field only, through objects and array indexes, and fails on no document shape.
+
 ### Unit — `tests/unit/filterHistory.spec.ts`
 - Push, coalescing by key, undo/redo identity on empty, the cap, and undo/redo forgetting the last key.
 
@@ -826,6 +857,7 @@ Retired test ids and controls, so the churn isn't a surprise:
 ### E2E
 - **workspace-filter-tree.e2e.ts**: open a seeded collection → build `(a AND (b OR c))` in the drawer → Run → results → hand-edit the bar to an `$elemMatch` → the drawer shows a raw clause rather than disabling → Run still works. A second test switches a condition off and runs without it, keeps it across a switch to another tab and back, then negates it and runs NOT.
 - **filter-tree-group-with-drop.e2e.ts**: a real held drag over the only root condition and onto its group-with strip makes an `$or` of the two; a drag that passes a nested row's strip on its way to the group's own strip still lands in that group.
+- **dotted-field-filter.e2e.ts**: a field named `a.b` filtered from the tree, from a table cell, by a drag and from the schema finds the documents that hold it (§6b).
 - **workspace-filter-tree.e2e.ts** also holds §6's fixed regions: the add control, the list and the bottom row keep their bounding boxes across 12 added rows, and the list takes the overflow.
 
 ## 12. Spec migration

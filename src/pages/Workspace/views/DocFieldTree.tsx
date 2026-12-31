@@ -13,7 +13,8 @@ import {
   type FlatFieldRow,
 } from './docFieldFlatten';
 import { isContextMenuKey, anchorFromRect } from '../../../utils/contextMenuKey';
-import { childKey, pathCoversSubtree, rootKey } from './fieldPathKey';
+import { literalSegments } from '../literalField';
+import { childKey, keySegments, pathCoversSubtree, rootKey } from './fieldPathKey';
 import { TYPE_HUES, TYPE_THEMED } from '../typeColors';
 import { FullValuePopover } from './FullValuePopover';
 import { useTimeZone } from '../../../state/timeZone';
@@ -72,6 +73,8 @@ export function TypeBadge({ type }: { type: DisplayType }) {
 export interface FieldMenuOpenPayload {
   anchor: { x: number; y: number };
   fieldPath: string;
+  /** `DraggedField.segments`: set when a name on the path holds a dot. */
+  segments?: string[];
   value: unknown;
   returnFocusTo: HTMLElement | null;
 }
@@ -191,7 +194,7 @@ function FieldNodeImpl({
   const draggable = value !== undefined;
 
   const handleDragStart = (e: React.DragEvent<HTMLDivElement>) => {
-    const payload: DraggedField = { field: fieldPath, value };
+    const payload: DraggedField = { field: fieldPath, value, segments: literalSegments(keySegments(path)) };
     e.dataTransfer.setData(DRAGGED_FIELD_MIME, JSON.stringify(payload));
     e.dataTransfer.setData(
       'text/plain',
@@ -238,7 +241,12 @@ function FieldNodeImpl({
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          onOpenMenu({ anchor: { x: e.clientX, y: e.clientY }, fieldPath, value });
+          onOpenMenu({
+            anchor: { x: e.clientX, y: e.clientY },
+            fieldPath,
+            segments: literalSegments(keySegments(path)),
+            value,
+          });
         }}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
@@ -662,6 +670,7 @@ export function DocFieldTree({
         onOpenMenu({
           anchor: anchorFromRect(rowEl.getBoundingClientRect()),
           fieldPath: activeRow.fieldPath,
+          segments: literalSegments(keySegments(activeRow.path)),
           value: activeRow.value,
           returnFocusTo: containerRef.current,
         });
