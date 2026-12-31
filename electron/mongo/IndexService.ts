@@ -113,7 +113,9 @@ export class IndexService {
     }
     const db = await w.db(input.dbName);
     try {
-      await db.collection(input.collection).dropIndex(input.name, { maxTimeMS: STATS_TIMEOUT_MS });
+      await db.collection(input.collection).dropIndex(input.name, {
+        ...queryBounds(STATS_TIMEOUT_MS, db.client.options.socketTimeoutMS),
+      });
       return { dropped: true };
     } catch (err) {
       throw classifyMongoOpError(err);

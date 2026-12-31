@@ -3,6 +3,7 @@ import { calculateObjectSize } from 'bson';
 import type { Document, InsertManyResult } from 'mongodb';
 import { DEFAULT_MAX_EJSON_BYTES, ejsonEncode, ejsonStringify, parseEjsonDocument, parseEjsonField } from './ejson.ts';
 import { countMatches } from './countMatches.ts';
+import { boundEveryBatch } from './cursorBounds.ts';
 import { classifyMongoOpError } from './errors.ts';
 import { ValidationError } from '../errors.ts';
 import type { MongoPool } from './MongoPool.ts';
@@ -259,7 +260,7 @@ export class DocumentService {
     // A Pre-image read that fails costs the Operation its Undo, never its
     // result (ADR 0002).
     const preImage = await coll
-      .findOne(filter, { maxTimeMS: QUERY_TIMEOUT_MS, ...EXACT_BSON })
+      .findOne(filter, { ...bounds, ...EXACT_BSON })
       .catch((err: unknown) => this.captureFailed(err));
     try {
       if (preImage && calculateObjectSize(preImage) <= MAX_PINNED_PRE_IMAGE_BYTES) {
@@ -390,8 +391,8 @@ export class DocumentService {
     // Pre-image capture, bounded twice (X13 §5). Read-before-write, and a read
     // that fails or breaches a ceiling costs the Operation its Undo, not its
     // result (ADR 0002) — the delete below always runs regardless.
-    const preImages = await coll
-      .find(filter, { ...EXACT_BSON, maxTimeMS: PROBE_TIMEOUT_MS })
+    const captureBounds = queryBounds(PROBE_TIMEOUT_MS, db.client.options.socketTimeoutMS);
+    const preImages = await boundEveryBatch(coll.find(filter, { ...EXACT_BSON, ...captureBounds }), captureBounds)
       .limit(MAX_BULK_CAPTURE_DOCS + 1)
       .toArray()
       .then(boundedCapture)
@@ -500,8 +501,8 @@ export class DocumentService {
     const coll = db.collection(input.collection);
     // Same bounded Pre-image capture as deleteMany (X13 §5); a read failure
     // or a breached ceiling only costs the Undo, never the write.
-    const preImages = await coll
-      .find(filter, { ...EXACT_BSON, maxTimeMS: PROBE_TIMEOUT_MS })
+    const captureBounds = queryBounds(PROBE_TIMEOUT_MS, db.client.options.socketTimeoutMS);
+    const preImages = await boundEveryBatch(coll.find(filter, { ...EXACT_BSON, ...captureBounds }), captureBounds)
       .limit(MAX_BULK_CAPTURE_DOCS + 1)
       .toArray()
       .then(boundedCapture)
@@ -525,8 +526,10 @@ export class DocumentService {
     // capture rather than storing a partial one the ceiling was meant to
     // prevent.
     const ids = preImages.map((d) => d._id);
-    const postByFound = await coll
-      .find({ _id: { $in: ids } }, { ...EXACT_BSON, maxTimeMS: PROBE_TIMEOUT_MS })
+    const postByFound = await boundEveryBatch(
+      coll.find({ _id: { $in: ids } }, { ...EXACT_BSON, ...captureBounds }),
+      captureBounds,
+    )
       .toArray()
       .catch((err: unknown) => this.captureFailed(err));
     if (!postByFound) return counts;

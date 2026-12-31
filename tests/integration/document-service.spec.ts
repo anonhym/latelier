@@ -37,6 +37,7 @@ function spyOnWriteHandle(p: MongoPool) {
   vi.spyOn(p, 'write').mockImplementation((id: string) => {
     const grant = real(id);
     return {
+      ...grant,
       db: (dbName?: string) => {
         acquired();
         return grant.db(dbName);
