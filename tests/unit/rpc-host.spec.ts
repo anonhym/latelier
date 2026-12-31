@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Double, Int32, Long, ObjectId } from 'bson';
 import { createRpcHost, type RpcHost, type RpcHostOpts } from '../../electron/script-runner/rpcHost';
 import type { RpcFrame, RpcReply } from '../../electron/script-runner/protocol';
@@ -19,6 +19,10 @@ const rec = (what: string, args: unknown[]): void => {
 
 class FakeCursor {
   cursorClient = { secret: 'the-client' };
+  /** The server cursor id: the driver has none until the first read answers. */
+  get id(): unknown {
+    return cursorServerId;
+  }
   private readonly docs: unknown[];
   /** What the driver reports: true once exhausted, false for a tailable cursor with an empty batch. */
   get closed(): boolean {
@@ -65,6 +69,8 @@ class FakeCursor {
 let findDocs: unknown[] = [{ _id: 1 }, { _id: 2 }];
 
 let cursorsClosed = false;
+
+let cursorServerId: unknown;
 
 let closeBehaviour: () => Promise<void> = () => Promise.resolve();
 
@@ -214,6 +220,7 @@ beforeEach(() => {
   closeBehaviour = () => Promise.resolve();
   findDocs = [{ _id: 1 }, { _id: 2 }];
   cursorsClosed = false;
+  cursorServerId = undefined;
   host = makeHost();
 });
 
@@ -843,6 +850,141 @@ describe('rpcHost — ending a run', () => {
     await host.close();
     await host.close();
     expect(calls.filter((c) => c.what === 'cursor.close')).toHaveLength(1);
+  });
+});
+
+describe('rpcHost — closing a cursor whose first read has not answered', () => {
+  let answer: (doc: unknown) => void;
+  let fail: (err: Error) => void;
+  let restore: () => void;
+  const closes = (): number => calls.filter((c) => c.what === 'cursor.close').length;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    restore = patched(FakeCursor.prototype, 'next', () =>
+      new Promise((resolve, reject) => {
+        answer = resolve;
+        fail = reject;
+      }),
+    );
+  });
+  afterEach(() => {
+    restore();
+    vi.useRealTimers();
+  });
+
+  /** A cursor with its first `next` sent and unanswered. */
+  async function reading(): Promise<{ id: string; read: Promise<RpcReply> }> {
+    const id = cursorIdOf(await send({ method: 'find' }));
+    return { id, read: send({ target: 'cursor', method: 'next', cursorId: id }) };
+  }
+
+  it('waits for the answer, then closes, when the run ends', async () => {
+    const { read } = await reading();
+    const ended = host.close();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(closes()).toBe(0);
+    answer({ _id: 1 });
+    await ended;
+    expect(closes()).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+    await read;
+  });
+
+  it('closes anyway once the wait is over, so the abort can stop a slow read', async () => {
+    await reading();
+    const ended = host.close();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(closes()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    await ended;
+    expect(closes()).toBe(1);
+  });
+
+  it('closes when the read fails, and reports nothing', async () => {
+    const { read } = await reading();
+    const ended = host.close();
+    fail(new Error('read failed'));
+    await ended;
+    expect(closes()).toBe(1);
+    expect(errors).toEqual([]);
+    expect(errorOf(await read).message).toContain('read failed');
+  });
+
+  it('does not wait when the server id is already known', async () => {
+    await reading();
+    cursorServerId = 7;
+    await host.close();
+    expect(closes()).toBe(1);
+  });
+
+  it('waits for every read sent before the id was known', async () => {
+    const { id } = await reading();
+    const answerFirst = answer;
+    void send({ target: 'cursor', method: 'next', cursorId: id });
+    const ended = host.close();
+    answer({ _id: 2 });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(closes()).toBe(0);
+    answerFirst({ _id: 1 });
+    await ended;
+    expect(closes()).toBe(1);
+  });
+
+  it('holds back the script\'s own close() the same way', async () => {
+    const { id } = await reading();
+    const closed = send({ target: 'cursor', method: 'close', cursorId: id });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(closes()).toBe(0);
+    answer({ _id: 1 });
+    expect(value(await closed)).toBeNull();
+    expect(closes()).toBe(1);
+  });
+
+  it('holds back an eviction the same way', async () => {
+    await reading();
+    for (let i = 0; i < 255; i++) await send({ method: 'find' });
+    const oneMore = send({ method: 'find' });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(closes()).toBe(0);
+    answer({ _id: 1 });
+    expect(cursorIdOf(await oneMore)).toBeTruthy();
+    expect(closes()).toBe(1);
+  });
+
+  it('a run that ends during an eviction waits for the evicted cursor too', async () => {
+    await reading();
+    for (let i = 0; i < 255; i++) await send({ method: 'find' });
+    const oneMore = send({ method: 'find' });
+    let ended = false;
+    const end = host.close().then(() => {
+      ended = true;
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    // The 256 others are closed; the evicted one is still waiting for its answer.
+    expect(closes()).toBe(256);
+    expect(ended).toBe(false);
+    answer({ _id: 1 });
+    await end;
+    expect(closes()).toBe(257);
+    await oneMore;
+  });
+
+  it('an eviction that is over does not hold up the end of the run', async () => {
+    for (let i = 0; i < 257; i++) await send({ method: 'find' });
+    expect(closes()).toBe(1);
+    await host.close();
+    expect(closes()).toBe(257);
+  });
+
+  it('a close() that never answers does not make the end of the run wait for it', async () => {
+    const id = cursorIdOf(await send({ method: 'find' }));
+    closeBehaviour = () => new Promise(() => {});
+    void send({ target: 'cursor', method: 'close', cursorId: id });
+    await vi.advanceTimersByTimeAsync(0);
+    void host.close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(closes()).toBe(2);
   });
 });
 

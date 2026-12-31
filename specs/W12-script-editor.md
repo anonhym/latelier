@@ -243,7 +243,15 @@ Main answers in `electron/script-runner/rpcHost.ts`. A frame never says
   `Long`.
 - **A kill aborts the work main started.** Each run has its own abort
   signal, threaded into every call, and the run's cursors are closed at
-  settle, whichever way it ends.
+  settle, whichever way it ends. A cursor whose first read has not
+  answered has no server id to close yet, so its close waits for that
+  answer, up to 500 ms, and the abort comes after. Without the wait the
+  cursor would stay open on the server until its own timeout (ten
+  minutes by default). A cursor evicted at the cap, or closed by the
+  script, waits the same way. An answer that comes after the 500 ms can
+  still leave its cursor to that timeout. The abort waits for the closes,
+  so other work the run has in flight can go on for those 500 ms too; the
+  caller is told of the kill at once.
 
 What the facade does not carry, because it would hand back a live driver
 object or bypass the check: `watch` (change streams), the bulk builders
@@ -482,7 +490,8 @@ tracked as a follow-up in GitHub Issues.
   by main on every route, a flip mid-run with no kill, crafted frames
   from an escaped script, no credential in any message,
   number and BSON type fidelity through the bridge, cursor shaping and
-  cleanup on end and on kill, in-flight work stopped by a kill.
+  cleanup on end, on kill and on a kill while the first read is in
+  flight, in-flight work stopped by a kill.
 - **rpc-host / rpc-surface / rpc-codec / script-runner-protocol /
   script-result-encode** (unit, in the Stryker `mutate` list): the host
   over a fake client (allowlists, frame validation, live read-only,
