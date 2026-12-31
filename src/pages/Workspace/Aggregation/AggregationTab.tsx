@@ -660,6 +660,13 @@ export function AggregationTab({
       if (isCurrent()) onPatch({ dirty: false });
       notify.success(`Saved pipeline “${state.name ?? 'Unnamed'}”`);
     } catch (e) {
+      // Deleted by a path that could not unlink this tab, such as History's Undo.
+      if (isIpcError(e) && e.code === 'NOT_FOUND' && isCurrent()) {
+        onPatch({ savedId: undefined, name: undefined });
+        notify.info('This saved pipeline no longer exists. Name it to save it again.');
+        setSaveDialog({ isCurrent });
+        return;
+      }
       notify.error(getErrorMessage(e, String(e)), { title: 'Save failed' });
     }
   };

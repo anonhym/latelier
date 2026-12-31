@@ -90,6 +90,8 @@ interface QueryBarProps {
   onOpenInTab?: (saved: SavedQuerySummary) => void;
   /** Called once the Saved list has renamed one of its entries. */
   onSavedRenamed?: (saved: SavedQuerySummary, name: string) => void;
+  /** Called once the Saved list has deleted one of its entries. */
+  onSavedDeleted?: (saved: SavedQuerySummary) => void;
   /** Whether the Query Builder is open; with `onToggleBuilder`, draws the row's Builder button. */
   builderOpen?: boolean;
   onToggleBuilder?: () => void;
@@ -252,6 +254,7 @@ function QueryBarInner({
   onLoaded,
   onOpenInTab,
   onSavedRenamed,
+  onSavedDeleted,
   builderOpen = false,
   onToggleBuilder,
 }: QueryBarProps) {
@@ -1309,6 +1312,7 @@ function QueryBarInner({
                     }}
                     tabId={meta.tabId}
                     onRenamed={onSavedRenamed}
+                    onDeleted={onSavedDeleted}
                   />
                 </Tabs.Panel>
                 <Tabs.Panel value="history">

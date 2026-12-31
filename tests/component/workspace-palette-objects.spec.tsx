@@ -3,6 +3,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '../helpers/render';
 import { MemoryRouter } from 'react-router-dom';
+import userEvent from '@testing-library/user-event';
 import { notifications } from '@mantine/notifications';
 import Workspace from '../../src/pages/Workspace';
 import {
@@ -484,6 +485,61 @@ describe('Saved objects', () => {
     expect(m.savedDelete).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(m.savedDelete).toHaveBeenCalledWith({ id: 'q2' }));
+  });
+
+  const linkedTab = () =>
+    t1({
+      state: {
+        ...collectionTabFixture().state,
+        activeView: 'aggregation',
+        aggregation: {
+          ...DEFAULT_AGGREGATION_TAB_STATE,
+          stages: [{ id: 1, op: '$match', body: '{}', enabled: true }],
+          savedId: 'q2',
+          name: 'Orders by region',
+        },
+      },
+    });
+
+  /** Save is offered again, and asks for a name rather than writing to the deleted row (W09 §9). */
+  async function expectSaveAsksForAName() {
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const item = await screen.findByRole('menuitem', { name: 'Save' });
+    await waitFor(() => expect(item.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(item);
+    expect(await screen.findByRole('dialog', { name: /save pipeline/i })).toBeTruthy();
+  }
+
+  it('deleting an open pipeline from the palette unlinks its tab', async () => {
+    const m = mount({ tabs: [linkedTab(), t2] });
+    await screen.findByTestId('nav-coll-shop-orders');
+    openPalette();
+    search('delete region');
+    await waitFor(() => expect(rowsOf('saved')).toHaveLength(1));
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    await screen.findByRole('dialog', { name: 'Delete "Orders by region"?' });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(m.savedDelete).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await expectSaveAsksForAName();
+  });
+
+  it('deleting an open pipeline from the Saved list unlinks its tab', async () => {
+    const m = mount({ tabs: [linkedTab(), t2] });
+    await screen.findByTestId('nav-coll-shop-orders');
+    openPalette();
+    search('rename region');
+    await waitFor(() => expect(rowsOf('saved')).toHaveLength(1));
+    // Rename… is the palette's way into the collection's Saved list.
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    const field = await screen.findByLabelText('New name for "Orders by region"');
+    fireEvent.keyDown(field, { key: 'Escape' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete "Orders by region"' }));
+    await screen.findByRole('dialog', { name: 'Delete "Orders by region"?' });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(m.savedDelete).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('tab', { name: /aggregation/i }));
+    await expectSaveAsksForAName();
   });
 
   it('Rename… opens the collection’s Saved list with the entry in its rename input', async () => {

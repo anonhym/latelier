@@ -1099,6 +1099,29 @@ describe('AggregationTab — the Save menu', () => {
     expect((await saveItem('Save')).hasAttribute('disabled')).toBe(true);
   });
 });
+describe('AggregationTab — Save on a pipeline deleted since it was opened', () => {
+  it('unlinks the tab, says so, and asks for a name', async () => {
+    const update = vi.fn<IpcApi['saved']['update']>(async () => {
+      throw { code: 'NOT_FOUND', message: 'saved query s1' };
+    });
+    installAtelierMock({ saved: { update } });
+    renderStatefulTab({
+      ...DEFAULT_AGGREGATION_TAB_STATE,
+      stages: [{ id: 1, op: '$match', body: '{}', enabled: true }],
+      savedId: 's1',
+      name: 'p',
+      dirty: true,
+    });
+
+    fireEvent.click(await saveItem('Save'));
+
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    expect(screen.queryByText('Save failed')).toBeNull();
+    expect(screen.getByLabelText('Unsaved changes')).toBeTruthy();
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+});
+
 // The palette command reaches the same save as the button, so the button's
 // inert states (nothing changed, a run in flight) have to hold for it too.
 describe('AggregationTab — the "Save pipeline" palette command', () => {

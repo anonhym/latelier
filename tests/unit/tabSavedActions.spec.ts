@@ -6,7 +6,7 @@ vi.mock('../../src/utils/confirm', () => ({ confirmDestructive: (opts: never) =>
 vi.mock('../../src/theme/notifications', () => ({ notify: { error: (...a: unknown[]) => notifyError(...a) } }));
 
 const { closeTabGuarded } = await import('../../src/pages/Workspace/tabActions');
-const { confirmDeleteSaved, openSavedPipeline, renameOpenPipelines, renameOpenScript } = await import('../../src/pages/Workspace/savedActions');
+const { confirmDeleteSaved, openSavedPipeline, renameOpenPipelines, renameOpenScript, unlinkOpenPipelines, unlinkOpenScript, openSavedScript } = await import('../../src/pages/Workspace/savedActions');
 
 afterEach(() => vi.clearAllMocks());
 
@@ -132,5 +132,51 @@ describe('renameOpenPipelines', () => {
       ['a', { name: 'Totals' }],
       ['e', { name: 'Totals' }],
     ]);
+  });
+});
+
+describe('unlinkOpenPipelines', () => {
+  it('unlinks only the tabs of that pipeline, and leaves their stages unsaved', () => {
+    const patchAggregationState = vi.fn();
+    const stages = [{ id: 1 }];
+    const tabs = [
+      { id: 'a', kind: 'collection', state: { aggregation: { savedId: 's1', stages } } },
+      { id: 'b', kind: 'collection', state: { aggregation: { savedId: 's2', stages } } },
+      { id: 'c', kind: 'collection', state: {} },
+      { id: 'd', kind: 'script', state: {} },
+      { id: 'e', kind: 'collection', state: { aggregation: { savedId: 's1', stages: [] } } },
+    ] as never;
+    unlinkOpenPipelines({ tabs, patchAggregationState }, 's1');
+    expect(patchAggregationState.mock.calls).toEqual([
+      ['a', { savedId: undefined, name: undefined, dirty: true }],
+      // Nothing to lose, so nothing to ask about when it is closed.
+      ['e', { savedId: undefined, name: undefined }],
+    ]);
+  });
+});
+
+describe('unlinkOpenScript', () => {
+  it('unlinks only the tab of that script', () => {
+    const patchScriptState = vi.fn();
+    const tabs = [
+      { id: 'a', kind: 'script', state: { savedId: 's1' } },
+      { id: 'b', kind: 'script', state: { savedId: 's2' } },
+    ] as never;
+    unlinkOpenScript({ tabs, patchScriptState }, 's1');
+    expect(patchScriptState.mock.calls).toEqual([['a', { savedId: undefined, stored: undefined }]]);
+  });
+});
+
+describe('openSavedScript', () => {
+  const saved = { id: 's1', name: 'Cleanup', connectionId: 'c1' };
+
+  it('opens a Saved Script by its id, and says when main refuses it', async () => {
+    const openScript = vi.fn(async () => ({ id: 't1' }) as never);
+    await expect(openSavedScript({ openScript }, saved)).resolves.toEqual({ id: 't1' });
+    expect(openScript).toHaveBeenCalledWith({ connectionId: 'c1', savedId: 's1' });
+
+    openScript.mockRejectedValueOnce({ code: 'NOT_FOUND', message: 'row s1' });
+    await expect(openSavedScript({ openScript }, saved)).resolves.toBeNull();
+    expect(notifyError).toHaveBeenLastCalledWith('It no longer exists.', { title: 'Could not open “Cleanup”' });
   });
 });

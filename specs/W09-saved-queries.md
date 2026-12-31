@@ -144,6 +144,7 @@ From the workspace:
 
 - Confirm modal: "Delete saved query '{name}'? This can't be undone."
 - After delete, if it's currently open in a tab, the tab's `state.savedId` clears and the name field in the tab title reverts to a generic "Pipeline (unsaved)".
+- Every tab open on a deleted pipeline is unlinked, whichever list or palette row deleted it. Its stages stay and count as unsaved, so Save is offered and opens the save dialog. A Save that finds the row already gone does the same.
 
 ## 10. Acceptance criteria
 
