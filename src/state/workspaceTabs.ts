@@ -224,10 +224,52 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
     pendingPatches.current.delete(id);
   }, []);
 
+  /** The closes main has not answered yet, by tab. */
+  const closingInMain = useRef(new Map<string, Promise<void>>());
+
+  const saveFailureShown = useRef(false);
+  // Sends every pending patch now, dropping the debounce, and resolves once
+  // each save has succeeded or failed. Each `tabs.update` is dispatched
+  // synchronously, so a caller that is about to lose the page (unmount,
+  // `pagehide`) has its edits on the wire before it returns.
+  const flushNow = useCallback(async (): Promise<void> => {
+    if (flushTimer.current) {
+      clearTimeout(flushTimer.current);
+      flushTimer.current = null;
+    }
+    // A tab main is closing keeps its edits here: a save would reach main after
+    // the close, and they are still owed if the close fails.
+    const due = [...pendingPatches.current.entries()].filter(([id]) => !closingInMain.current.has(id));
+    for (const [id] of due) pendingPatches.current.delete(id);
+    const entries = due.filter(([id]) => !closedIds.current.has(id));
+    await Promise.all(
+      entries.map(async ([id, patch]) => {
+        // Result documents stay in renderer memory; main strips them too,
+        // this only avoids shipping them over IPC on every run.
+        const state = stripResultPatch(patch);
+        if (Object.keys(state).length === 0) return;
+        try {
+          await api.tabs.update(id, { state });
+          saveFailureShown.current = false;
+        } catch {
+          // The tab keeps working in memory; only its saved copy is
+          // behind, so tell the user once per outage, not on every flush.
+          if (saveFailureShown.current) return;
+          saveFailureShown.current = true;
+          notify.error('Tab changes could not be saved');
+        }
+      }),
+    );
+  }, []);
+
+  const scheduleFlush = useCallback(() => {
+    if (flushTimer.current) return;
+    flushTimer.current = setTimeout(() => void flushNow(), DEBOUNCE_MS);
+  }, [flushNow]);
+
   // Every close goes through here. A tab stays listed until the list is read
   // again, so the user can close one that a single click is already replacing:
   // main is asked once, and a tab it no longer has is closed.
-  const closingInMain = useRef(new Map<string, Promise<void>>());
   const closeInMain = useCallback(
     (id: string): Promise<void> => {
       if (closedIds.current.has(id)) return Promise.resolve();
@@ -241,11 +283,14 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
         }
         forgetClosed(id);
       };
-      const started = ask().finally(() => closingInMain.current.delete(id));
+      const started = ask().finally(() => {
+        closingInMain.current.delete(id);
+        if (pendingPatches.current.has(id)) scheduleFlush();
+      });
       closingInMain.current.set(id, started);
       return started;
     },
-    [forgetClosed],
+    [forgetClosed, scheduleFlush],
   );
 
   const activeId = tabs.find((t) => t.isActive)?.id ?? null;
@@ -688,43 +733,6 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
     });
     await api.tabs.setPinned({ id, pinned });
   }, [keepTab]);
-
-  const saveFailureShown = useRef(false);
-  // Sends every pending patch now, dropping the debounce, and resolves once
-  // each save has succeeded or failed. Each `tabs.update` is dispatched
-  // synchronously, so a caller that is about to lose the page (unmount,
-  // `pagehide`) has its edits on the wire before it returns.
-  const flushNow = useCallback(async (): Promise<void> => {
-    if (flushTimer.current) {
-      clearTimeout(flushTimer.current);
-      flushTimer.current = null;
-    }
-    const entries = [...pendingPatches.current.entries()].filter(([id]) => !closedIds.current.has(id));
-    pendingPatches.current.clear();
-    await Promise.all(
-      entries.map(async ([id, patch]) => {
-        // Result documents stay in renderer memory; main strips them too,
-        // this only avoids shipping them over IPC on every run.
-        const state = stripResultPatch(patch);
-        if (Object.keys(state).length === 0) return;
-        try {
-          await api.tabs.update(id, { state });
-          saveFailureShown.current = false;
-        } catch {
-          // The tab keeps working in memory; only its saved copy is
-          // behind, so tell the user once per outage, not on every flush.
-          if (saveFailureShown.current) return;
-          saveFailureShown.current = true;
-          notify.error('Tab changes could not be saved');
-        }
-      }),
-    );
-  }, []);
-
-  const scheduleFlush = useCallback(() => {
-    if (flushTimer.current) return;
-    flushTimer.current = setTimeout(() => void flushNow(), DEBOUNCE_MS);
-  }, [flushNow]);
 
   // Edits still in the debounce would otherwise be lost: on unmount (leaving
   // the Workspace), on `pagehide` (a reload, or the window closing while main

@@ -379,6 +379,40 @@ describe('saves for a tab that is gone', () => {
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
+  /** The tab's pending save falls due while main is still answering its close, as `answer` does. */
+  async function saveDueDuringClose(answer: 'closes' | 'fails') {
+    const s = await mount();
+    const tab = await act(() => s.hook.result.current.openCollection({ ...ns('orders') }));
+    act(() => s.hook.result.current.patchCollectionState(tab.id, runResult));
+    const closeInStore = s.close.getMockImplementation()!;
+    s.close.mockImplementationOnce(async (id) => {
+      await Promise.resolve();
+      const closed = answer === 'closes' ? await closeInStore(id) : null;
+      await flushAll();
+      if (!closed) throw new Error('db busy');
+      return closed;
+    });
+    return { ...s, tab };
+  }
+
+  it('sends no save that falls due while main is closing the tab (#1131)', async () => {
+    const errorSpy = vi.spyOn(notify, 'error');
+    const { hook, update, tab } = await saveDueDuringClose('closes');
+    await act(() => hook.result.current.close(tab.id));
+    await act(() => flushAll());
+
+    expect(savedIds(update)).toEqual([]);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it('saves the edits after all when the close fails (#1131)', async () => {
+    const { hook, update, tab } = await saveDueDuringClose('fails');
+    await act(() => expect(hook.result.current.close(tab.id)).rejects.toThrow('db busy'));
+
+    expect(savedIds(update)).toEqual([]);
+    await waitFor(() => expect(savedIds(update)).toEqual([tab.id]));
+  });
+
   it('still says so when a save for an open tab fails', async () => {
     const errorSpy = vi.spyOn(notify, 'error');
     const { hook, update } = await mount();
