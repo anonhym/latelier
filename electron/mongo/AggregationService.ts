@@ -24,7 +24,7 @@ import { logRecentWriteFailure, type RecentQueryService } from '../services/Rece
 import type { Logger } from '../log.ts';
 import { isWriteStage } from './writeStages.ts';
 import { PROBE_TIMEOUT_MS, QUERY_TIMEOUT_MS, queryBounds } from './timeouts.ts';
-import { EXACT_BSON } from './storedDocument.ts';
+import { documentToShow, RAW_BSON } from './storedDocument.ts';
 
 const COLLECTION_NAME_RE = /^[^$\0][^\0]{0,119}$/;
 const SAMPLE_PER_STAGE = 5;
@@ -191,7 +191,7 @@ export class AggregationService {
         // Exact, because these rows are shown, copied and downloaded: a Long or
         // a whole Double promoted to a JS number would read as an Int32.
         const cursor = coll.aggregate(mainPipeline, {
-          ...EXACT_BSON,
+          ...RAW_BSON,
           allowDiskUse: true,
           ...bounds,
           // One round trip, unless the rows pass the server's 16 MB reply size. One more
@@ -207,7 +207,7 @@ export class AggregationService {
         // Capture durationMs before encoding so the metric reflects the
         // database work, not serialization — matches QueryService.find.
         durationMs = Date.now() - t0;
-        const rows = rawRows.slice(0, limit);
+        const rows = rawRows.slice(0, limit).map(documentToShow);
         rowsJson = ejsonEncodeArrayJson(rows, { maxBytes: MAX_BYTES });
         rowCount = rows.length;
         hasMore = rawRows.length > limit;
@@ -297,11 +297,11 @@ export class AggregationService {
     const bounds = queryBounds(PROBE_TIMEOUT_MS, coll.db.client.options.socketTimeoutMS);
     try {
       const sampleCursor = coll.aggregate([...pipeline, { $limit: limit }], {
-        ...EXACT_BSON,
+        ...RAW_BSON,
         allowDiskUse: true,
         ...bounds,
       });
-      const sampleDocs = await sampleCursor.toArray();
+      const sampleDocs = (await sampleCursor.toArray()).map(documentToShow);
       const sample = ejsonEncodeArray(sampleDocs, false);
 
       let count: number | undefined;
@@ -612,12 +612,12 @@ export class AggregationService {
       facet[`sample_${stage.id}`] = [...cumulative, { $limit: SAMPLE_PER_STAGE }];
     }
     const cursor = coll.aggregate([{ $facet: facet }], {
-      ...EXACT_BSON,
+      ...RAW_BSON,
       allowDiskUse: true,
       ...bounds,
       signal,
     });
-    const arr = (await cursor.toArray()) as [Record<string, Document[]>] | [];
+    const arr = (await cursor.toArray()).map(documentToShow) as [Record<string, Document[]>] | [];
     const row = arr[0] ?? {};
     const stageCounts: Record<number, number> = {};
     const stageSamples: Record<number, unknown[]> = {};
@@ -661,12 +661,12 @@ export class AggregationService {
       }
       try {
         const sampleCursor = coll.aggregate([...cumulative, { $limit: SAMPLE_PER_STAGE }], {
-          ...EXACT_BSON,
+          ...RAW_BSON,
           allowDiskUse: true,
           ...bounds,
           signal,
         });
-        const sampleDocs = await boundEveryBatch(sampleCursor, bounds).toArray();
+        const sampleDocs = (await boundEveryBatch(sampleCursor, bounds).toArray()).map(documentToShow);
         stageSamples[stage.id] = ejsonEncodeArray(sampleDocs, false);
       } catch {
         stageSamples[stage.id] = [];

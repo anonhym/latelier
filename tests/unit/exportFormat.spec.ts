@@ -384,3 +384,12 @@ describe('relaxed export keeps numbers past 2^53 exact', () => {
     expect(doc.i).not.toBeInstanceOf(Int32);
   });
 });
+
+describe('a date outside the range of a JS Date', () => {
+  const doc = { _id: 1, d: { $date: { $numberLong: '9223372036854775807' } }, list: [{ $date: { $numberLong: '-8640000000000001' } }] };
+
+  it.each([true, false])('is exported with its stored number (relaxed: %s)', (relaxed) => {
+    expect(JSON.parse(serializeJsonl([doc], relaxed))).toEqual(doc);
+    expect(JSON.parse(serializeJsonArray([doc], relaxed))).toEqual([doc]);
+  });
+});

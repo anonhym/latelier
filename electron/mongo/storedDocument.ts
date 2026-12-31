@@ -89,6 +89,42 @@ export function documentFrom(bytes: Uint8Array): Document {
   throw new SystemError('INTERNAL', 'This document holds a value that cannot be written back exactly.');
 }
 
+const isLostDate = (v: unknown): boolean => v instanceof Date && Number.isNaN(v.getTime());
+
+const isContainer = (v: unknown): v is Record<string, unknown> =>
+  Array.isArray(v) || (typeof v === 'object' && v !== null && Object.getPrototypeOf(v) === Object.prototype);
+
+/** Whether `restoreDates` has work to do: only a saving, for nearly every document has none. */
+const holdsLostDate = (v: unknown): boolean =>
+  isLostDate(v) || (isContainer(v) && Object.values(v).some(holdsLostDate));
+
+function restoreDates(container: Record<string, unknown>, bytes: Uint8Array): void {
+  for (const { name, value } of elementsOf(bytes)) {
+    const read = container[name];
+    if (isLostDate(read)) {
+      container[name] = { $date: { $numberLong: Buffer.from(value).readBigInt64LE().toString() } };
+    } else if (isContainer(read)) {
+      restoreDates(read, value);
+    }
+  }
+}
+
+/**
+ * A document to show, copy or export, from the bytes of a `RAW_BSON` read: what
+ * a read under `EXACT_BSON` gives, except for a date outside JavaScript's
+ * range. The driver makes an Invalid Date of that one, and its number is gone;
+ * here it is the canonical Extended JSON of the stored date, which every EJSON
+ * writer passes through. Never write one back: it would be stored as an object.
+ *
+ * A date inside a DBRef's extra fields or a Code's scope is not reached.
+ */
+export function documentToShow(raw: Document): Document {
+  const bytes = asBytes(raw);
+  const doc = deserialize(bytes, EXACT_BSON);
+  if (holdsLostDate(doc)) restoreDates(doc, bytes);
+  return doc;
+}
+
 export const idOf = (doc: Document): unknown => (doc instanceof Map ? doc.get('_id') : doc._id);
 
 /** A type-exact key for a document's `_id`: `1`, `1.0` and `"1"` are three keys. */
