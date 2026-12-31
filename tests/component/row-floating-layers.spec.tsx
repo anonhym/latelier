@@ -30,7 +30,7 @@ function TooltipButton() {
 
 function FullValue({ initial = false }: { initial?: boolean }) {
   const [opened, setOpened] = React.useState(initial);
-  return <FullValuePopover display="hello" isString opened={opened} onChange={setOpened} visible />;
+  return <FullValuePopover display="hello" copyText="hello" isString opened={opened} onChange={setOpened} visible />;
 }
 
 // A steady scroll mounts rows on every frame. State set while a row mounts
