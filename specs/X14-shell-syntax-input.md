@@ -130,6 +130,7 @@ raised. It is also what preserves line breaks and indentation, which §4 needs.
 | --- | --- |
 | `/^acme/i` | `{"$regularExpression":{"pattern":"^acme","options":"i"}}` |
 | unquoted / single-quoted keys | double-quoted keys |
+| unquoted field paths, `a.b` or `items.0.sku` | `"a.b"`, `"items.0.sku"` |
 | single-quoted strings | double-quoted, escapes normalised |
 | trailing commas in objects and arrays | removed |
 | `ObjectId("…")` | `{"$oid":"…"}` |
@@ -160,6 +161,13 @@ it looking correct. The accepted flags are `i`, `m`, `s`, `u`, as an allowlist
 rather than a denylist — `d` and `v` are unparseable at the module's
 `ecmaVersion` today, and a denylist would silently start accepting them the day
 that changes.
+
+**A field path needs no quotes.** `{ a.b: 1 }` is not JavaScript, and mongosh
+refuses it; this application accepts it because it is how a MongoDB field path
+reads. It is recognised by the parser, only where a key is expected, so strings and
+regexes are untouched. The segments must touch (`a . b` is
+refused), and `a.b` with no `:` or in a value position stays refused. `$[]` and
+`$[name]` segments still need quotes.
 
 **No document check.** Whether the result is an object, an array or a scalar is
 not this module's concern — that rule lives in `isEjsonDocument` and stays
@@ -305,6 +313,8 @@ main process, and it is pure JavaScript with no Node built-ins, so
 - Valid Canonical EJSON returns `unchanged`, including nested documents,
   arrays, and every EJSON sentinel. No text is returned for this case.
 - Each row of §1's table converts to the exact output text stated.
+- `{ a.b: 1 }` repairs to `{ "a.b": 1 }`, and an array index keeps its digits
+  (`items.10` is not `items.1`).
 - `NumberLong("9007199254740993")`, `NumberLong(9007199254740993)`, and a
   bare `9007199254740993` literal all keep every digit. **Asserted on the
   output string.** A test that parses the result reintroduces the double

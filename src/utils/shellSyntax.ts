@@ -1,4 +1,4 @@
-import { parseExpressionAt, type AnyNode, type Expression } from 'acorn';
+import { Parser, tokTypes, type AnyNode, type Expression, type Identifier, type TokenType } from 'acorn';
 import { isEjsonDocument } from './ejson';
 
 /**
@@ -56,6 +56,64 @@ const NODE_LABELS: Record<string, string> = {
   AssignmentExpression: 'an assignment',
 };
 
+/** The acorn internals the plugin below reads; its typings declare none of them. */
+interface PropertyNameParser {
+  type: TokenType;
+  value: unknown;
+  input: string;
+  start: number;
+  end: number;
+  lastTokEnd: number;
+  next(): void;
+  unexpected(): never;
+  parsePropertyName(prop: unknown): AnyNode;
+}
+
+/**
+ * Reads an unquoted `a.b.0` as one field name. JavaScript refuses it, but it is
+ * how a MongoDB field path is written, so the query inputs accept it. Done in the
+ * parser rather than on the text, so strings and regexes are never
+ * touched. The segments must be touching: `a . b` is still refused.
+ */
+const DottedKeyParser = Parser.extend((Base) => {
+  const basePrototype = Base.prototype as unknown as PropertyNameParser;
+  class DottedKeys extends Base {
+    parsePropertyName(prop: { computed: boolean }): AnyNode {
+      const self = this as unknown as PropertyNameParser;
+      const key = basePrototype.parsePropertyName.call(self, prop) as Identifier;
+      if (prop.computed || key.type !== 'Identifier') return key;
+
+      let end = key.end;
+      let path = key.name;
+      while (self.start === end) {
+        const raw = self.input.slice(self.start, self.end);
+        if (self.type === tokTypes.dot) {
+          self.next();
+          // A reserved word (`a.default`) is an ordinary field name here.
+          const isWord = self.type === tokTypes.name || self.type.keyword !== undefined;
+          if (!isWord || self.start !== end + 1) self.unexpected();
+          path += `.${String(self.value)}`;
+        } else if (self.type === tokTypes.num && /^\.\d+$/.test(raw)) {
+          // An array index: `.0` is one number token. The digits are copied, never
+          // the value, which would turn `.10` into `.1`.
+          path += raw;
+        } else {
+          break;
+        }
+        self.next();
+        end = self.lastTokEnd;
+      }
+      if (path === key.name) return key;
+      // Only a `field: value` pair: `{a.b}` and `{a.b() {}}` stay syntax errors.
+      if (self.type !== tokTypes.colon) self.unexpected();
+      key.name = path;
+      key.end = end;
+      return key;
+    }
+  }
+  return DottedKeys;
+});
+
 /**
  * Drop the `(line:column)` acorn appends to its own parse errors.
  *
@@ -109,7 +167,7 @@ export function repairToCanonicalEjson(text: string): RepairOutcome {
   let root: Expression;
   try {
     // Stryker disable next-line ObjectLiteral: the installed acorn version defaults to ecmaVersion 2020 when the option is omitted (verified with node: parseExpressionAt(text, 0, {}) throws/parses identically to passing `{ ecmaVersion: 2020 }` explicitly) — acorn only warns that omitting it will stop being allowed in a future release, it does not yet parse differently.
-    root = parseExpressionAt(text, 0, { ecmaVersion: 2020 });
+    root = DottedKeyParser.parseExpressionAt(text, 0, { ecmaVersion: 2020 });
   } catch (e) {
     const err = e as { message?: string; pos?: number };
     return {
