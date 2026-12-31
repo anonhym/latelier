@@ -682,6 +682,23 @@ describe('renderer walkRevive — __proto__ field regression', () => {
   });
 });
 
+// bson writes a stored date JavaScript cannot hold as "NaN", which its own
+// parser then refuses: opening such a document in the editor threw (#1098).
+describe('renderer ejsonParse — a date out of the JavaScript range', () => {
+  it('reads back what bson writes for one, and writes the same text again', () => {
+    const wire = ejsonStringify({ at: new Date(Number.NaN), n: new Int32(1) });
+    expect(wire).toBe('{"at":{"$date":{"$numberLong":"NaN"}},"n":{"$numberInt":"1"}}');
+    const parsed = ejsonParseRenderer<{ at: Date }>(wire);
+    expect(parsed.at).toBeInstanceOf(Date);
+    expect(parsed.at.getTime()).toBeNaN();
+    expect(ejsonStringify(parsed)).toBe(wire);
+  });
+
+  it.each(['{"a":{"$date":{"$numberLong":"x"}}}', '{"a":{"$numberLong":"NaN"}}'])('still refuses %s', (text) => {
+    expect(() => ejsonParseRenderer(text)).toThrow();
+  });
+});
+
 describe('renderer isValidEjson / isPlainDocument', () => {
   it('isValidEjson returns false, not just non-true, for invalid text', () => {
     expect(isValidEjsonRenderer('{ not json')).toBe(false);
