@@ -69,6 +69,7 @@ describe('stored records', () => {
     const name = migrationCopyName('latelier.db', 29, (n) => foreign.includes(n));
     expect(name).toBe('latelier.db.v29-3.bak');
     expect(parseCopyNames(JSON.stringify([name]))).toEqual([name]);
+    expect(parseCopyNames('["latelier.db.v29-12.bak"]')).toEqual(['latelier.db.v29-12.bak']);
   });
 
   it.each([
