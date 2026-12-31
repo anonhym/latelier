@@ -10,6 +10,10 @@ const jsonOf = (node: FilterNode): unknown => {
 const operandOf = (value: unknown): unknown =>
   (jsonOf(literalEquals(['a.b'], value)) as { $expr: { $eq: unknown[] } }).$expr.$eq[1];
 
+const keyAt = (field: string, at = '$$at'): unknown => ({
+  $cond: [{ $eq: [{ $type: at }, 'object'] }, { $getField: { field, input: at } }, '$$REMOVE'],
+});
+
 describe('literalSegments', () => {
   it('returns the names only when one holds a dot of its own', () => {
     expect(literalSegments(['a.b'])).toEqual(['a.b']);
@@ -24,9 +28,9 @@ describe('literalEquals', () => {
     expect(jsonOf(literalEquals(['a.b'], 1))).toEqual({ $expr: { $eq: [{ $getField: 'a.b' }, 1] } });
   });
 
-  it('nests one $getField per name', () => {
-    expect(jsonOf(literalEquals(['x', 'a.b'], 1))).toEqual({
-      $expr: { $eq: [{ $getField: { field: 'a.b', input: { $getField: 'x' } } }, 1] },
+  it('steps into each name below only where the document holds an object', () => {
+    expect(jsonOf(literalEquals(['x', 'y', 'a.b'], 1))).toEqual({
+      $expr: { $eq: [{ $let: { vars: { at: { $let: { vars: { at: { $getField: 'x' } }, in: keyAt('y') } } }, in: keyAt('a.b') } }, 1] },
     });
   });
 
@@ -35,11 +39,15 @@ describe('literalEquals', () => {
   });
 
   it.each(['0', '7', '10', '999999999'])('reads %s as an array index, or a key where the value is no array', (name) => {
-    const input = { $getField: 'a.b' };
     expect(jsonOf(literalEquals(['a.b', name], 1))).toEqual({
       $expr: {
         $eq: [
-          { $cond: [{ $isArray: [input] }, { $arrayElemAt: [input, Number(name)] }, { $getField: { field: name, input } }] },
+          {
+            $let: {
+              vars: { at: { $getField: 'a.b' } },
+              in: { $cond: [{ $isArray: ['$$at'] }, { $arrayElemAt: ['$$at', Number(name)] }, keyAt(name)] },
+            },
+          },
           1,
         ],
       },
@@ -48,7 +56,7 @@ describe('literalEquals', () => {
 
   it.each(['01', '1a', 'a1', '1234567890', ''])('reads %j as a key only', (name) => {
     expect(jsonOf(literalEquals(['a.b', name], 1))).toEqual({
-      $expr: { $eq: [{ $getField: { field: name, input: { $getField: 'a.b' } } }, 1] },
+      $expr: { $eq: [{ $let: { vars: { at: { $getField: 'a.b' } }, in: keyAt(name) } }, 1] },
     });
   });
 
@@ -67,30 +75,6 @@ describe('literalEquals', () => {
   });
 });
 
-describe('literalEquals with null below another field', () => {
-  it('also requires the parent not to be null itself', () => {
-    expect(jsonOf(literalEquals(['x', 'a.b'], null))).toEqual({
-      $expr: {
-        $and: [
-          { $eq: [{ $getField: { field: 'a.b', input: { $getField: 'x' } } }, null] },
-          { $ne: [{ $type: { $getField: 'x' } }, 'null'] },
-        ],
-      },
-    });
-    // The parent is everything above the last name, not just the first one.
-    const parent = { $getField: { field: 'y', input: { $getField: 'x' } } };
-    expect(jsonOf(literalEquals(['x', 'y', 'a.b'], null))).toEqual({
-      $expr: {
-        $and: [
-          { $eq: [{ $getField: { field: 'a.b', input: parent } }, null] },
-          { $ne: [{ $type: parent }, 'null'] },
-        ],
-      },
-    });
-    expect(jsonOf(literalEquals(['a.b'], null))).toEqual({ $expr: { $eq: [{ $getField: 'a.b' }, null] } });
-  });
-});
-
 describe('existsNode', () => {
   const plain = { kind: 'cond', field: 'a.b', op: '$exists', valType: 'boolean', value: 'true' };
   const literal = { $expr: { $ne: [{ $type: { $getField: 'a.b' } }, 'missing'] } };
@@ -104,17 +88,16 @@ describe('existsNode', () => {
   });
 
   it('looks in every array element, or the one object, at each level above the name', () => {
-    const items = { $getField: 'items' };
     expect(jsonOf(existsNode('items.q.r', [['items', 'q.r']]))).toEqual({
       $expr: {
-        $anyElementTrue: {
-          $map: {
-            input: { $cond: [{ $isArray: [items] }, items, [items]] },
-            in: {
-              $and: [
-                { $eq: [{ $type: '$$this' }, 'object'] },
-                { $ne: [{ $type: { $getField: { field: 'q.r', input: '$$this' } } }, 'missing'] },
-              ],
+        $let: {
+          vars: { at: { $getField: 'items' } },
+          in: {
+            $anyElementTrue: {
+              $map: {
+                input: { $cond: [{ $isArray: ['$$at'] }, '$$at', ['$$at']] },
+                in: { $ne: [{ $type: keyAt('q.r', '$$this') }, 'missing'] },
+              },
             },
           },
         },

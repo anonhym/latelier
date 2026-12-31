@@ -85,6 +85,7 @@ describe('a filter on a field whose name holds a dot', () => {
   it('reads a number as an index or a key, whichever the document has, and errors on neither', async () => {
     expect(await ids(literalEquals(['a.b', 'l', '0'], 10))).toEqual(['object', 'digitKey']);
     expect(await ids(literalEquals(['a.b', 'l', '1', 'q'], 1))).toEqual(['object']);
+    expect(await ids(literalEquals(['a.b', 'l', '0', 'z.z'], 1))).toEqual([]);
     expect(await ids(literalEquals(['x', '1', 'a.b'], 1))).toEqual(['inArray']);
   });
 

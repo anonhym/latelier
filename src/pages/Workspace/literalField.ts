@@ -21,14 +21,28 @@ function getField(name: string, input?: Expr): Expr {
 const ARRAY_INDEX = /^(0|[1-9]\d{0,8})$/;
 
 /**
+ * The field `name` of the variable `at`, missing when that is not an object.
+ * MongoDB documents an error for `$getField` on a scalar or an array, and one
+ * such document would fail the whole query; on null it gives null, which would
+ * read as a field that holds null.
+ */
+function keyOf(at: string, name: string): Expr {
+  return { $cond: [{ $eq: [{ $type: at }, 'object'] }, getField(name, at), '$$REMOVE'] };
+}
+
+/**
  * One step down from `input`. A numeric segment is an array index or an object
- * key, depending on what the document holds there, as in a query path. The
- * guard is needed: `$arrayElemAt` on a non-array fails the whole query.
+ * key, depending on what the document holds there, as in a query path.
  */
 function step(input: Expr, name: string): Expr {
-  if (!ARRAY_INDEX.test(name)) return getField(name, input);
+  const key = keyOf('$$at', name);
   return {
-    $cond: [{ $isArray: [input] }, { $arrayElemAt: [input, Number(name)] }, getField(name, input)],
+    $let: {
+      vars: { at: input },
+      in: ARRAY_INDEX.test(name)
+        ? { $cond: [{ $isArray: ['$$at'] }, { $arrayElemAt: ['$$at', Number(name)] }, key] }
+        : key,
+    },
   };
 }
 
@@ -51,24 +65,26 @@ function exprNode(expr: Expr): RawNode {
 
 /** The field at `names`, a position in one document, equals `value`. */
 export function literalEquals(names: readonly string[], value: unknown): RawNode {
-  const at = ([first, ...rest]: readonly string[]) => rest.reduce<Expr>((input, name) => step(input, name), getField(first));
-  const equals = { $eq: [at(names), operand(value)] };
-  if (value !== null || names.length === 1) return exprNode(equals);
-  // `$getField` on null gives null too, so a null parent would match as if it held the field.
-  return exprNode({ $and: [equals, { $ne: [{ $type: at(names.slice(0, -1)) }, 'null'] }] });
+  const [first, ...rest] = names;
+  const field = rest.reduce<Expr>((input, name) => step(input, name), getField(first));
+  return exprNode({ $eq: [field, operand(value)] });
 }
 
-function existsIn(input: Expr | undefined, names: readonly string[]): Expr {
-  const [name, ...rest] = names;
-  const field = getField(name, input);
+/** Whether `field` holds a value at `rest`, the names below it. */
+function present(field: Expr, rest: readonly string[]): Expr {
   if (rest.length === 0) return { $ne: [{ $type: field }, 'missing'] };
-  // A schema path crosses arrays without an index, so every element is looked
-  // in. `$getField` on null gives null, not missing, hence the object check.
+  const [next, ...below] = rest;
+  // A schema path crosses arrays without an index, so every element is looked in.
   return {
-    $anyElementTrue: {
-      $map: {
-        input: { $cond: [{ $isArray: [field] }, field, [field]] },
-        in: { $and: [{ $eq: [{ $type: '$$this' }, 'object'] }, existsIn('$$this', rest)] },
+    $let: {
+      vars: { at: field },
+      in: {
+        $anyElementTrue: {
+          $map: {
+            input: { $cond: [{ $isArray: ['$$at'] }, '$$at', ['$$at']] },
+            in: present(keyOf('$$this', next), below),
+          },
+        },
       },
     },
   };
@@ -82,6 +98,6 @@ function existsIn(input: Expr | undefined, names: readonly string[]): Expr {
 export function existsNode(path: string, segmentations?: readonly string[][]): FilterNode {
   const plain: CondNode = { kind: 'cond', field: path, op: '$exists', valType: 'boolean', value: 'true' };
   if (!segmentations) return plain;
-  const nodes = segmentations.map((names) => (literalSegments(names) ? exprNode(existsIn(undefined, names)) : plain));
+  const nodes = segmentations.map((names) => (literalSegments(names) ? exprNode(present(getField(names[0]), names.slice(1))) : plain));
   return nodes.length === 1 ? nodes[0] : { kind: 'group', logic: '$or', children: nodes };
 }
