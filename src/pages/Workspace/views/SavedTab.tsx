@@ -19,26 +19,27 @@ const KIND_LABEL: Record<SavedKind, string> = {
   script: 'Script',
 };
 
-// Stable, so it runs once per mount: an inline ref would refocus on every render.
-const focusOnMount = (el: HTMLInputElement | null) => el?.focus();
+/** What the list holds: one collection's queries and pipelines, or a Connection's Saved Scripts (W20 §3.3). */
+type SavedTabScope =
+  | { scripts?: false; dbName: string; collection: string; onRunHere: (saved: SavedQuery) => void }
+  | { scripts: true; dbName?: undefined; collection?: undefined; onRunHere?: undefined };
 
-interface SavedTabProps {
+type SavedTabProps = SavedTabScope & {
   connectionId: string;
-  dbName: string;
-  collection: string;
   refreshKey?: number;
-  onRunHere: (saved: SavedQuery) => void;
   /**
-   * Opens a saved aggregation or script as its own top-level workspace tab.
-   * Those kinds don't share a runtime surface with the Documents view, so
-   * they can't run in place the way a find query does.
+   * Opens a saved aggregation or script in a tab. Those kinds don't share a
+   * runtime surface with the Documents view, so they can't run in place the
+   * way a find query does.
    */
   onOpenInTab: (saved: SavedQuerySummary) => void;
   /** The tab this list sits in, whose palette rename requests it takes. */
   tabId?: string;
   /** Called once a rename has landed, with the stored name. */
   onRenamed?: (saved: SavedQuerySummary, name: string) => void;
-}
+  /** Called once a delete has landed. */
+  onDeleted?: (saved: SavedQuerySummary) => void;
+};
 
 interface Editing {
   id: string;
@@ -49,6 +50,7 @@ interface Editing {
 
 export function SavedTab({
   connectionId,
+  scripts,
   dbName,
   collection,
   refreshKey,
@@ -56,7 +58,10 @@ export function SavedTab({
   onOpenInTab,
   tabId,
   onRenamed,
+  onDeleted,
 }: SavedTabProps) {
+  const noun = scripts ? 'script' : 'query';
+  const nouns = scripts ? 'scripts' : 'queries';
   const timeZone = useTimeZone();
   const T = themeVars;
   const [items, setItems] = React.useState<SavedQuerySummary[]>([]);
@@ -78,17 +83,17 @@ export function SavedTab({
     setLoading(true);
     setErr(null);
     try {
-      const list = await api.saved.list({ connectionId, dbName, collection });
+      const list = await api.saved.list(scripts ? { connectionId, kind: 'script' } : { connectionId, dbName, collection });
       setItems(list);
       setLoaded(true);
     } catch (e) {
-      setErr(getErrorMessage(e, 'Failed to load saved queries'));
+      setErr(getErrorMessage(e, `Failed to load saved ${nouns}`));
       // A rename asked of a list that could not load is dropped, not kept for a later Refresh.
       if (tabId) consumeSavedRename(tabId);
     } finally {
       setLoading(false);
     }
-  }, [connectionId, dbName, collection, tabId]);
+  }, [connectionId, scripts, nouns, dbName, collection, tabId]);
 
   React.useEffect(() => {
     queueMicrotask(() => { void load(); });
@@ -99,6 +104,9 @@ export function SavedTab({
 
   // Closing the input hands the focus back to the name it replaced, once that is rendered.
   const listRef = React.useRef<HTMLDivElement>(null);
+  const searchRef = React.useRef<HTMLInputElement>(null);
+  // The popover opens on the search box, so the list is under the keyboard at once.
+  React.useEffect(() => searchRef.current?.focus(), []);
   const refocusRef = React.useRef<string | null>(null);
   const stopEditing = (id: string) => {
     refocusRef.current = id;
@@ -129,14 +137,14 @@ export function SavedTab({
     relistedRef.current = false;
     consumeSavedRename(tabId);
     if (!target) {
-      notify.info('That saved query no longer exists.');
+      notify.info(`That saved ${noun} no longer exists.`);
       return;
     }
     // The request comes from outside React (the palette's store) and may be
     // waiting when this list mounts, so it lands here, once.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     startRename(target);
-  }, [tabId, renameRequest, loaded, loading, items, load]);
+  }, [tabId, renameRequest, loaded, loading, items, load, noun]);
 
   // W09 §8: Enter submits, Escape cancels, a taken name keeps the input open.
   const commitRename = async () => {
@@ -156,7 +164,7 @@ export function SavedTab({
     } catch (e) {
       const error =
         isIpcError(e) && e.code === 'CONFLICT'
-          ? `“${name}” is already saved on ${collection}.`
+          ? `“${name}” is already saved on ${collection ?? 'this connection'}.`
           : getErrorMessage(e, 'Rename failed');
       setEditing((cur) => (cur?.id === item.id ? { ...cur, saving: false, error } : cur));
     }
@@ -169,7 +177,7 @@ export function SavedTab({
     }
     try {
       const full = await api.saved.get({ id: summary.id });
-      onRunHere(full);
+      onRunHere?.(full);
     } catch (e) {
       setErr(getErrorMessage(e, 'Failed to load query'));
     }
@@ -213,6 +221,10 @@ export function SavedTab({
     try {
       await api.saved.delete({ id: target.id });
       setItems((prev) => prev.filter((i) => i.id !== target.id));
+      // The button the dialog would hand the focus back to went with its row; on
+      // the page body, Escape would no longer reach the popover this list sits in.
+      searchRef.current?.focus();
+      onDeleted?.(target);
     } catch (e) {
       setErr(getErrorMessage(e, 'Failed to delete'));
     } finally {
@@ -236,7 +248,7 @@ export function SavedTab({
         c={T.textMuted}
         style={{ letterSpacing: 0.6, textTransform: 'uppercase' }}
       >
-        <span style={{ flex: 1 }}>Saved · {collection}</span>
+        <span style={{ flex: 1 }}>{scripts ? 'Saved scripts' : `Saved · ${collection}`}</span>
         <SubmitButton
           variant="default"
           size="compact-xs"
@@ -246,7 +258,7 @@ export function SavedTab({
           c={loading ? undefined : T.textMuted}
           onClick={() => void load()}
           submitting={loading}
-          aria-label="Refresh saved queries"
+          aria-label={`Refresh saved ${nouns}`}
         >
           Refresh
         </SubmitButton>
@@ -256,11 +268,10 @@ export function SavedTab({
         size="xs"
         mx={10}
         mb={6}
-        // The popover opens on this box, so the list is under the keyboard at once.
-        ref={focusOnMount}
+        ref={searchRef}
         leftSection={I.search}
-        placeholder="Search saved queries"
-        aria-label="Search saved queries"
+        placeholder={`Search saved ${nouns}`}
+        aria-label={`Search saved ${nouns}`}
         value={search}
         onChange={(e) => {
           setSearch(e.currentTarget.value);
@@ -289,7 +300,7 @@ export function SavedTab({
 
       {!loading && !err && items.length > 0 && rows.length === 0 && (
         <Text fz={T.fsSm} c={T.textMuted} px={10} pt={4} pb={10}>
-          No saved query matches this search.
+          No saved {noun} matches this search.
         </Text>
       )}
 
@@ -311,12 +322,14 @@ export function SavedTab({
           {/* Kind label. `Badge` with this size/variant/color is the
               existing small-badge pattern in this file's siblings
               (ColumnChooser, PreviewPicker, QueryBar's advanced-count
-              badge) — reused rather than hand-rolled, since SavedTab now
-              lists every kind and needs to tell a find, an aggregation
-              and a script apart at a glance. */}
-          <Badge size="xs" variant="light" color="violet" style={{ flexShrink: 0 }}>
-            {KIND_LABEL[item.kind]}
-          </Badge>
+              badge) — reused rather than hand-rolled, since a collection's
+              list mixes finds and aggregations and has to tell them apart
+              at a glance. A list of scripts holds one kind. */}
+          {!scripts && (
+            <Badge size="xs" variant="light" color="violet" style={{ flexShrink: 0 }}>
+              {KIND_LABEL[item.kind]}
+            </Badge>
+          )}
           <Box style={{ flex: 1, overflow: 'hidden' }}>
             {editing?.id === item.id ? (
               <TextInput

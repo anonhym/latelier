@@ -457,7 +457,7 @@ Recency is a tie-break inside a class, never a class of its own once a query is 
 | All         | every kind, grouped                                                 |
 | Collections | Collection and Database objects                                     |
 | Actions     | commands, and nothing else                                          |
-| Saved       | saved queries and saved pipelines                                   |
+| Saved       | saved queries, saved pipelines and Saved Scripts                    |
 | Tabs        | open tabs                                                           |
 
 Connection objects appear in All only.
@@ -476,7 +476,7 @@ Connection objects appear in All only.
 
 - **Search row.** A search icon, the input (placeholder `Search collections, actions, tabs…`) and an `esc` key cap at the right.
 - **Scope row.** The five scopes as tabs, the selected one in the accent colour. Once a query is typed, each scope but All shows its match count after its name; with an empty query no count is shown. At the right of the row, on an empty query, the hint `Tab to switch scope`. Scope tabs carry `tabIndex={-1}`: a click selects them, the input keeps focus.
-- **Rows.** A kind icon (collection, database, connection, tab, saved, command), the title with matched characters emphasised, a muted subtitle on the same line (a collection's Connection name, a Connection's host, a tab's `<db> · <Connection>`, a saved item's namespace), and at the right either the command's shortcut as a key cap or a tag naming the row: `Recent` for a recent row, `Collection` and `Connection` for those kinds under RECENT, `Open tab` for a tab, `Query` or `Pipeline` for a saved item.
+- **Rows.** A kind icon (collection, database, connection, tab, saved, command), the title with matched characters emphasised, a muted subtitle on the same line (a collection's Connection name, a Connection's host, a tab's `<db> · <Connection>`, a saved item's namespace, a Saved Script's Connection name), and at the right either the command's shortcut as a key cap or a tag naming the row: `Recent` for a recent row, `Collection` and `Connection` for those kinds under RECENT, `Open tab` for a tab, `Query`, `Pipeline` or `Script` for a saved item.
 - **Show more.** In All, the line under a capped kind reads `Show <n> more collections` (`… more saved`, `… more tabs`), in the accent colour.
 - **Row limit line.** Under a scope's list, fixed outside the scrolling area: `Showing the best 50 · keep typing to narrow <n> more`.
 - **Footer.** A bar of key hints for the highlighted row, changing with the state:
@@ -591,7 +591,7 @@ Each action calls the handler the same control calls elsewhere in the app; none 
 **Objects.**
 
 - **Tabs.** One object per open tab, named as its tab is. Registered by `Workspace.tsx`, which owns the tab list.
-- **Saved.** One object per saved query and saved pipeline of the focused Connection, read with `api.saved.list` when the palette opens and again when a save, rename or delete lands. The subtitle is the namespace.
+- **Saved.** One object per saved query, saved pipeline and Saved Script ([W20 §6](./W20-saved-scripts.md)) of the focused Connection, read with `api.saved.list` when the palette opens and again when a save, rename or delete lands. The subtitle is the namespace, or the Connection's name for a Saved Script, which has none.
 - **Databases.** One object per database of each Open Connection, from the navigator's cache.
 - **Collections of every Open Connection.** v1 lists the focused Connection's collections only. v2 lists those of every Connection that is connected, with the Connection's name as the subtitle; a Connection that is not connected still contributes nothing, as [X16](./X16-multi-connection.md) §4.2 requires. The palette asks a server for nothing on their behalf: the sweep stays what it is in v1, for the focused Connection only, and another connected Connection contributes the collections the navigator has already listed for it. Focusing that Connection sweeps it, as today.
 
@@ -619,10 +619,10 @@ The app builds queries with the builder; the palette does not take typed filter 
   - The condition is **appended** with `andAtRoot`, as one step of the builder's undo history. The filter already on the tab is kept, so there is no unsaved-edits question to ask.
   - The field list comes from the schema-sample cache the field suggestions already use. An uncached collection is sampled once; the step shows a loading row until it lands and `No fields sampled` when the sample is empty or fails. The starter rows are listed either way.
   - Nothing runs. The user fills in the value and runs the query as usual.
-- **Run** (Saved action) opens a saved query or pipeline and runs it. **Open** only loads it.
+- **Run** (Saved action) opens a saved query, pipeline or script and runs it. **Open** only loads it. A script runs through its tab's own Run, confirmation included, and one open with unsaved changes is shown instead of run ([W20 §6](./W20-saved-scripts.md)).
 - **Pasted `_id`** — §13.2.
 
-Only finds and aggregations run from the palette. No action here writes to a collection without the dialog that guards it elsewhere.
+Only finds, aggregations and Saved Scripts run from the palette. No action here writes to a collection without the dialog that guards it elsewhere.
 
 ### 13.7 Performance
 
@@ -736,7 +736,7 @@ Each step ships on its own and leaves the palette working. Two things come befor
 - **`⌘P`** is free. The application menu (`electron/security/appMenu.ts`) has no Print item and no item bound to it, the only `globalShortcut` is a development-only reset, and nothing in the renderer listens for it.
 - **Disconnect** lives in `Workspace.tsx`'s `useConnectionDialogs`, which asks first when the Connection has open tabs. Connection objects register above `<Routes>`, so the action travels as a `disconnectConnectionId` route intent, the way open, edit and delete already do, and reaches that same handler and dialog.
 - **Initials against word starts.** Word start stays the stronger class (§13.2). A collection with a word starting with the query, such as `reports.sorted` for `so`, lists above `shop.orders`; recency breaks ties only inside a class.
-- **Saved `Rename…`.** No dialog: it opens the collection's tab on Documents with its Saved list showing, and puts the entry in that list's own inline rename input (W09 §8). An open pipeline tab of that saved pipeline takes the new name. On a Connection that is not connected it says to connect first, as Export… does.
+- **Saved `Rename…`.** No dialog: it opens the collection's tab on Documents with its Saved list showing, and puts the entry in that list's own inline rename input (W09 §8). An open pipeline tab of that saved pipeline takes the new name. For a Saved Script it opens the script and its Saved scripts list instead (W20 §6). On a Connection that is not connected it says to connect first, as Export… does.
 - **Kind order in All.** Fixed, as the artboards draw it (§13.2, "Group order on a typed query"), so the layout does not reshuffle between keystrokes.
 - **Additions from the design review.** The footer key hints, the scope counts, the verb line, the row tags and the Connections-only state were not in the first draft; the review kept them (§13.3, "Agreed design").
 - **Reveal in navigator** for a database: `DbCollectionNavigator`'s reveal request accepts a database on its own, which it expands, scrolls to and focuses. The request lives in `Workspace.tsx`, so the palette and the tab menu share it. `reveal` is not a verb (§13.4), like `create`: under `open` it would list every database.

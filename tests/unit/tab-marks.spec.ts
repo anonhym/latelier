@@ -13,6 +13,13 @@ describe('tabUnsaved', () => {
     expect(tabUnsaved(coll({}))).toBe(false);
     expect(tabUnsaved(script)).toBe(false);
   });
+
+  it('is true for a script that differs from its Saved Script', () => {
+    const linked = (source: string) =>
+      ({ kind: 'script', state: { title: 'A', source, savedId: 's', stored: { name: 'A', source: '1' } } }) as unknown as WorkspaceTab;
+    expect(tabUnsaved(linked('1'))).toBe(false);
+    expect(tabUnsaved(linked('2'))).toBe(true);
+  });
 });
 
 describe('tabAgentSeeded', () => {

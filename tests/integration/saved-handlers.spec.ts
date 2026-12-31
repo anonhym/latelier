@@ -10,7 +10,7 @@ import { createRouter } from '../../electron/ipc/router';
 import { registerSavedChannels } from '../../electron/ipc/handlers/saved';
 import { SavedQueryRepo } from '../../electron/db/repositories/SavedQueryRepo';
 import { SavedQueryService } from '../../electron/services/SavedQueryService';
-import { createTempDb, insertConnectionRow, type TempDb, createTempCipher } from '../helpers/db';
+import { createTempDb, insertConnectionRow, type TempDb, createTempCipher, cellType } from '../helpers/db';
 import { createIpcShim } from '../helpers/ipcShim';
 import { testSenderCheck } from '../helpers/ipcSender';
 import { expectSchemaReject } from '../helpers/ipcAssert';
@@ -281,10 +281,48 @@ describe('saved:* channels via router', () => {
         expect(env.data.payload).toEqual(payload);
       });
 
-      it('leaves the payload of a script query unchecked, as no variant describes one', async () => {
-        const created = await create({ kind: 'script', payload: { source: 'db.x.find()' } });
-        expect(created.kind).toBe('script');
-        expect(created.payload).toEqual({ source: 'db.x.find()' });
+      it('stores a script under its connection alone, and gives its payload back', async () => {
+        const payload = { kind: 'script', source: 'db.x.find()', dbName: 'crm', maxTimeMs: 15_000, description: 'd' };
+        const env = await shim.invoke<SavedQuery>(IPC_CHANNELS.savedCreate, {
+          connectionId: CONN_A,
+          kind: 'script',
+          name: 'a script',
+          payload,
+        });
+        expect(env.ok).toBe(true);
+        if (!env.ok) return;
+        expect(env.data).toMatchObject({ dbName: '', collection: '', kind: 'script', payload, description: 'd' });
+        expect(cellType(tmp.db, 'saved_queries', 'payload_json', env.data.id)).toBe('blob');
+      });
+
+      it('lists a connection’s scripts by kind, and none of them under a collection', async () => {
+        await create();
+        const script = await create({ kind: 'script', name: 'a script', payload: { kind: 'script', source: '1' } });
+        const names = async (filter: object) => {
+          const env = await shim.invoke<SavedQuerySummary[]>(IPC_CHANNELS.savedList, { connectionId: CONN_A, ...filter });
+          return env.ok ? env.data.map((s) => s.id) : env.error;
+        };
+        expect(await names({ kind: 'script' })).toEqual([script.id]);
+        const { dbName, collection } = createInput();
+        expect(await names({ dbName, collection })).not.toContain(script.id);
+      });
+
+      it('makes a script name unique per connection', async () => {
+        const script = { kind: 'script', name: 'nightly', payload: { kind: 'script', source: '1' } };
+        // The target is ignored for a script, so another collection does not free the name.
+        await create(script);
+        const again = await shim.invoke(IPC_CHANNELS.savedCreate, createInput({ ...script, collection: 'elsewhere' }));
+        expect(again).toMatchObject({ ok: false, error: { code: 'CONFLICT' } });
+        expect((await create({ ...script, connectionId: CONN_B })).name).toBe('nightly');
+      });
+
+      it.each([
+        ['no source', { kind: 'script' }, 'payload.source'],
+        ['a zero timeout', { kind: 'script', source: '1', maxTimeMs: 0 }, 'payload.maxTimeMs'],
+        ["a run's result", { kind: 'script', source: '1', lastResult: { valueJson: '[{"ssn":1}]' } }, 'payload'],
+      ])('refuses a script payload with %s', async (_label, payload, path) => {
+        const env = await shim.invoke(IPC_CHANNELS.savedCreate, createInput({ kind: 'script', payload }));
+        expect(issuePaths(env)).toEqual([path]);
       });
     });
 
@@ -496,15 +534,31 @@ describe('saved:* channels via router', () => {
         expect(env.data.payload).toEqual(payload);
       });
 
-      it('leaves the payload of a script query unchecked on update too', async () => {
-        const created = await create({ kind: 'script', name: 'a script', payload: { source: 'a' } });
+      it('checks the payload of a script on update, and keeps its description', async () => {
+        const created = await create({
+          kind: 'script',
+          name: 'a script',
+          payload: { kind: 'script', source: 'a', dbName: 'crm', description: 'why' },
+        });
+        const refused = await shim.invoke(IPC_CHANNELS.savedUpdate, {
+          id: created.id,
+          patch: { payload: { kind: 'script', source: 'b', lastResult: {} } },
+        });
+        expect(issuePaths(refused)).toEqual(['patch.payload']);
+        const sourceless = await shim.invoke(IPC_CHANNELS.savedUpdate, {
+          id: created.id,
+          patch: { payload: { kind: 'script' } },
+        });
+        expect(issuePaths(sourceless)).toEqual(['patch.payload.source']);
+
         const env = await shim.invoke<SavedQuery>(IPC_CHANNELS.savedUpdate, {
           id: created.id,
-          patch: { payload: { source: 'b' } },
+          patch: { payload: { kind: 'script', source: 'b' } },
         });
         expect(env.ok).toBe(true);
         if (!env.ok) return;
-        expect(env.data.payload).toEqual({ source: 'b' });
+        // The database was cleared in the tab, so it goes; the description was not on offer, so it stays.
+        expect(env.data.payload).toEqual({ kind: 'script', source: 'b', description: 'why' });
       });
 
       it('accepts the payload AggregationTab sends on an aggregation query', async () => {

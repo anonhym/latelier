@@ -4,8 +4,6 @@ import type {
   CollectionTab,
   CollectionTabState,
   CollectionView,
-  ScriptTab,
-  ScriptTabState,
   SchemaTabState,
 } from '@shared/types';
 import { sortFieldPatch } from './builder';
@@ -15,7 +13,6 @@ import type { WorkspaceTabsState } from '../../state/workspaceTabs';
 export interface CollectionTabActions {
   patchActiveCollection: (patch: Partial<CollectionTabState>) => void;
   patchActiveCollectionWith: (fn: (s: CollectionTabState) => Partial<CollectionTabState>) => void;
-  patchActiveScript: (patch: Partial<ScriptTabState>) => void;
   selectActiveView: (view: CollectionView) => void;
   clearActiveFilter: () => void;
   handleColumnResize: (field: string, width: number) => void;
@@ -29,12 +26,11 @@ export interface CollectionTabActions {
 
 export function useCollectionTabActions(deps: {
   activeCollectionRef: React.RefObject<CollectionTab | null>;
-  activeScriptRef: React.RefObject<ScriptTab | null>;
   tabs: WorkspaceTabsState;
   run: (override?: Partial<CollectionTabState>) => Promise<void>;
   cancel: () => void;
 }): CollectionTabActions {
-  const { activeCollectionRef, activeScriptRef, tabs, run, cancel } = deps;
+  const { activeCollectionRef, tabs, run, cancel } = deps;
 
   const patchActiveCollection = React.useCallback(
     (patch: Partial<CollectionTabState>) => {
@@ -42,13 +38,6 @@ export function useCollectionTabActions(deps: {
       if (a) tabs.patchCollectionState(a.id, patch);
     },
     [activeCollectionRef, tabs.patchCollectionState],
-  );
-  const patchActiveScript = React.useCallback(
-    (patch: Partial<ScriptTabState>) => {
-      const s = activeScriptRef.current;
-      if (s) tabs.patchScriptState(s.id, patch);
-    },
-    [activeScriptRef, tabs.patchScriptState],
   );
   const selectActiveView = React.useCallback(
     (view: CollectionView) => {
@@ -131,7 +120,6 @@ export function useCollectionTabActions(deps: {
   return {
     patchActiveCollection,
     patchActiveCollectionWith,
-    patchActiveScript,
     selectActiveView,
     clearActiveFilter,
     handleColumnResize,

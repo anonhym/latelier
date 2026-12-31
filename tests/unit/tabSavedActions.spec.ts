@@ -6,7 +6,8 @@ vi.mock('../../src/utils/confirm', () => ({ confirmDestructive: (opts: never) =>
 vi.mock('../../src/theme/notifications', () => ({ notify: { error: (...a: unknown[]) => notifyError(...a) } }));
 
 const { closeTabGuarded } = await import('../../src/pages/Workspace/tabActions');
-const { confirmDeleteSaved, openSavedPipeline, renameOpenPipelines } = await import('../../src/pages/Workspace/savedActions');
+const { confirmDeleteSaved, openSavedPipeline, openSavedScript, renameOpenPipelines, renameOpenScript, unlinkOpenScript } =
+  await import('../../src/pages/Workspace/savedActions');
 
 afterEach(() => vi.clearAllMocks());
 
@@ -56,17 +57,72 @@ describe('closeTabGuarded', () => {
   });
 });
 
+describe('renameOpenScript', () => {
+  const linked = (title: string, savedId = 's') =>
+    ({ id: 't', kind: 'script', state: { title, source: '1', savedId, stored: { name: 'Old', source: '1' } } }) as never;
+  const rename = (tab: never) => {
+    const patchScriptState = vi.fn();
+    renameOpenScript({ tabs: [tab], patchScriptState }, 's', 'New');
+    return patchScriptState.mock.calls;
+  };
+
+  it('renames the tab of that script only', () => {
+    expect(rename(linked('Old'))).toEqual([['t', { stored: { name: 'New', source: '1' }, title: 'New' }]]);
+    expect(rename(linked('Old', 'another'))).toEqual([]);
+  });
+
+  it('leaves a title the user has edited', () => {
+    expect(rename(linked('Mine'))).toEqual([['t', { stored: { name: 'New', source: '1' } }]]);
+  });
+});
+
+describe('unlinkOpenScript', () => {
+  it('breaks the link of that script’s tab and touches nothing else', () => {
+    const patchScriptState = vi.fn();
+    const tabs = [
+      { id: 'a', kind: 'script', state: { savedId: 's' } },
+      { id: 'b', kind: 'script', state: { savedId: 'another' } },
+      { id: 'c', kind: 'script', state: {} },
+      { id: 'd', kind: 'collection', state: { savedId: 's' } },
+    ] as never;
+    unlinkOpenScript({ tabs, patchScriptState }, 's');
+    // The two keys are named, or the patch would leave the old link in the tab.
+    expect(patchScriptState.mock.calls).toStrictEqual([['a', { savedId: undefined, stored: undefined }]]);
+  });
+});
+
+describe('openSavedScript', () => {
+  const script = { id: 's', name: 'Nightly', connectionId: 'c1' };
+
+  it('opens it by id on its Connection', async () => {
+    const openScript = vi.fn(async () => ({ id: 't1' }) as never);
+    await expect(openSavedScript({ openScript }, script)).resolves.toEqual({ id: 't1' });
+    expect(openScript).toHaveBeenCalledWith({ connectionId: 'c1', savedId: 's' });
+  });
+
+  it('says a deleted script no longer exists', async () => {
+    const openScript = vi.fn(async () => Promise.reject({ code: 'NOT_FOUND', message: 'row s' }));
+    await expect(openSavedScript({ openScript }, script)).resolves.toBeNull();
+    expect(notifyError).toHaveBeenLastCalledWith('It no longer exists.', { title: 'Could not open “Nightly”' });
+  });
+});
+
 describe('savedActions', () => {
   const saved = { id: 'q2', name: 'Orders by region', connectionId: 'c1', dbName: 'shop', collection: 'orders' };
 
   it('asks the saved list’s delete question', async () => {
     confirm.mockResolvedValueOnce(true);
-    await expect(confirmDeleteSaved({ name: 'x' })).resolves.toBe(true);
+    await expect(confirmDeleteSaved({ name: 'x', kind: 'find' })).resolves.toBe(true);
     expect(confirm).toHaveBeenCalledWith({
       title: 'Delete "x"?',
       body: 'This removes the saved query. This action cannot be undone.',
       confirmLabel: 'Delete',
     });
+    confirm.mockResolvedValueOnce(false);
+    await expect(confirmDeleteSaved({ name: 'x', kind: 'script' })).resolves.toBe(false);
+    expect(confirm).toHaveBeenLastCalledWith(
+      expect.objectContaining({ body: 'This removes the saved script. This action cannot be undone.' }),
+    );
   });
 
   it('opens a saved pipeline on its collection by id and name', async () => {

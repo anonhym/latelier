@@ -9,6 +9,7 @@ import type {
   ServerTab,
   ServerTabState,
   Stage,
+  StoredScript,
   WorkspaceTab,
 } from '@shared/types';
 import {
@@ -18,8 +19,8 @@ import {
   DEFAULT_SERVER_TAB_STATE,
 } from '@shared/defaults';
 import type { WorkspaceTabRepo, WorkspaceTabRow } from '../db/repositories/WorkspaceTabRepo.ts';
-import { NotFoundError, ValidationError } from '../errors.ts';
-import { SavedAggregationPayloadSchema } from '../ipc/schemas/saved.ts';
+import { AppError, NotFoundError, ValidationError } from '../errors.ts';
+import { SavedAggregationPayloadSchema, SavedScriptPayloadSchema } from '../ipc/schemas/saved.ts';
 import type { SavedQueryService } from './SavedQueryService.ts';
 import { serializeTabState } from './tabStateResults.ts';
 import type { AppStateService } from './AppStateService.ts';
@@ -50,6 +51,8 @@ export interface OpenDefaultInput {
 
 export interface OpenScriptInput {
   connectionId: string;
+  /** Loads this Saved Script, or focuses the tab already linked to it (W20 §4). */
+  savedId?: string;
   initialState?: Partial<ScriptTabState>;
 }
 
@@ -97,7 +100,7 @@ export class WorkspaceStateService {
   }
 
   list(): WorkspaceTab[] {
-    return this.repo.list().map((r) => rowToTab(this.restoreEmptiedPipeline(r)));
+    return this.repo.list().map((r) => rowToTab(this.relinkSavedScript(this.restoreEmptiedPipeline(r))));
   }
 
   get(id: string): WorkspaceTab {
@@ -276,18 +279,89 @@ export class WorkspaceStateService {
     return { ...row, state_json };
   }
 
+  // Refuses rather than opening on nothing, for the reason `storedPipelineStages`
+  // gives. The row must belong to the tab's Connection: the tab's Save writes back to it.
+  private storedScript(savedId: string, connectionId: string): StoredScript {
+    const saved = this.saved.get(savedId);
+    if (saved.kind !== 'script') throw new ValidationError(`saved query "${saved.name}" is not a script`);
+    if (saved.connectionId !== connectionId) {
+      throw new ValidationError(`saved script "${saved.name}" belongs to another connection`);
+    }
+    // `strip`: a field written by a newer version must not make the script unreadable.
+    const payload = SavedScriptPayloadSchema.strip().safeParse(saved.payload);
+    if (!payload.success) throw new ValidationError(`saved script "${saved.name}" is unreadable`);
+    const { source, dbName, maxTimeMs } = payload.data;
+    return {
+      name: saved.name,
+      source,
+      ...(dbName !== undefined ? { dbName } : {}),
+      ...(maxTimeMs !== undefined ? { maxTimeMs } : {}),
+    };
+  }
+
+  private tabLinkedTo(savedId: string): WorkspaceTabRow | undefined {
+    return this.repo
+      .list()
+      .find((r) => r.kind === 'script' && parseState<ScriptTabState>(r.state_json).savedId === savedId);
+  }
+
+  // A reopened tab keeps its text whatever became of its Saved Script. The link
+  // stays only while the row can still take a Save and no other tab holds it, and
+  // `stored` is read afresh: the script may have been saved since the tab closed.
+  private withLiveLink(state: Partial<ScriptTabState>, connectionId: string): Partial<ScriptTabState> {
+    const { savedId } = state;
+    const unlinked: Partial<ScriptTabState> = { ...state };
+    delete unlinked.savedId;
+    delete unlinked.stored;
+    if (!savedId || this.tabLinkedTo(savedId)) return unlinked;
+    try {
+      return { ...unlinked, savedId, stored: this.storedScript(savedId, connectionId) };
+    } catch (e) {
+      // Any refusal, a row that no longer decrypts included: the text must come back.
+      if (e instanceof AppError) return unlinked;
+      throw e;
+    }
+  }
+
+  // A Saved Script deleted while its tab was not looking leaves the tab its text
+  // and no link (W20 §5). `tabs:update` accepts any string, so an id no row has is
+  // the same case.
+  private relinkSavedScript(row: WorkspaceTabRow): WorkspaceTabRow {
+    if (row.kind !== 'script') return row;
+    const { savedId } = parseState<ScriptTabState>(row.state_json);
+    if (typeof savedId !== 'string' || !savedId || this.saved.exists(savedId)) return row;
+    const state_json = mergeState(row.state_json, { savedId: undefined, stored: undefined });
+    this.repo.updateState(row.id, state_json);
+    return { ...row, state_json };
+  }
+
   /**
    * Create a new script tab (W12). Always allocates a fresh tab — script
    * tabs are user-managed, not deduplicated by (db, collection) like
    * collection tabs. The `db_name` / `collection` SQL columns are set to
    * empty strings since scripts don't bind to either at the row level;
    * the active db lives in `state.dbName`.
+   *
+   * A `savedId` is the exception (W20 §4): the tab already linked to that Saved
+   * Script is focused as it stands, or the stored script is loaded here, in main,
+   * so a tab never opens empty over a row its next Save would wipe. A `savedId`
+   * inside `initialState` is a closed tab coming back with its own text.
    */
   openScript(input: OpenScriptInput): ScriptTab {
-    const state: ScriptTabState = {
-      ...DEFAULT_SCRIPT_TAB_STATE,
-      ...(input.initialState ?? {}),
-    };
+    let seed: Partial<ScriptTabState>;
+    if (input.savedId) {
+      const stored = this.storedScript(input.savedId, input.connectionId);
+      const open = this.tabLinkedTo(input.savedId);
+      if (open) {
+        this.repo.setActiveExclusive(open.id);
+        return rowToScriptTab({ ...open, is_active: 1 });
+      }
+      const { name, ...content } = stored;
+      seed = { ...content, title: name, savedId: input.savedId, stored };
+    } else {
+      seed = this.withLiveLink(input.initialState ?? {}, input.connectionId);
+    }
+    const state: ScriptTabState = { ...DEFAULT_SCRIPT_TAB_STATE, ...seed };
     const id = randomUUID();
     const row: WorkspaceTabRow = {
       id,

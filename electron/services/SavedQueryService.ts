@@ -25,6 +25,11 @@ export class SavedQueryService {
     return rowToSavedQuery(row);
   }
 
+  /** Whether the row is there, readable or not. */
+  exists(id: string): boolean {
+    return this.repo.exists(id);
+  }
+
   create(input: CreateInput): SavedQuery {
     const now = new Date().toISOString();
     const row: SavedQueryRow = {
@@ -92,9 +97,7 @@ export class SavedQueryService {
 // only the stored row knows. Reads are never checked, so a row written before payloads
 // were held to their kind stays readable, and a name-only patch never reaches this.
 function assertPayloadMatchesKind(kind: SavedKind, payload: unknown): void {
-  const schema = SAVED_PAYLOAD_SCHEMAS[kind];
-  if (!schema) return;
-  const result = schema.safeParse(payload);
+  const result = SAVED_PAYLOAD_SCHEMAS[kind].safeParse(payload);
   if (result.success) return;
   const issues = result.error.issues.map((i) => ({ path: ['patch', 'payload', ...i.path], message: i.message }));
   const first = issues[0];

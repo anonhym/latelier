@@ -1,7 +1,9 @@
 import type { WorkspaceTab } from '@shared/types';
+import { scriptUnsaved } from '../../state/savedScript';
 
-/** Whether the tab holds pipeline edits that have not been saved (what closing it asks about). */
+/** Whether the tab differs from what was saved: pipeline edits (closing asks about those), or a linked script's. */
 export function tabUnsaved(tab: WorkspaceTab): boolean {
+  if (tab.kind === 'script') return scriptUnsaved(tab.state);
   return tab.kind === 'collection' && tab.state.aggregation?.dirty === true;
 }
 

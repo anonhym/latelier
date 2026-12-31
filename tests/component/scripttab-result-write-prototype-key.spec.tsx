@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '../helpers/render';
-import { ScriptTab } from '../../src/pages/Workspace/ScriptTab';
+import { ScriptTab } from '../helpers/scriptTab';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import type { ScriptTab as ScriptTabModel } from '@shared/types';
 

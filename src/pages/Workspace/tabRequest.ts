@@ -1,15 +1,17 @@
 // One-shot requests to a collection tab, raised from outside it (the palette)
 // and honoured by the tab's own control, so the dialog or run is the one that
 // control opens: the ResultBar's Export dialog, the QueryBar's Explain, the
-// Aggregation tab's Run, the filter drawer's own append, the Saved list's rename.
+// Aggregation tab's Run, the Script tab's Run, the filter drawer's own append,
+// the Saved list's rename.
 import type { FilterNode } from '@shared/types';
 
-export type TabRequestKind = 'export' | 'explain' | 'runPipeline' | 'filter' | 'renameSaved';
+export type TabRequestKind = 'export' | 'explain' | 'runPipeline' | 'runScript' | 'filter' | 'renameSaved';
 
 const pending: Record<TabRequestKind, string | null> = {
   export: null,
   explain: null,
   runPipeline: null,
+  runScript: null,
   filter: null,
   renameSaved: null,
 };
@@ -93,6 +95,7 @@ export function _resetTabRequestsForTests(): void {
   pending.export = null;
   pending.explain = null;
   pending.runPipeline = null;
+  pending.runScript = null;
   pending.filter = null;
   pending.renameSaved = null;
   filterRequest = null;

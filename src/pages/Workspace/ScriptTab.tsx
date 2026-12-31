@@ -26,6 +26,11 @@ import { ResultViewer } from './ResultViewer';
 import { confirmDestructive } from '../../utils/confirm';
 import { CONFIRM_DESTRUCTIVE_PREF_KEY, scanDestructive } from './scriptDestructiveScan';
 import { useElementHeight } from '../../hooks/useElementHeight';
+import { ScriptSaveControls, type SavedScriptActions } from './ScriptSaveControls';
+import { useScriptSave } from './useScriptSave';
+import { endScriptRun, scriptRunToken, startScriptRun, useScriptRunning } from './scriptRuns';
+import { consumeTabRequest, subscribeTabRequests, tabRequested } from './tabRequest';
+import { DEFAULT_SCRIPT_TIMEOUT_MS } from '../../state/savedScript';
 import { useResizableSplit, MIN_RESULT_HEIGHT, MAX_RESULT_HEIGHT } from './useResizableSplit';
 import { CollectionWorkspaceProvider } from './CollectionWorkspaceProvider';
 import type {
@@ -52,19 +57,18 @@ interface ScriptTabProps {
   defaultDb?: string;
   /** Names the Connection in the destructive-script confirmation. */
   connectionName?: string;
+  /** Patches this tab, whichever is in front by then: a run or a save can land after a tab switch. */
   onPatch: (patch: Partial<ScriptTabState>) => void;
+  savedScripts: SavedScriptActions;
 }
 
-function ScriptTabInner({ tab, defaultDb, connectionName, onPatch }: ScriptTabProps) {
+function ScriptTabInner({ tab, defaultDb, connectionName, onPatch, savedScripts }: ScriptTabProps) {
   const T = themeVars;
-  const [running, setRunning] = React.useState(false);
+  const running = useScriptRunning(tab.id);
   const [collections, setCollections] = React.useState<readonly string[]>([]);
-  // Guards double-invocation when the editor's Cmd+Enter keymap and the
-  // tab-level handler both fire on the same keypress (setRunning is async).
-  const runningRef = React.useRef(false);
-  const cancelTokenRef = React.useRef<string | null>(null);
 
   const state = tab.state;
+  const scriptSave = useScriptSave(tab, onPatch);
   // Mirrors main's resolveDbName for a run with a blank field; keep the
   // `'test'` fallback in sync with MongoPool.resolveDbName.
   const effectiveDb = state.dbName?.trim() || defaultDb || 'test';
@@ -103,11 +107,10 @@ function ScriptTabInner({ tab, defaultDb, connectionName, onPatch }: ScriptTabPr
   }, [tab.connectionId, effectiveDb]);
 
   const execute = React.useCallback(async () => {
-    if (runningRef.current) return;
-    runningRef.current = true;
-    const token = crypto.randomUUID();
-    cancelTokenRef.current = token;
-    setRunning(true);
+    // Null when the editor's Cmd+Enter keymap and the tab-level handler both
+    // fire on the same keypress: the second finds the first's run.
+    const token = startScriptRun(tab.id);
+    if (token === null) return;
     try {
       const result: ScriptRunResultWire = await api.script.run({
         connectionId: tab.connectionId,
@@ -131,18 +134,16 @@ function ScriptTabInner({ tab, defaultDb, connectionName, onPatch }: ScriptTabPr
       invalidateSchemaEnumCache(tab.connectionId);
       // For the same reason, no collection's older undo there is its last change any more.
       forgetUndoOn(tab.connectionId);
-      cancelTokenRef.current = null;
-      runningRef.current = false;
-      setRunning(false);
+      endScriptRun(tab.id);
     }
-  }, [tab.connectionId, state.source, state.dbName, state.maxTimeMs, onPatch]);
+  }, [tab.id, tab.connectionId, state.source, state.dbName, state.maxTimeMs, onPatch]);
 
   // The scan is a courtesy (W12 §8.4): it only reads the source as text. It runs
   // on every Run path — button, ⌘↵ in the editor, ⌘↵ anywhere in the tab and
   // "Run again" — because they all come through here.
   const confirmingRef = React.useRef(false);
   const runScript = React.useCallback(async () => {
-    if (runningRef.current || confirmingRef.current) return;
+    if (scriptRunToken(tab.id) !== null || confirmingRef.current) return;
     confirmingRef.current = true;
     try {
       let enabled: boolean | null = null;
@@ -175,18 +176,26 @@ function ScriptTabInner({ tab, defaultDb, connectionName, onPatch }: ScriptTabPr
       confirmingRef.current = false;
     }
     await execute();
-  }, [state.source, connectionName, execute]);
+  }, [tab.id, state.source, connectionName, execute]);
+
+  // The palette's Run (W20 §6) is this tab's own Run, confirmation included.
+  const runRequested = React.useSyncExternalStore(subscribeTabRequests, () => tabRequested('runScript', tab.id));
+  React.useEffect(() => {
+    if (!runRequested || !tabRequested('runScript', tab.id)) return;
+    consumeTabRequest('runScript', tab.id);
+    void runScript();
+  }, [runRequested, tab.id, runScript]);
 
   const cancelScript = React.useCallback(() => {
-    const token = cancelTokenRef.current;
-    if (!token) return;
+    const token = scriptRunToken(tab.id);
+    if (token === null) return;
     void api.script.cancel({ token }).catch((err) => {
       logFailure('script cancel', err);
       notify.error(getErrorMessage(err, 'The script could not be cancelled.'), {
         title: 'Cancel failed',
       });
     });
-  }, []);
+  }, [tab.id]);
 
   const onSourceChange = React.useCallback(
     (next: string) => {
@@ -217,20 +226,24 @@ function ScriptTabInner({ tab, defaultDb, connectionName, onPatch }: ScriptTabPr
     [onPatch],
   );
 
-  // Runs regardless of editor focus; runningRef stops a double-fire with the editor's own keymap.
-  const onTabKeyDown = React.useCallback(
-    (e: React.KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-        e.preventDefault();
-        void runScript();
-      }
-    },
-    [runScript],
-  );
+  // Runs regardless of editor focus; `startScriptRun` stops a double-fire with the editor's own keymap.
+  const onTabKeyDown = (e: React.KeyboardEvent) => {
+    // React bubbles a portal's keys here too: the save dialog and the Saved
+    // scripts list are the tab's children, and ⌘↵ there must not run the script.
+    if (!e.currentTarget.contains(e.target as Node)) return;
+    if (!(e.metaKey || e.ctrlKey)) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void runScript();
+    } else if (e.key.toLowerCase() === 's' && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      scriptSave.save();
+    }
+  };
 
   return (
     // S6848 accepted, not fixed. `onKeyDown` with no `onClick`, `role` or
-    // `tabIndex`: the Cmd/Ctrl+Enter Run shortcut is caught as it bubbles from
+    // `tabIndex`: the Run and Save shortcuts are caught as they bubble from
     // the title input or the editor, both of which are natively focusable, so
     // this div is never a focus target and cannot be mistaken for a control.
     // The rule's stated harm — that a keyboard user cannot reach the handler —
@@ -249,9 +262,9 @@ function ScriptTabInner({ tab, defaultDb, connectionName, onPatch }: ScriptTabPr
       }}
     >
       {/* Toolbar */}
+      {/* Wraps at the window's minimum width, where one row would squeeze Run and Timeout out of reading. */}
       <Group
         gap={themeVars.gapSm}
-        wrap="nowrap"
         style={{
           padding: '6px 12px',
           borderBottom: `1px solid ${T.border}`,
@@ -278,7 +291,7 @@ function ScriptTabInner({ tab, defaultDb, connectionName, onPatch }: ScriptTabPr
         />
         <span style={{ fontSize: T.fsXs, color: T.textMuted }}>Timeout</span>
         <Select
-          value={String(state.maxTimeMs ?? 60_000)}
+          value={String(state.maxTimeMs ?? DEFAULT_SCRIPT_TIMEOUT_MS)}
           onChange={onMaxTimeChange}
           data={MAX_TIME_OPTIONS.map((o) => ({ label: o.label, value: String(o.value) }))}
           size="xs"
@@ -286,24 +299,26 @@ function ScriptTabInner({ tab, defaultDb, connectionName, onPatch }: ScriptTabPr
           withCheckIcon={false}
           style={{ width: 120 }}
         />
-        <div style={{ flex: 1 }} />
-        {running ? (
-          <Button variant="outline" color="red" size="compact-xs" onClick={cancelScript}>
-            Cancel
-          </Button>
-        ) : (
-          <Tooltip label="Run (Cmd+Enter)" withArrow>
-            <Button
-              variant="filled"
-              size="compact-xs"
-              onClick={runScript}
-              data-testid="script-run-btn"
-              leftSection={I.play}
-            >
-              Run
+        <Group gap={themeVars.gapSm} wrap="nowrap" ml="auto">
+          <ScriptSaveControls tabId={tab.id} connectionId={tab.connectionId} save={scriptSave} actions={savedScripts} />
+          {running ? (
+            <Button variant="outline" color="red" size="compact-xs" onClick={cancelScript}>
+              Cancel
             </Button>
-          </Tooltip>
-        )}
+          ) : (
+            <Tooltip label="Run (Cmd+Enter)" withArrow>
+              <Button
+                variant="filled"
+                size="compact-xs"
+                onClick={runScript}
+                data-testid="script-run-btn"
+                leftSection={I.play}
+              >
+                Run
+              </Button>
+            </Tooltip>
+          )}
+        </Group>
       </Group>
 
       {/* Editor */}

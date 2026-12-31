@@ -12,7 +12,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { act } from '@testing-library/react';
 import { renderHook } from '../helpers/render';
 import { useCollectionTabActions } from '../../src/pages/Workspace/useCollectionTabActions';
-import type { CollectionTab, CollectionTabState, ScriptTab } from '@shared/types';
+import type { CollectionTab, CollectionTabState } from '@shared/types';
 import type { WorkspaceTabsState } from '../../src/state/workspaceTabs';
 
 const NOW = '2026-08-01T12:00:00.000Z';
@@ -42,22 +42,6 @@ function collectionTab(overrides: Partial<CollectionTab> = {}): CollectionTab {
   };
 }
 
-function scriptTab(overrides: Partial<ScriptTab> = {}): ScriptTab {
-  return {
-    id: 's1',
-    kind: 'script',
-    connectionId: 'c1',
-    dbName: '',
-    collection: '',
-    position: 0,
-    isActive: true,
-    openedAt: NOW,
-    pinned: false,
-    state: { title: 'Script 1', source: '' },
-    ...overrides,
-  };
-}
-
 /**
  * Stands in for the collection-tab slice of `useWorkspaceTabs`. Mirrors
  * `patchCollectionStateWith`'s real merge-against-pending semantics closely
@@ -81,13 +65,11 @@ function fakeTabs(initialState: CollectionTabState) {
     state = { ...state, ...patch };
   });
   const patchAggregationState = vi.fn();
-  const patchScriptState = vi.fn();
   const setActiveView = vi.fn();
   return {
     patchCollectionState,
     patchCollectionStateWith,
     patchAggregationState,
-    patchScriptState,
     setActiveView,
     getState: () => state,
   };
@@ -95,23 +77,20 @@ function fakeTabs(initialState: CollectionTabState) {
 
 function mountActions(
   tab: CollectionTab | null = collectionTab(),
-  script: ScriptTab | null = null,
   run: (override?: Partial<CollectionTabState>) => Promise<void> = () => Promise.resolve(),
   cancel: () => void = () => {},
 ) {
   const activeCollectionRef = { current: tab } as React.RefObject<CollectionTab | null>;
-  const activeScriptRef = { current: script } as React.RefObject<ScriptTab | null>;
   const tabs = fakeTabs(tab?.state ?? BASE_STATE);
   const view = renderHook(() =>
     useCollectionTabActions({
       activeCollectionRef,
-      activeScriptRef,
       tabs: tabs as unknown as WorkspaceTabsState,
       run,
       cancel,
     }),
   );
-  return { ...view, tabs, activeCollectionRef, activeScriptRef };
+  return { ...view, tabs, activeCollectionRef };
 }
 
 describe('useCollectionTabActions', () => {
@@ -193,22 +172,13 @@ describe('useCollectionTabActions', () => {
 
   it('handleSortField patches the sort and re-runs with the same patch as an override', () => {
     const run = vi.fn(() => Promise.resolve());
-    const { result, tabs } = mountActions(collectionTab(), null, run);
+    const { result, tabs } = mountActions(collectionTab(), run);
 
     act(() => result.current.handleSortField('sku'));
 
     expect(tabs.getState().builder.sort).toBe('{"sku":1}');
     expect(run).toHaveBeenCalledTimes(1);
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ builder: expect.any(Object) }));
-  });
-
-  it('patchActiveScript forwards to tabs.patchScriptState for the active script tab', () => {
-    const script = scriptTab();
-    const { result, tabs } = mountActions(null, script);
-
-    act(() => result.current.patchActiveScript({ source: 'db.orders.find()' }));
-
-    expect(tabs.patchScriptState).toHaveBeenCalledWith('s1', { source: 'db.orders.find()' });
   });
 
   it('selectActiveView forwards to tabs.setActiveView for the active collection tab', () => {
@@ -229,7 +199,7 @@ describe('useCollectionTabActions', () => {
 
   it('runActiveCollection fires the stable run with an optional override', () => {
     const run = vi.fn(() => Promise.resolve());
-    const { result } = mountActions(collectionTab(), null, run);
+    const { result } = mountActions(collectionTab(), run);
 
     act(() => result.current.runActiveCollection({ page: 1 }));
 
@@ -238,7 +208,7 @@ describe('useCollectionTabActions', () => {
 
   it('cancelActiveCollection forwards to the stable cancel', () => {
     const cancel = vi.fn();
-    const { result } = mountActions(collectionTab(), null, () => Promise.resolve(), cancel);
+    const { result } = mountActions(collectionTab(), () => Promise.resolve(), cancel);
 
     act(() => result.current.cancelActiveCollection());
 

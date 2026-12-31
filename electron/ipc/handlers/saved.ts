@@ -3,7 +3,7 @@ import { IPC_CHANNELS } from '@shared/ipc';
 import type { SavedPayload } from '@shared/types';
 import type { Router } from '../router.ts';
 import { CollectionTargetSchema, NonEmpty, zodValidator } from '../validators.ts';
-import { SavedAggregationPayloadSchema, SavedFindPayloadSchema } from '../schemas/saved.ts';
+import { SavedAggregationPayloadSchema, SavedFindPayloadSchema, SavedScriptPayloadSchema } from '../schemas/saved.ts';
 import type { SavedQueryService } from '../../services/SavedQueryService.ts';
 
 const SavedKindSchema = z.enum(['find', 'aggregation', 'script']);
@@ -19,8 +19,7 @@ const GetInputSchema = z.object({ id: NonEmpty });
 
 // The payload is held to the schema of its `kind`. A new kind needs an entry in
 // `SAVED_PAYLOAD_SCHEMAS` (schemas/saved.ts) too: `saved:update` checks against that.
-// `script` has no payload variant and nothing produces one, so its payload stays an
-// unchecked record.
+// A script belongs to its Connection, so it takes no database or collection.
 const CreateInputSchema = z.discriminatedUnion('kind', [
   CollectionTargetSchema.extend({
     kind: z.literal('find'),
@@ -32,10 +31,11 @@ const CreateInputSchema = z.discriminatedUnion('kind', [
     name: NonEmpty,
     payload: SavedAggregationPayloadSchema,
   }),
-  CollectionTargetSchema.extend({
+  z.object({
+    connectionId: NonEmpty,
     kind: z.literal('script'),
     name: NonEmpty,
-    payload: z.record(z.string(), z.unknown()),
+    payload: SavedScriptPayloadSchema,
   }),
 ]);
 
@@ -75,8 +75,9 @@ export function registerSavedChannels(router: Router, svc: SavedQueryService): v
     (input) =>
       svc.create({
         connectionId: input.connectionId,
-        dbName: input.dbName,
-        collection: input.collection,
+        // The two columns are NOT NULL; empty, they make the name unique per Connection.
+        dbName: input.kind === 'script' ? '' : input.dbName,
+        collection: input.kind === 'script' ? '' : input.collection,
         kind: input.kind,
         name: input.name,
         payload: input.payload as unknown as SavedPayload,

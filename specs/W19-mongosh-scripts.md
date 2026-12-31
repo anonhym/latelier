@@ -22,7 +22,7 @@ This spec makes the Script tab follow mongosh, then teaches the editor to help w
 - **Out**: types on variables and results (completing `u.` after `const u = db.users.findOne()`). It needs the TypeScript language service, and is its own decision.
 - **Out**: `watch`, the bulk builders, `mapReduce`, `rs`, `sh`, `load`, `require`, and the old `insert`, `update`, `remove`, `save`. The editor names the replacement where there is one (§5).
 - **Out**: the shell's bare commands in a script (`use shop`, `show dbs`). They are not JavaScript. `use("shop")` works.
-- **Out**: saved scripts, and running only the selected text.
+- **Out**: saved scripts, which are [W20](./W20-saved-scripts.md), and running only the selected text.
 
 ## Dependencies
 
