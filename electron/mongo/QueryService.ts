@@ -31,7 +31,7 @@ import type { MongoPool } from './MongoPool.ts';
 import type { Logger } from '../log.ts';
 import { logRecentWriteFailure, type RecentQueryService } from '../services/RecentQueryService.ts';
 import { ADMIN_LONG_TIMEOUT_MS, QUERY_TIMEOUT_MS, queryBounds } from './timeouts.ts';
-import { EXACT_BSON } from './undo.ts';
+import { EXACT_BSON } from './storedDocument.ts';
 // The main process has no `src/` precedent, but `exportFormat.ts` is a pure
 // module (no React/Mantine — verified: it imports only `bson`, `utils/ejson`
 // and `views/tableColumns`'s types/`getValueAtPath`), and duplicating its CSV
@@ -279,7 +279,12 @@ export class QueryService {
       const doc = await db
         .collection(input.collection)
         // Exact like `find`: the editor compares this with the row it opened.
-        .findOne(filter, { ...EXACT_BSON, projection, sort, maxTimeMS: QUERY_TIMEOUT_MS });
+        .findOne(filter, {
+          ...EXACT_BSON,
+          projection,
+          sort,
+          ...queryBounds(QUERY_TIMEOUT_MS, db.client.options.socketTimeoutMS),
+        });
       return {
         document: doc ? ejsonEncode(doc, false) : null,
         durationMs: Date.now() - t0,

@@ -143,7 +143,7 @@ import {
   type RunningWork,
   type UnsavedWorkStore,
 } from './quitGuard.ts';
-import { createRouter } from './ipc/router.ts';
+import { createRouter, type AppRouter } from './ipc/router.ts';
 import { senderCheck } from './ipc/senderGuard.ts';
 import { makeAppLocationCheck } from './security/appLocation.ts';
 import { installPermissionHandlers } from './security/permissions.ts';
@@ -234,6 +234,7 @@ let scriptSvc: ScriptService | null = null;
 let aggSvc: AggregationService | null = null;
 let importSvc: ImportService | null = null;
 let log: Logger | null = null;
+let ipcRouter: AppRouter | null = null;
 let connExportSvc: ConnectionExportService | null = null;
 let importWizardSvc: ImportWizardService | null = null;
 let tabsSvc: WorkspaceStateService | null = null;
@@ -647,6 +648,12 @@ function beginShutdown(): void {
       ['dispose shells', () => mshellSvc?.disposeAll()],
       ['cancel scripts', () => scriptSvc?.cancelAll()],
       ['disconnect pool', () => pool?.disconnectAll()],
+      // The writes the disconnect just cut off answer in a moment, and may have
+      // landed. Bounded: the quit does not wait for one that never answers.
+      [
+        'record last writes',
+        () => Promise.race([ipcRouter?.auditedCallsSettled(), new Promise<void>((r) => setTimeout(r, 1_000))]),
+      ],
       [
         'close db',
         () => {
@@ -1066,6 +1073,7 @@ app.whenReady().then(() => {
     log,
     auditSvc,
   );
+  ipcRouter = router;
   const savedRepo = new SavedQueryRepo(db, cipher, log);
   const savedSvc = new SavedQueryService(savedRepo);
   // Workspace tabs; opening a saved pipeline reads its stored stages.

@@ -2,7 +2,7 @@ import { calculateObjectSize } from 'bson';
 import type { AbstractCursor, Collection, Document, Filter } from 'mongodb';
 import { usesMatchForbidden } from '../mongo/countMatches.ts';
 import { reviveEjsonDocument } from '../mongo/ejson.ts';
-import { EXACT_BSON } from '../mongo/undo.ts';
+import { EXACT_BSON } from '../mongo/storedDocument.ts';
 import type { AgentLease } from './AgentGate.ts';
 import { joinNotes, wrap } from './envelope.ts';
 import { AgentToolError, invalidInput } from './errorMap.ts';

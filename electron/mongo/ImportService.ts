@@ -20,6 +20,7 @@ import {
 } from './importParse.ts';
 import type { MongoPool } from './MongoPool.ts';
 import { QUERY_TIMEOUT_MS, queryBounds } from './timeouts.ts';
+import { asStored } from './storedDocument.ts';
 import { attachUndo, importDigest, MAX_IMPORT_CAPTURE_DOCS } from './undo.ts';
 
 const DEFAULT_BATCH_SIZE = 1000;
@@ -186,7 +187,7 @@ export class ImportService {
         if (captureOverflowed) return;
         for (const doc of docs) {
           importedIds.push(doc._id);
-          digests.push(importDigest(doc));
+          digests.push(importDigest(asStored(doc)));
         }
         if (importedIds.length > this.maxUndoCaptureDocs) {
           captureOverflowed = true;

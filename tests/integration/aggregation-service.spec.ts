@@ -838,7 +838,7 @@ describe('AggregationService', () => {
       const err = await explain;
       const elapsed = Date.now() - t0;
 
-      expect(err).toMatchObject({ code: 'INTERNAL', message: 'cancelled' });
+      expect(err).toMatchObject({ code: 'TIMEOUT', message: 'cancelled' });
       // The uncancelled explain takes ~4.5s from here.
       expect(elapsed).toBeLessThan(2500);
       expect(await untilNoAggregate(3000)).toBe(0);
@@ -864,7 +864,7 @@ describe('AggregationService', () => {
             verbosity: 'executionStats',
             cancelToken: token,
           }),
-        ).rejects.toMatchObject({ code: 'INTERNAL', message: 'cancelled' });
+        ).rejects.toMatchObject({ code: 'TIMEOUT', message: 'cancelled' });
         expect(sent).not.toHaveBeenCalled();
       } finally {
         opening.mockRestore();
@@ -890,7 +890,7 @@ describe('AggregationService', () => {
           .catch((e: unknown) => e);
         await vi.waitFor(() => expect(sent).toHaveBeenCalled());
         svc.cancel(token);
-        expect(await explain).toMatchObject({ code: 'INTERNAL', message: 'cancelled' });
+        expect(await explain).toMatchObject({ code: 'TIMEOUT', message: 'cancelled' });
         expect(control).not.toHaveBeenCalled();
       } finally {
         readOnly.mockRestore();
@@ -943,7 +943,7 @@ describe('AggregationService', () => {
       const err = await run;
       const elapsed = Date.now() - t0;
 
-      expect(err).toMatchObject({ message: 'cancelled' });
+      expect(err).toMatchObject({ code: 'TIMEOUT', message: 'cancelled' });
       // The uncancelled read takes ~4.5s from here.
       expect(elapsed).toBeLessThan(2500);
       // Without the signal on the main aggregate or on the instrumentation
@@ -979,6 +979,7 @@ describe('AggregationService', () => {
 
       const err = await run;
       expect(err).toMatchObject({
+        code: 'TIMEOUT',
         message: 'cancelled',
         details: { writeStageOp: '$out', partialWrite: false },
       });
@@ -1025,6 +1026,7 @@ describe('AggregationService', () => {
         // A `currentOp` on the write's own pool would wait for the write to
         // finish, and the run would come back completed instead.
         expect(await run).toMatchObject({
+          code: 'TIMEOUT',
           message: 'cancelled',
           details: { writeStageOp: '$out', partialWrite: false },
         });
@@ -1064,6 +1066,7 @@ describe('AggregationService', () => {
 
       const err = await run;
       expect(err).toMatchObject({
+        code: 'TIMEOUT',
         message: 'cancelled',
         details: { writeStageOp: '$merge', partialWrite: true },
       });

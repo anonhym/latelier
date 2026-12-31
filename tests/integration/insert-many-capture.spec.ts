@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from 'vitest';
-import { Int32, MongoClient } from 'mongodb';
+import { MongoClient } from 'mongodb';
 import { randomUUID } from 'node:crypto';
 import { MongoPool } from '../../electron/mongo/MongoPool';
 import { DocumentService } from '../../electron/mongo/DocumentService';
@@ -13,8 +13,8 @@ import { getSharedMongoUri, uriToHostPort, makeConnection, makeReader } from '..
 // Only `asStored` is swapped, and only while `failCapture` is set: the one
 // step of insertMany's Undo capture that runs after the write has landed.
 const control = vi.hoisted(() => ({ failCapture: false, calls: 0 }));
-vi.mock('../../electron/mongo/undo', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../electron/mongo/undo')>();
+vi.mock('../../electron/mongo/storedDocument', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../electron/mongo/storedDocument')>();
   return {
     ...actual,
     asStored: (doc: Parameters<typeof actual.asStored>[0]) => {
@@ -78,8 +78,8 @@ describe('DocumentService.insertMany — the Undo capture never costs the write'
 
   it('keeps the capture when it succeeds', async () => {
     const res = await insert([{ _id: 1 }]);
-    // Stored form: the JS number comes back as the Int32 the server holds.
-    expect(undoCaptureOf(res)).toEqual({ insertedDocs: [{ _id: new Int32(1) }] });
+    const stored = await client.db(dbName).collection('c').findOne({}, { raw: true });
+    expect(undoCaptureOf(res)?.insertedDocs?.map((d) => Buffer.compare(d, stored as unknown as Buffer))).toEqual([0]);
   });
 
   it('converts nothing when the batch is over the capture ceiling', async () => {

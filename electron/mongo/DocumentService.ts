@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { calculateObjectSize } from 'bson';
 import type { Document, InsertManyResult } from 'mongodb';
-import { DEFAULT_MAX_EJSON_BYTES, ejsonEncode, ejsonStringify, parseEjsonDocument, parseEjsonField } from './ejson.ts';
+import { DEFAULT_MAX_EJSON_BYTES, ejsonEncode, parseEjsonDocument, parseEjsonField } from './ejson.ts';
 import { countMatches } from './countMatches.ts';
 import { boundEveryBatch } from './cursorBounds.ts';
 import { classifyMongoOpError } from './errors.ts';
 import { ValidationError } from '../errors.ts';
 import type { MongoPool } from './MongoPool.ts';
 import type { Logger } from '../log.ts';
-import { EXACT_BSON, asStored, attachUndo, boundedCapture, MAX_BULK_CAPTURE_DOCS } from './undo.ts';
+import { asBytes, asStored, documentFrom, idKey, idOf, RAW_BSON, sameBytes } from './storedDocument.ts';
+import { attachUndo, boundedCapture, MAX_BULK_CAPTURE_DOCS } from './undo.ts';
 import { ADMIN_LONG_TIMEOUT_MS, PROBE_TIMEOUT_MS, QUERY_TIMEOUT_MS, queryBounds } from './timeouts.ts';
 
 const DEFAULT_TOKEN_TTL_MS = 5 * 60 * 1000;
@@ -231,7 +231,7 @@ export class DocumentService {
     // Pre-images (X13 §5), with the count checked before any document is
     // converted, and kept in stored form (`asStored`): the input's JS numbers
     // are not what Undo reads back.
-    let insertedDocs: Document[] | null;
+    let insertedDocs: Uint8Array[] | null;
     try {
       insertedDocs =
         docs.length > MAX_BULK_CAPTURE_DOCS
@@ -259,32 +259,37 @@ export class DocumentService {
     const bounds = queryBounds(QUERY_TIMEOUT_MS, db.client.options.socketTimeoutMS);
     // A Pre-image read that fails costs the Operation its Undo, never its
     // result (ADR 0002).
-    const preImage = await coll
-      .findOne(filter, { ...bounds, ...EXACT_BSON })
+    const read = await coll
+      .findOne(filter, { ...bounds, ...RAW_BSON })
+      .then((raw) => {
+        if (!raw) return null;
+        const bytes = asBytes(raw);
+        if (bytes.length > MAX_PINNED_PRE_IMAGE_BYTES) throw new Error('Pre-image too large to pin the write to');
+        return { bytes, doc: documentFrom(bytes) };
+      })
       .catch((err: unknown) => this.captureFailed(err));
     try {
-      if (preImage && calculateObjectSize(preImage) <= MAX_PINNED_PRE_IMAGE_BYTES) {
+      if (read) {
         // Both images are exact only if nothing else writes the document
         // between them, so the write itself guarantees it: it applies only
         // while the document still equals the Pre-image, and hands back what
         // it left behind in the same atomic step. Undo's own compare-and-set
         // against that post-image then refuses any later write rather than
         // overwriting it.
-        const postImage = await coll.findOneAndUpdate(
-          { $and: [filter, { _id: preImage._id, $expr: { $eq: ['$$ROOT', { $literal: preImage }] } }] },
+        const after = await coll.findOneAndUpdate(
+          { $and: [filter, { _id: idOf(read.doc), $expr: { $eq: ['$$ROOT', { $literal: read.doc }] } }] },
           update,
-          { returnDocument: 'after', ...bounds, ...EXACT_BSON },
+          { returnDocument: 'after', ...bounds, ...RAW_BSON },
         );
-        if (postImage) {
-          const modifiedCount = ejsonStringify(postImage) === ejsonStringify(preImage) ? 0 : 1;
-          return attachUndo({ matchedCount: 1, modifiedCount }, { preImage, postImage });
+        if (after) {
+          const preImage = read.bytes;
+          const postImage = asBytes(after);
+          return attachUndo({ matchedCount: 1, modifiedCount: sameBytes(postImage, preImage) ? 0 : 1 }, { preImage, postImage });
         }
         // The document changed after the Pre-image was read. Fall through to
         // the write the caller asked for; the caller's filter decides whether
         // it still applies, and there is no honest Pre-image to offer Undo on.
         this.log?.warn('audit.capture', 'Document changed during capture; this Operation cannot be undone');
-      } else if (preImage) {
-        this.captureFailed(new Error('Pre-image too large to pin the write to'));
       }
       const result = await coll.updateOne(filter, update, bounds);
       return { matchedCount: result.matchedCount, modifiedCount: result.modifiedCount };
@@ -310,20 +315,20 @@ export class DocumentService {
     const filter = parseEjsonDocument<Record<string, unknown>>(input.filterJson, 'filterJson');
     assertNonEmptyFilter(filter, 'filterJson');
     const db = await w.db(input.dbName);
-    let preImage;
+    let removed;
     try {
       // Rather than deleteOne: it hands back the document it removed, in the
       // same atomic step, and that document is the Pre-image Undo puts back.
-      preImage = await db
+      removed = await db
         .collection(input.collection)
         .findOneAndDelete(filter, {
           ...queryBounds(QUERY_TIMEOUT_MS, db.client.options.socketTimeoutMS),
-          ...EXACT_BSON,
+          ...RAW_BSON,
         });
     } catch (err) {
       throw classifyMongoOpError(err);
     }
-    return preImage ? attachUndo({ deletedCount: 1 }, { preImage }) : { deletedCount: 0 };
+    return removed ? attachUndo({ deletedCount: 1 }, { preImage: asBytes(removed) }) : { deletedCount: 0 };
   }
 
   async confirmDeleteMany(input: {
@@ -394,10 +399,10 @@ export class DocumentService {
     // that fails or breaches a ceiling costs the Operation its Undo, not its
     // result (ADR 0002) — the delete below always runs regardless.
     const captureBounds = queryBounds(PROBE_TIMEOUT_MS, db.client.options.socketTimeoutMS);
-    const preImages = await boundEveryBatch(coll.find(filter, { ...EXACT_BSON, ...captureBounds }), captureBounds)
+    const preImages = await boundEveryBatch(coll.find(filter, { ...RAW_BSON, ...captureBounds }), captureBounds)
       .limit(MAX_BULK_CAPTURE_DOCS + 1)
       .toArray()
-      .then(boundedCapture)
+      .then((raw) => boundedCapture(raw.map(asBytes)))
       .catch((err: unknown) => this.captureFailed(err));
     try {
       // The admin budget, not the interactive one: this is the confirm-gated
@@ -506,10 +511,10 @@ export class DocumentService {
     // Same bounded Pre-image capture as deleteMany (X13 §5); a read failure
     // or a breached ceiling only costs the Undo, never the write.
     const captureBounds = queryBounds(PROBE_TIMEOUT_MS, db.client.options.socketTimeoutMS);
-    const preImages = await boundEveryBatch(coll.find(filter, { ...EXACT_BSON, ...captureBounds }), captureBounds)
+    const preImages = await boundEveryBatch(coll.find(filter, { ...RAW_BSON, ...captureBounds }), captureBounds)
       .limit(MAX_BULK_CAPTURE_DOCS + 1)
       .toArray()
-      .then(boundedCapture)
+      .then((raw) => boundedCapture(raw.map(asBytes)))
       .catch((err: unknown) => this.captureFailed(err));
     let counts: { matchedCount: number; modifiedCount: number };
     try {
@@ -529,21 +534,21 @@ export class DocumentService {
     // A read-back that fails, or a document missing from it, drops the whole
     // capture rather than storing a partial one the ceiling was meant to
     // prevent.
-    const ids = preImages.map((d) => d._id);
-    const postByFound = await boundEveryBatch(
-      coll.find({ _id: { $in: ids } }, { ...EXACT_BSON, ...captureBounds }),
+    const ids = preImages.map((d) => idOf(documentFrom(d)));
+    const found = await boundEveryBatch(
+      coll.find({ _id: { $in: ids } } as Document, { ...RAW_BSON, ...captureBounds }),
       captureBounds,
     )
       .toArray()
       .catch((err: unknown) => this.captureFailed(err));
-    if (!postByFound) return counts;
+    if (!found) return counts;
     // `_id` is immutable, so pre- and post-image carry the exact same stored
     // bytes — a type-exact key, not `String(_id)`, which collides a
     // subdocument `_id` to `"[object Object]"` and `1`/`"1"` to the same
     // string.
-    const postById = new Map(postByFound.map((d) => [ejsonStringify(d._id), d]));
-    const postImages = preImages.map((d) => postById.get(ejsonStringify(d._id)));
+    const postById = new Map(found.map(asBytes).map((d) => [idKey(d), d]));
+    const postImages = preImages.map((d) => postById.get(idKey(d)));
     if (postImages.some((p) => p === undefined)) return counts;
-    return attachUndo(counts, { preImages, postImages: postImages as Record<string, unknown>[] });
+    return attachUndo(counts, { preImages, postImages: postImages as Uint8Array[] });
   }
 }

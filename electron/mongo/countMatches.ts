@@ -1,6 +1,6 @@
 import type { CollationOptions, Db, Hint } from 'mongodb';
 import type { ReadPreferenceMode } from '@shared/types';
-import { PROBE_TIMEOUT_MS } from './timeouts.ts';
+import { PROBE_TIMEOUT_MS, queryBounds } from './timeouts.ts';
 
 /** Filter operators `countDocuments` (an aggregation `$match`) refuses. */
 const MATCH_FORBIDDEN = new Set(['$where', '$near', '$nearSphere']);
@@ -26,26 +26,12 @@ export async function countMatches(
   filter: Record<string, unknown>,
   options: { collation?: CollationOptions; hint?: Hint; readPreference?: ReadPreferenceMode } = {},
 ): Promise<number> {
-  if (!usesMatchForbidden(filter)) {
-    return db.collection(collection).countDocuments(filter, { ...options, maxTimeMS: PROBE_TIMEOUT_MS });
-  }
-  // The legacy `count` command runs a find-style match, so it takes the
-  // operators countDocuments' $match rejects.
-  const { collation, hint } = options;
-  // `Db.command` inherits nothing from the client, so both are handed over.
   const target = db.collection(collection);
-  const readPreference = options.readPreference ?? target.readPreference;
-  const { readConcern } = target;
-  const res = await db.command(
-    {
-      count: collection,
-      query: filter,
-      maxTimeMS: PROBE_TIMEOUT_MS,
-      ...(collation ? { collation } : {}),
-      ...(hint ? { hint } : {}),
-      ...(readConcern ? { readConcern } : {}),
-    },
-    readPreference ? { readPreference } : undefined,
-  );
-  return res.n as number;
+  const bounds = queryBounds(PROBE_TIMEOUT_MS, db.client.options.socketTimeoutMS);
+  if (!usesMatchForbidden(filter)) return target.countDocuments(filter, { ...options, ...bounds });
+  // The legacy `count` command runs a find-style match, so it takes the
+  // operators countDocuments' $match rejects. `Collection.count` rather than
+  // `Db.command`, which drops a per-call socket timeout and inherits neither
+  // read preference nor read concern.
+  return target.count(filter, { ...options, ...bounds });
 }

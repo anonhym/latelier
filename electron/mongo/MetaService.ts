@@ -8,7 +8,7 @@ import { classifyMongoOpError, isMaxTimeMSExpired } from './errors.ts';
 import type { Logger } from '../log.ts';
 import type { MongoPool } from './MongoPool.ts';
 import { QUERY_TIMEOUT_MS, STATS_TIMEOUT_MS } from './timeouts.ts';
-import { EXACT_BSON } from './undo.ts';
+import { EXACT_BSON } from './storedDocument.ts';
 
 const SYSTEM_DBS = new Set(['admin', 'local', 'config']);
 

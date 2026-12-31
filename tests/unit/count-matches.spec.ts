@@ -1,13 +1,13 @@
 import { describe, it, expect, vi } from 'vitest';
-import { ReadConcern, ReadPreference, type Db } from 'mongodb';
+import type { Db } from 'mongodb';
 import { countMatches, usesMatchForbidden } from '../../electron/mongo/countMatches';
 import { PROBE_TIMEOUT_MS } from '../../electron/mongo/timeouts';
 
-function stubDb(inherited: { readPreference?: ReadPreference; readConcern?: ReadConcern } = {}) {
+function stubDb(socketTimeoutMS = 30_000) {
   const countDocuments = vi.fn().mockResolvedValue(3);
-  const collection = vi.fn(() => ({ countDocuments, ...inherited }));
-  const command = vi.fn().mockResolvedValue({ n: 7, ok: 1 });
-  return { db: { collection, command } as unknown as Db, collection, countDocuments, command };
+  const count = vi.fn().mockResolvedValue(7);
+  const collection = vi.fn(() => ({ countDocuments, count }));
+  return { db: { collection, client: { options: { socketTimeoutMS } } } as unknown as Db, collection, countDocuments, count };
 }
 
 describe('usesMatchForbidden', () => {
@@ -35,51 +35,28 @@ describe('usesMatchForbidden', () => {
 describe('countMatches', () => {
   const options = { collation: { locale: 'en' }, hint: 'a_1', readPreference: 'secondary' as const };
 
+  const bounds = { maxTimeMS: PROBE_TIMEOUT_MS, socketTimeoutMS: 30_000 };
+
   it('counts an ordinary filter with countDocuments, bounded and with every option', async () => {
     const s = stubDb();
     await expect(countMatches(s.db, 'things', { a: 1 }, options)).resolves.toBe(3);
     expect(s.collection).toHaveBeenCalledWith('things');
-    expect(s.countDocuments).toHaveBeenCalledWith({ a: 1 }, { ...options, maxTimeMS: PROBE_TIMEOUT_MS });
-    expect(s.command).not.toHaveBeenCalled();
+    expect(s.countDocuments.mock.calls).toStrictEqual([[{ a: 1 }, { ...options, ...bounds }]]);
+    expect(s.count).not.toHaveBeenCalled();
   });
 
   it('counts a find-only filter with the count command, bounded and with every option', async () => {
     const s = stubDb();
     const filter = { $where: 'true' };
     await expect(countMatches(s.db, 'things', filter, options)).resolves.toBe(7);
-    expect(s.command.mock.calls).toStrictEqual([
-      [
-        { count: 'things', query: filter, maxTimeMS: PROBE_TIMEOUT_MS, collation: { locale: 'en' }, hint: 'a_1' },
-        { readPreference: 'secondary' },
-      ],
-    ]);
+    expect(s.collection).toHaveBeenCalledWith('things');
+    expect(s.count.mock.calls).toStrictEqual([[filter, { ...options, ...bounds }]]);
     expect(s.countDocuments).not.toHaveBeenCalled();
   });
 
-  it("reads with the Connection's read preference and read concern when the query sets none", async () => {
-    const readPreference = ReadPreference.secondaryPreferred;
-    const readConcern = new ReadConcern('majority');
-    const s = stubDb({ readPreference, readConcern });
-    const filter = { $where: 'true' };
-    await countMatches(s.db, 'things', filter);
-    expect(s.collection).toHaveBeenCalledWith('things');
-    expect(s.command.mock.calls).toStrictEqual([
-      [{ count: 'things', query: filter, maxTimeMS: PROBE_TIMEOUT_MS, readConcern }, { readPreference }],
-    ]);
-  });
-
-  it("lets the query's own read preference win over the Connection's", async () => {
-    const s = stubDb({ readPreference: ReadPreference.secondary });
-    await countMatches(s.db, 'things', { $where: 'true' }, { readPreference: 'nearest' });
-    expect(s.command.mock.calls[0]?.[1]).toStrictEqual({ readPreference: 'nearest' });
-  });
-
-  it('leaves unset options out of the command rather than sending them undefined', async () => {
-    const s = stubDb();
-    const filter = { $where: 'true' };
-    await countMatches(s.db, 'things', filter);
-    expect(s.command.mock.calls).toStrictEqual([
-      [{ count: 'things', query: filter, maxTimeMS: PROBE_TIMEOUT_MS }, undefined],
-    ]);
+  it('outlasts a Connection whose socket timeout is shorter than the limit', async () => {
+    const s = stubDb(1_000);
+    await countMatches(s.db, 'things', {});
+    expect(s.countDocuments.mock.calls[0]?.[1].socketTimeoutMS).toBeGreaterThan(PROBE_TIMEOUT_MS);
   });
 });

@@ -152,6 +152,9 @@ const AUDITED_CHANNELS: Readonly<Record<string, ChannelSpec>> = {
   },
 };
 
+/** Whether a call on `channel` leaves a row once it settles. */
+export const isAudited = (channel: string): boolean => Object.hasOwn(AUDITED_CHANNELS, channel);
+
 /**
  * The row an invocation of `channel` should leave, or null when the channel is
  * not audited. `input` is the validated payload; `envelope` is exactly what
@@ -162,7 +165,7 @@ export function auditRecordFor(
   input: unknown,
   envelope: Envelope<unknown>,
 ): AuditRecord | null {
-  if (!Object.hasOwn(AUDITED_CHANNELS, channel)) return null;
+  if (!isAudited(channel)) return null;
   const spec = AUDITED_CHANNELS[channel]!;
   const fields = input as Fields;
   const target = {

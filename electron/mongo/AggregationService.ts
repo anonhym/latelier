@@ -24,7 +24,7 @@ import { logRecentWriteFailure, type RecentQueryService } from '../services/Rece
 import type { Logger } from '../log.ts';
 import { isWriteStage } from './writeStages.ts';
 import { PROBE_TIMEOUT_MS, QUERY_TIMEOUT_MS, queryBounds } from './timeouts.ts';
-import { EXACT_BSON } from './undo.ts';
+import { EXACT_BSON } from './storedDocument.ts';
 
 const COLLECTION_NAME_RE = /^[^$\0][^\0]{0,119}$/;
 const SAMPLE_PER_STAGE = 5;
@@ -134,7 +134,7 @@ export class AggregationService {
     try {
       if (beforeExecute) {
         await beforeExecute();
-        if (controller.signal.aborted) throw new SystemError('INTERNAL', 'cancelled');
+        if (controller.signal.aborted) throw new SystemError('TIMEOUT', 'cancelled');
         t0 = Date.now();
       }
       let rowsJson: string;
@@ -160,7 +160,7 @@ export class AggregationService {
           ...bounds,
           comment,
         });
-        if (controller.signal.aborted) throw new SystemError('INTERNAL', 'cancelled');
+        if (controller.signal.aborted) throw new SystemError('TIMEOUT', 'cancelled');
         writeSent = true;
         const written = cursor.toArray();
         const stop = () => void this.killSent(input.connectionId, comment, written);
@@ -239,13 +239,13 @@ export class AggregationService {
       };
     } catch (err) {
       if (controller.signal.aborted && !writeSent) {
-        throw new SystemError('INTERNAL', 'cancelled');
+        throw new SystemError('TIMEOUT', 'cancelled');
       }
       // The kill landed: a `$out` writes to a temp collection and renames it at
       // the end, so its target is untouched; a `$merge` keeps every batch it
       // already flushed, and nothing rolls them back.
       if (controller.signal.aborted && (err as { code?: unknown }).code === INTERRUPTED) {
-        throw new SystemError('INTERNAL', 'cancelled', {
+        throw new SystemError('TIMEOUT', 'cancelled', {
           writeStageOp: writeStage!.op,
           partialWrite: writeStage!.op === '$merge',
         });
@@ -294,11 +294,12 @@ export class AggregationService {
       input.collection,
       null,
     );
+    const bounds = queryBounds(PROBE_TIMEOUT_MS, coll.db.client.options.socketTimeoutMS);
     try {
       const sampleCursor = coll.aggregate([...pipeline, { $limit: limit }], {
         ...EXACT_BSON,
         allowDiskUse: true,
-        maxTimeMS: PROBE_TIMEOUT_MS,
+        ...bounds,
       });
       const sampleDocs = await sampleCursor.toArray();
       const sample = ejsonEncodeArray(sampleDocs, false);
@@ -307,7 +308,7 @@ export class AggregationService {
       try {
         const countCursor = coll.aggregate([...pipeline, { $count: 'c' }], {
           allowDiskUse: true,
-          maxTimeMS: PROBE_TIMEOUT_MS,
+          ...bounds,
         });
         const arr = (await countCursor.toArray()) as Array<{ c?: number }>;
         count = arr[0]?.c ?? 0;
@@ -439,7 +440,7 @@ export class AggregationService {
         writeStageOmitted,
       };
     } catch (err) {
-      if (controller.signal.aborted) throw new SystemError('INTERNAL', 'cancelled');
+      if (controller.signal.aborted) throw new SystemError('TIMEOUT', 'cancelled');
       if (cursor === undefined) throw err;
       throw classifyMongoOpError(err);
     } finally {
@@ -523,7 +524,7 @@ export class AggregationService {
       const db = await this.pool.readDb(input.connectionId, input.target.dbName);
       return await db
         .collection(input.target.collection)
-        .countDocuments({}, { maxTimeMS: PROBE_TIMEOUT_MS });
+        .countDocuments({}, { ...queryBounds(PROBE_TIMEOUT_MS, db.client.options.socketTimeoutMS) });
     } catch (err) {
       this.log?.warn('agg', 'counting the save target failed', {
         connectionId: input.connectionId,
@@ -601,7 +602,7 @@ export class AggregationService {
     stageCounts: Record<number, number>;
     stageSamples: Record<number, unknown[]>;
   }> {
-    if (signal.aborted) throw new SystemError('INTERNAL', 'cancelled');
+    if (signal.aborted) throw new SystemError('TIMEOUT', 'cancelled');
     const cumulative: Document[] = [];
     const facet: Record<string, Document[]> = {};
     for (let i = 0; i < stages.length; i++) {
@@ -644,7 +645,7 @@ export class AggregationService {
     const stageSamples: Record<number, unknown[]> = {};
     const cumulative: Document[] = [];
     for (const stage of stages) {
-      if (signal.aborted) throw new SystemError('INTERNAL', 'cancelled');
+      if (signal.aborted) throw new SystemError('TIMEOUT', 'cancelled');
       cumulative.push(parseStage(stage));
       try {
         const countArr = (await coll
