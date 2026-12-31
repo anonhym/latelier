@@ -145,11 +145,13 @@ export function AggregationTab({
   const tabKey = [tabId ?? '', connectionId, dbName, collection].join('\u0000');
   const tabKeyRef = useLatest(tabKey);
   const previewGenRef = React.useRef(0);
+  const [historyOpen, setHistoryOpen] = React.useState(false);
   const [previewsFor, setPreviewsFor] = React.useState(tabKey);
   if (previewsFor !== tabKey) {
     setPreviewsFor(tabKey);
     setPreviews({});
     setPreviewLoading(new Set());
+    setHistoryOpen(false);
   }
   const lastRunRef = useLatest(state.lastRun);
 
@@ -223,10 +225,7 @@ export function AggregationTab({
 
   // ── History ──────────────────────────────────────────────────────────
 
-  // Keyed by the tab it was opened on, so a tab switch closes it.
-  const [historyOpenOn, setHistoryOpenOn] = React.useState<string | null>(null);
-  const historyOpen = historyOpenOn === tabKey;
-  const closeHistory = () => setHistoryOpenOn(null);
+  const closeHistory = () => setHistoryOpen(false);
 
   // The Undo of the last Load. `onPatch` writes to the active tab, so it goes
   // with the tab it was for: on a tab change as on unmount.
@@ -245,30 +244,36 @@ export function AggregationTab({
     setPreviews({});
     setPreviewLoading(new Set());
     hideToast(undoToastIdRef);
-    // Its Proceed would write with the new stages to a target it never named.
+    // Each was opened on the old pipeline and would act on the new one's
+    // stages: a confirmed write, a save, a write to a collection, an explain.
     setWriteWarning(null);
+    setSaveOpen(false);
+    setSaveAsCollectionOpen(false);
+    setSaveAsViewStages(null);
+    setExplainOpen(false);
     onPatchRef.current(patch);
   };
 
   const onLoadFromHistory = (loaded: Stage[], fromAgent: boolean) => {
     closeHistory();
     const replaced = restoredPipelinePatch(state);
-    const loadedOn = tabKey;
     replacePipeline(loadedPipelinePatch(loaded, fromAgent));
     hideToast(loadToastIdRef);
     if (replaced.stages.length === 0) return;
     // docs/adr/0013: local editor state, so an Undo and no confirm.
-    loadToastIdRef.current = notify.info('Loaded a pipeline from History', {
+    const toastId = notify.info('Loaded a pipeline from History', {
       action: {
         label: 'Undo',
         onClick: () => {
-          // A toast on its way out can still be clicked.
-          if (tabKeyRef.current !== loadedOn) return;
-          replacePipeline(replaced);
+          // A toast retired by a tab change, an unmount or another Load can
+          // still be clicked on its way out.
+          if (loadToastIdRef.current !== toastId) return;
           loadToastIdRef.current = null;
+          replacePipeline(replaced);
         },
       },
     });
+    loadToastIdRef.current = toastId;
   };
 
   // ── Pipeline ops ─────────────────────────────────────────────────────
@@ -409,7 +414,7 @@ export function AggregationTab({
       const gen = previewGenRef.current;
       // Still the tab and the pipeline this run is of.
       const current = () => tabKeyRef.current === startedFor && previewGenRef.current === gen;
-      setHistoryOpenOn(null);
+      setHistoryOpen(false);
       const token = crypto.randomUUID();
       runTokenRef.current = token;
       runIsWriteRef.current = allowWrite;
@@ -961,7 +966,7 @@ export function AggregationTab({
                 rightSection={I.chevD}
                 {...submittingProps(running)}
                 onClick={() => {
-                  if (!running) setHistoryOpenOn(historyOpen ? null : tabKey);
+                  if (!running) setHistoryOpen(!historyOpen);
                 }}
                 style={{ flexShrink: 0 }}
               >

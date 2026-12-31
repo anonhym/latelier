@@ -94,20 +94,24 @@ function mount({
     saved: { update },
     agentAccess: { listCalls },
   });
-  const live: { tabs: Record<'a' | 'b', AggregationTabState>; go: (t: 'a' | 'b') => void } = {
+  const live: { tabs: Record<'a' | 'b', AggregationTabState>; go: (t: 'a' | 'b') => void; leaveView: () => void } = {
     tabs: {
       a: { ...DEFAULT_AGGREGATION_TAB_STATE, ...a },
       b: { ...DEFAULT_AGGREGATION_TAB_STATE, stages: [stage(1, '$count', '"n"')] },
     },
     go: () => undefined,
+    leaveView: () => undefined,
   };
   function Host() {
     const [tabs, setTabs] = React.useState(live.tabs);
     const [active, setActive] = React.useState<'a' | 'b'>('a');
+    const [shown, setShown] = React.useState(true);
     React.useEffect(() => {
       live.tabs = tabs;
       live.go = setActive;
+      live.leaveView = () => setShown(false);
     }, [tabs]);
+    if (!shown) return null;
     return (
       <AggregationTab
         connectionId="c1"
@@ -330,11 +334,13 @@ describe('Aggregation history: Load', () => {
 });
 
 describe('Aggregation history: tabs and runs', () => {
-  it('a tab switch closes the popover', async () => {
+  it('a tab switch closes the popover, and coming back leaves it closed', async () => {
     const m = mount();
     await open();
     act(() => m.live.go('b'));
     await searchGone();
+    act(() => m.live.go('a'));
+    expect(historyButton().getAttribute('aria-expanded')).toBe('false');
   });
 
   it('a tab switch takes the Undo toast away', async () => {
@@ -356,6 +362,29 @@ describe('Aggregation history: tabs and runs', () => {
     fireEvent.click(button);
     expect(m.live.tabs.b.stages.map((s) => s.op)).toEqual(['$count']);
     expect(m.ops()).toEqual(['$match', '$limit']);
+  });
+
+  it('an Undo clicked as the view goes away does nothing', async () => {
+    const m = mount({ a: { stages: [stage(1, '$sort')] }, runs: [mine('r1', 1, MATCH)] });
+    await open();
+    await load(/^Load \$match/);
+    const button = await screen.findByRole('button', { name: 'Undo' });
+    act(() => m.live.leaveView());
+    fireEvent.click(button);
+    expect(m.ops()).toEqual(['$match', '$limit']);
+  });
+
+  it('Undo closes a save dialog opened on the loaded pipeline, which would save the restored one', async () => {
+    const m = mount({ a: { stages: [stage(1, '$sort')] }, runs: [mine('r1', 1, MATCH)] });
+    await open();
+    await load(/^Load \$match/);
+    const button = await screen.findByRole('button', { name: 'Undo' });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Save as…' }));
+    await screen.findByRole('dialog', { name: /save/i });
+    fireEvent.click(button);
+    await waitFor(() => expect(m.ops()).toEqual(['$sort']));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /save/i })).toBeNull());
   });
 
   it('is unavailable during a run, and says why', async () => {

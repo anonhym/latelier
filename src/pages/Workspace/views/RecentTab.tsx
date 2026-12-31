@@ -120,9 +120,9 @@ function previewOf(item: RecentQuery): string | null {
     : null;
 }
 
-/** A row's text inside an accessible name or a sentence: stages one after another, not one per line. */
-function inline(text: string): string {
-  return text.replaceAll('\n', ' ');
+/** A row's text inside an accessible name or a sentence: a pipeline's stages one after another, not one per line. */
+function inline(text: string, kind: RecentKind): string {
+  return kind === 'aggregation' ? text.replaceAll('\n', ' ') : text;
 }
 
 /** Copies a user's row: the filter, or the pipeline as an EJSON array that pastes anywhere. */
@@ -248,7 +248,7 @@ export function RecentTab(props: RecentTabProps) {
     const n = item.ids.length;
     const proceed = await confirmDestructive({
       title: n > 1 ? `Delete these ${n} runs?` : 'Delete this run?',
-      body: `Removes ${preview ? inline(preview) : 'this run'}${n > 1 ? ` (${n} runs)` : ''} from the recent history. This action cannot be undone.`,
+      body: `Removes ${preview ? inline(preview, kind) : 'this run'}${n > 1 ? ` (${n} runs)` : ''} from the recent history. This action cannot be undone.`,
       confirmLabel: 'Delete',
     });
     if (!proceed) return;
@@ -402,6 +402,7 @@ export function RecentTab(props: RecentTabProps) {
               row={row}
               highlighted={highlighted}
               onHover={() => list.highlight(index)}
+              kind={kind}
               noText={words.noText}
               onLoad={() => enter(row)}
               onSession={onAgentSession}
@@ -410,7 +411,7 @@ export function RecentTab(props: RecentTabProps) {
         }
         const item = row.item;
         const preview = previewOf(item);
-        const name = preview ? inline(preview) : words.thisRow;
+        const name = preview ? inline(preview, kind) : words.thisRow;
         const loads = rowAction(row) === 'load';
         return (
           <Group
@@ -559,6 +560,7 @@ export function RecentTab(props: RecentTabProps) {
 function AgentRow({
   row,
   highlighted,
+  kind,
   noText,
   onHover,
   onLoad,
@@ -566,6 +568,7 @@ function AgentRow({
 }: {
   row: AgentHistoryRow;
   highlighted: boolean;
+  kind: RecentKind;
   noText: string;
   onHover: () => void;
   onLoad: () => void;
@@ -635,7 +638,7 @@ function AgentRow({
             px={7}
             fz={T.fsXs}
             onClick={onLoad}
-            aria-label={`Load ${inline(preview) || 'this Agent query'} into the editor`}
+            aria-label={`Load ${inline(preview, kind) || 'this Agent query'} into the editor`}
           >
             Load
           </Button>

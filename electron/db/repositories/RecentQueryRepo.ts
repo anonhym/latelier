@@ -37,8 +37,8 @@ export interface RecentQueryFilter {
  *     type + zod schema + repo, no new registration).
  *   - `dbName` — without it, clearing `orders` on a connection wipes
  *     `shop.orders` *and* `analytics.orders`. Silent, and there is no undo.
- *   - `kind` — the tab lists `kind: 'find'` only, so clearing without it also
- *     wipes aggregation history the user never saw and did not ask to lose.
+ *   - `kind` — finds and pipelines are two separate histories, so clearing one
+ *     without it also wipes the other, which the user did not ask to lose.
  *
  * An empty filter still deletes everything; that is the intentional clear-all.
  */

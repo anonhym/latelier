@@ -77,7 +77,7 @@ The Aggregation view has its own history: a `History ▾` button in the pipeline
 - **Every row loads and none runs.** The user's rows offer **Load** in place of Run, and Enter loads. Agent rows offer Load only for an `ok`, uncut call with no `$out` or `$merge`; any other offers Copy only. ⌘↵ in the search box is the view's Run, of the pipeline on screen: it loads nothing.
 - **Disabled stages are not recorded.** A run records the stages that ran, so Load brings back only those. A stage that was switched off when the pipeline ran is not in the history.
 - **Load replaces the pipeline** with a new, unsaved one: the row's stages, no name and no link to a saved pipeline (so Save asks for a name and can never overwrite the saved pipeline that was open), marked unsaved, nothing selected or expanded, and no results. An Agent's pipeline is marked as from an Agent until its first Run; a user's is not.
-- **Undo, not a confirm** ([ADR 0013](../docs/adr/0013-destructive-friction.md)). When the replaced pipeline had stages, a toast offers Undo, which puts back exactly what was replaced: stages, name, saved link, unsaved mark, Agent mark, last run, selection and open cards. It is single-level: a second Load replaces the first one's Undo. It goes when the tab changes. A Run still in flight when Undo is used belongs to the pipeline that is gone, so its result is dropped.
+- **Undo, not a confirm** ([ADR 0013](../docs/adr/0013-destructive-friction.md)). When the replaced pipeline had stages, a toast offers Undo, which puts back exactly what was replaced: stages, name, saved link, unsaved mark, Agent mark, last run, selection and open cards. It is single-level: a second Load replaces the first one's Undo. It goes when the tab changes. A Run still in flight when Undo is used belongs to the pipeline that is gone, so its result is dropped, and a dialog opened on that pipeline (a save, a write confirm) closes.
 - **During a run** the button is unavailable and its tooltip says "History waits for the run to finish". A run started while the popover is open closes it. The popover belongs to its tab: a tab switch closes it.
 - **Clear and Delete** are scoped to `kind: 'aggregation'`. The find history and saved pipelines are not affected, and the confirm says so. Agent rows are not the user's to delete here.
 
@@ -167,7 +167,7 @@ A tiny `MaintenanceService` registered at startup runs every 24 hours (and once 
 
 ## 6. Amendment — one home for the Recent list
 
-> **Accepted, not built.** The design is [W05 §9.6](./W05-query-bar.md).
+> **Implemented.** The design is [W05 §9.6](./W05-query-bar.md).
 
 - The Recent list leaves the Query Builder's tab row. Its one entry point is `History ▾` in the Filter Bar row, a 360px searchable popover.
 - ↑↓ move through the runs and show the highlighted one's query text; Enter loads it.
