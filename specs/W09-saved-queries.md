@@ -9,7 +9,7 @@ Persist named queries (find-style) and aggregation pipelines so users can re-run
 ## Scope
 
 - **In**: `SavedQueryRepo`, `SavedQueryService`, `saved:*` IPC channels, Save dialog, Saved tab UI (inside Builder pane for find, inside Aggregation shell for pipelines), CRUD flows (create, list, update, delete, rename).
-- **Out**: "Script" kind — model reserved but no UI in iteration 1. Importing Compass favorites (deferred).
+- **Out**: the `script` kind, which is [W20](./W20-saved-scripts.md). Importing Compass favorites (deferred).
 
 ## Dependencies
 
@@ -47,7 +47,7 @@ export interface SavedAggregationPayload {
   description?: string;
 }
 
-export type SavedPayload = SavedFindPayload | SavedAggregationPayload;
+export type SavedPayload = SavedFindPayload | SavedAggregationPayload | SavedScriptPayload; // SavedScriptPayload: W20 §1
 
 export interface SavedQuery extends SavedQuerySummary {
   payload: SavedPayload;
@@ -68,7 +68,7 @@ export interface SavedQuery extends SavedQuerySummary {
 
 `saved:list` returns summaries ordered by `updated_at DESC`. Filters are AND-combined.
 
-For `kind` `find` and `aggregation`, `saved:create` and `saved:update` require `payload.kind` to equal the query's `kind` and the payload to match that variant's shape (`saved:update` checks against the stored row's kind, since a patch names none), rejecting a mismatch with `VALIDATION`; `script` has no payload variant, so its payload is not checked, and reads never validate, so rows saved before this rule stay readable.
+For every `kind`, `saved:create` and `saved:update` require `payload.kind` to equal the query's `kind` and the payload to match that variant's shape (`saved:update` checks against the stored row's kind, since a patch names none), rejecting a mismatch with `VALIDATION`. A script belongs to a Connection, so its `saved:create` takes no `dbName` or `collection` ([W20 §2](./W20-saved-scripts.md)). Reads never validate, so rows saved before this rule stay readable.
 
 `description` is stored in the payload (`saved:create` sets it) and `saved:update` replaces the payload as a whole, with one exception: an update payload that names no `description` keeps the stored one, so the stages-only payload of the aggregation Save (§5) does not drop what the Save dialog recorded. A `description` the payload does name replaces it, an empty string included: that stores an empty description. A name-only patch never touches the payload.
 

@@ -102,7 +102,11 @@ Tab state lives in the renderer for responsiveness but is mirrored to main on ev
 - Reuses the collection tab already open on `(connectionId, dbName, collection)`, switching it to the Aggregation sub-view; otherwise creates a new collection tab parked there. A `savedId` or `name` reseeds that tab's aggregation state; without either, its aggregation state is kept.
 - Initial `state.stages` is empty, or hydrated from a saved pipeline if `savedId` present (W09). Main does the hydration, since the call carries no stages. The saved query must be a pipeline whose stored stages are readable and which belongs to the same connection, database and collection as the tab, because the tab's Save writes back to it. An unknown `savedId` answers `NOT_FOUND`; any other mismatch answers `VALIDATION`. Neither opens or changes a tab.
 
+### `tabs:openScript`
+- Always opens a new tab, except with the `savedId` of a Saved Script that a tab is already linked to, which focuses that tab. Main reads the stored script; what it refuses is [W20 §4](./W20-saved-scripts.md).
+
 ### `tabs:list`
+- A script tab whose Saved Script is gone keeps its source and loses the link (W20 §5).
 - A saved-pipeline tab that is clean (not `dirty`) yet has no stages gets the stored stages back. Only a tab persisted before the hydration above existed can be in that state, since every stage edit marks the tab `dirty`. A saved query that is gone or unreadable leaves the tab as it is.
 
 ### `tabs:openDefault`
@@ -291,7 +295,7 @@ Supersedes §7's "Tab Groups" and "No + button" bullets.
 - **Connection header.** Every group of tabs opens with a header, even with one Connection: a dot in the Connection's colour, its name, the read-only marker and the Family name where there is one, and a chevron. It is one button: a click, or `Enter` or `Space`, collapses and expands the group. It stays pinned at the left edge of its group while the group's tabs scroll under it. There is no environment tag: the name and the colour say which Connection it is.
 - **Group rule.** The group's colour is one 2px rule under the header and all of its tabs, not a stripe on each tab; the active tab carries the same colour as a 2px line on its top edge and sits on the page background. In the dark theme the strip lightens the colour by the `--atelier-conn-lift` token so that a deep colour still reads. The header and the tabs share one baseline.
 - A tab is: the kind icon where there is one (the eye for a view; script; server; the unplugged glyph for a Dormant Connection), the label, the Agent tag, the read-only marker, close. **A plain collection has no icon, and switching its view to Aggregation or Schema does not add one: the label never shifts.** Text is 13px at weight 500, 600 on the active tab, and a Dormant tab's text stays at 4.5:1 or more: it says "Dormant" with the glyph, not with opacity.
-- **State on the tab.** An amber dot stands in the close button while the tab holds unsaved pipeline changes; the × returns on hover and on focus, and the button keeps its name. An `Agent` tag marks a tab an Agent seeded with Open as query ([X30 §5.2](./X30-agents-mode.md)), find or pipeline, until the user's first Run in it.
+- **State on the tab.** An amber dot stands in the close button while the tab holds unsaved pipeline changes, or differs from the Saved Script it is linked to ([W20 §3.1](./W20-saved-scripts.md)); the × returns on hover and on focus, and the button keeps its name. An `Agent` tag marks a tab an Agent seeded with Open as query ([X30 §5.2](./X30-agents-mode.md)), find or pipeline, until the user's first Run in it.
 - **Label.** The collection name. When two open tabs of the *same Connection* would show the same label, each adds the database as a quiet suffix (`customers shop`) and its accessible name reads `database.collection`; the same name under two Connections is not a clash, the header answers there. A name is capped at 24 characters with the middle cut (`audit_events…oned_by_day`), and a tab at 200px (240px while active); the whole name stays in the tooltip and the accessible name. A tab's tooltip always gives `connection · database.collection`.
 - **Script tabs** are titled `Script 1`, `Script 2`, … at open: one more than the highest number among the open scripts still carrying a default title. The title is stored like any other, so it stays put when another script closes, and the user can still rename it.
 - **Tab list.** At the right edge, beside `+ ▾`, a button names how many tabs are open (`9 tabs`) and opens every one of them grouped by Connection, the Agents tab last, the Focused Tab marked. It lists the tabs of a collapsed group and any the strip has scrolled out of sight; choosing one makes it the Focused Tab. It is drawn whenever a tab is open, not only on overflow.
@@ -366,6 +370,7 @@ Supersedes §11.
 | `⌥1` / `⌥2` / `⌥3` | Documents / Aggregation / Schema & indexes |
 | `⌘E` | Manage connections |
 | `` ⌃` `` | Toggle the Console |
+| `⌘S` | In a script tab, save the script ([W20 §3.2](./W20-saved-scripts.md)) |
 
 - `⌘B` used to toggle the Query Builder. The sidebar takes it because that is what the key means in every editor the audience uses; the builder moves to `⌘⇧B`.
 - None of these fire while a dialog is open. `⌥1`–`⌥3` are ignored while focus is in a text field, where Option-digit types a character on several keyboard layouts.

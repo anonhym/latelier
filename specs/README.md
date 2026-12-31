@@ -71,6 +71,7 @@ The project started as **MongoLab**. Iteration 1 — F01–F06, C01–C08, W01�
 | [W17](./W17-edit-drawer-type-warning.md) | A field-type warning in the Update drawer — *post-iteration-1* | renderer |
 | [W18](./W18-document-editor.md) | Document Editor — one modal for editing and creating documents, saved as a diff (supersedes W08's drawers; ADR 0012) — *post-iteration-1* | renderer |
 | [W19](./W19-mongosh-scripts.md) | Scripts written the mongosh way (implicit await, projection second, mongosh names), with completion, error markers and hints (amends W12) — *post-iteration-1* | main + renderer |
+| [W20](./W20-saved-scripts.md) | Saved scripts: a named script library per Connection, on the W09 table (amends W09, W12, X07) — *post-iteration-1* | main + renderer |
 
 ### Aggregation (A)
 

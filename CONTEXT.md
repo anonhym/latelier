@@ -198,6 +198,10 @@ _Avoid_: raw node, custom row, SQL row
 The fields a collapsed row in the Tree view shows beside its `_id`. A saved, per-Collection choice, shareable through a Connection Family; with none saved, the row shows the first visible fields of the tab's Fields list. Independent of the Fields list otherwise: choosing a Row Summary hides no column and changes no projection.
 _Avoid_: preview fields, preview (a Preview Tab and an aggregation stage preview are other things)
 
+**Saved Script**:
+A script kept by name, with the database and timeout it runs with. It belongs to one Connection, not to a Collection, and its name is unique there. A script tab can be linked to one; a script tab on its own is not a Saved Script, even though its text survives a relaunch. It never holds a run's result.
+_Avoid_: snippet, stored procedure, script file
+
 **Copy Origin**:
 The Connection, Database and Collection that the most recent data-bearing copy came from. A data-bearing copy is one carrying data from a server: a value, a document id, one or more documents, aggregation output, or text selected inside a result view. Only the most recent one is remembered, in memory, for as long as the app runs. Any other in-app copy clears it, such as a field or collection name, a query, a pipeline or a connection string, because those are the same on every server.
 

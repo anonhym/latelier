@@ -591,7 +591,7 @@ Each action calls the handler the same control calls elsewhere in the app; none 
 **Objects.**
 
 - **Tabs.** One object per open tab, named as its tab is. Registered by `Workspace.tsx`, which owns the tab list.
-- **Saved.** One object per saved query and saved pipeline of the focused Connection, read with `api.saved.list` when the palette opens and again when a save, rename or delete lands. The subtitle is the namespace.
+- **Saved.** One object per saved query, saved pipeline and Saved Script ([W20 §6](./W20-saved-scripts.md)) of the focused Connection, read with `api.saved.list` when the palette opens and again when a save, rename or delete lands. The subtitle is the namespace, or the Connection's name for a Saved Script, which has none.
 - **Databases.** One object per database of each Open Connection, from the navigator's cache.
 - **Collections of every Open Connection.** v1 lists the focused Connection's collections only. v2 lists those of every Connection that is connected, with the Connection's name as the subtitle; a Connection that is not connected still contributes nothing, as [X16](./X16-multi-connection.md) §4.2 requires. The palette asks a server for nothing on their behalf: the sweep stays what it is in v1, for the focused Connection only, and another connected Connection contributes the collections the navigator has already listed for it. Focusing that Connection sweeps it, as today.
 
@@ -619,10 +619,10 @@ The app builds queries with the builder; the palette does not take typed filter 
   - The condition is **appended** with `andAtRoot`, as one step of the builder's undo history. The filter already on the tab is kept, so there is no unsaved-edits question to ask.
   - The field list comes from the schema-sample cache the field suggestions already use. An uncached collection is sampled once; the step shows a loading row until it lands and `No fields sampled` when the sample is empty or fails. The starter rows are listed either way.
   - Nothing runs. The user fills in the value and runs the query as usual.
-- **Run** (Saved action) opens a saved query or pipeline and runs it. **Open** only loads it.
+- **Run** (Saved action) opens a saved query, pipeline or script and runs it. **Open** only loads it. A script runs through its tab's own Run, confirmation included, and one open with unsaved changes is shown instead of run ([W20 §6](./W20-saved-scripts.md)).
 - **Pasted `_id`** — §13.2.
 
-Only finds and aggregations run from the palette. No action here writes to a collection without the dialog that guards it elsewhere.
+Only finds, aggregations and Saved Scripts run from the palette. No action here writes to a collection without the dialog that guards it elsewhere.
 
 ### 13.7 Performance
 
