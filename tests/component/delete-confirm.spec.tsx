@@ -837,6 +837,26 @@ describe('DeleteConfirm — a confirmation sized to what it deletes', () => {
     expect(await screen.findByRole('dialog', { name: 'Delete 2 selected documents from shop.orders on Prod?' })).toBeTruthy();
   });
 
+  it('keeps naming the Connection when the other one closes under the dialog (#1117)', () => {
+    installAtelierMock();
+    const dialog = (nameConnection: boolean) => (
+      <DeleteConfirm
+        connectionId="c1"
+        dbName="shop"
+        collection="orders"
+        docs={[{ _id: 1 }]}
+        source="document"
+        connectionName="Prod"
+        nameConnection={nameConnection}
+        onClose={() => undefined}
+        onDeleted={() => undefined}
+      />
+    );
+    const { rerender } = render(dialog(true));
+    rerender(dialog(false));
+    expect(screen.getByRole('dialog', { name: 'Delete document from shop.orders on Prod?' })).toBeTruthy();
+  });
+
   it('a single document keeps its plain confirm, with the namespace', () => {
     installAtelierMock();
     render(

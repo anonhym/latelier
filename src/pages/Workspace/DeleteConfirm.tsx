@@ -77,6 +77,7 @@ export function DeleteConfirm({
   const close = useDialogFocusReturn(onClose);
   const timeZone = useTimeZone();
   const [confirm, setConfirm] = React.useState('');
+  const [namedAtOpen] = React.useState(nameConnection);
   const [err, setErr] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [countState, setCountState] = React.useState<CountState>({ status: 'pending' });
@@ -208,7 +209,9 @@ export function DeleteConfirm({
   const tier = source === 'document' ? null : deleteTier({ source, count: docs.length, filterJson: matchFilterJson });
   const typed = tier === 'typed' || tier === 'typed-all';
   const ns = `${dbName}.${collection}`;
-  const where = `${ns}${nameConnection ? ` on ${connectionName}` : ''}`;
+  // Sticky: when one of two Connections closes under the dialog, a title that
+  // stopped naming this one would read as the other's collection.
+  const where = `${ns}${namedAtOpen || nameConnection ? ` on ${connectionName}` : ''}`;
   const plural = (n: number, noun: string) => `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`;
   const title =
     source === 'selection'
