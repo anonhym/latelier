@@ -132,6 +132,7 @@
     "electron/mongo/uri.ts",
     "electron/mongo/topology.ts",
     "electron/mongo/timeouts.ts",
+    "electron/mongo/countMatches.ts",
     "electron/mongo/errors.ts",
     "electron/mongo/normalize.ts",
     "src/utils/jsonHighlight.ts",

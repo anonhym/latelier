@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { calculateObjectSize } from 'bson';
 import type { Document, InsertManyResult } from 'mongodb';
 import { DEFAULT_MAX_EJSON_BYTES, ejsonEncode, ejsonStringify, parseEjsonDocument, parseEjsonField } from './ejson.ts';
+import { countMatches } from './countMatches.ts';
 import { boundEveryBatch } from './cursorBounds.ts';
 import { classifyMongoOpError } from './errors.ts';
 import { ValidationError } from '../errors.ts';
@@ -335,9 +336,7 @@ export class DocumentService {
     const db = await this.pool.readDb(input.connectionId, input.dbName);
     let count: number;
     try {
-      count = await db
-        .collection(input.collection)
-        .countDocuments(filter, { maxTimeMS: PROBE_TIMEOUT_MS });
+      count = await countMatches(db, input.collection, filter);
     } catch (err) {
       throw classifyMongoOpError(err);
     }
@@ -434,9 +433,7 @@ export class DocumentService {
     const db = await this.pool.readDb(input.connectionId, input.dbName);
     let count: number;
     try {
-      count = await db
-        .collection(input.collection)
-        .countDocuments(filter, { maxTimeMS: PROBE_TIMEOUT_MS });
+      count = await countMatches(db, input.collection, filter);
     } catch (err) {
       throw classifyMongoOpError(err);
     }
