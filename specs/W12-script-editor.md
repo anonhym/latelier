@@ -247,9 +247,11 @@ Main answers in `electron/script-runner/rpcHost.ts`. A frame never says
   answered has no server id to close yet, so its close waits for that
   answer, up to 500 ms, and the abort comes after. Without the wait the
   cursor would stay open on the server until its own timeout (ten
-  minutes by default). A read still running after 500 ms is aborted; an
-  answer already on its way back at that moment can still leave its
-  cursor to that timeout.
+  minutes by default). A cursor evicted at the cap, or closed by the
+  script, waits the same way. An answer that comes after the 500 ms can
+  still leave its cursor to that timeout. The abort waits for the closes,
+  so other work the run has in flight can go on for those 500 ms too; the
+  caller is told of the kill at once.
 
 What the facade does not carry, because it would hand back a live driver
 object or bypass the check: `watch` (change streams), the bulk builders

@@ -952,6 +952,31 @@ describe('rpcHost — closing a cursor whose first read has not answered', () =>
     expect(closes()).toBe(1);
   });
 
+  it('a run that ends during an eviction waits for the evicted cursor too', async () => {
+    await reading();
+    for (let i = 0; i < 255; i++) await send({ method: 'find' });
+    const oneMore = send({ method: 'find' });
+    let ended = false;
+    const end = host.close().then(() => {
+      ended = true;
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    // The 256 others are closed; the evicted one is still waiting for its answer.
+    expect(closes()).toBe(256);
+    expect(ended).toBe(false);
+    answer({ _id: 1 });
+    await end;
+    expect(closes()).toBe(257);
+    await oneMore;
+  });
+
+  it('an eviction that is over does not hold up the end of the run', async () => {
+    for (let i = 0; i < 257; i++) await send({ method: 'find' });
+    expect(closes()).toBe(1);
+    await host.close();
+    expect(closes()).toBe(257);
+  });
+
   it('a close() that never answers does not make the end of the run wait for it', async () => {
     const id = cursorIdOf(await send({ method: 'find' }));
     closeBehaviour = () => new Promise(() => {});

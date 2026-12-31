@@ -53,8 +53,8 @@ const MAX_OPEN_CURSORS = 256;
  * How long closing a cursor waits for its first read to answer. Until then the
  * driver has no server cursor id: a close sends no killCursors, and the cursor
  * the server is opening stays there until it times out on its own, ten minutes
- * by default. Bounded because a read still running after this is stopped by
- * the run's abort, which comes only once every cursor is closed.
+ * by default. Bounded because, when the run is ending, what stops a slow read
+ * is the run's abort, and that comes only once every cursor is closed.
  */
 const FIRST_READ_GRACE_MS = 500;
 
@@ -90,6 +90,8 @@ export function createRpcHost(opts: RpcHostOpts): RpcHost {
   const exhausted = new Set<string>();
   /** Settles once every read sent before the cursor had a server id has answered. Never rejects. */
   const firstReads = new WeakMap<Bag, Promise<unknown>>();
+  /** Closes under way, an evicted cursor's included: the run's end waits for them all. */
+  const closing = new Set<Promise<void>>();
   let closed = false;
   let inFlight = 0;
 
@@ -118,12 +120,17 @@ export function createRpcHost(opts: RpcHostOpts): RpcHost {
   }
 
   async function closeCursor(cursor: Bag): Promise<void> {
-    try {
-      await awaitFirstRead(cursor);
-      await member(cursor, 'close')();
-    } catch (err) {
-      opts.onCloseError?.(err);
-    }
+    const done = (async () => {
+      try {
+        await awaitFirstRead(cursor);
+        await member(cursor, 'close')();
+      } catch (err) {
+        opts.onCloseError?.(err);
+      }
+    })();
+    closing.add(done);
+    await done;
+    closing.delete(done);
   }
 
   async function keepCursor(cursor: unknown): Promise<string> {
@@ -196,7 +203,9 @@ export function createRpcHost(opts: RpcHostOpts): RpcHost {
         const out = member(cursor, method)(...args);
         if (shaping) return ok(id, undefined);
         if (method !== 'close' && cursor.id === undefined) {
-          firstReads.set(cursor, Promise.allSettled([firstReads.get(cursor), out]));
+          // Settles to nothing, so the chain does not hold on to earlier results.
+          const reads = Promise.allSettled([firstReads.get(cursor), out]).then(() => undefined);
+          firstReads.set(cursor, reads);
         }
         const value = await out;
         // Finished cursors give their slot back: toArray exhausts one, close
@@ -242,7 +251,8 @@ export function createRpcHost(opts: RpcHostOpts): RpcHost {
       closed = true;
       const open = [...cursors.values()];
       cursors.clear();
-      await Promise.all(open.map(closeCursor));
+      for (const cursor of open) void closeCursor(cursor);
+      await Promise.all(closing);
     },
   };
 }
