@@ -9,12 +9,15 @@ export function literalSegments(names: readonly string[]): string[] | undefined 
   return names.some((n) => n.includes('.')) ? [...names] : undefined;
 }
 
-// A find sort and an index have no `$getField`: their keys are always paths, so
-// there is nothing correct to send for such a field and the actions are off.
+// A find sort, an index and a projection's exclusion have no `$getField`: their
+// keys are always paths, so there is nothing correct to send for such a field
+// and the actions are off.
 // Stryker disable next-line StringLiteral: display text, asserted word for word by the component specs
 export const DOTTED_SORT_REASON = "MongoDB can't sort by this field: it reads the dot in the name as nesting.";
 // Stryker disable next-line StringLiteral: display text, asserted word for word by the component specs
 export const DOTTED_INDEX_REASON = "MongoDB can't index this field: it reads the dot in the name as nesting.";
+// Stryker disable next-line StringLiteral: display text, asserted word for word by the component specs
+export const DOTTED_HIDE_REASON = "MongoDB can't leave out this field: it reads the dot in the name as nesting.";
 
 /**
  * Whether a schema row stands only for fields a path cannot say. A row that

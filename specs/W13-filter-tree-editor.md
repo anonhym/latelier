@@ -610,6 +610,8 @@ literally named `a.b`. Only an aggregation expression names that field.
   *Create index on this field* is disabled (W16 §16.6). Each says why. A sort
   typed on that path is a sort on the nested field, so the header draws no arrow
   on this column for it.
+- A projection's exclusion cannot name it either, so *Hide column* and its box
+  in the Project list are off as well (W14 §11.5).
 
 ## 7. Single owner, single Run
 
@@ -864,7 +866,7 @@ Retired test ids and controls, so the churn isn't a surprise:
 ### E2E
 - **workspace-filter-tree.e2e.ts**: open a seeded collection → build `(a AND (b OR c))` in the drawer → Run → results → hand-edit the bar to an `$elemMatch` → the drawer shows a raw clause rather than disabling → Run still works. A second test switches a condition off and runs without it, keeps it across a switch to another tab and back, then negates it and runs NOT.
 - **filter-tree-group-with-drop.e2e.ts**: a real held drag over the only root condition and onto its group-with strip makes an `$or` of the two; a drag that passes a nested row's strip on its way to the group's own strip still lands in that group.
-- **dotted-field-sort-index.e2e.ts**: a field named `a.b` cannot be sorted by from its header, header menu or a drag, and has no index action in the schema (§6b).
+- **dotted-field-sort-index.e2e.ts**: a field named `a.b` cannot be sorted by or hidden from its header, header menu or a drag, and has no index action in the schema (§6b).
 - **dotted-field-filter.e2e.ts**: a field named `a.b` filtered from the tree, from a table cell, by a drag and from the schema finds the documents that hold it (§6b).
 - **workspace-filter-tree.e2e.ts** also holds §6's fixed regions: the add control, the list and the bottom row keep their bounding boxes across 12 added rows, and the list takes the overflow.
 

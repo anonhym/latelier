@@ -204,6 +204,19 @@ describe('the column header menu', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it('disables Hide column, with the reason, on a column whose own name holds a dot (#1060)', async () => {
+    const patchWith = vi.fn();
+    renderTable([{ _id: 1, 'a.b': 1 }], { patchWith }, vi.fn());
+
+    fireEvent.contextMenu(screen.getByTestId('table-header-a.b'));
+
+    const item = await screen.findByRole<HTMLButtonElement>('menuitem', { name: 'Hide column' });
+    expect(item.disabled).toBe(true);
+    expect(item.title).toBe("MongoDB can't leave out this field: it reads the dot in the name as nesting.");
+    fireEvent.click(item);
+    expect(patchWith).not.toHaveBeenCalled();
+  });
+
   it('offers no sort where the table cannot sort', async () => {
     renderTable(DOCS);
 

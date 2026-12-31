@@ -76,6 +76,25 @@ export function isFieldChecked(info: ProjectionInfo, field: string): boolean {
   );
 }
 
+/**
+ * Whether a row stands for a top-level field literally named `a.b`. A
+ * projection key of that text means the nested path, so the list cannot write
+ * one for it. A path the projection or a dotted column names is that path.
+ */
+export function isLiteralRow(
+  documents: readonly unknown[],
+  projection: ProjectionInfo,
+  computedPaths: readonly string[],
+  field: string,
+): boolean {
+  return (
+    field.includes('.') &&
+    !computedPaths.includes(field) &&
+    !projection.entries.some(([k]) => k === field) &&
+    documents.some((d) => isRecord(d) && Object.hasOwn(d, field))
+  );
+}
+
 /** Whether any of the documents in hand holds the path (a dotted one included). */
 export function documentsHold(documents: readonly unknown[], field: string): boolean {
   const path = field.split('.');
@@ -83,8 +102,11 @@ export function documentsHold(documents: readonly unknown[], field: string): boo
 }
 
 /** The type of the first value found for the field in the first 50 documents. */
-export function fieldType(documents: readonly unknown[], field: string): string | null {
-  const path = field.split('.');
+export function fieldType(
+  documents: readonly unknown[],
+  field: string,
+  path: readonly string[] = field.split('.'),
+): string | null {
   for (const d of documents.slice(0, 50)) {
     if (!isRecord(d)) continue;
     const found = getAtSegments(d, path);

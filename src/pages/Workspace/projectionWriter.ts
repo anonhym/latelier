@@ -239,7 +239,12 @@ export function migrateHiddenColumns(state: CollectionTabState): CollectionTabSt
   const info = projectionMode(state.builder);
   if (info.mode === 'invalid') return state;
   let builder = state.builder;
-  for (const field of hidden) builder = toggleProjectionField(withoutOperatorsOn(builder, field), field, false, hidden);
+  for (const field of hidden) {
+    // The list held top-level names, so one with a dot is a field literally
+    // named that; an exclusion of it would trim the nested field instead.
+    if (field.includes('.')) continue;
+    builder = toggleProjectionField(withoutOperatorsOn(builder, field), field, false, hidden);
+  }
   // A field the projection still returns after all that could not be written
   // into it; keeping it listed keeps the user's choice rather than showing a
   // field they hid.

@@ -19,7 +19,7 @@ async function closeMenu(win: Page): Promise<void> {
  * literally named "a.b" these actions would act on the nested a → b. They are
  * refused, and say why.
  */
-test('a field named "a.b" cannot be sorted by from its header, its menu or a drag', async () => {
+test('a field named "a.b" cannot be sorted by or hidden from its header, its menu or a drag', async () => {
   const docs = [{ tag: 'doc-both', 'a.b': 3, a: { b: 1 } }, { tag: 'doc-literal', 'a.b': 1 }];
   await withOpenOrders('Dotted Sort', docs, 'doc-literal', async (win, ws) => {
     await win.setViewportSize({ width: 2200, height: 900 });
@@ -33,6 +33,8 @@ test('a field named "a.b" cannot be sorted by from its header, its menu or a dra
     for (const name of ['Sort ascending', 'Sort descending']) {
       await expect(win.getByRole('menuitem', { name })).toBeDisabled();
     }
+    // An exclusion would drop the nested a → b and keep this column (#1060).
+    await expect(win.getByRole('menuitem', { name: 'Hide column' })).toBeDisabled();
     await closeMenu(win);
 
     await win.getByTitle(/Drag to add "a\.b \$eq/).first().dragTo(win.getByTestId('query-bar-sort-drop'));
