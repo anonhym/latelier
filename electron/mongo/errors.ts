@@ -81,6 +81,10 @@ export function isMaxTimeMSExpired(err: unknown): boolean {
  * dropped it, another operation's failure cleared the pool it waited on, or the
  * user disconnected while it ran. A write among them may have landed, which
  * only NETWORK tells the renderer.
+ *
+ * Finding no server belongs here too: on a replica set the driver sends a write
+ * again after a lost connection, and when no server is left it throws this in
+ * place of the first failure.
  */
 const CONNECTION_LOST: ReadonlySet<string | undefined> = new Set([
   'MongoNetworkError',
@@ -93,6 +97,7 @@ const CONNECTION_LOST: ReadonlySet<string | undefined> = new Set([
   'MongoPoolClosedError',
   'MongoPoolClearedError',
   'PoolClearedOnNetworkError',
+  'MongoServerSelectionError',
 ]);
 
 export function classifyMongoOpError(
