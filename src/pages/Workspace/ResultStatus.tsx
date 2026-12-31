@@ -69,8 +69,8 @@ export function ResultStatus({ layout: bar }: { layout: CanvasHeaderLayout }) {
   const totalPages = totalCount !== undefined ? Math.max(1, Math.ceil(reachableCount(totalCount, compiled.skip) / pageSize)) : null;
 
   const canPrev = page > 0 && !isLoading;
-  // Prefer totalPages when it's known: the find's `hasMore` is `docs.length ===
-  // limit`, a false positive on a last page that happens to be exactly full.
+  // The count decides once it is known; until then, whether the find saw a
+  // document past this page.
   const canNext = !isLoading && (totalPages !== null ? page < totalPages - 1 : !!hasMore);
   const canLast = totalPages !== null && page < totalPages - 1 && !isLoading;
   const onLastPage = totalPages !== null ? page >= totalPages - 1 : !hasMore;

@@ -51,7 +51,7 @@ export interface FindResult {
   documents: unknown[];      // EJSON docs
   durationMs: number;
   totalCount?: number;       // if caller asked for it via query:count
-  hasMore: boolean;          // true if documents.length === limit
+  hasMore: boolean;          // documents remain past this page
 }
 
 export interface ExplainInput extends Omit<FindInput, 'limit' | 'skip' | 'cancelToken'> {
@@ -90,14 +90,17 @@ export class QueryService {
 
     const t0 = Date.now();
     try {
-      const docs = await coll.find(filter, {
-        sort, projection, limit: Math.min(input.limit, 1000), skip: input.skip,
+      const limit = Math.min(input.limit, 1000);
+      // One document past the page tells whether more remain.
+      const found = await coll.find(filter, {
+        sort, projection, limit: limit + 1, skip: input.skip,
         signal: ctrl.signal,
       }).toArray();
+      const docs = found.slice(0, limit);
       const durationMs = Date.now() - t0;
       const out = ejsonEncodeArray(docs, input.ejsonRelaxed ?? false);
       await this.recent.record({ /* see W10 */ });
-      return { documents: out, durationMs, hasMore: out.length === input.limit };
+      return { documents: out, durationMs, hasMore: found.length > limit };
     } catch (err) {
       await this.recent.recordError({ /* … */ });
       throw classifyMongoError(err);
@@ -168,7 +171,7 @@ On the renderer side, we **lazy-parse**. JSON view and Tree view can render EJSO
 - `query:find` against a seeded collection returns documents in EJSON canonical form.
 - `ObjectId` round-trip: input filter with `{ "_id": { "$oid": "…" } }` finds the doc; returned doc's `_id` is also an `$oid` shape.
 - `limit: 0` is rejected by validation (must be ≥ 1).
-- `limit: 10` plus a result of exactly 10 docs yields `hasMore: true`; a result of 9 docs yields `hasMore: false`.
+- `limit: 10` with 10 or fewer matching docs after `skip` yields `hasMore: false`; with more, 10 docs and `hasMore: true`.
 - `query:cancel` aborts an in-flight long query and the handler returns a VALIDATION-free TIMEOUT-like error.
 - `query:count` with a pathological filter times out within ~5 seconds.
 

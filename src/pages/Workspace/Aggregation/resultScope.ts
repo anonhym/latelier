@@ -43,8 +43,8 @@ export function stagePreviewMeta(opts: {
 }
 
 /**
- * The meta text beside the full run's heading. `hasMore` means the run returned
- * as many rows as its limit, which does not say whether more exist.
+ * The meta text beside the full run's heading. `hasMore` means the pipeline had
+ * more rows than the run's limit, so the ones shown are only the first.
  */
 export function runMeta(opts: { rows: number; durationMs: number; hasMore: boolean; unordered: boolean }): string {
   const docs = opts.hasMore

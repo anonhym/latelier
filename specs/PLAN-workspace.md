@@ -124,7 +124,7 @@ Once you sign off on the plan and those seven items, I'll start with Step 1.
   - `display-value.spec.ts` — every EJSON type → correct `{type, display}`.
   - `json-highlight.spec.ts` — tokenizer outputs expected spans.
 - **Integration** (memory Mongo)
-  - `query-service.spec.ts` — happy find; EJSON round-trip for `ObjectId`/`Date`/`Long`/`Decimal128`; sort + projection; skip; `hasMore: true` when `documents.length === limit`; `query:count` with `maxTimeMS` cap.
+  - `query-service.spec.ts` — happy find; EJSON round-trip for `ObjectId`/`Date`/`Long`/`Decimal128`; sort + projection; skip; `hasMore: true` only when documents remain past `limit`; `query:count` with `maxTimeMS` cap.
   - `query-validation.spec.ts` — malformed EJSON filter → `VALIDATION`; limit 0 → `VALIDATION`; limit > 1000 → clamped silently.
 - **Component**
   - `tree-collapsed.spec.tsx` / `tree-expanded.spec.tsx` / `json-highlight.spec.tsx` / `table-columns.spec.tsx` per W06 §7.

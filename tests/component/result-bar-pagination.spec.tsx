@@ -122,10 +122,9 @@ describe('ResultBar - uncounted total', () => {
 
 describe('ResultBar - pagination canNext', () => {
   it('disables Next on the last page when totalPages is known, even if hasMore=true', () => {
-    // Reproduces the bug: a find whose last page is exactly full reports
-    // hasMore=true from the server (docs.length === limit), but totalPages
-    // from count() says we're on the last page. Next must reflect
-    // totalPages, not the stale hasMore.
+    // The run's hasMore can be stale: documents may be deleted between the
+    // find and the count. When totalPages from count() says we're on the
+    // last page, Next must reflect totalPages, not hasMore.
     renderBar({
       // 26 pages * 50 = 1300 total, page index 25 is the last.
       page: 25,

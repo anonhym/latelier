@@ -174,7 +174,8 @@ export class AggregationService {
           stageSamples = {};
         }
       } else {
-        const mainPipeline = [...pipeline, { $limit: limit }];
+        // One row past the limit tells a cut result from one that just fills it.
+        const mainPipeline = [...pipeline, { $limit: limit + 1 }];
         // Exact, because these rows are shown, copied and downloaded: a Long or
         // a whole Double promoted to a JS number would read as an Int32.
         const cursor = coll.aggregate(mainPipeline, {
@@ -190,9 +191,10 @@ export class AggregationService {
         // Capture durationMs before encoding so the metric reflects the
         // database work, not serialization — matches QueryService.find.
         durationMs = Date.now() - t0;
-        rowsJson = ejsonEncodeArrayJson(rawRows, { maxBytes: MAX_BYTES });
-        rowCount = rawRows.length;
-        hasMore = rawRows.length === limit;
+        const rows = rawRows.slice(0, limit);
+        rowsJson = ejsonEncodeArrayJson(rows, { maxBytes: MAX_BYTES });
+        rowCount = rows.length;
+        hasMore = rawRows.length > limit;
         stageCounts = instrumented.stageCounts;
         stageSamples = instrumented.stageSamples;
       }
