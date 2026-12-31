@@ -138,8 +138,8 @@ describe('operations slower than the Socket timeout', () => {
       JSON.stringify({
         $expr: {
           $function: {
-            body: `function(n) { sleep(${JSON.stringify(ms)}[n] || 0); return true; }`,
-            args: ['$n'],
+            body: 'function(n, ms) { sleep(ms[n] || 0); return true; }',
+            args: ['$n', { $literal: ms }],
             lang: 'js',
           },
         },
