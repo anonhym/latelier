@@ -193,3 +193,19 @@ describe('refusalMessage property', () => {
     );
   });
 });
+
+describe('repairToCanonicalEjson — unquoted dotted keys (property)', () => {
+  const segment = fc.oneof(identifierKey, fc.nat(200).map(String), fc.constantFrom('$', 'in', 'default', 'null'));
+  const path = fc
+    .tuple(identifierKey, fc.array(segment, { minLength: 1, maxLength: 4 }))
+    .map(([head, rest]) => [head, ...rest].join('.'));
+
+  it('reads an unquoted path as the field name it spells', () => {
+    fc.assert(
+      fc.property(path, (p) => {
+        const outcome = repairToCanonicalEjson(`{${p}: 1}`);
+        expect(outcome).toEqual({ kind: 'repaired', text: `{${JSON.stringify(p)}: 1}` });
+      }),
+    );
+  });
+});

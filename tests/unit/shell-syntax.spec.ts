@@ -738,3 +738,45 @@ describe('liveValidity', () => {
     expect(repairToCanonicalEjson('{[1]: 1}').kind).toBe('failed');
   });
 });
+
+// ─── Unquoted dotted keys ────────────────────────────────────────────────────
+
+describe('repairToCanonicalEjson — unquoted dotted keys', () => {
+  it.each([
+    ['{ a.b: 1 }', '{ "a.b": 1 }'],
+    ['{a.b.c: 1, d.e: {f.g: 2}}', '{"a.b.c": 1, "d.e": {"f.g": 2}}'],
+    ['{$or: [{a.b: 1}, {c.d: 2}]}', '{"$or": [{"a.b": 1}, {"c.d": 2}]}'],
+    ['{$set: {items.$.qty: 1, a.$inc: 2}}', '{"$set": {"items.$.qty": 1, "a.$inc": 2}}'],
+    ['{items.0.sku: 1}', '{"items.0.sku": 1}'],
+    ['{items.10: 1}', '{"items.10": 1}'],
+    ['{a.0.10.b: 1}', '{"a.0.10.b": 1}'],
+    ['{a.default: 1, default.in: 2, a.true.null: 3}', '{"a.default": 1, "default.in": 2, "a.true.null": 3}'],
+    ['{\n  a.b: 1,\n}', '{\n  "a.b": 1\n}'],
+    ['{a.b : 1}', '{"a.b" : 1}'],
+    ['{__proto__.a: 1}', '{"__proto__.a": 1}'],
+  ])('quotes %s', (typed, expected) => {
+    expect(mustRepair(typed)).toBe(expected);
+  });
+
+  it('leaves dotted text inside a string or a regex alone', () => {
+    expect(mustRepair("{a: '{b.c: 1}'}")).toBe('{"a": "{b.c: 1}"}');
+    expect(mustRepair('{a: /{b.c: 1}/}')).toContain('"pattern":"{b.c: 1}"');
+  });
+
+  it.each([
+    ['{a: b.c}', 4],
+    ['{a.b}', 4],
+    ['{a.b() {}}', 4],
+    ['{a.: 1}', 3],
+    ['{a..b: 1}', 3],
+    ['{a . b: 1}', 3],
+    ['{a. b: 1}', 4],
+    ['{a.b .c: 1}', 5],
+    ['{a .0: 1}', 3],
+    ['{a.1e3: 1}', 2],
+    ['{[a.b]: 1}', 1],
+    ["{'a'.b: 1}", 4],
+  ])('still refuses %s', (typed, index) => {
+    expect(mustFail(typed).index).toBe(index);
+  });
+});
