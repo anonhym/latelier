@@ -131,7 +131,7 @@ your MongoDB data, described below.
 | Workspace tab layout (builder, query and script text, pagination, column widths) | `workspace_tabs.state_json` | Until the tab is closed; result documents are stripped before every write ([tabStateResults.ts](electron/services/tabStateResults.ts)) and were scrubbed from existing rows by [014-strip-persisted-results.sql](electron/db/migrations/014-strip-persisted-results.sql) |
 | Operation audit log (which write ran, on what, when, how it ended; update and delete rows include the filter text, import rows the file name) | `audit_log` ([012-audit-log.sql](electron/db/migrations/012-audit-log.sql), [AuditService.ts](electron/services/AuditService.ts)) | 90 days ([MaintenanceService.ts](electron/services/MaintenanceService.ts)) |
 | UI preferences, window bounds, reference rules | `app_state`, `reference_rules` | Until changed or the user resets them |
-| A copy of the whole database, made before an upgrade changes it. Owner-only, like the database | `latelier.db.v<number>.bak` next to `latelier.db` ([sqlite.ts](electron/db/sqlite.ts)) | Deleted by the next successful start after the upgrade; kept when the upgrade fails |
+| A copy of the whole database, made before an upgrade changes it. Owner-only, like the database | `latelier.db.v<number>.bak` next to `latelier.db` ([sqlite.ts](electron/db/sqlite.ts)) | Deleted by the next successful start that has nothing to upgrade |
 | The key that encrypts the columns described below, wrapped by the OS keychain | `column_keys` ([016-column-cipher.sql](electron/db/migrations/016-column-cipher.sql)) | Until "Reset protected data" |
 
 - **Values from your MongoDB data are encrypted at rest.** Five columns — saved

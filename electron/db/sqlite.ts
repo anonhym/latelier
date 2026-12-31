@@ -166,14 +166,22 @@ function recordedCopies(db: Database): string[] {
 }
 
 /**
- * Writes an owner-only copy of the database next to it and returns its path.
+ * Writes an owner-only copy of the database next to it. Returns the paths of
+ * every recorded copy, oldest first.
  * It is built under a temporary name and synced (VACUUM INTO does not sync its
  * output), so a crash never leaves a partial file under the copy's name.
  */
-function copyBeforeMigrating(db: Database, dbPath: string, version: number): string {
-  const name = migrationCopyName(path.basename(dbPath), version);
-  const target = path.join(path.dirname(dbPath), name);
+function copyBeforeMigrating(db: Database, dbPath: string, version: number): string[] {
+  const dir = path.dirname(dbPath);
+  const recorded = recordedCopies(db);
+  const name = migrationCopyName(
+    path.basename(dbPath),
+    version,
+    (n) => !recorded.includes(n) && fs.existsSync(path.join(dir, n)),
+  );
+  const target = path.join(dir, name);
   const partial = `${target}.tmp`;
+  const names = [...recorded.filter((n) => n !== name), name];
   try {
     fs.rmSync(partial, { force: true });
     // VACUUM INTO accepts an existing empty file and keeps its mode.
@@ -186,12 +194,12 @@ function copyBeforeMigrating(db: Database, dbPath: string, version: number): str
       fs.closeSync(fd);
     }
     fs.renameSync(partial, target);
-    setMaintenanceState(db, MIGRATION_COPIES_KEY, [...new Set([...recordedCopies(db), name])]);
+    setMaintenanceState(db, MIGRATION_COPIES_KEY, names);
   } catch (err) {
     fs.rmSync(partial, { force: true });
     throw new MigrationCopyError(err);
   }
-  return target;
+  return names.map((n) => path.join(dir, n));
 }
 
 /**
@@ -259,13 +267,18 @@ export function openDatabase(opts: OpenDatabaseOptions): Database {
 
   // A new database has nothing to copy.
   const from = readSchemaVersion(db);
-  const copyPath =
+  const copyPaths =
     from > 0 && migrations.some((m) => m.version > from) ? copyBeforeMigrating(db, dbPath, from) : null;
   let ran: number;
   try {
-    ran = runMigrations(db, migrations);
+    const { appVersion } = opts;
+    // With each migration, not after them all: a half-finished upgrade already
+    // needs this version or later to open the database.
+    ran = runMigrations(db, migrations, {
+      onApplied: appVersion === undefined ? undefined : () => setMaintenanceState(db, MIGRATED_BY_KEY, appVersion),
+    });
   } catch (err) {
-    throw copyPath === null ? err : new MigrationFailedError(err, copyPath);
+    throw copyPaths === null ? err : new MigrationFailedError(err, copyPaths);
   }
 
   // An upgrade's migrations may scrub data, so the file is rebuilt after them.
@@ -273,14 +286,6 @@ export function openDatabase(opts: OpenDatabaseOptions): Database {
   // a logger, neither failure fails the boot: the migrations have committed.
   if (ran > 0) {
     opts.onMigrated?.();
-    if (opts.appVersion !== undefined) {
-      try {
-        setMaintenanceState(db, MIGRATED_BY_KEY, opts.appVersion);
-      } catch (err) {
-        if (!opts.log) throw err;
-        opts.log.warn('db', 'could not record the migrating app version', { message: String(err) });
-      }
-    }
     if (!vacuumAndTruncateWal(db, 'after migrations', opts.log)) {
       try {
         markVacuumPending(db);
@@ -309,7 +314,8 @@ export function resetDatabaseInPlace(db: Database, log: Pick<Logger, 'warn'>): v
   db.transaction(() => {
     db.prepare('DELETE FROM connections').run();
     db.prepare('DELETE FROM connection_families').run();
-    db.prepare('DELETE FROM app_state').run();
+    // The schema and any copy on disk outlive the reset, so their records do too.
+    db.prepare('DELETE FROM app_state WHERE key NOT IN (?, ?)').run(MIGRATED_BY_KEY, MIGRATION_COPIES_KEY);
     markVacuumPending(db);
   })();
   runOwedVacuum(db, 'after the dev reset', log);

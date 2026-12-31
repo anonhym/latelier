@@ -59,9 +59,16 @@ it('declares removals only for migrations that exist and tables they delete from
 
 describe('stored records', () => {
   it('names a copy after the database file and its version, and reads the name back', () => {
-    const name = migrationCopyName('latelier.db', 29);
+    const name = migrationCopyName('latelier.db', 29, () => false);
     expect(name).toBe('latelier.db.v29.bak');
     expect(parseCopyNames(JSON.stringify([name, 'mongolab.db.v3.bak']))).toEqual([name, 'mongolab.db.v3.bak']);
+  });
+
+  it('numbers the name while it belongs to another database, and reads that name back too', () => {
+    const foreign = ['latelier.db.v29.bak', 'latelier.db.v29-2.bak'];
+    const name = migrationCopyName('latelier.db', 29, (n) => foreign.includes(n));
+    expect(name).toBe('latelier.db.v29-3.bak');
+    expect(parseCopyNames(JSON.stringify([name]))).toEqual([name]);
   });
 
   it.each([
@@ -69,6 +76,8 @@ describe('stored records', () => {
     'x/latelier.db.v29.bak',
     'latelier.db',
     'latelier.db.v.bak',
+    'latelier.db.v29-.bak',
+    'latelier.db.v29-x.bak',
     'latelier.db.v29.bak.tmp',
     'latelierXdb.v29.bak',
     'latelier.dbXv29.bak',
@@ -117,8 +126,8 @@ describe('openFailureText', () => {
     );
   });
 
-  it('asks for disk space when the copy failed', () => {
-    const cause = new Error('database or disk is full');
+  it.each(['SQLITE_FULL', 'ENOSPC'])('asks for disk space when the copy failed with %s', (code) => {
+    const cause = Object.assign(new Error('database or disk is full'), { code });
     const err = new MigrationCopyError(cause);
     expect(err).toMatchObject({ name: 'MigrationCopyError', cause });
     expect(text(err)).toBe(
@@ -127,11 +136,30 @@ describe('openFailureText', () => {
     );
   });
 
+  it.each([Object.assign(new Error('malformed'), { code: 'SQLITE_CORRUPT' }), new Error('malformed'), 'malformed'])(
+    'says how to move a possibly damaged database when the copy failed for another reason',
+    (cause) => {
+      const shown = text(new MigrationCopyError(cause));
+      expect(shown).toContain('the upgrade was not started: malformed');
+      expect(shown).toContain(MOVE);
+      expect(shown).not.toContain('disk space');
+    },
+  );
+
+  it('names every copy after a half-finished upgrade, oldest first, and lists them to move', () => {
+    const copies = [at('latelier.db.v29.bak'), at('latelier.db.v30.bak')];
+    const shown = text(new MigrationFailedError(new Error('boom'), copies));
+    expect(shown).toContain(
+      `boom\n\nCopies of your data from before each upgrade attempt, oldest first, are at:\n${copies.join('\n')}\n\n`,
+    );
+    expect(shown.split('\n').slice(-2)).toEqual(copies);
+  });
+
   it('names the copy after a failed migration, and lists it with the files to move', () => {
     const cause = new Error('migration 030-x.sql would lose rows');
     const copy = at('latelier.db.v29.bak');
-    const err = new MigrationFailedError(cause, copy);
-    expect(err).toMatchObject({ name: 'MigrationFailedError', cause, copyPath: copy });
+    const err = new MigrationFailedError(cause, [copy]);
+    expect(err).toMatchObject({ name: 'MigrationFailedError', cause, copyPaths: [copy] });
     const shown = text(err);
     expect(shown).toContain(`migration 030-x.sql would lose rows\n\nA copy of your data from before this upgrade is at:\n${copy}`);
     expect(shown).toContain(MOVE);

@@ -55,22 +55,31 @@ export class NewerDatabaseError extends Error {
 
 /** The copy could not be written, so no migration was started. */
 export class MigrationCopyError extends Error {
+  readonly diskFull: boolean;
+
   constructor(cause: unknown) {
     super(
       `L'Atelier could not copy the database before upgrading it, so the upgrade was not started: ${messageOf(cause)}`,
       { cause },
     );
     this.name = 'MigrationCopyError';
+    const code = cause instanceof Error && 'code' in cause ? cause.code : undefined;
+    this.diskFull = code === 'SQLITE_FULL' || code === 'ENOSPC';
   }
 }
 
 export class MigrationFailedError extends Error {
-  readonly copyPath: string;
+  /** Oldest first. More than one after a half-finished upgrade, and only the oldest predates all of it. */
+  readonly copyPaths: readonly string[];
 
-  constructor(cause: unknown, copyPath: string) {
-    super(`${messageOf(cause)}\n\nA copy of your data from before this upgrade is at:\n${copyPath}`, { cause });
+  constructor(cause: unknown, copyPaths: readonly string[]) {
+    const where =
+      copyPaths.length > 1
+        ? 'Copies of your data from before each upgrade attempt, oldest first, are at'
+        : 'A copy of your data from before this upgrade is at';
+    super(`${messageOf(cause)}\n\n${where}:\n${copyPaths.join('\n')}`, { cause });
     this.name = 'MigrationFailedError';
-    this.copyPath = copyPath;
+    this.copyPaths = copyPaths;
   }
 }
 
@@ -81,9 +90,15 @@ function messageOf(err: unknown): string {
 /**
  * The version is in the name so that a retry after a half-finished upgrade
  * (one migration committed, the next failed) does not replace the older copy.
+ * `isForeign` says whether a name is taken by a copy this database did not
+ * make. That may be the only copy of a database the user moved aside, so the
+ * name is numbered instead of replaced.
  */
-export function migrationCopyName(dbFilename: string, version: number): string {
-  return `${dbFilename}.v${version}.bak`;
+export function migrationCopyName(dbFilename: string, version: number, isForeign: (name: string) => boolean): string {
+  const base = `${dbFilename}.v${version}`;
+  let name = `${base}.bak`;
+  for (let n = 2; isForeign(name); n++) name = `${base}-${n}.bak`;
+  return name;
 }
 
 /** The copy names in a stored record. Anything else is ignored: each name returned is a file to delete. */
@@ -96,7 +111,7 @@ export function parseCopyNames(json: string): string[] {
     return [];
   }
   if (!Array.isArray(parsed)) return [];
-  return parsed.filter((n): n is string => typeof n === 'string' && /^\w+\.db\.v\d+\.bak$/.test(n));
+  return parsed.filter((n): n is string => typeof n === 'string' && /^\w+\.db\.v\d+(-\d+)?\.bak$/.test(n));
 }
 
 /** The app version in a stored record, or null when it does not look like one. */
@@ -109,11 +124,12 @@ export function parseAppVersion(json: string): string | null {
 export function openFailureText(err: unknown, userDataDir: string, dbFilename: string): string {
   const message = messageOf(err);
   // Moving the database aside is wrong for these three: the data is healthy.
+  // A copy that failed for another reason may mean a damaged database.
   if (err instanceof NewerDatabaseError) {
     const install = err.migratedBy === null ? 'the latest version' : `version ${err.migratedBy} or later`;
     return `${message}\n\nNothing was changed. To open your data, install ${install} of L'Atelier.`;
   }
-  if (err instanceof MigrationCopyError) {
+  if (err instanceof MigrationCopyError && err.diskFull) {
     return `${message}\n\nYour data was not changed. The copy needs about as much free disk space as the database. Free some space, then start L'Atelier again.`;
   }
   if (err instanceof PrivateModeError) return `Could not open the database.\n\n${message}`;
@@ -121,8 +137,8 @@ export function openFailureText(err: unknown, userDataDir: string, dbFilename: s
   // migration that rolled back, a lock held past busy_timeout), which a later
   // start or release can open again. The side files are named too: a `-wal`
   // left behind on its own is replayed onto the new, empty database created in
-  // its place. So is the copy, or a later upgrade could reuse its name.
+  // its place. So are the copies, which belong with the database.
   const files = ['', '-wal', '-shm'].map((suffix) => path.join(userDataDir, dbFilename + suffix));
-  if (err instanceof MigrationFailedError) files.push(err.copyPath);
+  if (err instanceof MigrationFailedError) files.push(...err.copyPaths);
   return `Could not open the database.\n\n${message}\n\nIf this keeps happening, quit L'Atelier and move these files together to a safe place, then start it again with a new, empty database. Keep the moved files: they hold your connections.\n${files.join('\n')}`;
 }

@@ -224,9 +224,9 @@ describe('migrationRunner', () => {
 
     it('accepts a removal declared for that table, and still catches one in another table', () => {
       const lossy = rebuild('WHERE v IS NOT NULL');
-      expect(runMigrations(seeded(), [base, lossy], { '002-rebuild.sql': ['items'] })).toBe(1);
+      expect(runMigrations(seeded(), [base, lossy], { removals: { '002-rebuild.sql': ['items'] } })).toBe(1);
       const both = { ...lossy, sql: `DROP TABLE "odd ""name"; ${lossy.sql}` };
-      expect(() => runMigrations(seeded(), [base, both], { '002-rebuild.sql': ['items'] })).toThrow(
+      expect(() => runMigrations(seeded(), [base, both], { removals: { '002-rebuild.sql': ['items'] } })).toThrow(
         /would lose rows: odd "name had 1 row\(s\) before and 0 after$/,
       );
     });

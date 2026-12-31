@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import BetterSqlite3 from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { closeDatabase, openDatabase, removeMigrationCopies } from '../../electron/db/sqlite';
+import { closeDatabase, openDatabase, removeMigrationCopies, resetDatabaseInPlace } from '../../electron/db/sqlite';
 import { MigrationCopyError, MigrationFailedError, NewerDatabaseError } from '../../electron/db/migrationSafety';
 import type { Migration } from '../../electron/db/migrationRunner';
 import { insertConnectionRow, latestMigrationVersion, loadMigrationsFromDisk } from '../helpers/db';
@@ -94,7 +94,7 @@ describe('opening a database across app versions', () => {
       expect(copies()).toEqual([copyName(LAST)]);
       // The first new migration has committed, so the retry copies that state
       // under its own name and leaves the original copy alone.
-      expect(upgrade).toThrow(file(copyName(LAST + 1)));
+      expect(upgrade).toThrow(`oldest first, are at:\n${file(copyName(LAST))}\n${file(copyName(LAST + 1))}`);
       expect(copies()).toEqual([copyName(LAST), copyName(LAST + 1)]);
 
       const fixed = extra(2, 'CREATE TABLE extra_two (x);');
@@ -119,13 +119,20 @@ describe('opening a database across app versions', () => {
       expect(connectionIds(copyName(LAST))).toEqual(['c1', 'c2']);
     });
 
-    it('is not deleted by a new, empty database started in the same folder', () => {
+    it('is neither deleted nor replaced by a new, empty database started in the same folder', () => {
       boot(shipped, (db) => insertConnectionRow(db, 'c1'));
       expect(() => boot([...shipped, failing].map((m, i) => ({ ...m, version: i + 1 })))).toThrow(MigrationFailedError);
       fs.rmSync(file('latelier.db'));
       boot(shipped);
       boot(shipped);
       expect(connectionIds(copyName(LAST))).toEqual(['c1']);
+
+      // Nor replaced when that new database is upgraded from the same version.
+      boot([...shipped, good]);
+      expect(copies()).toEqual([`latelier.db.v${LAST}-2.bak`, copyName(LAST)]);
+      expect(connectionIds(copyName(LAST))).toEqual(['c1']);
+      boot([...shipped, good]);
+      expect(copies()).toEqual([copyName(LAST)]);
     });
 
     it('stops the upgrade when it cannot be written', () => {
@@ -141,6 +148,14 @@ describe('opening a database across app versions', () => {
       const db = new BetterSqlite3(file('latelier.db'), { readonly: true });
       expect(db.prepare('SELECT version FROM schema_version').pluck().get()).toBe(LAST);
       db.close();
+    });
+
+    it('stays recorded through the dev reset, so it is still deleted', () => {
+      boot(shipped);
+      boot([...shipped, good], (db) => resetDatabaseInPlace(db, log));
+      expect(copies()).toEqual([copyName(LAST)]);
+      boot([...shipped, good]);
+      expect(copies()).toEqual([]);
     });
 
     it('stays recorded when it cannot be deleted, so the next boot tries again', () => {
@@ -183,6 +198,12 @@ describe('opening a database across app versions', () => {
       expect(err.migratedBy).toBe('9.8.7');
       expect(err.message).toContain(`schema version is ${LAST + 1}, and this version supports up to ${LAST}`);
       expect(snapshot()).toEqual(before);
+    });
+
+    it('names the version that left an upgrade half-finished, not the one before it', () => {
+      boot(shipped, undefined, '1.0.0');
+      expect(() => boot([...shipped, good, failing], undefined, '2.0.0')).toThrow(MigrationFailedError);
+      expect(refusal().migratedBy).toBe('2.0.0');
     });
 
     it('is refused without a name when the newer app recorded none', () => {

@@ -69,15 +69,15 @@ export function openDatabase(userDataDir: string): Database {
 When the stored `schema_version` is above the last bundled migration, the app does not open the database: an older app would find nothing to run and read the newer schema as if it were its own.
 
 - The check uses a read-only connection, before the pragmas. The database and an existing `-wal` are left as they are, and the side files SQLite creates for the check are removed.
-- After running migrations the app writes its version to `app_state` under `db.migratedBy`. The dialog names that version when it is there, says nothing was changed, and tells the user to install that version or later. It does not suggest moving the database aside.
+- The app writes its version to `app_state` under `db.migratedBy` inside each migration's transaction, so a half-finished upgrade names it too. The dialog names that version when it is there, says nothing was changed, and tells the user to install that version or later. It does not suggest moving the database aside.
 - Only versions that contain this check are protected. Older ones still open a newer database.
 
 ### 2.2 A copy before migrating
 
 - When a migration is pending on a database that already has a `schema_version`, `VACUUM INTO` first writes `<database>.v<version>.bak` next to it, where `<version>` is the version before the upgrade. The copy is owner-only, like the database. It is built as `.tmp`, synced, then renamed.
-- If the copy cannot be written, no migration runs and the dialog asks for free disk space.
-- If a migration fails, the error names the copy. A retry after a half-finished upgrade starts from a higher version, so its copy gets another name and the first one stays.
-- The names are recorded in `app_state` under `db.migrationCopies`. The first boot that runs no migration deletes the recorded copies once it is ready. A copy that is not recorded in the open database is never deleted: it may be the only copy of a database the user moved aside.
+- If the copy cannot be written, no migration runs. The dialog asks for free disk space when the disk is full; otherwise it is the general one, because the database may be damaged.
+- If a migration fails, the error names every recorded copy, oldest first, and lists them with the files to move. A retry after a half-finished upgrade starts from a higher version, so its copy gets another name and the first one stays.
+- The names are recorded in `app_state` under `db.migrationCopies`. The first boot that runs no migration deletes the recorded copies once it is ready. A copy that is not recorded in the open database is never deleted: it may be the only copy of a database the user moved aside. For the same reason it is never replaced: the new copy is named `.v<version>-2.bak`, and so on.
 - To go back to a copy: quit, move the database and its `-wal` and `-shm` away, and rename the copy to the database's name.
 
 ### 2.3 Row counts
@@ -88,7 +88,7 @@ Inside each migration's transaction the runner counts the rows of every table be
 
 - Prefer an additive migration: `CREATE TABLE`, `ADD COLUMN`, a new index.
 - Rebuild a table only when nothing additive works, and say why in the spec that needs it.
-- Every rebuild has a fixture test: a database at the previous version holding every row shape (each Engine, NULLs, encrypted payloads), migrated, then compared column by column. `migration-017-audit-collection-modify.spec.ts` is the model.
+- Every new rebuild has a fixture test: a database at the previous version holding every row shape (each Engine, NULLs, encrypted payloads), migrated, then compared column by column. `migration-017-audit-collection-modify.spec.ts` is the model.
 
 ## 3. Schema (migration 001)
 

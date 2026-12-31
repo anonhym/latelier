@@ -103,14 +103,16 @@ function countRows(db: Database): Map<string, number> {
  * Apply any migrations newer than the DB's current schema_version.
  * Each migration runs in its own transaction — failures roll back, and so does
  * a migration that leaves a table with fewer rows without being listed in
- * `removals`.
+ * `removals`. `onApplied` runs inside each migration's transaction, so what it
+ * writes commits with the migration or not at all.
  * Returns how many migrations ran.
  */
 export function runMigrations(
   db: Database,
   migrations: Migration[],
-  removals: Readonly<Record<string, readonly string[]>> = DELIBERATE_REMOVALS,
+  opts: { removals?: Readonly<Record<string, readonly string[]>>; onApplied?: () => void } = {},
 ): number {
+  const removals = opts.removals ?? DELIBERATE_REMOVALS;
   assertMigrationSequence(migrations);
   assertNotNewer(db, migrations);
   const current = readSchemaVersion(db);
@@ -142,6 +144,7 @@ export function runMigrations(
             `migration ${m.name} introduced ${after.length - before.length} foreign key violation(s): ${JSON.stringify(after.slice(0, 3))}`,
           );
         }
+        opts.onApplied?.();
       });
       tx();
       if (readSchemaVersion(db) < m.version) {
