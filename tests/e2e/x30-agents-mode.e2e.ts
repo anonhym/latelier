@@ -320,5 +320,15 @@ test('All activity: Tab brings a scrolled-out active call back and enters its bu
     const button = row.getByRole('button', { name: /tabber/ });
     await expect(button).toBeFocused();
     await expect(button).toBeInViewport({ ratio: 1 });
+
+    // #1137 — a session's Activity has no row buttons: one Tab leaves it, past its scrolling rows.
+    await button.click();
+    const session = win.getByRole('grid', { name: 'Agent calls' });
+    await expect(session.getByRole('columnheader', { name: 'Agent' })).toHaveCount(0);
+    await session.focus();
+    await expect(session).toBeFocused();
+    await win.keyboard.press('Tab');
+    await expect(session).not.toBeFocused();
+    await expect(session.getByRole('rowgroup')).not.toBeFocused();
   });
 });

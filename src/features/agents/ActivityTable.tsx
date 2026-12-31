@@ -3,6 +3,7 @@ import { Button } from '@mantine/core';
 import { List, useDynamicRowHeight, useListRef, type RowComponentProps } from 'react-window';
 import { themeVars } from '../../theme/themeVars';
 import { useRovingFocus } from '../../hooks/useRovingFocus';
+import { listScrollerProps } from '../../hooks/listScrollerProps';
 import { ScrollRestore } from './scrollRestore';
 import { useLatest } from '../../commands/useLatest';
 import type { AgentCallRow } from '@shared/types';
@@ -389,6 +390,7 @@ export function ActivityTable({
           <List<RowProps>
             // react-window labels its container `role="list"`; the rows are `row`s of the grid, in one group.
             role="rowgroup"
+            {...listScrollerProps}
             listRef={listRef}
             data-testid="activity-scroll"
             rowComponent={ActivityRow}

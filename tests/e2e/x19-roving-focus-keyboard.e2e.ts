@@ -324,8 +324,14 @@ test('navigator: Tab brings a scrolled-out database row back; a collection row, 
     await win.mouse.wheel(0, 20_000);
     await expect(coll).toHaveCount(0);
     await win.keyboard.press('Tab');
-    await expect(nav).not.toBeFocused();
+    // #1137 — one Tab leaves the tree: its scrolling list is not a second stop.
+    await expect(win.getByRole('button', { name: 'Add connection' })).toBeFocused();
     await expect(coll).toHaveCount(0);
+
+    // Out of the Tab order it can still be clicked, and hands the focus to the tree.
+    const scroller = nav.getByRole('list');
+    await scroller.focus();
+    await expect(nav).toBeFocused();
   }));
 
 test('table roving focus: a long ArrowDown run lands fully in the viewport, not just mounted', async () =>

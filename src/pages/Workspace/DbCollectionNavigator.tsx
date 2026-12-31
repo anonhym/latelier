@@ -52,6 +52,7 @@ import {
 import { emptyCache } from './navigatorTreeReducer';
 import { useLatest } from '../../commands/useLatest';
 import { enterRow, isPlainTab } from '../../hooks/enterRow';
+import { listScrollerProps } from '../../hooks/listScrollerProps';
 import { ownGet } from '../../utils/ownProperty';
 import { onCollectionChanged } from '../../state/collectionChanges';
 import { isContextMenuKey, anchorForRow } from '../../utils/contextMenuKey';
@@ -1622,6 +1623,7 @@ export function DbCollectionNavigator({
             rowHeight={rowHeight}
             overscanCount={8}
             rowProps={rowProps}
+            {...listScrollerProps}
             style={{
               flex: 1,
               minHeight: 0,
