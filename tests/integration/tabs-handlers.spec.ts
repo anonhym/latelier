@@ -280,24 +280,24 @@ describe('tabs:update — the filter draft, via router and SQLite', () => {
     expect(state.queryRaw).toBe(DRAFT.queryRaw);
   });
 
-  it('persists the Agent-seeded mark, lists it back, and clears it; a tab stored without it has none', async () => {
+  it.each(['agentSeeded', 'heldUnrun'] as const)('persists the %s mark, lists it back, and clears it; a tab stored without it has none', async (mark) => {
     const listedState = async () => {
       const listed = await shim.invoke<CollectionTab[]>(IPC_CHANNELS.tabsList, undefined);
       if (!listed.ok) throw new Error(listed.error.message);
       return listed.data.find((t) => t.id === tabId)!.state;
     };
     // Stored before the field existed: absent, so the tab restores as before.
-    expect('agentSeeded' in (await listedState())).toBe(false);
+    expect(mark in (await listedState())).toBe(false);
 
-    expect((await update({ queryRaw: '{"status":"shipped"}', agentSeeded: true })).ok).toBe(true);
-    expect(storedState().agentSeeded).toBe(true);
-    expect((await listedState()).agentSeeded).toBe(true);
+    expect((await update({ queryRaw: '{"status":"shipped"}', [mark]: true })).ok).toBe(true);
+    expect(storedState()[mark]).toBe(true);
+    expect((await listedState())[mark]).toBe(true);
 
-    expect((await update({ agentSeeded: undefined })).ok).toBe(true);
-    expect('agentSeeded' in storedState()).toBe(false);
+    expect((await update({ [mark]: undefined })).ok).toBe(true);
+    expect(mark in storedState()).toBe(false);
     expect(storedState().queryRaw).toBe('{"status":"shipped"}');
 
-    const wrong = await update({ agentSeeded: 'yes' });
+    const wrong = await update({ [mark]: 'yes' });
     expect(wrong.ok).toBe(false);
     if (!wrong.ok) expect(wrong.error.code).toBe('VALIDATION');
   });

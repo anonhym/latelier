@@ -534,8 +534,9 @@ function WorkspaceInner() {
       return;
     }
     if (activeCollection.state.lastRun) return;
-    // An Agent's query waits for the user's Run, even in the launch-restored tab, on a connect, after a relaunch.
-    if (activeCollection.state.agentSeeded) {
+    // An Agent's query, or a tab opened without one (`heldUnrun`), waits for the user's Run, even in the
+    // launch-restored tab, on a connect, after a relaunch.
+    if (activeCollection.state.agentSeeded || activeCollection.state.heldUnrun) {
       if (restoredTabRef.current === activeCollection.id) restoredTabRef.current = null;
       return;
     }
@@ -709,7 +710,7 @@ function WorkspaceInner() {
   // Stable callbacks for the major panels, reading state via the `*Ref` bag
   // so an unrelated re-render doesn't cascade through every child.
   // `useQueryRunner` returns a fresh object each render; depend on `run` alone.
-  const { run, cancel: cancelRun } = queryRunner;
+  const { run, cancel: cancelRun, isRunning } = queryRunner;
   const collectionTabActions = useCollectionTabActions({
     activeCollectionRef,
     activeScriptRef,
@@ -1811,8 +1812,9 @@ function WorkspaceInner() {
     }
     pendingSavedRef.current = null;
     if (pending.kind === 'hold') {
-      // The auto-run above re-fires once after this clears; it must not run the default find.
-      skipAutoRunRef.current = tab.id;
+      // Stored with the tab, so it holds across tab switches and a relaunch until the user's first Run. A tab
+      // that has run, or is running, has nothing to hold: marking it would only stop its next restore.
+      if (!tab.state.lastRun && !isRunning(tab.id)) tabs.patchCollectionState(tab.id, { heldUnrun: true });
       return;
     }
     if (pending.kind === 'rename') {
@@ -1849,7 +1851,7 @@ function WorkspaceInner() {
     // The saved list's `onLoaded`: clears the query bar's held complaints and reseeds the drawer.
     setSavedLoadGen((n) => n + 1);
     if (pending.run) void run(patch, { ...tab, state: { ...tab.state, ...patch } });
-  }, [tabs, pendingSavedTick, run, expandBuilder]);
+  }, [tabs, pendingSavedTick, run, isRunning, expandBuilder]);
   // X30 §5.2 Open as query: an Agent's find or count lands in its collection's
   // tab through the saved-query load, without the run; a pipeline opens on the
   // Aggregation view, which never runs by itself. The user reads it and runs it.
