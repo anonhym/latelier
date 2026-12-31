@@ -535,9 +535,11 @@ The pill states the projection and nothing else: `Project: 4 fields`, `Project: 
 
 A dotted path row is a column in Table, as a computed column is today, and Tree and JSON show it nested where it lives. Under an inclusion it is also written into the projection (`address.city: 1`). Under no projection or an exclusion it is already returned, so it is a column only; it stays in `columnConfig.computed`.
 
+**A field literally named `a.b`** is not a path. `{ "a.b": 0 }` drops the nested field `b` under `a` and keeps this one, so nothing the list could write leaves it out. Its box is disabled and says why, as is `Hide column` on its header; the box shows whether the views draw it. A row that is also named by the projection or is a dotted column is that nested path and keeps its box. The list can tell the two apart only while a result in hand holds the field; a remembered row that no result holds is read as a path.
+
 ### 11.6 Tabs saved before this change
 
-On load, a tab whose `columnConfig.hidden` is non-empty and whose builder has no projection gets the equivalent exclusion (`{ address: 0, notes: 0 }`) in `builder.projectionRaw`, and its hidden list is cleared. Those fields were not shown anyway, so the rows stay current: the migration rewrites `lastRunQueryKey` with the builder, and no "not current" strip appears. A tab with both keeps its projection, and each hidden field the projection still returns is unchecked as §11.3 describes (removed from an inclusion, added to an exclusion); then the hidden list is cleared. A hidden field carrying its own operator (`tags: { $slice: 2 }`), or one inside it, is excluded and that operator goes, since it shaped nothing shown; an inclusion left with no named field keeps `_id` alone. A name that still cannot be written (an operator on its parent, or an inclusion that also excludes `_id`) stays in the hidden list: the views keep hiding it, its row reads unchecked, and checking it removes it from the list. Saved queries are untouched: they never held a hidden list.
+On load, a tab whose `columnConfig.hidden` is non-empty and whose builder has no projection gets the equivalent exclusion (`{ address: 0, notes: 0 }`) in `builder.projectionRaw`, and its hidden list is cleared. Those fields were not shown anyway, so the rows stay current: the migration rewrites `lastRunQueryKey` with the builder, and no "not current" strip appears. A tab with both keeps its projection, and each hidden field the projection still returns is unchecked as §11.3 describes (removed from an inclusion, added to an exclusion); then the hidden list is cleared. A hidden field carrying its own operator (`tags: { $slice: 2 }`), or one inside it, is excluded and that operator goes, since it shaped nothing shown; an inclusion left with no named field keeps `_id` alone. A name that still cannot be written (an operator on its parent, an inclusion that also excludes `_id`, or a name that holds a dot) stays in the hidden list: the views keep hiding it, its row reads unchecked, and checking it removes it from the list. Saved queries are untouched: they never held a hidden list.
 
 ### 11.7 Saved queries and export
 
@@ -556,6 +558,7 @@ The "Show in results" section and its help line, the "Fetch only these fields fr
 - A `$slice` field's row is locked and shows its value; checking another row adds `field: 1` beside it.
 - A refused draft keeps its message, greys the list, and survives a close and reopen; a list click does not replace it.
 - `Hide column` from the Table header menu unchecks that field in the list.
+- `Hide column` and the list's box are disabled, with the reason, for a field literally named `a.b`; the projection is not changed.
 - Tree and JSON hide the fields the projection keeps off the wire, as Table does.
 - Unchecking a field does not show the "not current" strip; checking a field the last run did not fetch does.
 - A tab saved with a hidden list and no projection opens with the equivalent exclusion and the same fields shown.

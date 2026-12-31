@@ -4,7 +4,7 @@ import { withFieldPath, type CopySource } from '../../../utils/copyOrigin';
 import { formatDocsForCopy, type CopyFormat } from '../../../utils/copyFormat';
 import { isRecord, valueToClipboardText } from '../../../utils/displayValue';
 import { nodeFromDragged } from '../builder';
-import { DOTTED_SORT_REASON } from '../literalField';
+import { DOTTED_HIDE_REASON, DOTTED_SORT_REASON } from '../literalField';
 import type { FilterNode } from '../filterTree';
 import { getDocIdCopyText } from './docId';
 
@@ -163,7 +163,13 @@ export function headerMenuItems({
       { kind: 'item', label: 'Sort descending', ...dotted, onClick: () => onSort(-1) },
     );
   }
-  items.push({ kind: 'item', label: 'Hide column', onClick: onHide });
+  items.push({
+    kind: 'item',
+    label: 'Hide column',
+    disabled: segments !== undefined,
+    disabledTitle: DOTTED_HIDE_REASON,
+    onClick: onHide,
+  });
   if (!isReadOnly && hasSample) {
     items.push({
       kind: 'item',

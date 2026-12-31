@@ -18,13 +18,15 @@ import { requestColumnScroll } from './views/columnScroll';
 import { focusTargetAfterMove, type MoveDirection } from './columnReorderFocus';
 import { projectionProblem } from './builder';
 import { optionPills, PILL_LOOK, type PillStatus } from './optionPills';
-import { projectionMode } from './projection';
+import { projectionHider, projectionMode } from './projection';
+import { DOTTED_HIDE_REASON } from './literalField';
 import { projectionPatch, toggleProjectionField } from './projectionWriter';
 import {
   documentsHold,
   fieldType,
   isDottedPath,
   isFieldChecked,
+  isLiteralRow,
   knownFields,
   modeTag,
   operatorLabel,
@@ -123,9 +125,16 @@ export function FieldsControl({
       .map((field, index) => ({ field, index }))
       .filter(({ field }) => field.toLowerCase().includes(needle));
   }, [orderedFields, find]);
+  const literalRows = React.useMemo(
+    () => new Set(orderedFields.filter((f) => isLiteralRow(documents, info, computedPaths, f))),
+    [orderedFields, documents, info, computedPaths],
+  );
+  // What the views leave out; the only reading of a literal row, whose name no
+  // projection entry can mean.
+  const viewHides = React.useMemo(() => projectionHider(state.builder), [state.builder]);
   const types = React.useMemo(
-    () => new Map(orderedFields.map((f) => [f, fieldType(documents, f)] as const)),
-    [orderedFields, documents],
+    () => new Map(orderedFields.map((f) => [f, fieldType(documents, f, literalRows.has(f) ? [f] : undefined)] as const)),
+    [orderedFields, documents, literalRows],
   );
   // A checked field the last run's documents do not hold is only on its way:
   // the server sends it from the next Run. With no run at all there is
@@ -136,10 +145,11 @@ export function FieldsControl({
         documents.length === 0
           ? []
           : orderedFields.filter(
-              (f) => isFieldChecked(info, f) && !info.locked.includes(f) && !documentsHold(documents, f),
+              (f) =>
+                isFieldChecked(info, f) && !info.locked.includes(f) && !literalRows.has(f) && !documentsHold(documents, f),
             ),
       ),
-    [orderedFields, info, documents],
+    [orderedFields, info, documents, literalRows],
   );
   // A projection the app cannot read, or a draft it refused, is the user's
   // text in progress: the list stays out of its way until the text parses.
@@ -171,7 +181,8 @@ export function FieldsControl({
       // A dotted column is the column itself: unchecking it removes it, and
       // only an inclusion has an entry for it to remove. Elsewhere the path is
       // already returned, and an exclusion of it would be a different thing.
-      const writes = checked || !isColumn || projectionMode(prev.builder).mode === 'inclusion';
+      const writes =
+        !literalRows.has(field) && (checked || !isColumn || projectionMode(prev.builder).mode === 'inclusion');
       const builder = writes ? toggleProjectionField(prev.builder, field, checked, orderedFields) : prev.builder;
       const written = { ...projectionPatch(prev, builder), ...remembered(prev) };
       // A name the migration left in the old hidden list (an operator stood in
@@ -431,7 +442,11 @@ export function FieldsControl({
             style={{ maxHeight: 260, overflowY: 'auto', opacity: listDisabled ? 0.5 : 1 }}
           >
             {shownFields.map(({ field, index }) => {
-              const checked = isFieldChecked(info, field) && !leftoverHidden.includes(field);
+              const leftover = leftoverHidden.includes(field);
+              const literal = literalRows.has(field);
+              const checked = !leftover && (literal ? !viewHides?.(field) : isFieldChecked(info, field));
+              // A leftover name can still be shown again; nothing else can be written for it.
+              const noEntry = literal && !leftover;
               const lockedEntry = info.locked.includes(field)
                 ? info.entries.find(([k]) => k === field)
                 : undefined;
@@ -467,7 +482,8 @@ export function FieldsControl({
                   checked={checked}
                   // `_id` always comes back unless the projection says `_id: 0`;
                   // an operator is edited in the text only.
-                  disabled={listDisabled || lockedEntry !== undefined || (field === '_id' && checked)}
+                  disabled={listDisabled || lockedEntry !== undefined || noEntry || (field === '_id' && checked)}
+                  wrapperProps={noEntry ? { title: DOTTED_HIDE_REASON } : undefined}
                   onChange={(e) => toggleField(field, e.currentTarget.checked)}
                   style={{ flex: 1, minWidth: 0 }}
                 />

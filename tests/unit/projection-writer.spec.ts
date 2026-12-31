@@ -472,6 +472,15 @@ describe('projectionPatch', () => {
 });
 
 describe('migrateHiddenColumns', () => {
+  // An exclusion of `a.b` would trim the nested field and still draw this one (#1060).
+  it('leaves a name that holds a dot in the list, and writes the others', () => {
+    const next = migrateHiddenColumns(ranTab({ columnConfig: { hidden: ['a.b', 'c'] } }));
+    expect(next.builder.projectionRaw).toBe('{"c":0}');
+    expect(next.columnConfig?.hidden).toEqual(['a.b']);
+    const alone = ranTab({ columnConfig: { hidden: ['a.b'] } });
+    expect(migrateHiddenColumns(alone)).toBe(alone);
+  });
+
   it('a hidden field with its own operator is excluded, dropping the operator that shaped nothing shown', () => {
     const prev = ranTab({ builder: raw('{"tags":{"$slice":2}}'), columnConfig: { hidden: ['tags'] } });
     const next = migrateHiddenColumns(prev);

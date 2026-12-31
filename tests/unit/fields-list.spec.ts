@@ -4,6 +4,7 @@ import {
   fieldType,
   isDottedPath,
   isFieldChecked,
+  isLiteralRow,
   knownFields,
   modeTag,
   operatorLabel,
@@ -29,6 +30,22 @@ describe('knownFields', () => {
 
   it('keeps a projection\'s field when no result holds it', () => {
     expect(knownFields([{ _id: 1 }], mode({ projectionRaw: '{"gone":0}' }), [], undefined)).toEqual(['_id', 'gone']);
+  });
+});
+
+describe('isLiteralRow', () => {
+  const docs = [null, { _id: 1 }, { 'a.b': 1, c: 1 }];
+
+  it('is a dotted name some document holds as its own key', () => {
+    expect(isLiteralRow(docs, mode(), [], 'a.b')).toBe(true);
+    expect(isLiteralRow(docs, mode(), [], 'c')).toBe(false);
+    expect(isLiteralRow([{ a: { b: 1 } }], mode(), [], 'a.b')).toBe(false);
+  });
+
+  it('is not one the projection or a dotted column names as a path', () => {
+    expect(isLiteralRow(docs, mode({ projectionRaw: '{"x":0,"a.b":0}' }), [], 'a.b')).toBe(false);
+    expect(isLiteralRow(docs, mode({ projectionRaw: '{"x":0}' }), [], 'a.b')).toBe(true);
+    expect(isLiteralRow(docs, mode(), ['a.b'], 'a.b')).toBe(false);
   });
 });
 
@@ -152,6 +169,12 @@ describe('isFieldChecked — fine print', () => {
 });
 
 describe('fieldType — fine print', () => {
+  it('reads the given names instead of splitting the path', () => {
+    const docs = [{ 'a.b': true, a: { b: 'x' } }];
+    expect(fieldType(docs, 'a.b')).toBe('string');
+    expect(fieldType(docs, 'a.b', ['a.b'])).toBe('boolean');
+  });
+
   it('reads no further than the first 50 documents', () => {
     const docs: unknown[] = Array.from({ length: 50 }, () => ({}));
     docs.push({ late: 1 });

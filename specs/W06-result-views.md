@@ -205,7 +205,7 @@ In Table, a field the document does not have is an empty cell with a faint centr
 - **Copy as ▾** offers `EJSON (readable)`, `Canonical EJSON` and `mongosh`. The last choice becomes the default (a stored preference) and the menu always names the formats, so the clipboard never holds a form the UI did not name. bson's own relaxed mode is not offered: it rounds a 64-bit integer.
 - `Copy value` on a cell keeps copying the display text (a UTC ISO date, whatever zone the cell shows; the hex of an ObjectId).
 - **`⌘C`** copies the active cell's value in Table and the active document in Tree and JSON. **`⌘⇧C`** copies the active document in all three. A text selection, or focus in a text field, keeps the native copy.
-- Cell and document menus gain `Copy document` and `Copy _id`. A column header has a menu: `Copy field path`, `Sort ascending`, `Sort descending`, `Hide column`, `Add to filter`. The two sorts are disabled, with the reason, on a column whose own name holds a dot ([W13](./W13-filter-tree-editor.md) §6b).
+- Cell and document menus gain `Copy document` and `Copy _id`. A column header has a menu: `Copy field path`, `Sort ascending`, `Sort descending`, `Hide column`, `Add to filter`. The two sorts and `Hide column` are disabled, with the reason, on a column whose own name holds a dot ([W13](./W13-filter-tree-editor.md) §6b).
 - Menu copies share **one** toast (`Copied`, 1.5 seconds, replaced rather than stacked). The in-cell flash stays for the double-click copy.
 
 ### 8.7 Menus

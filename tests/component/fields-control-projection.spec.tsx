@@ -218,6 +218,49 @@ describe('FieldsControl — one list, one projection (W14 §11)', () => {
     });
   });
 
+  describe('a field whose own name holds a dot (#1060)', () => {
+    const REASON = "MongoDB can't leave out this field: it reads the dot in the name as nesting.";
+    const dotted = (over: Partial<CollectionTabState> = {}, builder: Partial<Builder> = {}) =>
+      open(
+        tabState(
+          { lastRun: { documents: [{ _id: 1, 'a.b': true, a: { c: 1 } }], durationMs: 1, ranAt: '2026-01-01T00:00:00Z' }, ...over },
+          builder,
+        ),
+      );
+
+    it('has a locked box that says why, its type, and no "on next Run" mark', () => {
+      const r = dotted();
+      expect(r.box('a.b').checked).toBe(true);
+      expect(r.box('a.b').disabled).toBe(true);
+      expect(r.getByTitle(REASON).contains(r.box('a.b'))).toBe(true);
+      expect(r.getByText('boolean')).toBeTruthy();
+      expect(r.queryByTestId('fields-on-next-run')).toBeNull();
+      expect(r.box('a').disabled).toBe(false);
+    });
+
+    it('follows what the views draw, not the parent its name seems to have', () => {
+      // An inclusion of `a` leaves the literal field out; an exclusion of `a` keeps it.
+      expect(dotted({}, { projection: ['a'] }).box('a.b').checked).toBe(false);
+    });
+
+    it('stays checked when the parent its name seems to have is excluded', () => {
+      expect(dotted({}, { projectionRaw: '{"a":0}' }).box('a.b').checked).toBe(true);
+    });
+
+    it('keeps a working box where the row is also a nested path the tab names', () => {
+      const r = dotted({ columnConfig: { computed: [{ id: 'c1', path: 'a.b' }] } });
+      expect(r.box('a.b').disabled).toBe(false);
+    });
+
+    it('left in the old hidden list, checking it shows it and writes no projection', () => {
+      const r = dotted({ columnConfig: { hidden: ['a.b'] } }, { projection: ['a'] });
+      expect(r.box('a.b').disabled).toBe(false);
+      fireEvent.click(r.box('a.b'));
+      expect(r.state().columnConfig?.hidden).toEqual([]);
+      expect(r.state().builder.projection).toEqual(['a']);
+    });
+  });
+
   describe('a name left in the old hidden list', () => {
     it('reads unchecked, and checking it shows the field again', () => {
       const r = open(tabState({ columnConfig: { hidden: ['apple'] } }));
