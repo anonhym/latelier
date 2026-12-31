@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { MongoClient, type Document } from 'mongodb';
 import { MongoPool } from '../../electron/mongo/MongoPool';
@@ -52,16 +52,25 @@ describe('which member a count or distinct reads on a Connection set to secondar
   }
 
   beforeAll(async () => {
-    replSet = await MongoMemoryReplSet.create({ replSet: { count: 2 } });
+    // The second member neither votes nor stands for election, so the primary
+    // cannot change under the test.
+    replSet = await MongoMemoryReplSet.create({
+      replSet: { count: 2 },
+      instanceOpts: [{}, { replicaMemberConfig: { priority: 0, votes: 0 } }],
+    });
     const hosts = replSet.servers.map((s) => uriToHostPort(s.getUri()));
     const members = await Promise.all(
       hosts.map((h) => MongoClient.connect(`mongodb://${h.host}:${h.port}/?directConnection=true`)),
     );
-    for (const member of members) {
-      const hello = await member.db('admin').command({ hello: 1 });
-      if (hello.isWritablePrimary) primary = member;
-      else secondary = member;
-    }
+    [primary, secondary] = members as [MongoClient, MongoClient];
+    // Until it has synced, the second member serves no read and takes no profile command.
+    await vi.waitFor(
+      async () => {
+        const hello = await secondary.db('admin').command({ hello: 1 });
+        if (hello.secondary !== true) throw new Error('the second member is not a secondary yet');
+      },
+      { timeout: 30_000, interval: 200 },
+    );
     await primary
       .db(target.dbName)
       .collection(target.collection)
