@@ -36,17 +36,13 @@ export function tabObject(args: {
   };
 }
 
-/** The saved kinds the palette lists, and the tag each one reads. */
-const SAVED_TAG: Partial<Record<SavedQuerySummary['kind'], string>> = { find: 'Query', aggregation: 'Pipeline' };
+/** The tag each saved kind reads. */
+const SAVED_TAG: Record<SavedQuerySummary['kind'], string> = { find: 'Query', aggregation: 'Pipeline', script: 'Script' };
 
-/** Whether the palette lists this saved entry: queries and pipelines, not scripts. */
-export function isPaletteSaved(saved: SavedQuerySummary): boolean {
-  return SAVED_TAG[saved.kind] !== undefined;
-}
-
-/** A saved query or pipeline, with its namespace as the subtitle. */
+/** A saved query, pipeline or script, with its namespace as the subtitle; a script has none, so its Connection. */
 export function savedObject(args: {
   saved: SavedQuerySummary;
+  connectionName: string | undefined;
   /** Loads it; with `run`, runs it too. */
   open: (saved: SavedQuerySummary, run: boolean) => void | Promise<void>;
   rename: (saved: SavedQuerySummary) => void | Promise<void>;
@@ -57,7 +53,7 @@ export function savedObject(args: {
     id: `saved:${saved.id}`,
     kind: 'saved',
     name: saved.name,
-    subtitle: `${saved.dbName}.${saved.collection}`,
+    subtitle: saved.kind === 'script' ? args.connectionName : `${saved.dbName}.${saved.collection}`,
     tag: SAVED_TAG[saved.kind],
     actions: [
       { id: 'open', verb: 'open', title: 'Open', perform: () => args.open(saved, false) },

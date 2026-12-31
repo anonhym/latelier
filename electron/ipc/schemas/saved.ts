@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { SavedAggregationPayload, SavedFindPayload, SavedKind } from '@shared/types';
+import type { SavedAggregationPayload, SavedFindPayload, SavedKind, SavedScriptPayload } from '@shared/types';
 
 /**
  * Runtime shape of a saved query's `payload`, one schema per variant of
@@ -45,13 +45,22 @@ export const SavedAggregationPayloadSchema = z.looseObject({
 });
 
 /**
- * The schema for a kind's payload. `script` has no `SavedPayload` variant and
- * nothing produces one, so it has no entry: callers leave a script payload
- * unchecked rather than invent a shape for it.
+ * Strict, unlike the others: a script tab also holds its last result, which can
+ * be production documents, and none of it may reach a stored payload (W20 §1).
  */
-export const SAVED_PAYLOAD_SCHEMAS: Partial<Record<SavedKind, z.ZodType>> = {
+export const SavedScriptPayloadSchema = z.strictObject({
+  kind: z.literal('script'),
+  source: z.string(),
+  dbName: z.string().optional(),
+  maxTimeMs: z.number().int().positive().optional(),
+  description: z.string().optional(),
+});
+
+/** The schema for a kind's payload. */
+export const SAVED_PAYLOAD_SCHEMAS: Record<SavedKind, z.ZodType> = {
   find: SavedFindPayloadSchema,
   aggregation: SavedAggregationPayloadSchema,
+  script: SavedScriptPayloadSchema,
 };
 
 // Compile-time only: a payload the renderer's own types allow must never be rejected at
@@ -67,4 +76,5 @@ type AssertAccepted<Schema extends z.ZodType, Payload extends Known<z.infer<Sche
 export type SavedPayloadSchemasAcceptTheirTypes = [
   AssertAccepted<typeof SavedFindPayloadSchema, SavedFindPayload>,
   AssertAccepted<typeof SavedAggregationPayloadSchema, SavedAggregationPayload>,
+  AssertAccepted<typeof SavedScriptPayloadSchema, SavedScriptPayload>,
 ];

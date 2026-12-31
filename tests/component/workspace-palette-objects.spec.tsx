@@ -291,7 +291,7 @@ describe('Tab objects', () => {
 });
 
 describe('Saved objects', () => {
-  it('lists the focused Connection’s saved queries and pipelines, tagged, with the namespace; no scripts', async () => {
+  it('lists the focused Connection’s saved queries, pipelines and scripts, tagged, with where each belongs', async () => {
     mount();
     await screen.findByTestId('nav-coll-shop-orders');
     openPalette();
@@ -300,6 +300,7 @@ describe('Saved objects', () => {
       expect(rowsOf('saved').sort((a, b) => a[0]!.localeCompare(b[0]!))).toEqual([
         ['Open orders last 7 days', 'shop.orders', 'Query'],
         ['Orders by region', 'shop.orders', 'Pipeline'],
+        ['Seed orders script', 'Production', 'Script'],
       ]),
     );
   });
@@ -313,7 +314,7 @@ describe('Saved objects', () => {
     search('o');
     search('or');
     search('orders');
-    await waitFor(() => expect(rowsOf('saved')).toHaveLength(2));
+    await waitFor(() => expect(rowsOf('saved')).toHaveLength(3));
     fireEvent.keyDown(input(), { key: 'ArrowDown' });
     fireEvent.keyDown(input(), { key: 'ArrowDown' });
     closePalette();

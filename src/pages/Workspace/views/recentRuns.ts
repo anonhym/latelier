@@ -3,12 +3,13 @@ import type { RecentQuery, SavedPayload } from '@shared/types';
 /**
  * What a Saved or Recent entry would load, as text to read before loading it
  * (W05 §9.6): the filter, then the sort and limit when set; a pipeline's
- * stages one per line. Null for a row stored before the query text was kept.
+ * stages one per line; a script's source. Null for a row stored before the query text was kept.
  */
 export function queryPreview(payload: SavedPayload): string | null {
   if (payload.kind === 'aggregation') {
     return payload.stages.map((stage) => `${stage.op} ${stage.body}`).join('\n');
   }
+  if (payload.kind === 'script') return payload.source;
   if (!payload.queryRaw) return null;
   const lines = [payload.queryRaw];
   // Read off the wire: a legacy row may carry no builder at all.

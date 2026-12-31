@@ -457,7 +457,7 @@ Recency is a tie-break inside a class, never a class of its own once a query is 
 | All         | every kind, grouped                                                 |
 | Collections | Collection and Database objects                                     |
 | Actions     | commands, and nothing else                                          |
-| Saved       | saved queries and saved pipelines                                   |
+| Saved       | saved queries, saved pipelines and Saved Scripts                    |
 | Tabs        | open tabs                                                           |
 
 Connection objects appear in All only.
@@ -476,7 +476,7 @@ Connection objects appear in All only.
 
 - **Search row.** A search icon, the input (placeholder `Search collections, actions, tabs…`) and an `esc` key cap at the right.
 - **Scope row.** The five scopes as tabs, the selected one in the accent colour. Once a query is typed, each scope but All shows its match count after its name; with an empty query no count is shown. At the right of the row, on an empty query, the hint `Tab to switch scope`. Scope tabs carry `tabIndex={-1}`: a click selects them, the input keeps focus.
-- **Rows.** A kind icon (collection, database, connection, tab, saved, command), the title with matched characters emphasised, a muted subtitle on the same line (a collection's Connection name, a Connection's host, a tab's `<db> · <Connection>`, a saved item's namespace), and at the right either the command's shortcut as a key cap or a tag naming the row: `Recent` for a recent row, `Collection` and `Connection` for those kinds under RECENT, `Open tab` for a tab, `Query` or `Pipeline` for a saved item.
+- **Rows.** A kind icon (collection, database, connection, tab, saved, command), the title with matched characters emphasised, a muted subtitle on the same line (a collection's Connection name, a Connection's host, a tab's `<db> · <Connection>`, a saved item's namespace, a Saved Script's Connection name), and at the right either the command's shortcut as a key cap or a tag naming the row: `Recent` for a recent row, `Collection` and `Connection` for those kinds under RECENT, `Open tab` for a tab, `Query`, `Pipeline` or `Script` for a saved item.
 - **Show more.** In All, the line under a capped kind reads `Show <n> more collections` (`… more saved`, `… more tabs`), in the accent colour.
 - **Row limit line.** Under a scope's list, fixed outside the scrolling area: `Showing the best 50 · keep typing to narrow <n> more`.
 - **Footer.** A bar of key hints for the highlighted row, changing with the state:
@@ -736,7 +736,7 @@ Each step ships on its own and leaves the palette working. Two things come befor
 - **`⌘P`** is free. The application menu (`electron/security/appMenu.ts`) has no Print item and no item bound to it, the only `globalShortcut` is a development-only reset, and nothing in the renderer listens for it.
 - **Disconnect** lives in `Workspace.tsx`'s `useConnectionDialogs`, which asks first when the Connection has open tabs. Connection objects register above `<Routes>`, so the action travels as a `disconnectConnectionId` route intent, the way open, edit and delete already do, and reaches that same handler and dialog.
 - **Initials against word starts.** Word start stays the stronger class (§13.2). A collection with a word starting with the query, such as `reports.sorted` for `so`, lists above `shop.orders`; recency breaks ties only inside a class.
-- **Saved `Rename…`.** No dialog: it opens the collection's tab on Documents with its Saved list showing, and puts the entry in that list's own inline rename input (W09 §8). An open pipeline tab of that saved pipeline takes the new name. On a Connection that is not connected it says to connect first, as Export… does.
+- **Saved `Rename…`.** No dialog: it opens the collection's tab on Documents with its Saved list showing, and puts the entry in that list's own inline rename input (W09 §8). An open pipeline tab of that saved pipeline takes the new name. For a Saved Script it opens the script and its Saved scripts list instead (W20 §6). On a Connection that is not connected it says to connect first, as Export… does.
 - **Kind order in All.** Fixed, as the artboards draw it (§13.2, "Group order on a typed query"), so the layout does not reshuffle between keystrokes.
 - **Additions from the design review.** The footer key hints, the scope counts, the verb line, the row tags and the Connections-only state were not in the first draft; the review kept them (§13.3, "Agreed design").
 - **Reveal in navigator** for a database: `DbCollectionNavigator`'s reveal request accepts a database on its own, which it expands, scrolls to and focuses. The request lives in `Workspace.tsx`, so the palette and the tab menu share it. `reveal` is not a verb (§13.4), like `create`: under `open` it would list every database.

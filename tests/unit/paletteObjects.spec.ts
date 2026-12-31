@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   databaseObject,
-  isPaletteSaved,
   savedObject,
   tabObject,
 } from '../../src/pages/Workspace/paletteObjects';
@@ -109,7 +108,7 @@ describe('savedObject', () => {
     const open = vi.fn();
     const rename = vi.fn();
     const remove = vi.fn();
-    return { obj: savedObject({ saved: s, open, rename, remove }), open, rename, remove };
+    return { obj: savedObject({ saved: s, connectionName: 'Local dev', open, rename, remove }), open, rename, remove };
   }
 
   it('lists a query or a pipeline with its namespace and kind tag', () => {
@@ -144,10 +143,8 @@ describe('savedObject', () => {
     expect(() => objectRow(obj)).not.toThrow();
   });
 
-  it('lists queries and pipelines, never scripts', () => {
-    expect(isPaletteSaved(saved())).toBe(true);
-    expect(isPaletteSaved(saved({ kind: 'aggregation' }))).toBe(true);
-    expect(isPaletteSaved(saved({ kind: 'script' }))).toBe(false);
+  it('lists a script under its connection, since it has no namespace', () => {
+    expect(build(saved({ kind: 'script', dbName: '', collection: '' })).obj).toMatchObject({ subtitle: 'Local dev', tag: 'Script' });
   });
 });
 

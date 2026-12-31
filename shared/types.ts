@@ -659,7 +659,18 @@ export interface SavedAggregationPayload {
   description?: string;
 }
 
-export type SavedPayload = SavedFindPayload | SavedAggregationPayload;
+/** A Saved Script (W20 §1). It belongs to a Connection: its row's `dbName` and `collection` are empty. */
+export interface SavedScriptPayload {
+  kind: 'script';
+  source: string;
+  /** The Database field. Absent means the Connection's default database. */
+  dbName?: string;
+  /** The Timeout, in ms. Absent means 60_000. */
+  maxTimeMs?: number;
+  description?: string;
+}
+
+export type SavedPayload = SavedFindPayload | SavedAggregationPayload | SavedScriptPayload;
 
 export interface SavedQuery extends SavedQuerySummary {
   payload: SavedPayload;
@@ -779,7 +790,7 @@ export interface RecentQuery {
   dbName: string;
   collection: string;
   kind: RecentKind;
-  payload: SavedPayload;
+  payload: SavedFindPayload | SavedAggregationPayload;
   ranAt: string;
   durationMs: number;
   resultCount?: number;
@@ -1054,6 +1065,9 @@ export interface SchemaTabState {
   errorMessage?: string;
 }
 
+/** A Saved Script's name and content as a tab last read or wrote them (W20 §3.1). */
+export type StoredScript = Pick<SavedScriptPayload, 'source' | 'dbName' | 'maxTimeMs'> & { name: string };
+
 /**
  * Per-tab state for a script tab (W12). `source` is the editor buffer;
  * `lastResult` / `lastError` are renderer-memory only: main strips them before
@@ -1071,6 +1085,10 @@ export interface ScriptTabState {
   /** Hard ceiling, ms. Toolbar knob: 15_000 / 60_000 / 300_000 /
    *  86_400_000 ("no limit"). Defaults to 60_000. */
   maxTimeMs?: number;
+  /** The Saved Script this tab is linked to (W20). */
+  savedId?: string;
+  /** What that Saved Script holds; the tab has unsaved changes while it differs. Set with `savedId`. */
+  stored?: StoredScript;
   /** Most recent successful run. Mutually exclusive with lastError. Never persisted. */
   lastResult?: ScriptRunResultWire;
   /** Most recent failed run. Mutually exclusive with lastResult. Never persisted. */

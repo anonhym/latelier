@@ -510,7 +510,7 @@ export function TabStrip({
                     tab.kind === 'collection'
                       ? `${familyName ? `${name} (${familyName})` : name} · ${tab.dbName}.${tab.collection}`
                       : `${familyName ? `${name} (${familyName})` : name} · ${label}`
-                  }${preview ? '\nPreview: the next single click replaces it' : ''}${unsaved ? '\nUnsaved pipeline changes' : ''}`}
+                  }${preview ? '\nPreview: the next single click replaces it' : ''}${unsaved ? (tab.kind === 'script' ? '\nUnsaved script changes' : '\nUnsaved pipeline changes') : ''}`}
                   draggable
                   onDragStart={() => {
                     onKeep(tab.id);
@@ -660,7 +660,7 @@ export function TabStrip({
                           className="atelier-tab-dot"
                           style={{ width: 7, height: 7, borderRadius: '50%', background: T.warn, flex: 'none' }}
                         />
-                        <span aria-hidden className="atelier-tab-x" style={{ display: 'flex' }}>{I.close}</span>
+                        <span aria-hidden className="atelier-tab-x">{I.close}</span>
                       </>
                     ) : (
                       I.close

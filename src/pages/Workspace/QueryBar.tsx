@@ -2,6 +2,7 @@ import React, { memo } from 'react';
 import { ActionIcon, Button, Menu, Popover, Tabs, Tooltip, VisuallyHidden } from '@mantine/core';
 import { themeVars } from '../../theme/themeVars';
 import { I } from '../../icons';
+import { modalIsOpen } from '../../utils/modalIsOpen';
 import { useShellSyntaxField } from './useShellSyntaxField';
 import {
   compileFindOptions,
@@ -154,11 +155,6 @@ const EXPLAIN_ITEMS: ReadonlyArray<{ verbosity: ExplainVerbosity; label: string 
 const PILL_HEIGHT = 22;
 
 const focusEditorOnMount = (el: HTMLElement | null) => el?.querySelector<HTMLElement>('input, select')?.focus();
-
-/** A modal opened from inside a popover (a delete confirmation) is not a click outside it. */
-function modalIsOpen(): boolean {
-  return document.querySelector('[aria-modal="true"]') !== null;
-}
 
 /**
  * One option pill and the popover holding that option's editor (W05 §9.2).

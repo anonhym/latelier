@@ -1,3 +1,4 @@
+import { scriptUnsaved } from './savedScript';
 import type { CollectionTabState, ScriptTabState, ServerTabState, WorkspaceTab } from '@shared/types';
 
 /**
@@ -69,12 +70,15 @@ export function withoutClosed(list: readonly ClosedTab[], entry: ClosedTab): Clo
 
 /**
  * The titles of the script tabs in `tabs` that hold source: what a bulk close
- * (a disconnect) would take from the user. Blank scripts lose nothing.
+ * (a disconnect) would take from the user. Blank scripts lose nothing, and
+ * neither does one linked to a Saved Script it does not differ from.
  */
 export function unsavedScriptTitles(tabs: readonly WorkspaceTab[]): string[] {
   const titles: string[] = [];
   for (const t of tabs) {
-    if (t.kind === 'script' && t.state.source.trim() !== '') titles.push(t.state.title || 'Script');
+    if (t.kind !== 'script' || t.state.source.trim() === '') continue;
+    if (t.state.savedId && !scriptUnsaved(t.state)) continue;
+    titles.push(t.state.title || 'Script');
   }
   return titles;
 }

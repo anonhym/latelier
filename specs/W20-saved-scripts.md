@@ -1,6 +1,6 @@
 # W20 — Saved scripts
 
-> **Status: Draft.**
+> **Status: Implemented.**
 
 ## Purpose
 
@@ -73,10 +73,10 @@ To the left of Run: **Save**, and beside it a menu button with **Save as…**, t
 - **Save as…** always opens the dialog. On a linked tab the name is the title followed by ` (copy)`. The tab is then linked to the new Saved Script and takes its name; the first one is left as it was.
 - Both are disabled while the source is blank.
 - **⌘S** is Save, from anywhere in the tab. It does nothing inside a dialog or popover opened from the tab, and neither does ⌘↵.
-- `Unsaved changes` shows beside the buttons while the tab has them, and the tab strip shows its amber dot (W01 §14.4).
+- A dot named `Unsaved changes` shows to the left of Save while the tab has them, and the tab strip shows its own (W01 §14.4).
 - A name already taken on the Connection is said in the dialog, which stays open. When Save renames onto a taken name, an error says so and nothing is written.
 
-An edit made while a save is on its way stays unsaved, and a save that lands after the user has moved to another tab updates the tab it was started from.
+An edit made while a save is on its way stays unsaved. A save or a run that lands after the user has moved to another tab updates the tab it was started from, and a run shows as running, and can be cancelled, on that tab only.
 
 ### 3.3 Saved scripts list
 
@@ -86,7 +86,7 @@ The popover is the Saved list of W09 §12, listing the Connection's Saved Script
 
 `tabs:openScript` with a `savedId` reads the row in main, so a tab never opens empty over a stored script whose next Save would wipe it.
 
-- An unknown id answers `NOT_FOUND`. A row of another kind, of another Connection, or whose payload cannot be read answers `VALIDATION`. None of them opens or changes a tab.
+- An unknown id answers `NOT_FOUND`. A row of another kind, of another Connection, or whose payload does not have the shape of §1 answers `VALIDATION`; one that no longer decrypts answers `COLUMN_DECRYPT_FAILED`. None of them opens or changes a tab.
 - When a tab is already linked to that script it is focused as it stands, unsaved changes included. A Saved Script is open in at most one tab.
 - Otherwise a new tab opens, titled with the script's name. Opening runs nothing.
 
@@ -107,7 +107,7 @@ Amends X07 §13.4 to §13.6.
 - The Saved objects include the focused Connection's Saved Scripts, tagged `Script`, with the Connection's name as the subtitle.
 - **Open** opens as §4.
 - **Run** opens it, then asks the tab for the same Run as its button: the destructive-script confirmation and the Read-Only refusal apply, and there is no other path. A Connection that is not connected gets the message the other saved kinds give, and nothing is queued. A script already open with unsaved changes is focused and not run, with a message to review it first: what would run is not what was saved.
-- **Rename…** opens the script and its Saved scripts list with the name being edited.
+- **Rename…** opens the script and its Saved scripts list with the name being edited. On a Connection that is not connected it says to connect first, as for the other saved kinds.
 - **Delete…** asks the same confirmation as the list.
 
 ## 7. Acceptance criteria
@@ -128,5 +128,5 @@ Amends X07 §13.4 to §13.6.
 
 - **Unit** (`saved-script`): the unsaved-changes comparison and the payload built from a tab. `closed-tabs`, `tab-marks`, `recentRuns`: the additions to each.
 - **Integration** (`tabs-open-saved-script`, `saved-handlers`): the payload checks; name uniqueness per Connection; every case of §4 and §5 that main decides; encryption of the stored source.
-- **Component** (`script-tab-saved`): Save, Save as, ⌘S, the mark, conflict, a row that is gone, a tab switch during a save, the list's open, rename and delete, keys inside the dialog. `workspace-palette-saved-scripts`: the palette's four actions.
+- **Component** (`script-tab-saved`): Save, Save as, ⌘S, the mark, conflict, a row that is gone, a tab switch during a save, the list's open, rename and delete, keys inside the dialog. `script-tab`: a tab switch during a run. `workspace-palette-saved-scripts`: the palette's four actions.
 - **E2E** (`w20-saved-scripts`): save, close, relaunch, reopen from the list, run.

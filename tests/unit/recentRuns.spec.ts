@@ -122,6 +122,10 @@ describe('queryPreview', () => {
     expect(queryPreview(bare)).toBe('{}');
   });
 
+  it('gives a script’s source as it is', () => {
+    expect(queryPreview({ kind: 'script', source: '// a\ndb.a.find()' })).toBe('// a\ndb.a.find()');
+  });
+
   it('lists a pipeline one stage per line', () => {
     expect(
       queryPreview({

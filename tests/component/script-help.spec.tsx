@@ -6,7 +6,7 @@ import type { ScriptTab as ScriptTabModel, ScriptTabState } from '@shared/types'
 import { act, fireEvent, render, screen, waitFor } from '../helpers/render';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { ScriptEditor } from '../../src/components/ScriptEditor';
-import { ScriptTab } from '../../src/pages/Workspace/ScriptTab';
+import { ScriptTab } from '../helpers/scriptTab';
 import { atCaret } from '../helpers/caret';
 
 // W19 §5, §6: the markers, the parameter hint and the Escape order, in the Script tab.

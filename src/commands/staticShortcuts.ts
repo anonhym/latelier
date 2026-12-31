@@ -28,6 +28,13 @@ export const STATIC_SHORTCUTS: ReadonlyArray<{
     ],
   },
   {
+    section: 'In a script tab',
+    items: [
+      { keys: '⌘↵', title: 'Run the script' },
+      { keys: '⌘S', title: 'Save the script' },
+    ],
+  },
+  {
     section: 'In the connection form',
     items: [
       { keys: '⌘↵', title: 'Save & connect' },

@@ -6,7 +6,7 @@ vi.mock('../../src/utils/confirm', () => ({ confirmDestructive: (opts: never) =>
 vi.mock('../../src/theme/notifications', () => ({ notify: { error: (...a: unknown[]) => notifyError(...a) } }));
 
 const { closeTabGuarded } = await import('../../src/pages/Workspace/tabActions');
-const { confirmDeleteSaved, openSavedPipeline, renameOpenPipelines } = await import('../../src/pages/Workspace/savedActions');
+const { confirmDeleteSaved, openSavedPipeline, renameOpenPipelines, renameOpenScript } = await import('../../src/pages/Workspace/savedActions');
 
 afterEach(() => vi.clearAllMocks());
 
@@ -56,17 +56,41 @@ describe('closeTabGuarded', () => {
   });
 });
 
+describe('renameOpenScript', () => {
+  const linked = (title: string, savedId = 's') =>
+    ({ id: 't', kind: 'script', state: { title, source: '1', savedId, stored: { name: 'Old', source: '1' } } }) as never;
+  const rename = (tab: never) => {
+    const patchScriptState = vi.fn();
+    renameOpenScript({ tabs: [tab], patchScriptState }, 's', 'New');
+    return patchScriptState.mock.calls;
+  };
+
+  it('renames the tab of that script only', () => {
+    expect(rename(linked('Old'))).toEqual([['t', { stored: { name: 'New', source: '1' }, title: 'New' }]]);
+    expect(rename(linked('Old', 'another'))).toEqual([]);
+  });
+
+  it('leaves a title the user has edited', () => {
+    expect(rename(linked('Mine'))).toEqual([['t', { stored: { name: 'New', source: '1' } }]]);
+  });
+});
+
 describe('savedActions', () => {
   const saved = { id: 'q2', name: 'Orders by region', connectionId: 'c1', dbName: 'shop', collection: 'orders' };
 
   it('asks the saved list’s delete question', async () => {
     confirm.mockResolvedValueOnce(true);
-    await expect(confirmDeleteSaved({ name: 'x' })).resolves.toBe(true);
+    await expect(confirmDeleteSaved({ name: 'x', kind: 'find' })).resolves.toBe(true);
     expect(confirm).toHaveBeenCalledWith({
       title: 'Delete "x"?',
       body: 'This removes the saved query. This action cannot be undone.',
       confirmLabel: 'Delete',
     });
+    confirm.mockResolvedValueOnce(false);
+    await expect(confirmDeleteSaved({ name: 'x', kind: 'script' })).resolves.toBe(false);
+    expect(confirm).toHaveBeenLastCalledWith(
+      expect.objectContaining({ body: 'This removes the saved script. This action cannot be undone.' }),
+    );
   });
 
   it('opens a saved pipeline on its collection by id and name', async () => {

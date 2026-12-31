@@ -133,6 +133,7 @@ import type {
   SavedKind,
   SavedQuery,
   SavedQuerySummary,
+  SavedScriptPayload,
   ScriptRunInput,
   ScriptRunResultWire,
   ScriptTab,
@@ -149,12 +150,12 @@ import type {
 /**
  * What `saved.create` takes. The payload matches its kind, as main's schema
  * requires, and there is no `description`: the service derives it from the
- * payload.
+ * payload. A script belongs to its Connection, so it names no collection.
  */
-export type SavedCreateInput = Omit<SavedQuerySummary, 'id' | 'updatedAt' | 'description' | 'kind'> & (
-  | { kind: 'find'; payload: SavedFindPayload }
-  | { kind: 'aggregation'; payload: SavedAggregationPayload }
-);
+export type SavedCreateInput =
+  | (Pick<SavedQuerySummary, 'connectionId' | 'dbName' | 'collection' | 'name'> &
+      ({ kind: 'find'; payload: SavedFindPayload } | { kind: 'aggregation'; payload: SavedAggregationPayload }))
+  | (Pick<SavedQuerySummary, 'connectionId' | 'name'> & { kind: 'script'; payload: SavedScriptPayload });
 
 /** A native menu item that opens a renderer dialog. */
 export type MenuCommand = 'connections.export' | 'connections.import';
@@ -823,8 +824,10 @@ export interface IpcApi {
       dbName?: string;
       collection?: string;
     }) => Promise<WorkspaceTab>;
+    /** With a `savedId`, main loads that Saved Script, or focuses the tab already linked to it (W20 §4). */
     openScript: (input: {
       connectionId: string;
+      savedId?: string;
       initialState?: Partial<ScriptTabState>;
     }) => Promise<ScriptTab>;
     openServer: (input: { connectionId: string }) => Promise<ServerTab>;

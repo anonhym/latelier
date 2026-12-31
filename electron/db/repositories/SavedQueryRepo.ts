@@ -100,6 +100,10 @@ export class SavedQueryRepo {
     return row ? this.opened(row) : null;
   }
 
+  exists(id: string): boolean {
+    return this.db.prepare('SELECT 1 FROM saved_queries WHERE id = ?').get(id) !== undefined;
+  }
+
   list(filter: SavedQueryFilter = {}): SavedQueryRow[] {
     const conditions: string[] = [];
     const params: unknown[] = [];

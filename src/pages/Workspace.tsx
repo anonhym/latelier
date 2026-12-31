@@ -54,9 +54,17 @@ import { useRegisterCommands } from '../commands/useRegisterCommands';
 import { useRegisterObjects } from '../commands/useRegisterObjects';
 import type { PaletteObject } from '../commands/types';
 import { collectionObject } from './Workspace/collectionObject';
-import { databaseObject, isPaletteSaved, savedObject, tabObject } from './Workspace/paletteObjects';
+import { databaseObject, savedObject, tabObject } from './Workspace/paletteObjects';
 import { activateTab, closeTabGuarded, tabLabel } from './Workspace/tabActions';
-import { confirmDeleteSaved, openSavedPipeline } from './Workspace/savedActions';
+import {
+  confirmDeleteSaved,
+  openSavedPipeline,
+  openSavedScript,
+  renameOpenScript,
+  unlinkOpenScript,
+} from './Workspace/savedActions';
+import type { SavedScriptActions } from './Workspace/ScriptSaveControls';
+import { scriptUnsaved } from '../state/savedScript';
 import { requestFilter, requestSavedRename, requestTab, type FilterRequest } from './Workspace/tabRequest';
 import { hydrateFindPayload, type LegacySavedFindPayload } from './Workspace/legacyBuilder';
 import { usePaletteOpen } from '../commands/paletteOpenState';
@@ -571,7 +579,6 @@ function WorkspaceInner() {
   // re-registering on every state tick.
   const activeRef = useLatest(active);
   const activeCollectionRef = useLatest(activeCollection);
-  const activeScriptRef = useLatest(activeScript);
   const tabsRef = useLatest(tabs);
   const focusedConnectionRef = useLatest(focusedConnection);
   // W01 §14.8: reopens the newest closed tab whose Connection still exists.
@@ -716,7 +723,6 @@ function WorkspaceInner() {
   const { run, cancel: cancelRun, isRunning } = queryRunner;
   const collectionTabActions = useCollectionTabActions({
     activeCollectionRef,
-    activeScriptRef,
     tabs,
     run,
     cancel: cancelRun,
@@ -1783,6 +1789,18 @@ function WorkspaceInner() {
         notify.info(`Connect to ${conn?.name ?? 'the connection'} first, then run.`);
         runIt = false;
       }
+      if (saved.kind === 'script') {
+        const tab = await openSavedScript(t, saved);
+        if (!tab || !runIt) return;
+        // What would run is the tab's text, which is not what was saved.
+        if (scriptUnsaved(tab.state)) {
+          notify.info(`“${saved.name}” is open with unsaved changes. Review it, then run it.`);
+          return;
+        }
+        // The tab's own Run, so its confirmation of a destructive script applies.
+        requestTab('runScript', tab.id);
+        return;
+      }
       if (saved.kind === 'aggregation') {
         const before = t.tabs;
         const tab = await openSavedPipeline(t, saved);
@@ -1963,13 +1981,18 @@ function WorkspaceInner() {
       .catch((err: unknown) => notify.error(getErrorMessage(err, 'The link could not be followed.'), { title: "Could not follow the L'Atelier link" }));
   }, [linkPings, connectionsLoading, tabs.loading, linkLanding]);
 
-  // Rename… opens the collection's Saved list with the entry in its rename
+  // Rename… opens the collection's Saved list, or the script's, with the entry in its rename
   // input. A Connection that is not connected shows its Connect pane instead.
   const renameSaved = React.useCallback(
     async (saved: SavedQuerySummary) => {
       const conn = connectionsRef.current.find((c) => c.id === saved.connectionId);
       if (isKnownNotConnected(conn)) {
         notify.info(`Connect to ${conn?.name ?? 'the connection'} first, then rename.`);
+        return;
+      }
+      if (saved.kind === 'script') {
+        const script = await openSavedScript(tabsRef.current, saved);
+        if (script) requestSavedRename(script.id, saved.id);
         return;
       }
       const tab = await tabsRef.current.openCollection({
@@ -1986,8 +2009,18 @@ function WorkspaceInner() {
   const removeSaved = React.useCallback(async (saved: SavedQuerySummary) => {
     if (!(await confirmDeleteSaved(saved))) return;
     await api.saved.delete({ id: saved.id });
+    if (saved.kind === 'script') unlinkOpenScript(tabsRef.current, saved.id);
     setSavedRefreshKey((n) => n + 1);
-  }, []);
+  }, [tabsRef]);
+  // The Script tab's Saved scripts list (W20 §3.3).
+  const savedScripts = React.useMemo(
+    (): SavedScriptActions => ({
+      open: (saved) => void openSavedScript(tabsRef.current, saved),
+      renamed: (saved, name) => renameOpenScript(tabsRef.current, saved.id, name),
+      deleted: (saved) => unlinkOpenScript(tabsRef.current, saved.id),
+    }),
+    [tabsRef],
+  );
 
   // Acts on an `openConnection` nav-state hint (from DetailPanel or the
   // command palette, both mounted where they can't reach this component
@@ -2243,6 +2276,7 @@ function WorkspaceInner() {
         openConnection={openConnection}
         onWelcomeSaved={(id) => void connectionDialogs.handleConnectionSaved(id, { connect: true })}
         activeScript={activeScript}
+        savedScripts={savedScripts}
         collection={panelBodyCollection}
         dark={dark}
         builderPanelRef={builderPanelRef}
@@ -2331,6 +2365,7 @@ function WorkspaceInner() {
       />
       <SavedPaletteObjects
         connectionId={focusedConnectionId}
+        connectionName={focusedConnection?.name}
         refreshKey={savedRefreshKey}
         open={openSaved}
         rename={renameSaved}
@@ -2341,7 +2376,7 @@ function WorkspaceInner() {
 }
 
 /**
- * One Saved object per saved query and pipeline of the focused Connection.
+ * One Saved object per saved query, pipeline and script of the focused Connection.
  * The list is one local read each time the palette opens (X07 §13.7 rule 5),
  * and again when a save or delete lands while it is open; never per
  * keystroke, never while it is closed. Its own component, so the palette
@@ -2349,12 +2384,14 @@ function WorkspaceInner() {
  */
 function SavedPaletteObjects({
   connectionId,
+  connectionName,
   refreshKey,
   open,
   rename,
   remove,
 }: {
   connectionId: string | null;
+  connectionName: string | undefined;
   refreshKey: number;
   open: (saved: SavedQuerySummary, run: boolean) => Promise<void>;
   rename: (saved: SavedQuerySummary) => Promise<void>;
@@ -2367,7 +2404,7 @@ function SavedPaletteObjects({
     let live = true;
     api.saved.list({ connectionId }).then(
       (list) => {
-        if (live) setListed({ connectionId, list: list.filter(isPaletteSaved) });
+        if (live) setListed({ connectionId, list });
       },
       (err: unknown) => logFailure('listing saved queries for the palette', err),
     );
@@ -2378,9 +2415,9 @@ function SavedPaletteObjects({
   const objects = React.useMemo(
     (): PaletteObject[] =>
       listed && listed.connectionId === connectionId
-        ? listed.list.map((saved) => savedObject({ saved, open, rename, remove }))
+        ? listed.list.map((saved) => savedObject({ saved, connectionName, open, rename, remove }))
         : [],
-    [listed, connectionId, open, rename, remove],
+    [listed, connectionId, connectionName, open, rename, remove],
   );
   useRegisterObjects(objects, [objects]);
   return null;

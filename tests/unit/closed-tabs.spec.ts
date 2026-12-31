@@ -106,4 +106,10 @@ describe('unsavedScriptTitles', () => {
     ];
     expect(unsavedScriptTitles(tabs)).toEqual(['Cleanup', 'Script']);
   });
+
+  it('skips a script that is saved as it stands, and names one with unsaved changes', () => {
+    const linked = (title: string, source: string) =>
+      script({ state: { title, source, savedId: 's', stored: { name: title, source: '1' } } as ScriptTab['state'] });
+    expect(unsavedScriptTitles([linked('Clean', '1'), linked('Edited', '2')])).toEqual(['Edited']);
+  });
 });

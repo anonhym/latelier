@@ -95,6 +95,19 @@ describe('useWorkspaceTabs — closed tabs (W01 §14.8)', () => {
     expect(result.current.closedCount).toBe(0);
   });
 
+  it('reopens a script with its link to its Saved Script and its unsaved changes', async () => {
+    const stored = { name: 'Nightly', source: '1' };
+    const { openScript } = installStore([scriptTab('t1', '', { state: { title: 'Nightly', source: '2', savedId: 's1', stored } })]);
+    const { result } = await mountHook();
+    await act(() => result.current.close('t1'));
+    await act(async () => {
+      await result.current.reopenClosed(live);
+    });
+    // Inside the state: a `savedId` beside it would load the stored text over the edit.
+    expect(openScript.mock.calls[0]![0]).toMatchObject({ initialState: { source: '2', savedId: 's1', stored } });
+    expect(openScript.mock.calls[0]![0]).not.toHaveProperty('savedId');
+  });
+
   it('reopens a closed collection tab with its saved state seeded at creation, not patched afterwards', async () => {
     const saved = { queryRaw: '{ "status": "open" }', pageSize: 100 };
     const coll: CollectionTab = {

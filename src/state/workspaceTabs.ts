@@ -102,8 +102,10 @@ export interface WorkspaceTabsState {
     name?: string;
     initialState?: AggregationSeed;
   }) => Promise<CollectionTab | null>;
+  /** With a `savedId`, opens that Saved Script, or focuses the tab it is open in (W20 §4). */
   openScript: (input: {
     connectionId: string;
+    savedId?: string;
     initialState?: Partial<ScriptTabState>;
   }) => Promise<ScriptTab>;
   /** C05 §11 — opens or focuses the Connection's server tab. */
@@ -506,14 +508,18 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
 
   const openScript: WorkspaceTabsState['openScript'] = useCallback(
     async (input) => {
-      const tab = await api.tabs.openScript({
-        ...input,
-        initialState: { title: nextScriptTitle(openTabsNow()), ...input.initialState },
-      });
+      // Main finds the tab a Saved Script is open in by its stored link, and the
+      // link of a script saved a moment ago may still be in the debounce.
+      if (input.savedId) await flushNow();
+      const tab = await api.tabs.openScript(
+        input.savedId
+          ? { connectionId: input.connectionId, savedId: input.savedId }
+          : { ...input, initialState: { title: nextScriptTitle(openTabsNow()), ...input.initialState } },
+      );
       await refresh();
       return tab;
     },
-    [refresh, openTabsNow],
+    [refresh, openTabsNow, flushNow],
   );
 
   const openServer: WorkspaceTabsState['openServer'] = useCallback(

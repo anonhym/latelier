@@ -54,6 +54,15 @@ const TabStateShape = z
     source: z.string().optional(),
     dbName: z.string().optional(),
     maxTimeMs: z.number().int().positive().optional(),
+    savedId: z.string().optional(),
+    stored: z
+      .object({
+        name: z.string(),
+        source: z.string(),
+        dbName: z.string().optional(),
+        maxTimeMs: z.number().int().positive().optional(),
+      })
+      .optional(),
     lastResult: z.unknown().optional(),
     lastError: z.unknown().optional(),
     resultPanelHeight: z.number().int().positive().optional(),
@@ -96,6 +105,7 @@ const OpenDefaultInput = z.object({
 
 const OpenScriptInput = z.object({
   connectionId: NonEmpty,
+  savedId: NonEmpty.optional(),
   initialState: TabStateShape.optional(),
 });
 
