@@ -1,7 +1,7 @@
 // The Script tab's Save, Save as… and Saved scripts list (W20 §3), over a tab
 // whose state really changes: every mark here is derived from what a patch left.
 import { useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { IpcApi } from '@shared/ipc';
 import type { SavedQuery, SavedQuerySummary, ScriptTab as ScriptTabModel, ScriptTabState } from '@shared/types';
 import { MantineProvider } from '@mantine/core';
@@ -9,6 +9,7 @@ import { notifications } from '@mantine/notifications';
 import { act, fireEvent, render, screen, waitFor, within } from '../helpers/render';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { mantineTheme } from '../../src/theme/mantineTheme';
+import { loadScriptEditor } from '../helpers/loadScriptEditor';
 import { ScriptTab } from '../../src/pages/Workspace/ScriptTab';
 import { _resetScriptRunsForTests } from '../../src/pages/Workspace/scriptRuns';
 import { _resetTabRequestsForTests, requestSavedRename } from '../../src/pages/Workspace/tabRequest';
@@ -85,6 +86,8 @@ afterEach(() => {
   _resetTabRequestsForTests();
   vi.restoreAllMocks();
 });
+
+beforeAll(loadScriptEditor);
 
 describe('Save', () => {
   it('asks a new script for a name, stores its content without its result, and links the tab', async () => {
