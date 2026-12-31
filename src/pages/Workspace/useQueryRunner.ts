@@ -287,12 +287,14 @@ export function useQueryRunner({
         // The total is only known after the find, so a page the results no longer
         // reach (deleted documents, a chosen page past the end) shows empty until
         // this moves it to the last page that has any.
-        const clampPage = (total: number) => {
+        // Answers whether it did, and so whether another run follows this one.
+        const clampPage = (total: number): boolean => {
           const lastPage = Math.max(0, Math.ceil(reachableCount(total, compiled.skip) / state.pageSize) - 1);
-          if (page <= lastPage) return;
+          if (page <= lastPage) return false;
           patchState(target.id, { page: lastPage });
           // The same query again, so a value pasted since this run started is not in it either.
           void runRef.current!({ ...override, ...patch, page: lastPage }, target, pasteAtStart);
+          return true;
         };
         const { skip, limit } = effectivePageLimit(userLimit, page, state.pageSize, compiled.skip);
 
@@ -359,19 +361,25 @@ export function useQueryRunner({
           lastRunQueryKey: queryKey,
           lastValidQuery: { queryRaw: state.queryRaw, builder: state.builder },
         });
-        // A Cross-Connection Paste warning ends with the Run it was waiting for.
-        settlePasteWarning(target.id, findResult.documents.length, pasteAtStart);
-        // A value pasted from another Collection of this Connection is looked for in what came back.
-        void settleReferenceDiscovery(
-          {
-            tabId: target.id,
-            connectionId: target.connectionId,
-            dbName: target.dbName,
-            collection: target.collection,
-          },
-          findResult.documents,
-          pasteAtStart,
-        );
+        const settlePastes = () => {
+          // A Cross-Connection Paste warning ends with the Run it was waiting for.
+          settlePasteWarning(target.id, findResult.documents.length, pasteAtStart);
+          // A value pasted from another Collection of this Connection is looked for in what came back.
+          void settleReferenceDiscovery(
+            {
+              tabId: target.id,
+              connectionId: target.connectionId,
+              dbName: target.dbName,
+              collection: target.collection,
+            },
+            findResult.documents,
+            pasteAtStart,
+          );
+        };
+        // An empty later page may only be past the end: the count tells, and the
+        // run that moves back to the last page settles the pastes instead.
+        const maybePastEnd = page > 0 && findResult.documents.length === 0;
+        if (!maybePastEnd) settlePastes();
         // Fire-and-forget, like the count below: the plan badge's data. The
         // result never waits on it, and a failed explain only means no badge.
         if (!keepPlan) {
@@ -444,13 +452,14 @@ export function useQueryRunner({
             const displayCount =
               userLimit !== null ? Math.min(count, compiled.skip + userLimit) : count;
             patchState(target.id, { totalCount: displayCount });
-            clampPage(displayCount);
+            if (!clampPage(displayCount) && maybePastEnd) settlePastes();
           })
           .catch((err) => {
             // A superseded run's count is cancelled with it, which is not a failure.
             // The page itself is already on screen; only its total goes missing.
             if (runToken !== runTokenRef.current.get(target.id)) return;
             logFailure('counting the matching documents', err);
+            if (maybePastEnd) settlePastes();
           });
       } catch (err) {
         // Superseded (cancelled, or a newer run already took over): the

@@ -52,9 +52,9 @@ function pasteFrom(connectionId: string) {
   );
 }
 
-function mountRunner(opts: { find: Find; count?: number; prefsGet?: () => Promise<unknown>; state?: Partial<CollectionTabState> }) {
+function mountRunner(opts: { find: Find; count?: number | (() => Promise<{ count: number }>); prefsGet?: () => Promise<unknown>; state?: Partial<CollectionTabState> }) {
   installAtelierMock({
-    query: { find: opts.find, count: async () => ({ count: opts.count ?? 1 }) },
+    query: { find: opts.find, count: typeof opts.count === 'function' ? opts.count : async () => ({ count: Number(opts.count ?? 1) }) },
     prefs: { get: opts.prefsGet ?? (async () => null), set: async (_k: string, v: unknown) => v } as unknown as IpcApi['prefs'],
     refs: { list: (async () => []) as unknown as IpcApi['refs']['list'] },
   });
@@ -145,6 +145,44 @@ describe('a paste just before a Run', () => {
       await run;
     });
     expect(getPasteWarning('t1')).toMatchObject({ emphasised: true });
+  });
+});
+
+describe('a paste followed by a page change that lands past the end', () => {
+  /** The query the last run answered is not the one with the paste in it, so the pager is what runs it. */
+  const paged = { page: 0, lastRunQueryKey: 'the query before the paste' };
+
+  it('is settled by the page that has the results, not by the empty one before it', async () => {
+    const find = deferred<FindResult>();
+    const runner = mountRunner({ find: find.call, count: 1, state: paged });
+    await act(async () => pasteFrom('conn-a'));
+    act(() => void runner.current.run({ page: 1 }));
+    await act(async () => find.answers[0]!(found([])));
+    await waitFor(() => expect(find.answers).toHaveLength(2));
+    expect(getPasteWarning('t1')).toMatchObject({ emphasised: false });
+    await act(async () => find.answers[1]!(found(HIT)));
+    expect(getPasteWarning('t1')).toBeUndefined();
+  });
+
+  it('is still looked for in the page that has the results', async () => {
+    const find = deferred<FindResult>();
+    const runner = mountRunner({ find: find.call, count: 1, state: paged });
+    act(() => pasteFrom('conn-b'));
+    act(() => void runner.current.run({ page: 1 }));
+    await act(async () => find.answers[0]!(found([])));
+    await waitFor(() => expect(find.answers).toHaveLength(2));
+    await act(async () => find.answers[1]!(found(HIT)));
+    await waitFor(() => expect(getReferenceSuggestion('t1')).toBeDefined());
+  });
+
+  it.each([
+    ['the count says the page is in range', async () => ({ count: 500 })],
+    ['the count fails', async () => Promise.reject(new Error('no count'))],
+  ])('is settled by the empty page when no other follows: %s', async (_name, count) => {
+    const runner = mountRunner({ find: async () => found([]), count, state: paged });
+    await act(async () => pasteFrom('conn-a'));
+    await act(async () => runner.current.run({ page: 1 }));
+    await waitFor(() => expect(getPasteWarning('t1')).toMatchObject({ emphasised: true }));
   });
 });
 
