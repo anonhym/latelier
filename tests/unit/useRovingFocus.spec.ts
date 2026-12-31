@@ -213,6 +213,25 @@ describe('useRovingFocus', () => {
     });
   });
 
+  it('takes focus back when a focused row control is removed (#1134)', async () => {
+    const list = document.createElement('div');
+    list.tabIndex = 0;
+    const button = document.createElement('button');
+    list.append(button);
+    document.body.append(list);
+    const { result } = renderHook(() => useRovingFocus({ count: 3, idPrefix: 'row-' }));
+    button.focus();
+    act(() => result.current.containerProps.onFocus({ target: button, currentTarget: list } as unknown as React.FocusEvent));
+
+    // Chromium's order on removal: `blur` while still attached, then gone.
+    button.blur();
+    button.remove();
+    await Promise.resolve();
+
+    expect(document.activeElement).toBe(list);
+    list.remove();
+  });
+
   it('rowId/activeId reflect the current idPrefix', () => {
     const { result, rerender } = renderHook(
       ({ idPrefix }) => useRovingFocus({ count: 3, idPrefix }),
