@@ -116,7 +116,7 @@ export function parseCopyNames(json: string): string[] {
 
 /** The app version in a stored record, or null when it does not look like one. */
 export function parseAppVersion(json: string): string | null {
-  const match = /^"(\d+\.\d+\.\d+[\w.-]*)"$/.exec(json);
+  const match = /^"(\d+\.\d+\.\d[\w.-]*)"$/.exec(json);
   return match?.[1] ?? null;
 }
 
