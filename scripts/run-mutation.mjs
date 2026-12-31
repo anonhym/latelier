@@ -38,6 +38,9 @@ for (const arg of process.argv.slice(2)) {
 const [index, count] = options.shard.split('/').map(Number);
 if (!(Number.isInteger(index) && Number.isInteger(count) && index >= 1 && index <= count)) fail(`bad --shard=${options.shard}, expected i/n`);
 
+// `git` comes from PATH on purpose, for the reason gitnexus-autoindex.mjs gives:
+// it has no stable absolute path across machines, and this runs in the
+// developer's own shell or a CI runner.
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
 const readOr = (read) => {
   try {

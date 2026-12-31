@@ -58,7 +58,7 @@ export function shardModules(modules, index, count, sizeOf) {
   const sized = modules.map((path) => ({ path, size: sizeOf(path) }));
   sized.sort((a, b) => b.size - a.size || a.path.localeCompare(b.path));
   for (const { path, size } of sized) {
-    const lightest = shards.reduce((min, s) => (s.size < min.size ? s : min));
+    const lightest = shards.reduce((min, s) => (s.size < min.size ? s : min), shards[0]);
     lightest.size += size;
     lightest.modules.push(path);
   }
