@@ -69,7 +69,7 @@ function ActivityRow({
   const day = dayWord(row.ts, now, timeZone);
   const target = targetText(row);
   const result = resultText(row);
-  const opensSession = onOpenSession !== undefined && row.sessionId !== null;
+  const canOpenSession = opensSession(row, onOpenSession);
   return (
     <div
       id={`${ROW_ID_PREFIX}${index}`}
@@ -106,14 +106,14 @@ function ActivityRow({
       </div>
       {showAgent && (
         <div role="gridcell" data-testid="activity-agent" style={cellStyle()}>
-          {opensSession ? (
+          {canOpenSession ? (
             <button
               type="button"
               tabIndex={index === tabStopIndex ? 0 : -1}
               title={`Open this session: ${agentText(row)}`}
               onClick={(e) => {
                 e.stopPropagation();
-                onOpenSession(row);
+                onOpenSession?.(row);
               }}
               style={{ all: 'unset', cursor: 'pointer', color: T.accentInk, minWidth: 0, ...ELLIPSIS }}
             >
@@ -146,12 +146,17 @@ function ActivityRow({
             row={row}
             pending={pending.has(row.id)}
             onOpenQuery={onOpenQuery}
-            onOpenSession={opensSession ? () => onOpenSession(row) : undefined}
+            onOpenSession={canOpenSession ? () => onOpenSession?.(row) : undefined}
           />
         </div>
       )}
     </div>
   );
+}
+
+/** Whether the row links to its session: it needs one, and a page that opens it. */
+function opensSession(row: AgentCallRow, onOpenSession: ((row: AgentCallRow) => void) | undefined): boolean {
+  return onOpenSession !== undefined && row.sessionId !== null;
 }
 
 /** "{Agent} · {client}"; a row written with no token reads as an unnamed Agent. Both came from the log: text only. */
@@ -217,6 +222,11 @@ export function ActivityTable({
     idPrefix: ROW_ID_PREFIX,
     resetKey: filterKey,
     scrollToIndex: (i) => listRef.current?.scrollToRow({ index: i, align: 'auto' }),
+    // The Agent cell's button, or an open detail's. A row with neither leaves Tab alone.
+    rowHasControls: (i) => {
+      const row = rows[i];
+      return row !== undefined && (row.id === openId || (showAgent && opensSession(row, onOpenSession)));
+    },
   });
 
   // The active row is a call, not a position: a call pushed live is prepended and every index below it

@@ -223,6 +223,111 @@ test('table: Shift+F10 opens the row menu after the wheel scrolled the active ro
     await expect(row(0)).toBeInViewport();
   }));
 
+/**
+ * #727 — Tab from a list goes to the active row's own buttons. Scrolled out,
+ * that row is unmounted, so Tab used to leave the list as if it had none.
+ * `button` is the row's first one, where Tab lands while the row is mounted.
+ */
+async function expectTabReturnsToScrolledOutRow(win: Page, list: Locator, row: Locator, button: Locator): Promise<void> {
+  await expect(list).toBeFocused();
+  await expect(row).toBeVisible();
+  await list.hover();
+  await win.mouse.wheel(0, 20_000);
+  await expect(row).toHaveCount(0);
+  await expect(list).toBeFocused();
+
+  await win.keyboard.press('Tab');
+  await expect(button).toBeFocused();
+  await expect(button).toBeInViewport({ ratio: 1 });
+
+  await win.keyboard.press('Shift+Tab');
+  await expect(list).toBeFocused();
+}
+
+test('every view: Tab brings a scrolled-out active row back and enters its buttons', async () =>
+  withRovingFocusTable('Tab Scrolled Out', async ({ win }) => {
+    const ws = new WorkspacePage(win);
+    for (const { button, role, prefix } of [
+      { button: ws.viewTableButton, role: 'grid', prefix: 'table-row-' },
+      { button: ws.viewTreeButton, role: 'tree', prefix: 'tree-row-' },
+      { button: ws.viewJsonButton, role: 'tree', prefix: 'json-row-' },
+    ] as const) {
+      await button.click();
+      const list = win.getByRole(role, { name: 'Documents' });
+      const row = win.locator(`#${prefix}1`);
+      await expect(row).toBeVisible({ timeout: 8000 });
+      await list.focus();
+      await win.keyboard.press('ArrowDown');
+      await expect(list).toHaveAttribute('aria-activedescendant', `${prefix}1`);
+      await expectTabReturnsToScrolledOutRow(win, list, row, row.getByRole('button', { name: /^Select document/ }));
+    }
+  }));
+
+/**
+ * The rows between the top and the last one have never been measured here, so
+ * bringing row 40 back lands on estimates that change as they mount: focusing
+ * the button too early would lose it when the row is pushed out again.
+ */
+test('json: Tab brings back an active row whose neighbours were never measured', async () =>
+  withRovingFocusTable('Tab Unmeasured', async ({ win }) => {
+    const ws = new WorkspacePage(win);
+    await ws.viewJsonButton.click();
+    const list = win.getByRole('tree', { name: 'Documents' });
+    await expect(win.locator('#json-row-0')).toBeVisible({ timeout: 8000 });
+    await list.focus();
+    await win.keyboard.press('End');
+    const row = win.locator(`#json-row-${DOC_COUNT - 1}`);
+    await expect(row).toBeInViewport({ ratio: 1 });
+    for (let i = 0; i < 6; i++) await win.keyboard.press('ArrowUp');
+    const target = win.locator(`#json-row-${DOC_COUNT - 7}`);
+    await expect(target).toBeInViewport({ ratio: 1 });
+    await list.hover();
+    await win.mouse.wheel(0, -20_000);
+    await expect(target).toHaveCount(0);
+
+    await win.keyboard.press('Tab');
+    const button = target.getByRole('button', { name: /^Select document/ });
+    await expect(button).toBeFocused();
+    await expect(button).toBeInViewport({ ratio: 1 });
+  }));
+
+test('navigator: Tab brings a scrolled-out database row back; a collection row, which has no buttons, stays out', async () =>
+  withRovingFocusTable('Tab Navigator', async ({ win }) => {
+    await win.evaluate(async () => {
+      const { atelier } = window as unknown as {
+        atelier: {
+          conn: { list: () => Promise<Array<{ id: string }>> };
+          doc: { insert: (i: { connectionId: string; dbName: string; collection: string; docJson: string }) => Promise<unknown> };
+        };
+      };
+      const [conn] = await atelier.conn.list();
+      for (let i = 0; i < 80; i++) {
+        await atelier.doc.insert({ connectionId: conn!.id, dbName: 'shop', collection: `c_${String(i).padStart(2, '0')}`, docJson: '{"a":1}' });
+      }
+    });
+    const nav = win.getByRole('tree', { name: 'Databases and collections' });
+    const db = win.getByTestId('nav-db-shop');
+    await db.hover();
+    await db.getByRole('button', { name: 'Refresh collections' }).click();
+    await expect(win.getByTestId('nav-coll-shop-c_00')).toBeVisible({ timeout: 8000 });
+
+    await nav.focus();
+    // ← on a collection goes to its database.
+    await win.keyboard.press('ArrowLeft');
+    await expect(nav).toHaveAttribute('aria-activedescendant', (await db.getAttribute('id'))!);
+    await expectTabReturnsToScrolledOutRow(win, nav, db, db.getByRole('button', { name: 'Create collection' }));
+
+    await win.keyboard.press('ArrowDown');
+    const collId = (await nav.getAttribute('aria-activedescendant'))!;
+    const coll = win.locator(`[id="${collId}"]`);
+    await expect(coll).toBeVisible();
+    await win.mouse.wheel(0, 20_000);
+    await expect(coll).toHaveCount(0);
+    await win.keyboard.press('Tab');
+    await expect(nav).not.toBeFocused();
+    await expect(coll).toHaveCount(0);
+  }));
+
 test('table roving focus: a long ArrowDown run lands fully in the viewport, not just mounted', async () =>
   withRovingFocusTable('Roving Focus ArrowDown Run', async ({ win, grid, row }) => {
     await expect(row(0)).toBeVisible({ timeout: 8000 });

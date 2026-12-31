@@ -630,6 +630,7 @@ export function JsonView({ documents }: JsonViewProps) {
     idPrefix: 'json-row-',
     resetKey: documents,
     scrollToIndex: (i) => listRef.current?.scrollToRow({ index: i, align: 'auto' }),
+    rowHasControls: () => true,
   });
   const handleListKeyDown = React.useCallback(
     (e: React.KeyboardEvent) => {

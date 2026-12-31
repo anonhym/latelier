@@ -72,6 +72,7 @@
     "src/utils/hostLocality.ts",
     "src/hooks/useRovingHighlight.ts",
     "src/hooks/useRovingFocus.ts",
+    "src/hooks/enterRow.ts",
     "src/utils/contextMenuKey.ts",
     "src/state/connectionPins.ts",
     "src/pages/Workspace/navigatorRoots.ts",

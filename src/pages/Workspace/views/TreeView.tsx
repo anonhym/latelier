@@ -599,6 +599,7 @@ export function TreeView({
     idPrefix: 'tree-row-',
     resetKey: documents,
     scrollToIndex: (i) => listRef.current?.scrollToRow({ index: i, align: 'auto' }),
+    rowHasControls: () => true,
   });
   const handleTreeKeyDown = React.useCallback(
     (e: React.KeyboardEvent) => {

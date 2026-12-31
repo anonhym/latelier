@@ -1488,6 +1488,7 @@ export function TableView({
     idPrefix: 'table-row-',
     resetKey: documents,
     scrollToIndex: (i) => listRef.current?.scrollToRow({ index: i, align: 'auto' }),
+    rowHasControls: () => true,
   });
 
   // Plain click only moves the roving-focus/active-row highlight — it used
