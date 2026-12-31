@@ -470,6 +470,7 @@ describe('agg:* channels via router', () => {
       // count probes go through `readDb`. The connection is fine; the count
       // itself is refused, as for a user without the `find` privilege.
       vi.spyOn(pool, 'readDb').mockResolvedValue({
+        client: { options: { socketTimeoutMS: 30_000 } },
         collection: () => ({
           countDocuments: async () => {
             throw new Error('probe refused');
@@ -555,7 +556,7 @@ describe('agg:* channels via router', () => {
       svc.cancel(token);
       release();
 
-      expect(await settled).toMatchObject({ code: 'INTERNAL', message: 'cancelled' });
+      expect(await settled).toMatchObject({ code: 'TIMEOUT', message: 'cancelled' });
       vi.restoreAllMocks();
       expect(await exists(into)).toBe(false);
     });
