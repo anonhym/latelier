@@ -142,7 +142,7 @@ Reuse F05's classifier plus:
 `query:find` words the two ceilings it enforces for the person who hit them,
 keeping the raw message in `details.mongoMessage`:
 
-- `TIMEOUT` (the 30 s `maxTimeMS`): "The query was stopped after 30 s. Add an index or narrow the filter."
+- `TIMEOUT` (the `maxTimeMS`, set by Query time limit in Settings, 30 s by default; X01 §4): "The query was stopped after 30 s. Add an index or narrow the filter.", with the limit that applied.
 - A result over the 50 MB encoded-size cap is a `VALIDATION` error, not `INTERNAL`: "The result is larger than 50 MB. Add a filter, a projection, or lower the rows per page."
 
 Both ceilings are constructor inputs (`QueryService`'s `limits`) so a test can

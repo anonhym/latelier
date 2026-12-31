@@ -154,7 +154,7 @@ Each stage body parsed as EJSON; unparseable → VALIDATION with `details.stageI
 - Default `limit`: 1000.
 - Max `limit`: 10 000.
 - Row serialization memory is bounded by limit × average doc size; a crude guard refuses results > 200 MB serialized (classify as `INTERNAL`).
-- `maxTimeMS` honored if passed via stage body (advanced users); else service defaults to 60 seconds.
+- A Run and an explain are bounded by Query time limit in Settings (X01 §4), 30 s by default. A Run reads it once, so its rows, its write and its per-stage counts each run under the same limit. A stage preview keeps its own 5 s.
 
 ## 9. Acceptance criteria
 

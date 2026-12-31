@@ -12,7 +12,8 @@
 
 /**
  * An operation the user is waiting on right now: find/findOne/explain, an
- * aggregation Run, or a document write. 30s is long enough to survive an
+ * aggregation Run, or a document write. For find, explain and a Run it is only
+ * the default: Query time limit in Settings replaces it (X01 §4). 30s is long enough to survive an
  * unindexed scan of a medium collection but short enough that an
  * unresponsive server surfaces to the user instead of pinning an IPC
  * handler and a pool connection indefinitely.
@@ -43,3 +44,26 @@ export const STATS_TIMEOUT_MS = 3_000;
  * interactive query.
  */
 export const ADMIN_LONG_TIMEOUT_MS = 120_000;
+
+/** How long past its limit a query still waits for the server to say it stopped it. */
+const SOCKET_GRACE_MS = 5_000;
+
+/**
+ * The driver options that make `limitMs` what really ends a query.
+ *
+ * `maxTimeMS` alone does not: the Connection's socket timeout (30 s by
+ * default) closes a socket the server is silent on, which it is while it works,
+ * so a query allowed 60 s would die at 30 as a network error. The driver takes
+ * `socketTimeoutMS` per call but does not declare it on `FindOptions` or
+ * `AggregateOptions`, and drops it for a cursor's `getMore`: a caller that
+ * reads rows also asks for them in one batch.
+ */
+export function queryBounds(
+  limitMs: number,
+  connectionSocketTimeoutMs: number,
+): { maxTimeMS: number; socketTimeoutMS: number } {
+  return {
+    maxTimeMS: limitMs,
+    socketTimeoutMS: Math.max(connectionSocketTimeoutMs, limitMs + SOCKET_GRACE_MS),
+  };
+}

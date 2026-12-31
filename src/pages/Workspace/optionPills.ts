@@ -6,7 +6,6 @@ import {
   filterProblem,
   findOptionProblems,
   limitWarning,
-  MAX_TIME_MS_CAP,
   maxTimeMSWarning,
   parseSortString,
   projectionProblem,
@@ -103,8 +102,11 @@ export const PILL_LOOK: Record<PillStatus, { variant: 'subtle' | 'light'; color:
 
 type QueryText = Pick<CollectionTabState, 'queryRaw' | 'builder'>;
 
-/** Every option's pill, in row order. */
-export function optionPills(state: Pick<CollectionTabState, 'builder' | 'page' | 'pageSize'>): OptionPill[] {
+/** Every option's pill, in row order. `capMs` is the most a query may run, Query time limit in Settings. */
+export function optionPills(
+  state: Pick<CollectionTabState, 'builder' | 'page' | 'pageSize'>,
+  capMs: number,
+): OptionPill[] {
   const { builder } = state;
   const compiled = compileFindOptions(builder);
   const optionProblems = findOptionProblems(builder);
@@ -141,7 +143,7 @@ export function optionPills(state: Pick<CollectionTabState, 'builder' | 'page' |
   }
   if (builder.maxTimeMS?.trim()) {
     values.maxTimeMS =
-      compiled.maxTimeMS === undefined ? null : `${Math.min(compiled.maxTimeMS, MAX_TIME_MS_CAP)} ms`;
+      compiled.maxTimeMS === undefined ? null : `${Math.min(compiled.maxTimeMS, capMs)} ms`;
   }
   if (builder.readPreference) {
     values.readPreference = optionProblems.readPreference ? null : builder.readPreference;
@@ -201,10 +203,10 @@ export function runProblem(state: QueryText): RunProblem | null {
 }
 
 /** A value that runs as something else than what was typed. It never closes the gate. */
-export function runWarning(state: QueryText): RunProblem | null {
+export function runWarning(state: QueryText, capMs: number): RunProblem | null {
   const limit = limitWarning(state.builder.limit);
   if (limit !== null) return { clause: 'limit', message: limit };
-  const maxTime = maxTimeMSWarning(state.builder.maxTimeMS);
+  const maxTime = maxTimeMSWarning(state.builder.maxTimeMS, capMs);
   return maxTime === null ? null : { clause: 'maxTimeMS', message: maxTime };
 }
 

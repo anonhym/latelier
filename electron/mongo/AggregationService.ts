@@ -17,12 +17,12 @@ import {
   SystemError,
   ValidationError,
 } from '../errors.ts';
-import { classifyMongoOpError } from './errors.ts';
+import { assertExplainFinished, classifyMongoOpError } from './errors.ts';
 import type { MongoPool, WriteGrant } from './MongoPool.ts';
 import { logRecentWriteFailure, type RecentQueryService } from '../services/RecentQueryService.ts';
 import type { Logger } from '../log.ts';
 import { isWriteStage } from './writeStages.ts';
-import { PROBE_TIMEOUT_MS, QUERY_TIMEOUT_MS } from './timeouts.ts';
+import { PROBE_TIMEOUT_MS, QUERY_TIMEOUT_MS, queryBounds } from './timeouts.ts';
 import { EXACT_BSON } from './undo.ts';
 
 const COLLECTION_NAME_RE = /^[^$\0][^\0]{0,119}$/;
@@ -37,6 +37,8 @@ const INTERRUPTED = 11601;
 
 export { isWriteStage };
 
+type QueryBounds = ReturnType<typeof queryBounds>;
+
 interface CancelEntry {
   controller: AbortController;
 }
@@ -48,8 +50,16 @@ export class AggregationService {
   // Runs between pipeline start and finish, token or not; `active` only holds tokened ones.
   private running = 0;
   private log: Logger | undefined;
+  private queryTimeoutMs: () => number;
 
-  constructor(pool: MongoPool, recent: RecentQueryService, log?: Logger) {
+  /** `queryTimeoutMs` is asked on every run, so a change in Settings applies to the next one. */
+  constructor(
+    pool: MongoPool,
+    recent: RecentQueryService,
+    log?: Logger,
+    queryTimeoutMs: () => number = () => QUERY_TIMEOUT_MS,
+  ) {
+    this.queryTimeoutMs = queryTimeoutMs;
     this.pool = pool;
     this.recent = recent;
     this.log = log;
@@ -100,13 +110,14 @@ export class AggregationService {
     const pipeline = enabled.map((s) => parseStage(s));
     const controller = this.registerCancel(input.cancelToken);
     let coll: Collection<Document>;
+    let bounds: QueryBounds;
     try {
-      coll = await this.getCollection(
+      ({ coll, bounds } = await this.getCollection(
         input.connectionId,
         input.dbName,
         input.collection,
         grant,
-      );
+      ));
     } catch (err) {
       // The run never started, so the try/finally below will not clear the token.
       this.clearCancel(input.cancelToken);
@@ -145,7 +156,7 @@ export class AggregationService {
         const comment = `latelier-agg:${randomUUID()}`;
         const cursor = coll.aggregate(pipeline, {
           allowDiskUse: true,
-          maxTimeMS: QUERY_TIMEOUT_MS,
+          ...bounds,
           comment,
         });
         if (controller.signal.aborted) throw new SystemError('INTERNAL', 'cancelled');
@@ -163,7 +174,7 @@ export class AggregationService {
         rowCount = 0;
         hasMore = false;
         try {
-          const instrumented = await this.instrument(coll, nonWrite, controller.signal);
+          const instrumented = await this.instrument(coll, nonWrite, bounds, controller.signal);
           stageCounts = instrumented.stageCounts;
           stageSamples = instrumented.stageSamples;
         } catch (err) {
@@ -180,12 +191,14 @@ export class AggregationService {
         const cursor = coll.aggregate(mainPipeline, {
           ...EXACT_BSON,
           allowDiskUse: true,
-          maxTimeMS: QUERY_TIMEOUT_MS,
+          ...bounds,
+          // One batch: the longer socket wait does not reach a second one.
+          batchSize: limit + 1,
           signal: controller.signal,
         });
         const [rawRows, instrumented] = await Promise.all([
           cursor.toArray(),
-          this.instrument(coll, enabled, controller.signal),
+          this.instrument(coll, enabled, bounds, controller.signal),
         ]);
         // Capture durationMs before encoding so the metric reflects the
         // database work, not serialization — matches QueryService.find.
@@ -270,7 +283,7 @@ export class AggregationService {
     }
     const limit = Math.min(input.limit ?? SAMPLE_PER_STAGE, 50);
     const pipeline = enabled.map((s) => parseStage(s));
-    const coll = await this.getCollection(
+    const { coll } = await this.getCollection(
       input.connectionId,
       input.dbName,
       input.collection,
@@ -389,18 +402,17 @@ export class AggregationService {
       throw new ValidationError('nothing to explain after removing write stages');
     }
     const pipeline = nonWrite.map((s) => parseStage(s));
-    const coll = await this.getCollection(
+    const { coll, bounds } = await this.getCollection(
       input.connectionId,
       input.dbName,
       input.collection,
       null,
     );
-    const cursor = coll.aggregate(pipeline, {
-      allowDiskUse: true,
-      maxTimeMS: QUERY_TIMEOUT_MS,
-    });
+    const cursor = coll.aggregate(pipeline, { allowDiskUse: true, ...bounds });
     try {
-      const plan = await cursor.explain(input.verbosity);
+      // On the explain itself: inside the explained aggregate, the server ignores it.
+      const plan = await cursor.explain({ verbosity: input.verbosity, maxTimeMS: bounds.maxTimeMS });
+      assertExplainFinished(plan);
       return {
         plan: ejsonEncode(plan as object, false),
         verbosity: input.verbosity,
@@ -519,9 +531,12 @@ export class AggregationService {
     dbName: string,
     collection: string,
     grant: WriteGrant | null,
-  ): Promise<Collection<Document>> {
+  ): Promise<{ coll: Collection<Document>; bounds: QueryBounds }> {
     const db = grant ? await grant.db(dbName) : await this.pool.readDb(connectionId, dbName);
-    return db.collection(collection);
+    return {
+      coll: db.collection(collection),
+      bounds: queryBounds(this.queryTimeoutMs(), db.client.options.socketTimeoutMS),
+    };
   }
 
   private registerCancel(token?: string): AbortController {
@@ -537,6 +552,7 @@ export class AggregationService {
   private async instrument(
     coll: Collection<Document>,
     stages: Stage[],
+    bounds: QueryBounds,
     signal: AbortSignal,
   ): Promise<{
     stageCounts: Record<number, number>;
@@ -546,16 +562,17 @@ export class AggregationService {
       return { stageCounts: {}, stageSamples: {} };
     }
     try {
-      return await this.instrumentFacet(coll, stages, signal);
+      return await this.instrumentFacet(coll, stages, bounds, signal);
     } catch {
       // Fallback to separate per-stage runs.
-      return this.instrumentSeparate(coll, stages, signal);
+      return this.instrumentSeparate(coll, stages, bounds, signal);
     }
   }
 
   private async instrumentFacet(
     coll: Collection<Document>,
     stages: Stage[],
+    bounds: QueryBounds,
     signal: AbortSignal,
   ): Promise<{
     stageCounts: Record<number, number>;
@@ -573,7 +590,7 @@ export class AggregationService {
     const cursor = coll.aggregate([{ $facet: facet }], {
       ...EXACT_BSON,
       allowDiskUse: true,
-      maxTimeMS: QUERY_TIMEOUT_MS,
+      ...bounds,
       signal,
     });
     const arr = (await cursor.toArray()) as [Record<string, Document[]>] | [];
@@ -594,6 +611,7 @@ export class AggregationService {
   private async instrumentSeparate(
     coll: Collection<Document>,
     stages: Stage[],
+    bounds: QueryBounds,
     signal: AbortSignal,
   ): Promise<{
     stageCounts: Record<number, number>;
@@ -609,7 +627,7 @@ export class AggregationService {
         const countArr = (await coll
           .aggregate([...cumulative, { $count: 'c' }], {
             allowDiskUse: true,
-            maxTimeMS: QUERY_TIMEOUT_MS,
+            ...bounds,
             signal,
           })
           .toArray()) as Array<{ c?: number }>;
@@ -622,7 +640,7 @@ export class AggregationService {
           .aggregate([...cumulative, { $limit: SAMPLE_PER_STAGE }], {
             ...EXACT_BSON,
             allowDiskUse: true,
-            maxTimeMS: QUERY_TIMEOUT_MS,
+            ...bounds,
             signal,
           })
           .toArray();

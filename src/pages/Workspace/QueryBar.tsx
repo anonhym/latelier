@@ -9,7 +9,6 @@ import {
   findOptionProblems,
   findProblem,
   limitWarning,
-  MAX_TIME_MS_CAP,
   READ_PREFERENCE_MODES,
   resultQueryKey,
   type DraggedField,
@@ -52,7 +51,8 @@ import { liveValidity } from '../../utils/shellSyntax';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { FILTER_FLOOR, FILTER_MIN, filterBarLayout } from './toolbarLayout';
 import { QueryExpandModal } from './QueryExpandModal';
-import { LIMIT_EXPLANATION } from './queryCaps';
+import { limitExplanation } from './queryCaps';
+import { useQueryTimeLimit } from '../../state/queryTimeLimit';
 import { FieldsControl } from './FieldsControl';
 import { useProjectionDraft } from './useProjectionDraft';
 import { SavedTab } from './views/SavedTab';
@@ -276,10 +276,13 @@ function QueryBarInner({
   // Run label and the strip's sentence, so the three cannot disagree.
   // `findProblem` stays the strict rule for the paths with no button.
   const problem = React.useMemo(() => runProblem({ queryRaw, builder }), [queryRaw, builder]);
+  const timeLimit = useQueryTimeLimit();
+  const capMs = timeLimit * 1000;
+  const limitHelp = limitExplanation(timeLimit);
   const liveFilter = React.useMemo(() => liveValidity(queryRaw), [queryRaw]);
   const pills = React.useMemo(
-    () => optionPills({ builder, page: state.page, pageSize: state.pageSize }),
-    [builder, state.page, state.pageSize],
+    () => optionPills({ builder, page: state.page, pageSize: state.pageSize }, capMs),
+    [builder, state.page, state.pageSize, capMs],
   );
   const pillOf = (key: OptionKey) => pills.find((p) => p.key === key)!;
   const limitError = React.useMemo(() => limitWarning(builder.limit), [builder.limit]);
@@ -336,7 +339,7 @@ function QueryBarInner({
   } | null>(null);
   const raise = (s: Pick<CollectionTabState, 'queryRaw' | 'builder'>, announce: boolean) => {
     const blocking = runProblem(s);
-    const notice = blocking ?? runWarning(s);
+    const notice = blocking ?? runWarning(s, capMs);
     setRaised((prev) => {
       if (notice === null) return null;
       const key = runProblemKey(s);
@@ -348,10 +351,12 @@ function QueryBarInner({
     });
   };
   // A tab arriving in front is a commit point too: nothing is being typed, and
-  // a restored query that cannot run has to say why, since Run is disabled.
-  const [judgedTab, setJudgedTab] = React.useState<string | null>(null);
-  if (judgedTab !== meta.tabId) {
-    setJudgedTab(meta.tabId);
+  // a restored query that cannot run has to say why, since Run is disabled. So
+  // is a new Query time limit, which decides whether a maxTimeMS is over it.
+  const judging = `${meta.tabId} ${capMs}`;
+  const [judged, setJudged] = React.useState<string | null>(null);
+  if (judged !== judging) {
+    setJudged(judging);
     raise({ queryRaw, builder }, false);
   }
   const shown = raised?.key === runProblemKey({ queryRaw, builder }) ? raised : null;
@@ -694,14 +699,14 @@ function QueryBarInner({
     return inPill ? (
       <>
         {input}
-        <div id="query-bar-limit-help" style={helpStyle}>{LIMIT_EXPLANATION}</div>
+        <div id="query-bar-limit-help" style={helpStyle}>{limitHelp}</div>
       </>
     ) : (
       <>
-        <Tooltip label={LIMIT_EXPLANATION} withArrow events={{ hover: true, focus: true, touch: false }}>
+        <Tooltip label={limitHelp} withArrow events={{ hover: true, focus: true, touch: false }}>
           {input}
         </Tooltip>
-        <VisuallyHidden id="query-bar-limit-help">{LIMIT_EXPLANATION}</VisuallyHidden>
+        <VisuallyHidden id="query-bar-limit-help">{limitHelp}</VisuallyHidden>
       </>
     );
   };
@@ -768,7 +773,7 @@ function QueryBarInner({
       case 'hint':
         return textOptionEditor('hint', '_id_ or {"a":1}', inPill);
       case 'maxTimeMS':
-        return textOptionEditor('maxTimeMS', `max ${MAX_TIME_MS_CAP}`, inPill);
+        return textOptionEditor('maxTimeMS', `max ${capMs}`, inPill);
       case 'readPreference':
         return readPrefEditor(inPill);
     }

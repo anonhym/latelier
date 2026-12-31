@@ -256,3 +256,16 @@ export function classifyMongoError(
 
   return { code: 'UNKNOWN', message: msg };
 }
+
+/** The server's code for an operation that ran past its `maxTimeMS`. */
+const MAX_TIME_MS_EXPIRED = 50;
+
+/**
+ * Throws TIMEOUT for an explain the time limit cut short. The server answers
+ * such an explain with `ok: 1` and the counts it had reached, which would read
+ * as the whole query's (a pipeline it cannot push down throws instead).
+ */
+export function assertExplainFinished(plan: { executionStats?: { errorCode?: unknown; errorMessage?: unknown } }): void {
+  const stats = plan.executionStats;
+  if (stats?.errorCode === MAX_TIME_MS_EXPIRED) throw new SystemError('TIMEOUT', String(stats.errorMessage));
+}

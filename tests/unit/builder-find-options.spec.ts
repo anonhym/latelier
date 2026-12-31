@@ -152,12 +152,14 @@ describe('findOptionProblems / optionsProblem', () => {
 });
 
 describe('maxTimeMSWarning', () => {
-  it('says a value over the 30 s cap runs at the cap, and nothing otherwise', () => {
-    expect(maxTimeMSWarning('40000')).toBe('Running with maxTimeMS 30000, the most a query may run.');
+  it('says a value over the cap runs at the cap, and nothing otherwise', () => {
+    expect(maxTimeMSWarning('40000', 30_000)).toBe('Running with maxTimeMS 30000, the most a query may run.');
     for (const raw of [undefined, '', '30000', '1', 'abc', '0']) {
-      expect([raw, maxTimeMSWarning(raw)]).toEqual([raw, null]);
+      expect([raw, maxTimeMSWarning(raw, 30_000)]).toEqual([raw, null]);
     }
-    expect(maxTimeMSWarning('30001')).not.toBeNull();
+    expect(maxTimeMSWarning('30001', 30_000)).not.toBeNull();
+    expect(maxTimeMSWarning('40000', 60_000)).toBeNull();
+    expect(maxTimeMSWarning('10001', 10_000)).toBe('Running with maxTimeMS 10000, the most a query may run.');
   });
 });
 

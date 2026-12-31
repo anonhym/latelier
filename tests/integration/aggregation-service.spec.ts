@@ -357,6 +357,83 @@ describe('AggregationService', () => {
     }
   });
 
+  // X01 §4 — Query time limit decides when a run stops, not the Connection's
+  // Socket timeout, which is shorter than the limit here.
+  describe('query time limit', () => {
+    const shortId = 'agg-conn-short-socket';
+    const slowColl = 'time_limit_source';
+    // Only the last four of 110 documents are slow (2 s together), so rows
+    // read in the default batches of 101 would wait on their second one.
+    const slow: Stage = {
+      id: 1,
+      op: '$match',
+      body: JSON.stringify({
+        $expr: { $function: { body: 'function(n) { if (n > 105) sleep(500); return true; }', args: ['$n'], lang: 'js' } },
+      }),
+      enabled: true,
+    };
+    const target = { connectionId: shortId, dbName, collection: slowColl };
+    let shortPool: MongoPool;
+    let limitMs: number;
+    let limitedSvc: AggregationService;
+
+    beforeAll(async () => {
+      const uri = new URL(getSharedMongoUri());
+      const conn = makeConnection(
+        shortId,
+        { host: uri.hostname, port: Number(uri.port) },
+        { advanced: { ...slowWriteAdvanced, socketTimeoutMs: 1000 } },
+      );
+      shortPool = new MongoPool({
+        repo: makeReader([conn]),
+        vault: { get: () => null } as unknown as import('../../electron/secrets/SecretsVault').SecretsVault,
+      });
+      const recent = { recordAggregation: async () => {} } as unknown as RecentQueryService;
+      limitedSvc = new AggregationService(shortPool, recent, undefined, () => limitMs);
+      const db = (await pool.write(connId).client()).db(dbName);
+      await db.collection(slowColl).deleteMany({});
+      await db.collection(slowColl).insertMany(Array.from({ length: 110 }, (_, n) => ({ n })));
+    });
+    beforeEach(() => {
+      limitMs = 25_000;
+    });
+    afterAll(async () => {
+      await shortPool.disconnectAll();
+    });
+
+    it('a run slower than the Socket timeout but inside the limit returns every row and count', async () => {
+      const res = await limitedSvc.run({ ...target, stages: [slow] });
+      expect(JSON.parse(res.rowsJson)).toHaveLength(110);
+      // The per-stage pass turns its own failures into 0, so this proves it was not cut either.
+      expect(res.stageCounts).toEqual({ 1: 110 });
+    }, 40_000);
+
+    it('a write slower than the Socket timeout but inside the limit reports that it landed', async () => {
+      const out = 'time_limit_out';
+      const res = await limitedSvc.run({
+        ...target,
+        stages: [slow, { id: 2, op: '$out', body: JSON.stringify(out), enabled: true }],
+        allowWrite: true,
+      });
+      expect(res.rowsJson).toBe('[]');
+      const db = (await pool.write(connId).client()).db(dbName);
+      expect(await db.collection(out).countDocuments({})).toBe(110);
+    }, 40_000);
+
+    it('an explain slower than the Socket timeout but inside the limit returns its plan', async () => {
+      const { plan } = await limitedSvc.explain({ ...target, stages: [slow], verbosity: 'executionStats' });
+      expect(JSON.stringify(plan)).toContain('"executionSuccess":true');
+    }, 40_000);
+
+    it('a change of the limit applies to the next run, which stops as TIMEOUT', async () => {
+      limitMs = 1500;
+      await expect(limitedSvc.run({ ...target, stages: [slow] })).rejects.toMatchObject({ code: 'TIMEOUT' });
+      await expect(
+        limitedSvc.explain({ ...target, stages: [slow], verbosity: 'executionStats' }),
+      ).rejects.toMatchObject({ code: 'TIMEOUT' });
+    }, 40_000);
+  });
+
   it('caps every aggregate() call with maxTimeMS', async () => {
     // AggregationService used to set no maxTimeMS on any of its four execution
     // paths, so a client-side cancel stopped the app waiting but never the
@@ -1001,7 +1078,7 @@ describe('AggregationService — cancel during connection setup', () => {
       write: () => ({
         db: async () => {
           await connected;
-          return { collection: () => ({ aggregate }) };
+          return { client: { options: {} }, collection: () => ({ aggregate }) };
         },
         client: async () => {
           throw new Error('not used');
@@ -1009,7 +1086,7 @@ describe('AggregationService — cancel during connection setup', () => {
       }),
       readDb: async () => {
         await connected;
-        return { collection: () => ({ aggregate }) };
+        return { client: { options: {} }, collection: () => ({ aggregate }) };
       },
     } as unknown as MongoPool;
 
@@ -1158,7 +1235,7 @@ describe('AggregationService.runningCount', () => {
     const coll = { aggregate: () => ({ toArray }) };
     const pool = {
       isReadOnly: () => false,
-      readDb: async () => ({ collection: () => coll }),
+      readDb: async () => ({ client: { options: {} }, collection: () => coll }),
     } as unknown as MongoPool;
     const svc = new AggregationService(pool, new RecentQueryService(new RecentQueryRepo(tmp.db, createTempCipher())));
     return { svc, finish, started };

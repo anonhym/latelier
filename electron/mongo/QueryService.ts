@@ -23,12 +23,12 @@ import {
   isValidEjson,
   parseEjsonDocument,
 } from './ejson.ts';
-import { classifyMongoOpError } from './errors.ts';
+import { assertExplainFinished, classifyMongoOpError } from './errors.ts';
 import { SystemError, ValidationError, type AppError } from '../errors.ts';
 import type { MongoPool } from './MongoPool.ts';
 import type { Logger } from '../log.ts';
 import { logRecentWriteFailure, type RecentQueryService } from '../services/RecentQueryService.ts';
-import { ADMIN_LONG_TIMEOUT_MS, PROBE_TIMEOUT_MS, QUERY_TIMEOUT_MS } from './timeouts.ts';
+import { ADMIN_LONG_TIMEOUT_MS, PROBE_TIMEOUT_MS, QUERY_TIMEOUT_MS, queryBounds } from './timeouts.ts';
 import { EXACT_BSON } from './undo.ts';
 // The main process has no `src/` precedent, but `exportFormat.ts` is a pure
 // module (no React/Mantine — verified: it imports only `bson`, `utils/ejson`
@@ -67,7 +67,8 @@ function jsonArrayElementText(text: string): string {
 /** The ceilings `find` enforces; a constructor input so a test can lower them. */
 export interface QueryLimits {
   maxFindBytes?: number;
-  queryTimeoutMs?: number;
+  /** Asked on every query, so a change in Settings applies to the next one. */
+  queryTimeoutMs?: () => number;
 }
 
 const MIB = 1024 * 1024;
@@ -141,7 +142,7 @@ export class QueryService {
   private exportCap: number;
   private log: Logger | undefined;
   private maxFindBytes: number;
-  private queryTimeoutMs: number;
+  private queryTimeoutMs: () => number;
 
   constructor(
     pool: MongoPool,
@@ -151,7 +152,7 @@ export class QueryService {
     limits: QueryLimits = {},
   ) {
     this.maxFindBytes = limits.maxFindBytes ?? DEFAULT_MAX_EJSON_BYTES;
-    this.queryTimeoutMs = limits.queryTimeoutMs ?? QUERY_TIMEOUT_MS;
+    this.queryTimeoutMs = limits.queryTimeoutMs ?? (() => QUERY_TIMEOUT_MS);
     this.pool = pool;
     this.recent = recent;
     this.exportCap = exportCap;
@@ -177,7 +178,8 @@ export class QueryService {
     const options = matchOptions(input);
     const limit = Math.min(input.limit, 1000);
     // A user value can only lower the cap, never raise it.
-    const maxTimeMS = Math.min(input.maxTimeMS ?? this.queryTimeoutMs, this.queryTimeoutMs);
+    const cap = this.queryTimeoutMs();
+    const maxTimeMS = Math.min(input.maxTimeMS ?? cap, cap);
 
     const ctrl = new AbortController();
     if (input.cancelToken) this.active.set(input.cancelToken, ctrl);
@@ -199,7 +201,9 @@ export class QueryService {
           limit,
           skip: input.skip,
           signal: ctrl.signal,
-          maxTimeMS,
+          ...queryBounds(maxTimeMS, db.client.options.socketTimeoutMS),
+          // One batch: the longer socket wait does not reach a second one.
+          batchSize: limit + 1,
         })
         .toArray();
       const durationMs = Date.now() - t0;
@@ -315,11 +319,12 @@ export class QueryService {
       : undefined;
     const options = matchOptions(input);
     const db = await this.pool.readDb(input.connectionId, input.dbName);
-    const cursor = db
-      .collection(input.collection)
-      .find(filter, { ...options, sort, projection, maxTimeMS: QUERY_TIMEOUT_MS });
+    const bounds = queryBounds(this.queryTimeoutMs(), db.client.options.socketTimeoutMS);
+    const cursor = db.collection(input.collection).find(filter, { ...options, sort, projection, ...bounds });
     try {
-      const plan = await cursor.explain(input.verbosity);
+      // On the explain itself: inside the explained find, the server ignores it.
+      const plan = await cursor.explain({ verbosity: input.verbosity, maxTimeMS: bounds.maxTimeMS });
+      assertExplainFinished(plan);
       return { plan, verbosity: input.verbosity };
     } catch (err) {
       throw classifyReadError(err, input.readPreference);

@@ -27,6 +27,13 @@ import { AboutUpdatesSection } from '../features/updates/AboutUpdatesSection';
 import { useUpdateState } from '../features/updates/updateStateContext';
 import type { ResultViewMode } from '@shared/types';
 import { CROSS_PASTE_PREF_KEY } from '../state/pasteWarning';
+import {
+  applyQueryTimeLimit,
+  loadQueryTimeLimit,
+  QUERY_TIME_LIMIT_PREF_KEY,
+  useQueryTimeLimit,
+} from '../state/queryTimeLimit';
+import { QUERY_TIME_LIMIT_OPTIONS } from './Workspace/queryCaps';
 
 const RESTORE_TABS_KEY = 'ui.workspace.restoreTabs';
 const CONFIRM_DESTRUCTIVE_KEY = CONFIRM_DESTRUCTIVE_PREF_KEY;
@@ -37,6 +44,7 @@ const THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
   { value: 'system', label: 'System' },
 ];
 
+const TIME_LIMIT_SELECT_DATA = QUERY_TIME_LIMIT_OPTIONS.map((s) => ({ value: String(s), label: `${s} s` }));
 const PAGE_SIZE_SELECT_DATA = PAGE_SIZE_OPTIONS.map(String);
 const FONT_SIZE_SELECT_DATA = Array.from(
   { length: EDITOR_FONT_SIZE_MAX - EDITOR_FONT_SIZE_MIN + 1 },
@@ -251,6 +259,22 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
     void savePref(DEFAULT_PAGE_SIZE_PREF_KEY, next, prev, setPageSize, 'default page size');
   };
 
+  const timeLimit = useQueryTimeLimit();
+
+  React.useEffect(() => {
+    loadQueryTimeLimit().catch((err) =>
+      notify.error(getErrorMessage(err, 'Failed to read the query time limit setting.')),
+    );
+  }, []);
+
+  const handleTimeLimit = (value: string | null) => {
+    const next = Number.parseInt(value ?? '', 10);
+    if (!QUERY_TIME_LIMIT_OPTIONS.includes(next)) return;
+    const prev = timeLimit;
+    applyQueryTimeLimit(next);
+    void savePref(QUERY_TIME_LIMIT_PREF_KEY, next, prev, applyQueryTimeLimit, 'query time limit');
+  };
+
   const handleView = (value: string) => {
     const next = value as ResultViewMode;
     const prev = view;
@@ -380,6 +404,27 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
                 data={PAGE_SIZE_SELECT_DATA}
                 value={String(pageSize)}
                 onChange={handlePageSize}
+              />
+            </Group>
+
+            <Group justify="space-between" align="flex-start" wrap="nowrap">
+              <Stack gap="var(--atelier-gap-xs)" style={{ flex: 1 }}>
+                <Text size="sm" fw={600}>
+                  Query time limit
+                </Text>
+                <Text size="xs" c="dimmed">
+                  The server stops a find or an aggregation that runs longer, writes included. Counts,
+                  previews, exports and scripts keep their own limits.
+                </Text>
+              </Stack>
+              <Select
+                size="xs"
+                w={90}
+                aria-label="Query time limit"
+                allowDeselect={false}
+                data={TIME_LIMIT_SELECT_DATA}
+                value={String(timeLimit)}
+                onChange={handleTimeLimit}
               />
             </Group>
 

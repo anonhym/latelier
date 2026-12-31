@@ -12,7 +12,8 @@ import { compileFindOptions, reachableCount } from './builder';
 import { formatElapsed, runProblem, stripText } from './optionPills';
 import { isResultStale } from './resultPaneState';
 import { useRunClock } from './runClock';
-import { LIMIT_EXPLANATION, limitChipText } from './queryCaps';
+import { limitChipText, limitExplanation } from './queryCaps';
+import { useQueryTimeLimit } from '../../state/queryTimeLimit';
 import { pageLabelWidth, statusCountLayout, totalLabelText, type CanvasHeaderLayout } from './toolbarLayout';
 
 const PAGE_SIZE_DATA = PAGE_SIZE_OPTIONS.map((n) => ({ value: String(n), label: String(n) }));
@@ -25,6 +26,7 @@ const PAGE_SIZE_DATA = PAGE_SIZE_OPTIONS.map((n) => ({ value: String(n), label: 
 export function ResultStatus({ layout: bar }: { layout: CanvasHeaderLayout }) {
   const T = themeVars;
   const { state, actions, meta } = useCollectionWorkspace();
+  const timeLimit = useQueryTimeLimit();
   const lastRun = state.lastRun;
   const page = state.page;
   const pageSize = state.pageSize;
@@ -167,7 +169,7 @@ export function ResultStatus({ layout: bar }: { layout: CanvasHeaderLayout }) {
                 <span style={{ flexShrink: 0 }}>·</span>
                 <span
                   data-testid="result-limit-cap"
-                  title={LIMIT_EXPLANATION}
+                  title={limitExplanation(timeLimit)}
                   style={{ flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
                 >
                   {limitChip}

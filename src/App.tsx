@@ -16,6 +16,7 @@ import {
   useTheme,
 } from './ThemeContext';
 import { api, getErrorMessage } from './api/atelier';
+import { loadQueryTimeLimit } from './state/queryTimeLimit';
 import { notify } from './theme/notifications';
 import { cssVariablesResolver, mantineTheme } from './theme/mantineTheme';
 
@@ -77,6 +78,14 @@ export default function App() {
           id: 'editor-font-size-read-failed',
         });
       });
+  }, []);
+  // So the Query bar states the limit main enforces; Settings applies changes live.
+  React.useEffect(() => {
+    loadQueryTimeLimit().catch((err) => {
+      notify.error(getErrorMessage(err, 'Could not read the query time limit.'), {
+        id: 'query-time-limit-read-failed',
+      });
+    });
   }, []);
   return (
     <MantineProvider

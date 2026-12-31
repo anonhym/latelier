@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '../helpers/render';
-import { within } from '@testing-library/react';
+import { cleanup, within } from '@testing-library/react';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 
 const notifyError = vi.fn();
@@ -123,6 +123,47 @@ describe('SettingsModal: default page size', () => {
     fireEvent.click(screen.getByRole('combobox', { name: 'Default page size' }));
     fireEvent.click(await screen.findByRole('option', { name: '100' }));
     await waitFor(() => expect(set).toHaveBeenCalledWith('ui.workspace.defaultPageSize', 100));
+  });
+});
+
+describe('SettingsModal: query time limit', () => {
+  beforeEach(() => {
+    section = 'Results';
+  });
+  const select = () => screen.getByRole('combobox', { name: 'Query time limit' }) as HTMLInputElement;
+
+  it('shows 30 s while nothing is stored, and for a stored value that is not a choice', async () => {
+    await mount({ 'query.timeLimitSeconds': 60 });
+    await waitFor(() => expect(select().value).toBe('60 s'));
+    cleanup();
+    await mount({ 'query.timeLimitSeconds': 45 });
+    await waitFor(() => expect(select().value).toBe('30 s'));
+    cleanup();
+    await mount({ 'query.timeLimitSeconds': 60 });
+    await waitFor(() => expect(select().value).toBe('60 s'));
+    cleanup();
+    await mount();
+    await waitFor(() => expect(select().value).toBe('30 s'));
+  });
+
+  it('saves the picked limit in seconds', async () => {
+    const { set } = await mount();
+    fireEvent.click(select());
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(
+      expect.arrayContaining(['10 s', '30 s', '60 s', '120 s']),
+    );
+    fireEvent.click(await screen.findByRole('option', { name: '120 s' }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith('query.timeLimitSeconds', 120));
+    expect(select().value).toBe('120 s');
+  });
+
+  it('puts the old limit back and toasts when the save is rejected', async () => {
+    await mount({ 'query.timeLimitSeconds': 60 }, { setFails: true });
+    await waitFor(() => expect(select().value).toBe('60 s'));
+    fireEvent.click(select());
+    fireEvent.click(await screen.findByRole('option', { name: '10 s' }));
+    await waitFor(() => expect(notifyError).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(select().value).toBe('60 s'));
   });
 });
 

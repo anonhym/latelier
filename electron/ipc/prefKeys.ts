@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { NOTIFY_OUTSIDE_WINDOW_KEY } from '@shared/ipc';
+import { QUERY_TIMEOUT_MS } from '../mongo/timeouts.ts';
 
 /**
  * Keys the renderer may read or write through `prefs:get` / `prefs:set`.
@@ -30,6 +31,21 @@ export const AGENT_SERVER_NAMES_KEY = 'agentAccess.serverNames';
 
 export { NOTIFY_OUTSIDE_WINDOW_KEY };
 
+/**
+ * Query time limit (X01 §4), in seconds. Main reads it on every query, so the
+ * schema admits only the choices Settings offers: the renderer must not be
+ * able to lift the bound. `src/pages/Workspace/queryCaps.ts` holds the same
+ * list, pinned to this one by a test.
+ */
+export const QUERY_TIME_LIMIT_KEY = 'query.timeLimitSeconds';
+const queryTimeLimitSchema = z.literal([10, 30, 60, 120]);
+
+/** The stored limit in milliseconds; the default when it is unset or not one of the choices. */
+export function queryTimeLimitMs(stored: unknown): number {
+  const parsed = queryTimeLimitSchema.safeParse(stored);
+  return parsed.success ? parsed.data * 1000 : QUERY_TIMEOUT_MS;
+}
+
 const finite = z.number().finite();
 
 const SET_SCHEMAS = new Map<string, z.ZodType>([
@@ -43,6 +59,7 @@ const SET_SCHEMAS = new Map<string, z.ZodType>([
     }),
   ],
   ['ui.workspace.defaultPageSize', finite],
+  [QUERY_TIME_LIMIT_KEY, queryTimeLimitSchema],
   ['ui.workspace.defaultView', z.enum(['Table', 'Tree', 'JSON'])],
   ['ui.workspace.copyFormat', z.enum(['readable', 'canonical', 'mongosh'])],
   ['ui.editor.fontSize', z.number().int().min(10).max(20)],

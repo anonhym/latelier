@@ -19,6 +19,7 @@ const ROUND_TRIPS: Array<[string, unknown]> = [
   ['ui.users.lastDb', 'admin'],
   ['ui.hints.dismissed', { dismissedIds: ['tabs.pin'], resetAt: '2026-01-01T00:00:00.000Z' }],
   ['ui.workspace.defaultPageSize', 50],
+  ['query.timeLimitSeconds', 120],
   ['ui.workspace.defaultView', 'Table'],
   ['ui.workspace.copyFormat', 'canonical'],
   ['ui.editor.fontSize', 16],

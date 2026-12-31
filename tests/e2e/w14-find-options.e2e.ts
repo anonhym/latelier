@@ -67,3 +67,44 @@ test('a case-insensitive collation matches the mixed-case row, and the count agr
     });
   });
 });
+
+/**
+ * X01 §4 — Query time limit set in Settings is what main stops the next find
+ * at, in a tab that was already open, and what the Query bar states.
+ */
+test('a find stops at the Query time limit picked in Settings', async () => {
+  const { host, port } = await startMemoryServer();
+
+  await withApp(async (app) => {
+    const win = await app.firstWindow();
+    await win.waitForLoadState('domcontentloaded');
+    await seedActiveConnectionWithDocs(
+      win,
+      { ...baseConnInput(host, port), name: 'Time Limit' },
+      { dbName: 'shop', collection: 'people', docs: [{ name: 'Ada' }, { name: 'Bob' }, { name: 'Cy' }] },
+    );
+    await expectStatusDot(win, 'Time Limit', 'connected');
+    const ws = new WorkspacePage(win);
+    await ws.openCollectionFromNavigator('shop', 'people');
+    await win.setViewportSize({ width: 2200, height: 900 });
+    await expect(win.getByTestId('h-result').getByText('"Bob"', { exact: true })).toBeVisible({ timeout: 8000 });
+
+    await win.getByRole('button', { name: 'Open settings' }).click();
+    await win.getByRole('tab', { name: 'Results' }).click();
+    const limit = win.getByRole('combobox', { name: 'Query time limit' });
+    await expect(limit).toHaveValue('30 s');
+    await limit.click();
+    await win.getByRole('option', { name: '10 s', exact: true }).click();
+    await expect(limit).toHaveValue('10 s');
+    await win.getByRole('dialog', { name: 'Settings' }).press('Escape');
+
+    await ws.openOption('maxTimeMS', 'Max time');
+    await expect(win.getByTestId('query-bar-maxtime')).toHaveAttribute('placeholder', 'max 10000');
+    await win.getByTestId('query-bar-maxtime').press('Escape');
+
+    // 18 s of work: past the limit picked, inside the 30 s default.
+    await ws.queryBarTextarea.fill('{"$where":"sleep(6000) || true"}');
+    await ws.queryBarRunButton.click();
+    await expect(win.getByText('The query was stopped after 10 s.', { exact: false }).first()).toBeVisible({ timeout: 25_000 });
+  });
+});
