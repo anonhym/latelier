@@ -49,10 +49,14 @@ export function armReferenceDiscovery(target: DiscoveryTarget, pasted: string): 
  * The tab's Run finished with `documents`. A pending discovery is taken
  * whatever they hold; when one holds a copied value and nothing suppresses the
  * pair, the tab gets a suggestion. Failing to read the settings shows nothing,
- * and says why in the log.
+ * and says why in the log. `pasteAtStart` is `latestPaste()` as the Run started.
  */
-export async function settleReferenceDiscovery(target: DiscoveryTarget, documents: readonly unknown[]): Promise<void> {
-  const pending = takePendingDiscovery(target.tabId);
+export async function settleReferenceDiscovery(
+  target: DiscoveryTarget,
+  documents: readonly unknown[],
+  pasteAtStart: number,
+): Promise<void> {
+  const pending = takePendingDiscovery(target.tabId, pasteAtStart);
   if (pending === undefined) return;
   const field = findValueMatch(documents, pending.values);
   if (field === null) return;

@@ -3,6 +3,7 @@ import { api } from '../../api/atelier';
 import { logFailure } from '../../utils/rendererLog';
 import { getCopyOrigin } from '../../utils/copyOrigin';
 import { isCrossConnectionPaste } from '../../utils/crossConnectionPaste';
+import { nextPaste } from '../../state/pasteClock';
 import { CROSS_PASTE_PREF_KEY, showPasteWarning } from '../../state/pasteWarning';
 import { CollectionWorkspaceContext } from './context';
 import { armReferenceDiscovery } from './referenceDiscovery';
@@ -27,7 +28,8 @@ export interface CrossPasteTarget {
  * Paste, show the tab's warning. It only observes: the caller never prevents
  * the paste, and the preference is read after the paste has already landed.
  * The Copy Origin is read now, so a copy made while the preference is being
- * read cannot change what the warning names.
+ * read cannot change what the warning names. The paste is numbered now too, so
+ * a Run started during that read still counts as coming after it.
  */
 export function checkCrossConnectionPaste(target: CrossPasteTarget, pasted: string): void {
   // A paste within one Connection is no Cross-Connection Paste, and is exactly a discovery's case.
@@ -44,11 +46,12 @@ export function checkCrossConnectionPaste(target: CrossPasteTarget, pasted: stri
   ) {
     return;
   }
+  const paste = nextPaste();
   const from = { connectionId: origin.connectionId, dbName: origin.dbName, collection: origin.collection };
   api.prefs
     .get<boolean>(CROSS_PASTE_PREF_KEY)
     .then((enabled) => {
-      if (enabled !== false) showPasteWarning(target.tabId, target.surface, from);
+      if (enabled !== false) showPasteWarning(target.tabId, target.surface, from, paste);
     })
     .catch((err: unknown) => logFailure('reading the paste warning setting', err));
 }

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { FieldRef, RulePair } from '../utils/referenceDiscovery';
+import { nextPaste } from './pasteClock';
 
 /** Mirrors the `refs.discovery.never` entry in `electron/ipc/prefKeys.ts`. */
 export const DISCOVERY_NEVER_PREF_KEY = 'refs.discovery.never';
@@ -30,8 +31,11 @@ export interface ReferenceSuggestion {
   family: { id: string; name: string } | null;
 }
 
-const pending = new Map<string, PendingDiscovery>();
+// `paste` is the paste's number (`pasteClock`), not the copy's `seq`: one copy can be pasted twice.
+const pending = new Map<string, { discovery: PendingDiscovery; paste: number }>();
 const suggestions = new Map<string, ReferenceSuggestion>();
+// A suggestion is made after several reads, so it can arrive once its tab is gone. Tab ids are never reused.
+const closedTabs = new Set<string>();
 // Not now: pair keys declined for one copy. Forgotten as soon as another copy is the subject.
 let declinedSeq = -1;
 const declinedKeys = new Set<string>();
@@ -50,25 +54,39 @@ function subscribe(listener: () => void): () => void {
 
 /** The tab pasted a copied value; the next Run looks for it. A later paste replaces this one. */
 export function armDiscovery(tabId: string, discovery: PendingDiscovery): void {
-  pending.set(tabId, discovery);
+  if (closedTabs.has(tabId)) return;
+  pending.set(tabId, { discovery, paste: nextPaste() });
 }
 
-/** Take the tab's pending discovery: it is gone once taken, whatever the Run finds. */
-export function takePendingDiscovery(tabId: string): PendingDiscovery | undefined {
+/**
+ * Take the tab's pending discovery for a finished Run: it is gone once taken,
+ * whatever the Run finds. `pasteAtStart` is `latestPaste()` as the Run started:
+ * a discovery from a later paste stays for the next Run.
+ */
+export function takePendingDiscovery(tabId: string, pasteAtStart: number): PendingDiscovery | undefined {
   const found = pending.get(tabId);
+  if (found === undefined || found.paste > pasteAtStart) return undefined;
   pending.delete(tabId);
-  return found;
+  return found.discovery;
 }
 
 /** Offer `suggestion` on the tab, replacing any other. */
 export function showSuggestion(tabId: string, suggestion: ReferenceSuggestion): void {
+  if (closedTabs.has(tabId)) return;
   suggestions.set(tabId, suggestion);
   emit();
 }
 
-/** The strip goes: Save, Not now, Never, or the tab closed. */
+/** The strip goes: Save, Not now or Never. */
 export function clearSuggestion(tabId: string): void {
   if (suggestions.delete(tabId)) emit();
+}
+
+/** The tab closed: its pending paste and its suggestion go, and a suggestion still on its way is dropped. */
+export function forgetDiscovery(tabId: string): void {
+  closedTabs.add(tabId);
+  pending.delete(tabId);
+  clearSuggestion(tabId);
 }
 
 /** Not now: `key` is not offered again for the copy `seq`. */
@@ -97,6 +115,7 @@ export function useReferenceSuggestion(tabId: string): ReferenceSuggestion | und
 export function resetReferenceDiscovery(): void {
   pending.clear();
   suggestions.clear();
+  closedTabs.clear();
   declinedKeys.clear();
   declinedSeq = -1;
   emit();

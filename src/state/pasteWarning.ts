@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { CopySource } from '../utils/copyOrigin';
+import { nextPaste } from './pasteClock';
 
 /** Mirrors the `warnings.crossConnectionPaste` entry in `electron/ipc/prefKeys.ts`; unset means on. */
 export const CROSS_PASTE_PREF_KEY = 'warnings.crossConnectionPaste';
@@ -19,9 +20,13 @@ export interface PasteWarning {
   from: CopySource;
   /** The next Run returned no documents: the warning is stronger and stays. */
   emphasised: boolean;
+  /** Which paste it is about (`pasteClock`): only a Run started after it settles the warning. */
+  paste: number;
 }
 
 const warnings = new Map<string, PasteWarning>();
+// The preference is read after the paste, so a warning can arrive once its tab is gone. Tab ids are never reused.
+const closedTabs = new Set<string>();
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -35,25 +40,35 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-/** The tab pasted a value copied from `from` into `surface`. */
-export function showPasteWarning(tabId: string, surface: string, from: CopySource): void {
-  warnings.set(tabId, { surface, from, emphasised: false });
+/**
+ * The tab pasted a value copied from `from` into `surface`. A caller that waits
+ * before warning passes the number it took when the paste landed.
+ */
+export function showPasteWarning(tabId: string, surface: string, from: CopySource, paste: number = nextPaste()): void {
+  if (closedTabs.has(tabId)) return;
+  warnings.set(tabId, { surface, from, emphasised: false, paste });
   emit();
 }
 
-/** Dismiss, or the tab closed. */
 export function dismissPasteWarning(tabId: string): void {
   if (warnings.delete(tabId)) emit();
+}
+
+/** The tab closed: its warning goes, and one still on its way is dropped. */
+export function forgetPasteWarning(tabId: string): void {
+  closedTabs.add(tabId);
+  dismissPasteWarning(tabId);
 }
 
 /**
  * A Run for `tabId` finished with `documentCount` documents. It clears the
  * warning, unless the Run came back empty: then the warning turns emphatic
- * and stays until it is dismissed.
+ * and stays until it is dismissed. `pasteAtStart` is `latestPaste()` as the
+ * Run started: a warning for a later paste waits for the next Run.
  */
-export function settlePasteWarning(tabId: string, documentCount: number): void {
+export function settlePasteWarning(tabId: string, documentCount: number, pasteAtStart: number): void {
   const current = warnings.get(tabId);
-  if (!current || current.emphasised) return;
+  if (!current || current.emphasised || current.paste > pasteAtStart) return;
   if (documentCount > 0) {
     warnings.delete(tabId);
   } else {
@@ -74,5 +89,6 @@ export function usePasteWarning(tabId: string): PasteWarning | undefined {
 /** Test hook: forget every warning. */
 export function resetPasteWarnings(): void {
   warnings.clear();
+  closedTabs.clear();
   emit();
 }

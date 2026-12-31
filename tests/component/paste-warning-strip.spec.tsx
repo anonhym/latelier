@@ -9,6 +9,7 @@ import {
   settlePasteWarning,
   showPasteWarning,
 } from '../../src/state/pasteWarning';
+import { latestPaste } from '../../src/state/pasteClock';
 import type { ConnectionSummary } from '@shared/types';
 
 const openSettings = vi.hoisted(() => vi.fn());
@@ -44,7 +45,7 @@ function Tab({ onParentKeyDown }: { onParentKeyDown: (e: React.KeyboardEvent) =>
   const [documents, setDocuments] = React.useState<unknown[]>([]);
   const run = (found: unknown[]) => {
     setDocuments(found);
-    settlePasteWarning('t1', found.length);
+    settlePasteWarning('t1', found.length, latestPaste());
   };
   return (
     <div onKeyDown={onParentKeyDown}>
@@ -187,7 +188,7 @@ describe('PasteWarningStrip', () => {
   it('a Run settles only its own tab', async () => {
     await mount();
     act(() => showPasteWarning('t1', 'filter', FROM));
-    act(() => settlePasteWarning('t2', 5));
+    act(() => settlePasteWarning('t2', 5, latestPaste()));
     expect(getPasteWarning('t1')).toBeDefined();
   });
 

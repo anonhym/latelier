@@ -77,7 +77,7 @@ Booleans, `null`, and strings or numbers shorter than that are never distinctive
 
 - An **inline strip** under the surface that received the paste, not a toast, reading: "Copied from **A** · `shop.orders`. This tab is on **B**." When A and B are in the same Family, it adds "(both in *Client deployments*)".
 - It has a **Dismiss** button and a link to **Settings** to turn the warning off.
-- It stays until it's dismissed, the tab's next Run finishes, or the tab closes. One strip per tab: a second Cross-Connection Paste replaces it.
+- It stays until it's dismissed, the tab's next Run finishes, or the tab closes. The next Run is one started after the paste: a Run already in flight when the value is pasted never held it, so its result leaves the strip alone. A Run that lands on a page past the end moves to the last page with results, and that page is what settles the strip. A Run whose result is not shown settles nothing: one that failed or was cancelled, or an aggregation left for another tab before it finished. Closing the tab, however it closes, drops the warning, including one whose preference read is still under way. One strip per tab: a second Cross-Connection Paste replaces it.
 - If that next Run returns **no documents**, the strip doesn't go away. It switches to the warning colour and reads "No results, and this value was copied from **A**." It then stays until dismissed.
 - The strip is `role="status"`, its Dismiss button is a native button reachable by keyboard (X19), and Escape inside the strip dismisses it with `stopPropagation()`.
 
@@ -94,6 +94,8 @@ Booleans, `null`, and strings or numbers shorter than that are never distinctive
 - A paste into the Document Editor or the shell pane shows nothing.
 - A short value or boolean copied on A and pasted on B shows nothing.
 - Two members of one Family get the warning, and it names the Family.
+- A Run already in flight when the value is pasted leaves the strip as it is.
+- Closing the tab leaves no warning behind.
 - The strip clears on Dismiss or after the next Run. If that Run returns no documents, it switches to the empty-result wording instead and stays.
 - With the preference off, nothing shows.
 - Nothing about a Copy Origin is written to disk or sent to main.
@@ -119,6 +121,8 @@ Booleans, `null`, and strings or numbers shorter than that are never distinctive
   - Dismiss, and Escape with `stopPropagation`, proved by a parent spy;
   - cleared after a Run with results;
   - the emphasised wording after an empty Run.
+- `paste-run-order.spec.tsx`: a paste during a Run waits for the next one, in the Collection tab and in Aggregation, and a paste just before a Run is settled by it even when the preference answers after the Run started, as long as it answers before the Run finishes.
+- `workspace-tabs-paste-state.spec.tsx`: each way a tab closes drops its warning, its pending discovery and its suggestion, and one that arrives late is dropped too.
 
 ### E2E
 - `x25-cross-connection-paste.e2e.ts`: two Connections to two `mongodb-memory-server` instances. Copy a document id from Table view on A, paste it into the Filter Bar of a tab on B, see the strip, Run, and see the empty-result wording. The same paste on A shows nothing.

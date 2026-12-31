@@ -16,6 +16,7 @@ import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock
 import { QueryBar } from '../../src/pages/Workspace/QueryBar';
 import { CollectionWorkspaceProvider } from '../../src/pages/Workspace/CollectionWorkspaceProvider';
 import { ReferenceDiscoveryStrip } from '../../src/pages/Workspace/ReferenceDiscoveryStrip';
+import { latestPaste } from '../../src/state/pasteClock';
 import { onSuggestionSaved, settleReferenceDiscovery } from '../../src/pages/Workspace/referenceDiscovery';
 import { clearCopyOrigin, recordCopyOrigin } from '../../src/utils/copyOrigin';
 import type { CollectionTabState, ReferenceRule, ReferenceRuleCreateInput } from '@shared/types';
@@ -85,9 +86,9 @@ function Tab({ collection = 'customers', onParentKeyDown }: { collection?: strin
     <div onKeyDown={onParentKeyDown}>
       <CollectionWorkspaceProvider state={state} actions={actions} meta={meta}>
         <QueryBar suggestionContext={null} />
-        <button type="button" onClick={() => void settleReferenceDiscovery({ ...TARGET, collection }, HIT)}>Run with a hit</button>
-        <button type="button" onClick={() => void settleReferenceDiscovery({ ...TARGET, collection }, [{ _id: 1, name: 'Bob' }])}>Run with no hit</button>
-        <button type="button" onClick={() => void settleReferenceDiscovery({ ...TARGET, collection }, [])}>Run with nothing</button>
+        <button type="button" onClick={() => void settleReferenceDiscovery({ ...TARGET, collection }, HIT, latestPaste())}>Run with a hit</button>
+        <button type="button" onClick={() => void settleReferenceDiscovery({ ...TARGET, collection }, [{ _id: 1, name: 'Bob' }], latestPaste())}>Run with no hit</button>
+        <button type="button" onClick={() => void settleReferenceDiscovery({ ...TARGET, collection }, [], latestPaste())}>Run with nothing</button>
       </CollectionWorkspaceProvider>
     </div>
   );
@@ -190,7 +191,7 @@ describe('reference discovery', () => {
     recordCopyOrigin({ connectionId: 'c1', dbName: 'shop', collection: 'customers', fieldPath: '_id' }, ID);
     render(<Tab collection="orders" />);
     paste(ID);
-    await act(async () => void (await settleReferenceDiscovery({ ...TARGET, collection: 'orders' }, [{ _id: 1, customerId: { $oid: ID } }])));
+    await act(async () => void (await settleReferenceDiscovery({ ...TARGET, collection: 'orders' }, [{ _id: 1, customerId: { $oid: ID } }], latestPaste())));
     expect((await screen.findByTestId('reference-discovery-strip')).textContent).toContain('orders.customerId → customers._id');
     await userEvent.click(inStrip('Save'));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
