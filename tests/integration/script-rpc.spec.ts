@@ -1,7 +1,7 @@
 import net from 'node:net';
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { MongoClient } from 'mongodb';
-import { Binary, Long } from 'bson';
+import { Binary, BSONRegExp, Long } from 'bson';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { ScriptService } from '../../electron/services/ScriptService';
 import { MongoPool } from '../../electron/mongo/MongoPool';
@@ -594,6 +594,16 @@ describe('what the script sees of the database is what the driver returns', () =
     });
     // A stored int64 inside the safe range is promoted to a number by the driver, so it is one here too.
     expect(JSON.parse(JSON.parse(r.valueJson!) as string)).toEqual(['number', true, 'number', 'number', true, 'Long']);
+  });
+
+  // JavaScript has no `x`, and the driver reads a stored `s` as `g`: read as a
+  // JS RegExp, the first was lost when written back and the second threw.
+  it('a stored regex keeps every option through a read and a write', async () => {
+    const s = setup();
+    const coll = direct!.db(DB).collection<{ _id: string; r: BSONRegExp }>('rpc_regex');
+    await coll.insertOne({ _id: 'a', r: new BSONRegExp('a b', 'isx') });
+    await s.run({ connectionId: 'rw', source: 'const d = db.rpc_regex.findOne(); d.seen = 1; db.rpc_regex.replaceOne({ _id: d._id }, d); d' });
+    expect(await coll.findOne({}, { bsonRegExp: true })).toEqual({ _id: 'a', r: new BSONRegExp('a b', 'isx'), seen: 1 });
   });
 
   it('a Double the script asked for is still a double in the collection', async () => {

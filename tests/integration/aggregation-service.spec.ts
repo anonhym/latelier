@@ -723,6 +723,13 @@ describe('AggregationService', () => {
    * its comment through `currentOp`/`killOp`. When that is refused, the write
    * runs to completion and reports completed, never "cancelled".
    */
+  // JavaScript has no `x`, and the driver reads a stored `s` as `g`.
+  it('explain takes a regex with options JavaScript lacks', async () => {
+    const stages = [{ id: 1, op: '$match' as const, body: '{"s":{"$regularExpression":{"pattern":"a b","options":"sx"}}}', enabled: true }];
+    const { plan } = await svc.explain({ connectionId: connId, dbName, collection: 'orders', stages, verbosity: 'queryPlanner' });
+    expect(JSON.stringify(plan)).toContain('"$options":"sx"');
+  });
+
   describe('cancel mid-pipeline', () => {
     const cancelDb = 'aggcancel';
     const slowColl = 'slow_src';

@@ -472,6 +472,20 @@ describe('QueryService', () => {
     expect(n).toBe(3);
   });
 
+  // The plan crosses to the renderer by structured clone, which strips a BSON
+  // value of its class: an ObjectId arrived there as `{ i0: …, i1: … }`.
+  it.each([
+    ['an ObjectId', { $oid: '64b7f0000000000000000001' }],
+    ['a Long', { $numberLong: '9223372036854775807' }],
+    ['a Decimal128', { $numberDecimal: '1.5' }],
+    ['a UUID', { $binary: { base64: 'AAAAAAAAAAAAAAAAAAAAAA==', subType: '04' } }],
+    ['a date', { $date: { $numberLong: '0' } }],
+    ['MinKey', { $minKey: 1 }],
+  ])('explain shows %s of the filter as itself', async (_name, value) => {
+    const { plan } = await svc.explain({ connectionId: connId, dbName, collection: 'users', filter: JSON.stringify({ x: { $eq: value } }), verbosity: 'queryPlanner' });
+    expect(structuredClone(plan)).toMatchObject({ queryPlanner: { parsedQuery: { x: { $eq: value } } } });
+  });
+
   it('explain reflects sort when provided (plan picks up a SORT stage)', async () => {
     // Without sort: plan shouldn't contain a SORT stage.
     const noSort = await svc.explain({
@@ -641,7 +655,7 @@ describe('QueryService', () => {
 
     it('an explain slower than the Socket timeout but inside the limit returns its plan', async () => {
       const { plan } = await slowSvc.explain({ ...target, verbosity: 'executionStats' });
-      expect(plan).toMatchObject({ executionStats: { executionSuccess: true, nReturned: 110 } });
+      expect(plan).toMatchObject({ executionStats: { executionSuccess: true, nReturned: { $numberInt: '110' } } });
     });
 
     it('a change of the limit applies to the next find, which stops as TIMEOUT and names it', async () => {

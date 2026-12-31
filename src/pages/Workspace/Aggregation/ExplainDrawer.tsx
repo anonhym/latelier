@@ -5,7 +5,6 @@ import { api, getErrorMessage } from '../../../api/atelier';
 import { logFailure } from '../../../utils/rendererLog';
 import { notify } from '../../../theme/notifications';
 import { useDialogFocusReturn } from '../../../hooks/useDialogFocusReturn';
-import { ejsonStringify } from '../../../utils/ejson';
 import { copyToClipboard } from '../../../utils/clipboard';
 import { useLatest } from '../../../commands/useLatest';
 import { summarizeExplain } from '../../../utils/explainSummary';
@@ -158,14 +157,11 @@ export function ExplainBody({
 
   const summary = React.useMemo(() => summarizeExplain(plan), [plan]);
 
-  const json = React.useMemo(() => {
-    if (plan === null) return '';
-    try {
-      return ejsonStringify(plan, 2);
-    } catch {
-      return JSON.stringify(plan, null, 2);
-    }
-  }, [plan]);
+  // Empty unless a plan is on screen: `plan` still holds the previous
+  // verbosity's while the next one loads or after it failed. The plan is
+  // Extended JSON already, so it is not encoded again.
+  const planShown = !loading && err === null && plan !== null;
+  const json = React.useMemo(() => (planShown ? JSON.stringify(plan, null, 2) : ''), [planShown, plan]);
 
   const onCopy = () => {
     if (!json) return;
@@ -249,7 +245,7 @@ export function ExplainBody({
           <div role="alert" style={{ color: T.red, fontSize: T.fsSm, whiteSpace: 'pre-wrap' }}>
             {err}
           </div>
-        ) : plan === null ? null : (
+        ) : planShown && (
           <>
             {summary && (
               <div

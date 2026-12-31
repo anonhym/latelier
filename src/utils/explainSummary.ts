@@ -43,9 +43,15 @@ function collectStageChain(stage: unknown, acc: string[]): void {
   collectStageChain(nextStage(stage), acc);
 }
 
+/** Stages that read an index, by name when the plan gives one. */
+const INDEX_STAGES: ReadonlySet<unknown> = new Set(['IXSCAN', 'EXPRESS_IXSCAN', 'DISTINCT_SCAN', 'COUNT_SCAN']);
+/** Stages that read by `_id`. Their plans name no index. */
+const ID_STAGES: ReadonlySet<unknown> = new Set(['IDHACK', 'CLUSTERED_IXSCAN', 'EXPRESS_CLUSTERED_IXSCAN']);
+
 function findIndexInfo(stage: unknown): { indexName?: string; keyPattern?: unknown } | null {
   if (!isRecord(stage)) return null;
-  if (stage.stage === 'IXSCAN') {
+  if (ID_STAGES.has(stage.stage)) return { indexName: '_id_' };
+  if (INDEX_STAGES.has(stage.stage)) {
     return {
       indexName: typeof stage.indexName === 'string' ? stage.indexName : undefined,
       keyPattern: stage.keyPattern,
@@ -54,17 +60,21 @@ function findIndexInfo(stage: unknown): { indexName?: string; keyPattern?: unkno
   return findIndexInfo(nextStage(stage));
 }
 
+/** The find-shaped plan inside an aggregation's first stage. A pipeline that
+ * opens with `$geoNear` has it under `$geoNearCursor` instead of `$cursor`. */
+function cursorOf(stage: unknown): Record<string, unknown> | null {
+  if (!isRecord(stage)) return null;
+  if (isRecord(stage.$cursor)) return stage.$cursor;
+  return isRecord(stage.$geoNearCursor) ? stage.$geoNearCursor : null;
+}
+
 /** Follows the aggregation `{ stages: [{ $cursor }] }` wrapper down to the
  * find-shaped object (`{ queryPlanner, executionStats? }`) both the winning
  * plan and execution stats live on. Returns the find-shaped object as-is when
  * there's no aggregation wrapper. */
 function unwrapCursorStage(plan: Record<string, unknown>): Record<string, unknown> | null {
   if (!Array.isArray(plan.stages)) return plan;
-  const cursorStage = plan.stages.find(
-    (s): s is Record<string, unknown> => isRecord(s) && isRecord(s.$cursor),
-  );
-  if (!cursorStage) return null;
-  return isRecord(cursorStage.$cursor) ? cursorStage.$cursor : null;
+  return cursorOf(plan.stages.find((s) => cursorOf(s) !== null));
 }
 
 function extractWinningPlan(inner: Record<string, unknown>): Record<string, unknown> | null {
@@ -95,9 +105,8 @@ const CANONICAL_NUMBER_KEYS = ['$numberInt', '$numberLong', '$numberDouble'];
 
 /**
  * A number, whether it arrived bare or as the canonical-EJSON wrapper
- * (`{ $numberInt: '2' }`). `agg:explain` sends its plan canonical-encoded, so
- * every figure of an aggregation explain is wrapped; `query:explain` sends it
- * bare. Anything else, including a malformed wrapper, is not a number.
+ * (`{ $numberInt: '2' }`), which is how `agg:explain` and `query:explain` send
+ * every figure of a plan. Anything else, including a malformed wrapper, is not a number.
  */
 function toNumber(v: unknown): number | undefined {
   if (typeof v === 'number') return v;
@@ -134,7 +143,7 @@ export function summarizeExplain(plan: unknown): ExplainSummary | null {
   if (stages.length === 0) return null;
 
   const collscan = stages.includes('COLLSCAN');
-  const usesIndex = stages.includes('IXSCAN');
+  const usesIndex = stages.some((s) => INDEX_STAGES.has(s) || ID_STAGES.has(s));
   const idx = findIndexInfo(winningPlan);
 
   const summary: ExplainSummary = { stages, usesIndex, collscan };
@@ -264,7 +273,7 @@ export function buildPlanTree(plan: unknown): PlanNode | null {
   if (!cursorNode) return null;
 
   const root: PlanNode = { stage: 'pipeline', collscan: false, children: [cursorNode] };
-  const cursorAt = plan.stages.findIndex((s) => isRecord(s) && isRecord(s.$cursor));
+  const cursorAt = plan.stages.findIndex((s) => cursorOf(s) !== null);
   for (const entry of (plan.stages as unknown[]).slice(cursorAt + 1)) {
     if (!isRecord(entry)) continue;
     const op = Object.keys(entry).find((k) => k.startsWith('$'));
