@@ -2,7 +2,7 @@
 // T2) for the Insert/Duplicate/Edit wiring at Workspace.tsx:2602-2634, plus
 // `openDuplicate` (~1124) and `openInsertModal` (~1068). Every case mounts
 // the real `<Workspace />` and drives it through the DOM.
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { beforeAll, describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '../helpers/render';
 import { MemoryRouter } from 'react-router-dom';
 import Workspace from '../../src/pages/Workspace';
@@ -11,6 +11,7 @@ import { stripIdForDuplicate } from '../../src/pages/Workspace/views/docId';
 import type { CollectionTab, CollectionTabState } from '@shared/types';
 import type { ScriptEditorProps } from '../../src/components/ScriptEditor';
 import type { IpcApi } from '@shared/ipc';
+import { loadScriptEditor } from '../helpers/loadScriptEditor';
 
 // The Document Editor's JSON view mounts a real CodeMirror 6 `ScriptEditor`,
 // which needs layout APIs jsdom doesn't implement (see
@@ -88,6 +89,8 @@ function jsonTextOf(dialog: HTMLElement): string {
   fireEvent.click(within(dialog).getByRole('radio', { name: 'JSON' }));
   return (within(dialog).getByRole('textbox', { name: 'Document JSON' }) as HTMLTextAreaElement).value;
 }
+
+beforeAll(loadScriptEditor);
 
 describe('workspace doc dialogs (T2)', () => {
   it('toolbar "Insert" opens the Document Editor with the default {} document', async () => {

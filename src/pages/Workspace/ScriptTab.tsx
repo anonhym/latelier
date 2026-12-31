@@ -17,7 +17,7 @@ import { I } from '../../icons';
 import { formatShortcut } from '../../commands/shortcutLabel';
 import { isMacRenderer } from '../../utils/platform';
 import { Button, Group, Select, Text, TextInput, Tooltip } from '@mantine/core';
-import { ScriptEditor } from '../../components/ScriptEditor';
+import { ScriptEditor } from '../../components/LazyScriptEditor';
 import { PaneState } from '../../components/PaneState';
 import { ejsonStringify } from '../../utils/ejson';
 import { isRecord } from '../../utils/displayValue';

@@ -18,7 +18,7 @@ import {
   validateStageBody,
 } from './pipeline';
 import type { SuggestionContext } from '../../../features/fieldSuggestions/types';
-import { ScriptEditor } from '../../../components/ScriptEditor';
+import { ScriptEditor } from '../../../components/LazyScriptEditor';
 import { checkCrossConnectionPaste } from '../crossPaste';
 import { PasteWarningStrip } from '../PasteWarningStrip';
 import { stageBodyCompletionSource, type StageShapeInput } from '../../../components/scriptEditor/stageBodyCompletions';

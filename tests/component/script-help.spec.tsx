@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { completionStatus, startCompletion } from '@codemirror/autocomplete';
 import { EditorView } from '@codemirror/view';
 import type { ScriptTab as ScriptTabModel, ScriptTabState } from '@shared/types';
@@ -8,6 +8,7 @@ import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock
 import { ScriptEditor } from '../../src/components/ScriptEditor';
 import { ScriptTab } from '../../src/pages/Workspace/ScriptTab';
 import { atCaret } from '../helpers/caret';
+import { loadScriptEditor } from '../helpers/loadScriptEditor';
 
 // W19 §5, §6: the markers, the parameter hint and the Escape order, in the Script tab.
 
@@ -61,6 +62,8 @@ const marks = (view: EditorView): (string | null)[] =>
 const hint = (view: EditorView) => view.dom.querySelector('.cm-script-hint');
 const active = (view: EditorView) => hint(view)?.querySelector('strong')?.textContent;
 const move = (view: EditorView, anchor: number) => act(() => view.dispatch({ selection: { anchor } }));
+
+beforeAll(loadScriptEditor);
 
 describe('markers', () => {
   it('appear after a pause and clear once fixed', async () => {

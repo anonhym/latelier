@@ -1,6 +1,6 @@
 import React from 'react';
 import type { IpcApi } from '@shared/ipc';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { beforeAll, describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act, within } from '../helpers/render';
 import { clearUndoStore, latestUndo, recordUndo } from '../../src/pages/Workspace/undoStore';
 import userEvent from '@testing-library/user-event';
@@ -14,6 +14,7 @@ import { invalidateSampleSchemaCache } from '../../src/features/fieldSuggestions
 import { invalidateSchemaEnumCache } from '../../src/features/fieldSuggestions/sources/schemaEnumSource';
 import { DEFAULT_AGGREGATION_TAB_STATE } from '@shared/defaults';
 import type { AggregationTabState, AggStagePreview } from '@shared/types';
+import { loadScriptEditor } from '../helpers/loadScriptEditor';
 
 // CodeMirror needs layout APIs jsdom lacks; an <input> stands in, forwarding
 // the props the stage card uses. Mod-Shift-Enter is claimed (preventDefault)
@@ -139,6 +140,8 @@ function renderTab(state: AggregationTabState = DEFAULT_AGGREGATION_TAB_STATE) {
  * subtrees. Deeper interaction coverage lives in those components' own
  * spec files.
  */
+beforeAll(loadScriptEditor);
+
 describe('AggregationTab — smoke', () => {
   it('mounts with the default empty pipeline state', () => {
     const { container } = renderTab();
