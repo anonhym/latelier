@@ -121,6 +121,32 @@ describe('preview tab', () => {
     expect(hook.result.current.previewId).toBe(hook.result.current.tabs[0]!.id);
   });
 
+  it('closing the old tab by hand while a single click replaces it closes it once (#1128)', async () => {
+    const { hook, close } = await mount();
+    const old = await act(() => hook.result.current.openCollection({ ...ns('orders'), preview: true }));
+    const closed: Array<Promise<void>> = [];
+    let pressed = false;
+    const answer = close.getMockImplementation()!;
+    close.mockImplementation(async (id) => {
+      await Promise.resolve();
+      // The user's ⌘W lands while main is answering the replacement's own close.
+      if (!pressed) {
+        pressed = true;
+        closed.push(hook.result.current.close(old.id));
+      }
+      return answer(id);
+    });
+
+    await act(async () => {
+      await hook.result.current.openCollection({ ...ns('users'), preview: true });
+      await Promise.all(closed);
+    });
+
+    expect(closed).toHaveLength(1);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(labels(hook.result.current.tabs)).toEqual(['users']);
+  });
+
   it('a filter edit keeps the preview, so the next single click opens beside it', async () => {
     const { hook, close } = await mount();
     const first = await act(() => hook.result.current.openCollection({ ...ns('orders'), preview: true }));

@@ -224,6 +224,30 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
     pendingPatches.current.delete(id);
   }, []);
 
+  // Every close goes through here. A tab stays listed until the list is read
+  // again, so the user can close one that a single click is already replacing:
+  // main is asked once, and a tab it no longer has is closed.
+  const closingInMain = useRef(new Map<string, Promise<void>>());
+  const closeInMain = useCallback(
+    (id: string): Promise<void> => {
+      if (closedIds.current.has(id)) return Promise.resolve();
+      const underWay = closingInMain.current.get(id);
+      if (underWay) return underWay;
+      const ask = async () => {
+        try {
+          await api.tabs.close(id);
+        } catch (err) {
+          if (!isIpcError(err) || err.code !== 'NOT_FOUND') throw err;
+        }
+        forgetClosed(id);
+      };
+      const started = ask().finally(() => closingInMain.current.delete(id));
+      closingInMain.current.set(id, started);
+      return started;
+    },
+    [forgetClosed],
+  );
+
   const activeId = tabs.find((t) => t.isActive)?.id ?? null;
 
   const [previewId, setPreviewId] = useState<string | null>(null);
@@ -372,8 +396,7 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
         // The new tab is already in front, so closing the old one never
         // hands focus to a neighbour first.
         if (replaced && listed.current.some((t) => t.id === replaced)) {
-          await api.tabs.close(replaced);
-          forgetClosed(replaced);
+          await closeInMain(replaced);
           await refresh();
         }
         return tab;
@@ -384,7 +407,7 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
       openChain.current = result.catch(() => undefined);
       return result;
     },
-    [openCollectionTab, keepTab, setPreview, refresh, forgetClosed],
+    [openCollectionTab, keepTab, setPreview, refresh, closeInMain],
   );
 
   const openAggregation: WorkspaceTabsState['openAggregation'] = useCallback(
@@ -487,8 +510,7 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
     async (id: string) => {
       keepTab(id);
       const closing = openTabsNow().find((t) => t.id === id);
-      await api.tabs.close(id);
-      forgetClosed(id);
+      await closeInMain(id);
       // Recorded the moment main has closed it, before the refresh: from here
       // the renderer's copy of the source is the only one left.
       const entry = closing ? noteClosed(closing) : null;
@@ -505,7 +527,7 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
         });
       }
     },
-    [refresh, keepTab, openTabsNow, noteClosed, forgetClosed],
+    [refresh, keepTab, openTabsNow, noteClosed, closeInMain],
   );
 
   // A tab stays listed until main has closed it and the list is read again. A
@@ -549,9 +571,8 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
     // recorded for ⌘⇧T (W01 §14.8), a failed close not being closed.
     await Promise.all(
       toClose.map((t) =>
-        api.tabs.close(t.id).then(
+        closeInMain(t.id).then(
           () => {
-            forgetClosed(t.id);
             noteClosed(latest.get(t.id) ?? t);
           },
           (err: unknown) => logFailure('closing a tab', err),
@@ -559,7 +580,7 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
       ),
     );
     await refresh();
-  }, [refresh, noteClosed, openTabsNow, forgetClosed]);
+  }, [refresh, noteClosed, openTabsNow, closeInMain]);
 
   const closeForNamespace: WorkspaceTabsState['closeForNamespace'] = useCallback(
     async ({ connectionId, dbName, collection }) => {
@@ -585,18 +606,14 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
       }
       await Promise.all(
         matches.map((t) =>
-          api.tabs
-            .close(t.id)
-            .then(() => {
-              forgetClosed(t.id);
-              forgetScroll(t.id);
-            })
+          closeInMain(t.id)
+            .then(() => forgetScroll(t.id))
             .catch((err) => logFailure('closing a tab', err)),
         ),
       );
       await refresh();
     },
-    [refresh, forgetClosed],
+    [refresh, closeInMain],
   );
 
   const retargetCollection: WorkspaceTabsState['retargetCollection'] = useCallback(
