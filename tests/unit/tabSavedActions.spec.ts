@@ -6,7 +6,7 @@ vi.mock('../../src/utils/confirm', () => ({ confirmDestructive: (opts: never) =>
 vi.mock('../../src/theme/notifications', () => ({ notify: { error: (...a: unknown[]) => notifyError(...a) } }));
 
 const { closeTabGuarded } = await import('../../src/pages/Workspace/tabActions');
-const { confirmDeleteSaved, openSavedPipeline, openSavedScript, renameOpenPipelines, renameOpenScript, unlinkOpenScript } =
+const { confirmDeleteSaved, openSavedPipeline, openSavedScript, renameOpenPipelines, renameOpenScript, unlinkOpenPipelines, unlinkOpenScript } =
   await import('../../src/pages/Workspace/savedActions');
 
 afterEach(() => vi.clearAllMocks());
@@ -163,6 +163,26 @@ describe('renameOpenPipelines', () => {
     expect(patchAggregationState.mock.calls).toEqual([
       ['a', { name: 'Totals' }],
       ['e', { name: 'Totals' }],
+    ]);
+  });
+});
+
+describe('unlinkOpenPipelines', () => {
+  it('unlinks only the tabs of that pipeline, and leaves their stages unsaved', () => {
+    const patchAggregationState = vi.fn();
+    const stages = [{ id: 1 }];
+    const tabs = [
+      { id: 'a', kind: 'collection', state: { aggregation: { savedId: 's1', stages } } },
+      { id: 'b', kind: 'collection', state: { aggregation: { savedId: 's2', stages } } },
+      { id: 'c', kind: 'collection', state: {} },
+      { id: 'd', kind: 'script', state: {} },
+      { id: 'e', kind: 'collection', state: { aggregation: { savedId: 's1', stages: [] } } },
+    ] as never;
+    unlinkOpenPipelines({ tabs, patchAggregationState }, 's1');
+    expect(patchAggregationState.mock.calls).toEqual([
+      ['a', { savedId: undefined, name: undefined, dirty: true }],
+      // Nothing to lose, so nothing to ask about when it is closed.
+      ['e', { savedId: undefined, name: undefined }],
     ]);
   });
 });

@@ -61,6 +61,7 @@ import {
   openSavedPipeline,
   openSavedScript,
   renameOpenScript,
+  unlinkOpenPipelines,
   unlinkOpenScript,
 } from './Workspace/savedActions';
 import type { SavedScriptActions } from './Workspace/ScriptSaveControls';
@@ -2010,6 +2011,7 @@ function WorkspaceInner() {
     if (!(await confirmDeleteSaved(saved))) return;
     await api.saved.delete({ id: saved.id });
     if (saved.kind === 'script') unlinkOpenScript(tabsRef.current, saved.id);
+    else unlinkOpenPipelines(tabsRef.current, saved.id);
     setSavedRefreshKey((n) => n + 1);
   }, [tabsRef]);
   // The Script tab's Saved scripts list (W20 §3.3).

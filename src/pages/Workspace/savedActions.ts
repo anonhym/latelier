@@ -29,6 +29,25 @@ export function renameOpenPipelines(
 }
 
 /**
+ * Unlinks every open pipeline tab of a deleted saved pipeline (W09 §9). Its
+ * stages stay, marked unsaved: that may be the only copy left, and Save is
+ * only offered for unsaved changes.
+ */
+export function unlinkOpenPipelines(
+  tabs: Pick<WorkspaceTabsState, 'tabs' | 'patchAggregationState'>,
+  savedId: string,
+): void {
+  for (const t of tabs.tabs) {
+    if (t.kind !== 'collection' || t.state.aggregation?.savedId !== savedId) continue;
+    tabs.patchAggregationState(t.id, {
+      savedId: undefined,
+      name: undefined,
+      ...(t.state.aggregation.stages.length > 0 ? { dirty: true } : {}),
+    });
+  }
+}
+
+/**
  * Opens a saved pipeline on its collection's Aggregation view. Main loads the
  * stored stages and refuses a pipeline deleted since the list loaded: that
  * says so rather than leave the click doing nothing. Null when the tab kept

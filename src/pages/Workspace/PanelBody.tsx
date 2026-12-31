@@ -46,7 +46,7 @@ import type { IndexCreateRequest } from '../IndexesTab';
 import { QueryBar } from './QueryBar';
 import { ResultViewer } from './ResultViewer';
 import { BuilderPane } from './BuilderPane';
-import { openSavedPipeline, renameOpenPipelines } from './savedActions';
+import { openSavedPipeline, renameOpenPipelines, unlinkOpenPipelines } from './savedActions';
 import type { SavedScriptActions } from './ScriptSaveControls';
 import { ResizeHandle } from './ResizeHandle';
 import { Inspector, type InspectorTab, type PlanRequest } from './Inspector';
@@ -343,6 +343,10 @@ export function PanelBody({
     (saved: SavedQuerySummary, name: string) => renameOpenPipelines(tabs, saved.id, name),
     [tabs],
   );
+  const unlinkSavedPipelines = React.useCallback(
+    (saved: SavedQuerySummary) => unlinkOpenPipelines(tabs, saved.id),
+    [tabs],
+  );
   // The header sits above every view, so it never remounts: it re-reads its
   // counts after a document write and after Structure changes an index. Not on
   // a view switch: each read is a server-side stats aggregation. An Aggregation
@@ -626,6 +630,7 @@ export function PanelBody({
                         onLoaded={bumpLoadGen}
                         onOpenInTab={openSavedInTab}
                         onSavedRenamed={renameSavedPipelines}
+                        onSavedDeleted={unlinkSavedPipelines}
                         builderOpen={!builderCollapsed}
                         onToggleBuilder={toggleBuilder}
                       />
