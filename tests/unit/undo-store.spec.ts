@@ -69,6 +69,16 @@ describe('UndoStore', () => {
     expect(['b', 'c', 'd'].map((id) => s.has(id))).toEqual([false, true, true]);
   });
 
+  it('keeps entries that add up to exactly the cap, and not one byte more', () => {
+    const cap = 2 * captureSize(holding(1));
+    for (const [maxBytes, keptFirst] of [[cap, true], [cap - 1, false]] as const) {
+      const s = new UndoStore({ maxBytes });
+      s.put('a', 'A', holding(1));
+      s.put('b', 'A', holding(1));
+      expect(s.has('a')).toBe(keptFirst);
+    }
+  });
+
   it('never drops the entry just added, even when it alone exceeds the byte cap', () => {
     const s = new UndoStore({ maxBytes: bytes(4) });
     s.put('a', 'A', holding(2));
