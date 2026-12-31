@@ -831,7 +831,7 @@ describe('AggregationTab — cancelling a run', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await screen.findByRole('button', { name: /Stopping/ });
-    await act(async () => pending.reject({ code: 'INTERNAL', message: 'cancelled' }));
+    await act(async () => pending.reject({ code: 'TIMEOUT', message: 'cancelled' }));
 
     expect((await screen.findByRole('button', { name: 'Run' }) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByText(/ran to completion/)).toBeNull();
@@ -848,7 +848,7 @@ describe('AggregationTab — cancelling a run', () => {
     await screen.findByRole('button', { name: /Stopping/ });
     await act(async () =>
       pending.reject({
-        code: 'INTERNAL',
+        code: 'TIMEOUT',
         message: 'cancelled',
         details: { writeStageOp: '$out', partialWrite: false },
       }),
@@ -870,7 +870,7 @@ describe('AggregationTab — cancelling a run', () => {
     await screen.findByRole('button', { name: /Stopping/ });
     await act(async () =>
       pending.reject({
-        code: 'INTERNAL',
+        code: 'TIMEOUT',
         message: 'cancelled',
         details: { writeStageOp: '$merge', partialWrite: true },
       }),
