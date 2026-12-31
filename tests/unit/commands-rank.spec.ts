@@ -829,7 +829,9 @@ describe('rankCommands — limits', () => {
   it('refuses more commands than the sort key can number', () => {
     const many = new Array<Command>(2 ** 24 + 1).fill(make({ id: 'a' }));
     expect(() => rankCommands(many, 'a', ctx, [])).toThrow(/exceed/);
-  });
+    // 16M visibility checks run before the limit trips: about 1s plain, but past
+    // the 5s default under Stryker's per-test coverage, which fails its dry run.
+  }, 60_000);
 });
 
 describe('parsePastedObjectId', () => {
