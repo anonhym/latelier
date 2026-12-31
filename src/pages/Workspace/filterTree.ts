@@ -301,6 +301,9 @@ function parseOperatorMap(field: string, obj: Record<string, unknown>, keys: str
 
 /** One field key's predicate → one or more sibling nodes (§2, §2a, §2b). */
 function parseFieldPredicate(field: string, rawValue: unknown): FilterNode[] {
+  // MongoDB allows a blank name. A row with one is still being filled in and is
+  // not printed, so as a row this clause would vanish and widen the filter.
+  if (field.trim() === '') return [rawPair(field, rawValue)];
   if (isPlainObject(rawValue)) {
     const keys = Object.keys(rawValue);
     // A single-key object that IS a recognized value sentinel is an

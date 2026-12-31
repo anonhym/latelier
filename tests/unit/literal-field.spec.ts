@@ -187,3 +187,21 @@ describe('a dragged value a row cannot hold (#1107)', () => {
     expect(only(dropOnRow({ ...row, field: 'other' }, { field: 'f', value: '' }))).toEqual({ f: { $eq: '' } });
   });
 });
+
+// A row with a blank field is one still being filled in, and prints nothing (#1108).
+describe('a field whose name is blank', () => {
+  it.each(['', ' '])('keeps a typed clause on %j when the filter is printed again', (name) => {
+    const text = JSON.stringify({ [name]: 1, b: 1 });
+    const parsed = parseFilter(text);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const printed = printFilter(parsed.root);
+    expect(printed.ok && JSON.parse(printed.json)).toEqual({ $and: [{ [name]: 1 }, { b: { $eq: 1 } }] });
+  });
+  it('is filtered on by a raw clause when dragged', () => {
+    expect(only(nodeFromDragged({ field: '', value: 'x' }))).toEqual({ '': { $eq: 'x' } });
+    expect(only(dropOnRow({ kind: 'cond', field: '', op: '$eq', valType: 'string', value: 'a' }, { field: '', value: 'x' }))).toEqual({ '': { $eq: 'x' } });
+  });
+  it('is found by the schema filter', () => {
+    expect(only(existsNode(' '))).toEqual({ ' ': { $exists: true } });
+  });
+});

@@ -2,7 +2,7 @@
 // dot as nesting, so `{ "a.b": 1 }` as a filter matches `a` → `b` and never that
 // field. Only an aggregation expression names it, through `$getField`, so these
 // filters are raw `$expr` clauses (W13 §6b).
-import type { CondNode, FilterNode, RawNode } from '@shared/types';
+import type { FilterNode, RawNode } from '@shared/types';
 
 /** `names` when at least one of them holds a dot, so a dot path cannot say it; else undefined. */
 export function literalSegments(names: readonly string[]): string[] | undefined {
@@ -114,7 +114,11 @@ function present(field: Expr, rest: readonly string[]): Expr {
  * dot, and the filter then matches any of them, as the row's frequency counts.
  */
 export function existsNode(path: string, segmentations?: readonly string[][]): FilterNode {
-  const plain: CondNode = { kind: 'cond', field: path, op: '$exists', valType: 'boolean', value: 'true' };
+  // A row with a blank field prints nothing.
+  const plain: FilterNode =
+    path.trim() === ''
+      ? { kind: 'raw', json: JSON.stringify({ [path]: { $exists: true } }) }
+      : { kind: 'cond', field: path, op: '$exists', valType: 'boolean', value: 'true' };
   if (!segmentations) return plain;
   const nodes = segmentations.map((names) => (literalSegments(names) ? exprNode(present(getField(names[0]), names.slice(1))) : plain));
   return nodes.length === 1 ? nodes[0] : { kind: 'group', logic: '$or', children: nodes };

@@ -201,6 +201,10 @@ cannot carry) becomes the raw clause `{ field: { $eq: value } }`, never a row
 holding its JSON as text. Dropped on a row it replaces that row, except `""`,
 which a list takes.
 
+A clause on a field whose name is blank (`""`, `" "`), which MongoDB allows, is
+one raw node whatever its value: a row with a blank field is pending (§5) and
+prints nothing, so it would drop the clause and widen the filter.
+
 The value→(valType, text) inference is the inverse of `buildTypedValue`,
 adapted from the `guessValType` / `valueToString` helpers currently inside
 `parseMqlToBuilder` (`builder.ts` lines ~462–508) — those helpers move into
