@@ -182,6 +182,34 @@ describe('the share-time privilege check against real servers', () => {
     expect(isShared(h, id)).toBe(false);
   });
 
+  it('answers the stored value for a Connection that is already shared but no longer open (#869)', async () => {
+    const { h, pool, id } = setup();
+    await h.enable();
+    pool.clients.set(id, await asUser('ro'));
+    h.answers.push(SHARE);
+    await h.svc.requestSetShared(id, true);
+    pool.statuses.set(id, 'disconnected');
+
+    const out = await h.svc.requestSetShared(id, true);
+
+    expect(out).toEqual({ shared: true });
+    expect(h.boxes.at(-1)!.title).toBe('Open this Connection first');
+    expect(isShared(h, id)).toBe(true);
+  });
+
+  it('answers the stored value when the user cancels sharing a Connection that is already shared', async () => {
+    const { h, pool, id } = setup();
+    await h.enable();
+    pool.clients.set(id, await asUser('ro'));
+    h.answers.push(SHARE, 0);
+    await h.svc.requestSetShared(id, true);
+
+    const out = await h.svc.requestSetShared(id, true);
+
+    expect(out.shared).toBe(true);
+    expect(isShared(h, id)).toBe(true);
+  });
+
   it('reads the status before it asks for the client, and uses the user client, never the agent one', async () => {
     const { h, pool, id } = setup();
     pool.clients.set(id, await connect(getSharedMongoUri()));

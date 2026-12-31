@@ -711,7 +711,7 @@ export class AgentAccessService {
     }
     const fingerprint = connectionIdentityFingerprint(row);
     const result = await this.checkPrivileges(connectionId, row.name);
-    if (result === 'not-open') return { shared: false };
+    if (result === 'not-open') return { shared: this.isShared(connectionId) };
     // Off: one dialog asks to turn it on and to share (§3.2), so the share is never silent.
     const alsoEnable = !this.isEnabled();
     const box = alsoEnable
@@ -719,7 +719,7 @@ export class AgentAccessService {
       : shareBox(row.name, result, this.deps.platform);
     const answer = await this.deps.dialogs.showMessageBox(box);
     if (answer.response !== 1) {
-      return { shared: this.deps.connRepo.findById(connectionId)?.share_with_agents === 1, privilege: result };
+      return { shared: this.isShared(connectionId), privilege: result };
     }
     // The verdict on the box described the Connection as it was when the question opened. Edited, deleted or moved to a tunnel meanwhile, it no longer describes what "Share" would grant.
     this.assertUnchanged(connectionId, fingerprint);
@@ -737,6 +737,11 @@ export class AgentAccessService {
     this.privilegeByConnection.set(connectionId, result);
     this.emitState();
     return { shared: true, privilege: result };
+  }
+
+  /** The stored flag, read afresh: it can change while a dialog is up. */
+  private isShared(connectionId: string): boolean {
+    return this.deps.connRepo.findById(connectionId)?.share_with_agents === 1;
   }
 
   /** Throws unless the Connection still exists, has no tunnel, and has the identity the share dialog described. */
