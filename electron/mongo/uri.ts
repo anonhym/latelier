@@ -190,6 +190,9 @@ export function buildOptions(c: Connection): MongoClientOptions {
     socketTimeoutMS: c.advanced.socketTimeoutMs,
     serverSelectionTimeoutMS: c.advanced.serverSelectionTimeoutMs,
     maxPoolSize: c.advanced.maxPoolSize,
+    // A stored regex can have options JavaScript lacks: read as a RegExp, `x` is
+    // lost and `s` becomes `g`, which bson then refuses to write.
+    bsonRegExp: true,
   };
   if (c.tls.enabled) {
     opts.tls = true;

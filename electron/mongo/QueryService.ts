@@ -310,7 +310,9 @@ export class QueryService {
       // On the explain itself: inside the explained find, the server ignores it.
       const plan = await cursor.explain({ verbosity: input.verbosity, maxTimeMS: bounds.maxTimeMS });
       assertExplainFinished(plan);
-      return { plan, verbosity: input.verbosity };
+      // Encoded, because the plan quotes the filter: a BSON value crosses IPC
+      // stripped of its class.
+      return { plan: ejsonEncode(plan, false), verbosity: input.verbosity };
     } catch (err) {
       throw classifyReadError(err, input.readPreference);
     } finally {
