@@ -23,6 +23,7 @@ import {
   isValidEjson,
   parseEjsonDocument,
 } from './ejson.ts';
+import { boundEveryBatch } from './cursorBounds.ts';
 import { classifyMongoOpError } from './errors.ts';
 import { SystemError, ValidationError, type AppError } from '../errors.ts';
 import type { MongoPool } from './MongoPool.ts';
@@ -384,12 +385,7 @@ export class QueryService {
       ...(input.skip ? { skip: input.skip } : {}),
       ...bounds,
     });
-    // The driver gives `find`'s socket timeout to the first batch only and builds
-    // every later `getMore` from the cursor's own options, which have no public
-    // way to carry it. Without this, one batch slower than the Connection's
-    // socket timeout fails the whole export.
-    (cursor as unknown as { cursorOptions: { socketTimeoutMS?: number } }).cursorOptions.socketTimeoutMS =
-      bounds.socketTimeoutMS;
+    boundEveryBatch(cursor, bounds);
 
     // Disk failures (`fs.open`/`write`) are not Mongo driver errors, so they
     // must not be relabelled `MONGO_ERROR` by `classifyMongoOpError` below.

@@ -534,19 +534,32 @@ of 0, which the driver reads as no timeout, stays 0. The Connection's setting it
 never changed, so it still decides for every call that does not pass these options.
 
 - **Writes.** Every `DocumentService` write, every write Undo makes, an import's
-  inserts, an index build, and dropping a collection or a database.
-- **`query:export`.** It reads many batches, and the driver gives a per-call
-  `socketTimeoutMS` to a cursor's first batch only. The export also sets it on the
-  cursor's internal options, from which the driver builds each `getMore`. That relies on
-  a driver internal, and the slow-second-batch test is what catches a driver release that
-  changes it. A client of its own for each export was the alternative; it would need its
-  own handling for Disconnect and for a Connection the user closed.
+  inserts, building or dropping an index, renaming a collection, and dropping a
+  collection or a database.
+- **Reads that take many batches.** `query:export`, the Pre-images and Post-images a bulk
+  write captures, and the documents Undo compares before it deletes. The driver gives a
+  per-call `socketTimeoutMS` to a cursor's first batch only, so `boundEveryBatch`
+  (`electron/mongo/cursorBounds.ts`) also sets it on the cursor's internal options, from
+  which the driver builds each `getMore`. That relies on a driver internal, and the
+  slow-second-batch tests are what catch a driver release that changes it. `updateOne`'s
+  Pre-image is one document, so the per-call value is enough.
+- **Creating a collection or a view, and `collMod`.** Neither driver call can carry the
+  value: `command` drops it, and `createCollection` sends it to the server, which refuses
+  the command. `WriteGrant.outlasting` runs them on a client of their own, built like the
+  control client (A04) and closed as soon as the operation settles, and only when the
+  Connection's Socket timeout is too short. At the default 30 s nothing extra is opened.
+
+An export does not use a client of its own because it can run for minutes, and would then
+need its own handling for Disconnect. The operations above that do are over in seconds.
 
 Acceptance criteria:
 
 - Each operation above, when slower than the Socket timeout but inside its own limit,
   reports its real result (`tests/integration/socket-timeout.spec.ts`).
 - An export whose second batch is slower than the Socket timeout writes every document.
+- A slow Pre-image or Post-image read keeps its write undoable.
+- The extra client is opened only for a short Socket timeout, and is closed whether the
+  operation succeeds or fails.
 
 ### 6.2 Scripts and the shell
 

@@ -18,6 +18,7 @@ import { UndoStore } from '../../electron/services/UndoStore';
 import { IPC_CHANNELS } from '../../shared/ipc';
 import { createTempCipher, createTempDb, type TempDb } from '../helpers/db';
 import { makeConnection, makeReader, uriToHostPort } from '../helpers/mongo';
+import { undoCaptureOf } from '../../electron/mongo/undo';
 import { startMongoMemoryServer } from '../helpers/startMongoMemoryServer';
 
 /**
@@ -46,10 +47,10 @@ describe('operations slower than the Socket timeout', () => {
   const seed = (count: number) => items().insertMany(Array.from({ length: count }, (_, n) => ({ n })));
 
   /** Holds the next `command` back for longer than the Socket timeout, then lets it run. */
-  const holdBack = (command: string) =>
+  const holdBack = (command: string, mode: { times: number } | { skip: number } = { times: 1 }) =>
     admin.db('admin').command({
       configureFailPoint: 'failCommand',
-      mode: { times: 1 },
+      mode,
       data: { failCommands: [command], blockConnection: true, blockTimeMS: BLOCK_MS },
     });
 
@@ -175,6 +176,101 @@ describe('operations slower than the Socket timeout', () => {
     expect(await docs.deleteOne({ ...target, filterJson: '{"n":0}' })).toMatchObject({ deletedCount: 1 });
   });
 
+  // These have a 3 s limit, which the 2 s hold stays inside.
+  describe('collection and index changes', () => {
+    const service = () => new CollectionAdminService(pool);
+
+    it('create reports the collection it made', async () => {
+      await holdBack('create');
+      expect(await service().create({ ...target, collection: 'made', options: {} })).toEqual({ name: 'made' });
+      expect(await admin.db(dbName).listCollections({ name: 'made' }).toArray()).toHaveLength(1);
+    });
+
+    it('create reports the view it made', async () => {
+      await holdBack('create');
+      const options = { viewOn: collection, pipeline: '[]' };
+      expect(await service().create({ ...target, collection: 'made_view', options })).toEqual({ name: 'made_view' });
+      expect(await admin.db(dbName).listCollections({ name: 'made_view' }).toArray()).toMatchObject([{ type: 'view' }]);
+    });
+
+    it('rename reports the new name', async () => {
+      await holdBack('renameCollection');
+      expect(await service().rename({ ...target, newName: 'renamed' })).toMatchObject({ name: 'renamed' });
+    });
+
+    it('modify reports that the rules changed', async () => {
+      await holdBack('collMod');
+      expect(await service().modify({ ...target, options: { validationLevel: 'off' } })).toEqual({ ok: true });
+      expect(await items().options()).toMatchObject({ validationLevel: 'off' });
+    });
+
+    it('dropping an index reports the drop', async () => {
+      await items().createIndex({ n: 1 }, { name: 'n_1' });
+      await holdBack('dropIndexes');
+      expect(await new IndexService(pool).drop({ ...target, name: 'n_1' })).toEqual({ dropped: true });
+      expect(await items().indexExists('n_1')).toBe(false);
+    });
+
+    it.each([
+      ['opens a client of its own for a short Socket timeout, and closes it', 1_000, 1],
+      ['opens no extra client when the Socket timeout is long enough', 30_000, 0],
+    ])('%s', async (_name, socketTimeoutMs, extraClients) => {
+      const closed: boolean[] = [];
+      const conn = makeConnection('counted', uriToHostPort(server.getUri()));
+      const counted = new MongoPool({
+        repo: makeReader([{ ...conn, advanced: { ...conn.advanced, socketTimeoutMs } }]),
+        vault: { get: () => null } as unknown as SecretsVault,
+        clientFactory: (uri, options) => {
+          const client = new MongoClient(uri, options);
+          const at = closed.push(false) - 1;
+          client.on('topologyClosed', () => (closed[at] = true));
+          return client;
+        },
+      });
+      try {
+        const where = { ...target, connectionId: 'counted' };
+        const admins = new CollectionAdminService(counted);
+        await admins.create({ ...where, collection: 'counted_ok', options: {} });
+        await expect(admins.modify({ ...where, collection: 'missing', options: { validationLevel: 'off' } })).rejects.toThrow();
+        // The Connection's own client stays open; each of the two operations closed any other.
+        expect(closed).toEqual([false, ...Array.from({ length: extraClients * 2 }, () => true)]);
+      } finally {
+        await counted.disconnectAll();
+      }
+    });
+  });
+
+  // Undo is offered only when these reads finish. More than 101 documents make a
+  // read ask for a second batch, which is the one held back.
+  describe('the reads that make a write undoable', () => {
+    const manyInput = { ...target, filterJson: '{}', updateJson: '{"$set":{"done":true}}' };
+
+    it("updateOne's Pre-image", async () => {
+      await seed(1);
+      // Twice, because the driver retries a read once.
+      await holdBack('find', { times: 2 });
+      const result = await docs.updateOne({ ...manyInput, filterJson: '{"n":0}' });
+      expect(undoCaptureOf(result)).toMatchObject({ preImage: { _id: expect.anything() } });
+    });
+
+    it("deleteMany's Pre-images", async () => {
+      await seed(150);
+      const { confirmToken } = await docs.confirmDeleteMany(manyInput);
+      await holdBack('getMore');
+      expect(undoCaptureOf(await docs.deleteMany({ ...manyInput, confirmToken }))?.preImages).toHaveLength(150);
+    });
+
+    it.each([
+      ['Pre-images', 0],
+      ['Post-images', 1],
+    ])("updateMany's %s", async (_name, skip) => {
+      await seed(150);
+      const { confirmToken } = await docs.confirmUpdateMany(manyInput);
+      await holdBack('getMore', { skip });
+      expect(undoCaptureOf(await docs.updateMany({ ...manyInput, confirmToken }))?.postImages).toHaveLength(150);
+    });
+  });
+
   // An Undo reported as failed is not marked undone, so the user is offered it again.
   describe('Undo', () => {
     let tmp: TempDb;
@@ -242,6 +338,20 @@ describe('operations slower than the Socket timeout', () => {
       const result = await new CollectionAdminService(pool).rename(input);
       expect(await undoHoldingBack('renameCollection', IPC_CHANNELS.collectionRename, input, result)).toEqual({ restored: 1, skipped: 0 });
       expect(await admin.db(dbName).listCollections({ name: collection }).toArray()).toHaveLength(1);
+    });
+
+    it('of a large insertMany reads its second batch', async () => {
+      const input = { ...target, docsJson: JSON.stringify(Array.from({ length: 150 }, (_, n) => ({ n }))) };
+      const result = await docs.insertMany(input);
+      expect(await undoHoldingBack('getMore', IPC_CHANNELS.docInsertMany, input, result)).toEqual({ restored: 150, skipped: 0 });
+    });
+
+    it('of a large import reads its second batch', async () => {
+      const file = path.join(dir, 'large.jsonl');
+      await fs.writeFile(file, Array.from({ length: 150 }, (_, n) => `{"n":${n}}\n`).join(''), 'utf8');
+      const input = { ...target, path: file };
+      const result = await new ImportService(pool).importFile(input);
+      expect(await undoHoldingBack('getMore', IPC_CHANNELS.dataImport, input, result)).toEqual({ restored: 150, skipped: 0 });
     });
   });
 });

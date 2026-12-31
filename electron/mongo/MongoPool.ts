@@ -20,7 +20,7 @@ import { AppError, NotFoundError, ReadOnlyConnectionError, SystemError, Validati
 import type { Logger } from '../log.ts';
 import type { SecretsVault } from '../secrets/SecretsVault.ts';
 import { classifyMongoError, classifyMongoOpError, isMaxTimeMSExpired } from './errors.ts';
-import { QUERY_TIMEOUT_MS } from './timeouts.ts';
+import { QUERY_TIMEOUT_MS, queryBounds } from './timeouts.ts';
 import { topologyFromHello, type HelloResponse } from './topology.ts';
 import { buildOptions, buildUri, redactUriUserInfo } from './uri.ts';
 
@@ -119,6 +119,16 @@ const CONNECTION_LOSS_GRACE_MS = 5_000;
 export interface WriteGrant {
   db(dbName?: string): Promise<Db>;
   client(): Promise<MongoClient>;
+  /**
+   * Runs `op` on `db`, or on a client of its own when the Connection's socket
+   * timeout is too short to hear the answer to an operation allowed `limitMs`.
+   *
+   * Only for `createCollection` and `command`. Everything else takes
+   * `queryBounds` per call, but the driver drops a socket timeout given to
+   * `command` and sends one given to `createCollection` to the server, which
+   * refuses it. The extra client is closed as soon as `op` settles.
+   */
+  outlasting<T>(limitMs: number, db: Db, op: (db: Db) => Promise<T>): Promise<T>;
 }
 
 export class MongoPool extends EventEmitter {
@@ -541,6 +551,19 @@ export class MongoPool extends EventEmitter {
     return {
       db: (dbName?: string) => this.getDbInternal(id, dbName),
       client: () => this.getClientInternal(id),
+      outlasting: async (limitMs, db, op) => {
+        const own = db.client.options.socketTimeoutMS;
+        const { socketTimeoutMS } = queryBounds(limitMs, own);
+        if (socketTimeoutMS === own) return op(db);
+        const client = await this.openOwnClient(id, 1, 'long-wait client', undefined, { socketTimeoutMS });
+        try {
+          return await op(client.db(db.databaseName));
+        } finally {
+          await client.close().catch((err: unknown) => {
+            this.log?.warn('mongo', 'close failed (long-wait client)', { connectionId: id, err: String(err) });
+          });
+        }
+      },
     };
   }
 

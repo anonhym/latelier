@@ -65,7 +65,9 @@ export class CollectionAdminService {
 
     try {
       // Metadata op — creating a namespace, not scanning one.
-      await db.createCollection(input.collection, { ...opts, maxTimeMS: STATS_TIMEOUT_MS });
+      await w.outlasting(STATS_TIMEOUT_MS, db, (own) =>
+        own.createCollection(input.collection, { ...opts, maxTimeMS: STATS_TIMEOUT_MS }),
+      );
       return { name: input.collection };
     } catch (err) {
       throw classifyMongoOpError(err);
@@ -96,7 +98,9 @@ export class CollectionAdminService {
       // Same-database rename is a catalog-only metadata op (CollectionRenameInput
       // forbids a cross-db target), so it belongs on the metadata budget, not
       // the long one drop needs.
-      await db.renameCollection(input.collection, input.newName, { maxTimeMS: STATS_TIMEOUT_MS });
+      await db.renameCollection(input.collection, input.newName, {
+        ...queryBounds(STATS_TIMEOUT_MS, db.client.options.socketTimeoutMS),
+      });
       return attachUndo({ name: input.newName }, { fromName: input.collection, toName: input.newName });
     } catch (err) {
       throw classifyMongoOpError(err);
@@ -116,7 +120,7 @@ export class CollectionAdminService {
     const db = await w.db(input.dbName);
     try {
       // Catalog-only metadata op, on the same budget as rename.
-      await db.command({ ...cmd, maxTimeMS: STATS_TIMEOUT_MS });
+      await w.outlasting(STATS_TIMEOUT_MS, db, (own) => own.command({ ...cmd, maxTimeMS: STATS_TIMEOUT_MS }));
       return { ok: true };
     } catch (err) {
       throw classifyMongoOpError(err);
