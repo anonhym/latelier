@@ -80,8 +80,12 @@ describe('keepFocusOnRemoval', () => {
     const { list, control, outside, focus, enter } = setup();
     enter(control);
     outside.focus();
+    // The first blur's microtask runs while the control is still there.
+    await Promise.resolve();
     list.appendChild(control);
     focus.mockClear();
+    // Focused again without an `onFocus` of the list: the first listener is spent.
+    control.focus();
     await remove(control);
     expect(focus).not.toHaveBeenCalled();
   });
