@@ -45,7 +45,7 @@ export function isExactSentinel(obj: Record<string, unknown>): boolean {
  * the same text again, so an edit elsewhere in the document leaves it alone;
  * main refuses to write it (`electron/mongo/ejson.ts`).
  */
-function isOutOfRangeDate(obj: Record<string, unknown>): boolean {
+export function isOutOfRangeDate(obj: Record<string, unknown>): boolean {
   return (obj.$date as { $numberLong?: unknown } | null | undefined)?.$numberLong === 'NaN';
 }
 

@@ -150,3 +150,75 @@ describe('a dragged field whose name holds a dot', () => {
     });
   });
 });
+
+const only = (node: FilterNode): unknown => {
+  const printed = printFilter(andAtRoot({ kind: 'group', logic: '$and', children: [] }, node));
+  if (!printed.ok) throw new Error(printed.problems.map((p) => p.message).join());
+  return JSON.parse(printed.json);
+};
+
+describe('a dragged value a row cannot hold (#1107)', () => {
+  it.each([
+    ['an object', { k: { $numberInt: '1' } }],
+    ['an empty object', {}],
+    ['binary', { $binary: { base64: 'YWJj', subType: '00' } }],
+    ['a timestamp', { $timestamp: { t: 5, i: 6 } }],
+    ['a regex', { $regularExpression: { pattern: '^a/b', options: 'i' } }],
+    ['an empty string', ''],
+    ['NaN', { $numberDouble: 'NaN' }],
+    ['a double past exact integers', { $numberDouble: '1e+300' }],
+  ])('keeps %s exactly, as a raw clause', (_name, value) => {
+    expect(only(nodeFromDragged({ field: 'f', value }))).toEqual({ f: { $eq: value } });
+  });
+
+  it('leaves a date no filter can carry to the row, which says so', () => {
+    const node = nodeFromDragged({ field: 'f', value: { $date: { $numberLong: 'NaN' } } });
+    expect(node).toMatchObject({ kind: 'cond', valType: 'date' });
+  });
+
+  const row: CondNode = { kind: 'cond', field: 'f', op: '$eq', valType: 'string', value: 'x' };
+  it('replaces a row it is dropped on, since a list has no chip for it', () => {
+    expect(only(dropOnRow(row, { field: 'f', value: { k: 1 } }))).toEqual({ f: { $eq: { k: 1 } } });
+  });
+  it('still adds an empty string to the list of the row it is dropped on', () => {
+    expect(only(dropOnRow(row, { field: 'f', value: '' }))).toEqual({ f: { $in: ['x', ''] } });
+  });
+  it('replaces a row on another field with a clause for the empty string', () => {
+    expect(only(dropOnRow({ ...row, field: 'other' }, { field: 'f', value: '' }))).toEqual({ f: { $eq: '' } });
+  });
+});
+
+// A row with a blank field is one still being filled in, and prints nothing (#1108).
+describe('a field whose name is blank', () => {
+  it.each(['', ' '])('keeps a typed clause on %j when the filter is printed again', (name) => {
+    const text = JSON.stringify({ [name]: 1, b: 1 });
+    const parsed = parseFilter(text);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const printed = printFilter(parsed.root);
+    expect(printed.ok && JSON.parse(printed.json)).toEqual({ $and: [{ [name]: 1 }, { b: { $eq: 1 } }] });
+  });
+  it('is filtered on by a raw clause when dragged', () => {
+    expect(only(nodeFromDragged({ field: '', value: 'x' }))).toEqual({ '': { $eq: 'x' } });
+    expect(only(dropOnRow({ kind: 'cond', field: '', op: '$eq', valType: 'string', value: 'a' }, { field: '', value: 'x' }))).toEqual({ '': { $eq: 'x' } });
+  });
+  it('is found by the schema filter', () => {
+    expect(only(existsNode(' '))).toEqual({ ' ': { $exists: true } });
+  });
+});
+
+// A query reads a leading `$` as an operator (#1109).
+describe('a field whose name starts with $', () => {
+  const x = { $getField: { $literal: '$x' } };
+  it('is filtered on through $getField', () => {
+    expect(only(nodeFromDragged({ field: '$x', value: 1 }))).toEqual({ $expr: { $eq: [x, 1] } });
+    expect(nodeFromDragged({ field: '$x.k', value: 1 })).toEqual(literalEquals(['$x', 'k'], 1));
+  });
+  it('stays a row when only a name below the first starts with $, which a query path takes', () => {
+    expect(nodeFromDragged({ field: 'a.$k', value: 1 })).toMatchObject({ kind: 'cond', field: 'a.$k' });
+  });
+  it('is found by the schema filter', () => {
+    expect(only(existsNode('$x'))).toEqual({ $expr: { $ne: [{ $type: x }, 'missing'] } });
+    expect(existsNode('$x.k')).toEqual(existsNode('$x.k', [['$x', 'k']]));
+    expect(existsNode('a.$k')).toMatchObject({ kind: 'cond' });
+  });
+});

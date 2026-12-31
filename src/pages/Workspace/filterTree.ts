@@ -215,7 +215,8 @@ function condNode(field: string, op: string, guess: ValueGuess): CondNode {
   return { kind: 'cond', field, op, valType: guess.valType, value: guess.text };
 }
 
-function rawPair(field: string, value: unknown): RawNode {
+/** The clause `{ field: value }` as a raw node. */
+export function rawPair(field: string, value: unknown): RawNode {
   return { kind: 'raw', json: JSON.stringify({ [field]: value }) };
 }
 
@@ -300,6 +301,9 @@ function parseOperatorMap(field: string, obj: Record<string, unknown>, keys: str
 
 /** One field key's predicate → one or more sibling nodes (§2, §2a, §2b). */
 function parseFieldPredicate(field: string, rawValue: unknown): FilterNode[] {
+  // MongoDB allows a blank name. A row with one is still being filled in and is
+  // not printed, so as a row this clause would vanish and widen the filter.
+  if (field.trim() === '') return [rawPair(field, rawValue)];
   if (isPlainObject(rawValue)) {
     const keys = Object.keys(rawValue);
     // A single-key object that IS a recognized value sentinel is an
