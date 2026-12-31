@@ -91,7 +91,7 @@ Iteration 1 UI exposes **Insert**, **Replace** (via "Edit" → Replace mode), **
 - `doc:deleteOne` is straightforward — confirmation modal for a single doc.
 - `doc:deleteMany` is gated:
   1. UI calls `doc:confirmDeleteMany({ connectionId, dbName, collection, filterJson })` which counts the matching documents and returns `{ count, confirmToken }` if count > 0, or a refusal if unauthorized.
-     The count, here and in `doc:confirmUpdateMany`, accepts every filter the write itself accepts: `$where`, `$near` and `$nearSphere`, which `countDocuments` refuses, are counted with the `count` command instead.
+     The count, here and in `doc:confirmUpdateMany`, accepts every filter the write itself accepts: `$where`, `$near` and `$nearSphere`, which `countDocuments` refuses, are counted with the `count` command instead. Both counts read the primary, where the write goes, whatever the Connection's read preference.
   2. UI shows a **two-step** confirm: user types the collection name to enable the final Delete button.
   3. UI calls `doc:deleteMany` with `{ ..., confirmToken }`. Main verifies token (JWT-less: just a short-lived nonce in memory), then deletes.
   4. If `count > 10_000`, the modal additionally shows a yellow warning and requires checking an "I understand this cannot be undone" box.

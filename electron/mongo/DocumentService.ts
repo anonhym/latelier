@@ -336,7 +336,9 @@ export class DocumentService {
     const db = await this.pool.readDb(input.connectionId, input.dbName);
     let count: number;
     try {
-      count = await countMatches(db, input.collection, filter);
+      // The write goes to the primary, so its count reads there too, whatever
+      // the Connection's read preference.
+      count = await countMatches(db, input.collection, filter, { readPreference: 'primary' });
     } catch (err) {
       throw classifyMongoOpError(err);
     }
@@ -433,7 +435,9 @@ export class DocumentService {
     const db = await this.pool.readDb(input.connectionId, input.dbName);
     let count: number;
     try {
-      count = await countMatches(db, input.collection, filter);
+      // The write goes to the primary, so its count reads there too, whatever
+      // the Connection's read preference.
+      count = await countMatches(db, input.collection, filter, { readPreference: 'primary' });
     } catch (err) {
       throw classifyMongoOpError(err);
     }
