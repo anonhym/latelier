@@ -288,6 +288,7 @@ export function DialogStack({
     closeInsertDrawer,
     handleInserted,
     handlePartialInsert,
+    handleMaybeWritten,
     closeEditor,
     handleDocSaved,
     closeDeleteDialogs,
@@ -400,6 +401,7 @@ export function DialogStack({
           siblings={editing.siblings}
           onClose={closeEditor}
           onSaved={handleDocSaved}
+          onMaybeWritten={() => handleMaybeWritten(editing.target)}
         />
       )}
 
@@ -425,6 +427,7 @@ export function DialogStack({
             hint={activeCollection.state.builder.hint}
             onClose={closeUpdateAllModal}
             onUpdated={(auditId, message) => handleUpdatedAll(auditId, message, target)}
+            onMaybeWritten={() => handleMaybeWritten(target)}
           />
         );
       })()}
@@ -457,6 +460,7 @@ export function DialogStack({
             hint={byTabFilter ? activeCollection.state.builder.hint : undefined}
             onClose={closeDeleteDialogs}
             onDeleted={(auditId, message) => handleDeleted(auditId, message, target)}
+            onMaybeWritten={() => handleMaybeWritten(target)}
           />
         );
       })()}

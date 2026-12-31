@@ -70,6 +70,8 @@ Errors:
 - `DuplicateKey` (E11000) → `CONFLICT` with readable message naming the duplicate index.
 - `DocumentValidationFailure` → `VALIDATION` with `details.schemaErrors`.
 - `Unauthorized` → `UNAUTHORIZED`.
+- Connection lost → `NETWORK`, including one `insertMany` rethrows as a
+  `MongoBulkWriteError`.
 - Other Mongo errors → `MONGO_ERROR`.
 - `insertMany` only: because `ordered: true` stops the batch at the first write
   error, every error branch above additionally folds `err.result.insertedCount`
@@ -77,7 +79,11 @@ Errors:
   `details.insertedCount` — the count of documents that landed before the
   batch stopped. This lets the renderer distinguish a *partial* failure (some
   docs inserted, refresh the grid, keep the drawer open) from a *total*
-  failure (nothing inserted, same behavior as single-doc `insert`).
+  failure (nothing inserted, same behavior as single-doc `insert`). The one
+  exception is `NETWORK`: a count of zero is left out, because the batch in
+  flight may have landed. The renderer treats every `NETWORK` failure of
+  `insertMany` as possibly partial, with or without a count, and every
+  `NETWORK` failure of another write as one that may have landed (§6).
 
 ## 3. Replace vs updateOne semantics
 
@@ -119,7 +125,7 @@ No "delete entire collection" in iteration 1 (that's `collection.drop`; out of s
     - a single top-level object (including `{}`) is unaffected — still calls `doc:insert` exactly as before.
   - Call `doc:insert` (single doc); on success, close drawer, append-toast "Inserted {shortId}", and refresh result (re-run the current query).
   - On CONFLICT: show an inline banner inside the drawer.
-  - **T2.7 — insertMany partial failure**: on an `insertMany` failure, read `details.insertedCount` from the thrown error. If it's a number `> 0` (some documents landed before an ordered-batch stop), show a banner stating how many of N documents were inserted, call `onPartialInsert` (refresh the grid so those rows are visible), and **do not** close the drawer or discard the user's text (re-submitting would only re-attempt the same already-inserted prefix, which the user must edit first — a known trade-off, not a bug). On a total failure (no `insertedCount`, e.g. the whole array is rejected up front), behavior is identical to the single-doc failure path: banner shown, no refresh, drawer stays open.
+  - **T2.7 — insertMany partial failure**: on an `insertMany` failure, read `details.insertedCount` from the thrown error. If it's a number `> 0` (some documents landed before an ordered-batch stop), show a banner stating how many of N documents were inserted, call `onPartialInsert` (refresh the grid so those rows are visible), and **do not** close the drawer or discard the user's text (re-submitting would only re-attempt the same already-inserted prefix, which the user must edit first — a known trade-off, not a bug). On a `NETWORK` failure with no count, show the error banner alone and still call `onPartialInsert`, since documents may have landed. On a total failure (no `insertedCount`, e.g. the whole array is rejected up front), behavior is identical to the single-doc failure path: banner shown, no refresh, drawer stays open. A single-doc `NETWORK` failure calls `onPartialInsert` too (§6).
 
 ### Edit drawer
 - Trigger: right-click row → `Edit`, or press `e` on selected row.
@@ -140,6 +146,8 @@ After any successful write:
 - The current Run is re-executed automatically, preserving `page`, `builder`, `queryRaw`, etc.
 - Re-run happens even if the user was on page 3; if the new result has fewer pages, pagination clamps.
 
+After any write that fails with `NETWORK`, the server may have applied it before the connection dropped, so the renderer does what it does after a write that recorded nothing to undo: it re-runs the query, drops the field-suggestion sample ([X02](./X02-field-suggestions.md)) and drops the collection's older undo ([X13 §13](./X13-operation-audit-log.md)). The error is still shown, and the dialog stays open with its contents. A lost connection while only counting or reading (`doc:confirmDeleteMany`, `doc:confirmUpdateMany`) wrote nothing and does none of this.
+
 ## 7. Validation (client-side)
 
 - Insert: body must parse as EJSON. A single top-level object is inserted via `doc:insert`. A top-level array routes to `doc:insertMany` and must be non-empty with every item a plain object; an empty array or an array containing a non-object item is refused client-side (Insert disabled, inline error, no IPC call). The server independently re-validates the same array rules — the client check is a UX convenience, not the source of truth.
@@ -154,6 +162,7 @@ After any successful write:
 - An empty array (`[]`) or an array containing a non-object item is rejected client-side: Insert disabled, inline error, no IPC call. The server (`DocumentService.insertMany`) independently rejects the same cases with `VALIDATION`.
 - `insertMany` uses `ordered: true`; on a duplicate-key failure partway through the batch, exactly the documents before the failing one are persisted, and the service surfaces `CONFLICT` with `details.insertedCount` set to that count.
 - On that partial failure, the Insert drawer stays open, shows a banner stating how many of N documents were inserted, and still triggers a grid refresh (`onPartialInsert`) so the partially-inserted rows are visible — it does not silently close or discard the user's text.
+- A `NETWORK` failure of any write (insert, edit, delete or update, one document or many) refreshes the grid, drops the field-suggestion sample and drops the collection's older undo, and keeps the dialog open.
 - Editing changes the document in place.
 - Editing cannot remove the `_id`; the original is restored.
 - The Edit drawer's Update fields ($set) mode sends only the patched fields via `doc:updateOne`, leaving unmentioned fields on the document untouched.
@@ -177,7 +186,7 @@ After any successful write:
 - **authorization.spec.ts**: unprivileged user → UNAUTHORIZED.
 
 ### Component
-- **insert-drawer.spec.tsx**: invalid EJSON → inline error, no IPC call; valid → IPC called with EJSON string; (T2.7) an array payload calls `doc.insertMany` (not `doc.insert`) and closes on success; a single-object payload still calls only `doc.insert` (regression guard); `[]` and an array with a non-object item disable Insert and make no IPC call; a partial-failure rejection (`CONFLICT` with `details.insertedCount`) keeps the drawer open, shows a "N of M inserted" banner, and calls `onPartialInsert` instead of `onClose`/`onInserted`; a total failure (no `insertedCount`) preserves the existing single-doc banner/no-refresh behavior.
+- **insert-drawer.spec.tsx**: invalid EJSON → inline error, no IPC call; valid → IPC called with EJSON string; (T2.7) an array payload calls `doc.insertMany` (not `doc.insert`) and closes on success; a single-object payload still calls only `doc.insert` (regression guard); `[]` and an array with a non-object item disable Insert and make no IPC call; a partial-failure rejection (`CONFLICT` with `details.insertedCount`) keeps the drawer open, shows a "N of M inserted" banner, and calls `onPartialInsert` instead of `onClose`/`onInserted`; a `NETWORK` failure with no count calls `onPartialInsert` and keeps the drawer open; a single-document `NETWORK` failure does the same; any other total failure (no `insertedCount`) preserves the existing single-doc banner/no-refresh behavior.
 - **edit-drawer-id-reinjection.spec.tsx**: edit with `_id` removed → warning; Save still sends original `_id` (Replace mode).
 - **edit-drawer-update-set.spec.tsx** (T0.3): Update fields ($set) mode sends a partial patch via `doc.updateOne` touching only the edited field (never `doc.replace`); defaults to Replace mode when untouched; blocks (no IPC call) on invalid EJSON, non-object top level, empty patch, a patch containing `_id`, and a document with no original `_id`; exactly one textarea renders in the DOM regardless of mode.
 - **delete-single.spec.tsx**: single-row dialog → confirm → `doc:deleteOne`.

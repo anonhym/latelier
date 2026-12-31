@@ -1,7 +1,7 @@
 import React from 'react';
 import { Alert, Button, Group, Modal, Stack, Text, TextInput } from '@mantine/core';
 import { themeVars } from '../../theme/themeVars';
-import { api, getErrorMessage } from '../../api/atelier';
+import { api, getErrorMessage, mayHaveWritten } from '../../api/atelier';
 import { invalidateSampleSchemaCache } from '../../features/fieldSuggestions/sources/sampleSchemaSource';
 import { useDialogFocusReturn } from '../../hooks/useDialogFocusReturn';
 import { SubmitButton } from '../../components/SubmitButton';
@@ -30,6 +30,9 @@ interface UpdateConfirmProps {
    *  capture ceiling. `message` carries the matched/modified counts so the
    *  caller's one toast (Undo-bearing or plain) still reports them. */
   onUpdated: (auditId: string | undefined, message: string) => void;
+  /** Called when the update lost its connection, so it may have landed: the
+   *  caller refreshes the grid and drops the older undo. The dialog stays open. */
+  onMaybeWritten?: () => void;
 }
 
 /**
@@ -59,6 +62,7 @@ export function UpdateConfirm({
   readOnly = false,
   onClose,
   onUpdated,
+  onMaybeWritten,
 }: UpdateConfirmProps) {
   const T = themeVars;
   const close = useDialogFocusReturn(onClose);
@@ -191,6 +195,7 @@ export function UpdateConfirm({
       // the request was refused before touching data.
       invalidateSampleSchemaCache(connectionId, dbName, collection);
       setErr(getErrorMessage(e, 'Update failed'));
+      if (mayHaveWritten(e)) onMaybeWritten?.();
     } finally {
       setRunning(false);
     }

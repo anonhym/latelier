@@ -8,7 +8,7 @@ import type {
   DataImportProgressEvent,
   ImportReport,
 } from '@shared/types';
-import { api, getErrorMessage } from '../../api/atelier';
+import { api, getErrorMessage, mayHaveWritten } from '../../api/atelier';
 import { fixedModalStyles } from '../../components/fixedModal';
 import { themeVars } from '../../theme/themeVars';
 import { useDialogFocusReturn } from '../../hooks/useDialogFocusReturn';
@@ -27,7 +27,8 @@ interface ImportDialogProps {
   /** Called once the import has run, while the dialog stays open on its report. */
   onImported: (report: ImportReport) => void;
   /** Called when a failure stopped the import after some documents had
-   *  landed: there is no report to show, but the collection has changed, so
+   *  landed, or may have: there is no report to show, but the collection may
+   *  have changed, so
    *  the host refreshes whatever lists it (same role as DocumentEditor's
    *  `onPartialInsert`). */
   onPartialImport: () => void;
@@ -131,15 +132,17 @@ export function ImportDialog({
     } catch (err) {
       // A failure that stops the import part-way says how many documents had
       // landed by then (same shape as DocumentEditor's partial insert); a
-      // refusal before any batch carries none and leaves the sample alone.
-      const details = (err as { details?: unknown }).details;
+      // refusal before any batch carries none and leaves the sample alone. A
+      // lost connection may carry none either, yet the batch in flight may
+      // have landed.
+      const { details } = err as { details?: unknown };
       const insertedCount =
         details !== null && typeof details === 'object'
           ? (details as { insertedCount?: unknown }).insertedCount
           : undefined;
-      if (typeof insertedCount === 'number' && insertedCount > 0) {
+      if (mayHaveWritten(err) || (typeof insertedCount === 'number' && insertedCount > 0)) {
         dropStaleSample();
-        // What landed has nothing to undo it: the older undo is no longer the last change.
+        // What landed has nothing to undo it: the older undo may no longer be the last change.
         forgetUndo({ connectionId, dbName, collection });
         onPartialImport();
       }

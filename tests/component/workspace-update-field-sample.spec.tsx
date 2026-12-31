@@ -18,7 +18,7 @@ import { installAtelierMock, uninstallAtelierMock, connectionFixture, multiConne
 import { invalidateSampleSchemaCache } from '../../src/features/fieldSuggestions/sources/sampleSchemaSource';
 import type { CollectionTab } from '@shared/types';
 import type { CollectionWorkspaceActions } from '../../src/pages/Workspace/context';
-import { rerunCollection } from '../../src/pages/Workspace/undoStore';
+import { clearUndoStore, latestUndo, recordUndo, rerunCollection } from '../../src/pages/Workspace/undoStore';
 
 // Mocked at the exact module Workspace.tsx imports; the rest stays real
 // because the page reaches the suggestion sources through their barrel.
@@ -71,10 +71,11 @@ async function mount(
   updateOne: ReturnType<typeof vi.fn>,
   undo: ReturnType<typeof vi.fn> = vi.fn(async () => ({ restored: 1, skipped: 0 })),
 ) {
+  const find = vi.fn(async () => ({ documents: [DOC], durationMs: 1, hasMore: false }));
   installAtelierMock({
     tabs: { list: async () => [tab()] },
     conn: { list: async () => [connectionFixture({ id: 'c1' })] },
-    query: { find: async () => ({ documents: [DOC], durationMs: 1, hasMore: false }) },
+    query: { find },
     doc: { updateOne: updateOne as never },
     audit: { undo: undo as never },
   });
@@ -84,6 +85,7 @@ async function mount(
     </MemoryRouter>,
   );
   await screen.findByText(/widget/);
+  return find;
 }
 
 const quickEdit = () => capturedActions.at(-1)!.updateField!(DOC, 'sku', 'gadget');
@@ -129,6 +131,25 @@ describe('Quick Edit drops the field-suggestion sample', () => {
 
     expect(updateOne).toHaveBeenCalledTimes(1);
     expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  // The server may have applied the edit before the connection dropped.
+  it('when the connection is lost, along with the older undo, and re-runs the tab', async () => {
+    const orders = { connectionId: 'c1', dbName: 'shop', collection: 'orders' };
+    const find = await mount(
+      vi.fn(async () => {
+        throw { code: 'NETWORK', message: 'connection closed' };
+      }),
+    );
+    act(() => recordUndo(orders, { auditId: 'older', label: 'Undo: field updated', onUndone: () => {} }));
+    find.mockClear();
+
+    expect(await act(quickEdit)).toEqual({ ok: false, message: 'connection closed' });
+
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith('c1', 'shop', 'orders');
+    expect(latestUndo(orders)).toBeUndefined();
+    expect(find).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ collection: 'orders' }));
+    act(() => clearUndoStore());
   });
 
   it('resolves ok once the write landed', async () => {
@@ -272,6 +293,22 @@ describe('Quick Edit re-runs the tab it edited', () => {
 
     await waitFor(() => expect(undo).toHaveBeenCalledWith({ entryId: 'a1' }));
     await waitFor(() => expect(collectionsQueried(find)).toEqual(['orders']));
+  });
+
+  it('its Undo that loses its connection re-runs every tab on the collection, drops the sample and can be tried again', async () => {
+    const { find, undo, landWrite } = await startEditOnOrders(true);
+    await landWrite();
+    undo.mockRejectedValueOnce({ code: 'NETWORK', message: 'connection closed' });
+    vi.mocked(invalidateSampleSchemaCache).mockClear();
+    find.mockClear();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+
+    expect(await screen.findByText('connection closed')).toBeTruthy();
+    await waitFor(() => expect(collectionsQueried(find)).toEqual(['orders', 'orders']));
+    expect(invalidateSampleSchemaCache).toHaveBeenCalledExactlyOnceWith('c1', 'shop', 'orders');
+    expect(latestUndo({ connectionId: 'c1', dbName: 'shop', collection: 'orders' })?.auditId).toBe('a1');
+    act(() => clearUndoStore());
   });
 
   // An import's Undo has no tab list at hand; the page registers how to re-run

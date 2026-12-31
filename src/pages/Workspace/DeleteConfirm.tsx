@@ -1,6 +1,6 @@
 import React from 'react';
 import { Alert, Button, Code, Group, Modal, Stack, Text, TextInput } from '@mantine/core';
-import { api, getErrorMessage } from '../../api/atelier';
+import { api, getErrorMessage, mayHaveWritten } from '../../api/atelier';
 import { invalidateSampleSchemaCache } from '../../features/fieldSuggestions/sources/sampleSchemaSource';
 import { useDialogFocusReturn } from '../../hooks/useDialogFocusReturn';
 import { SubmitButton } from '../../components/SubmitButton';
@@ -39,6 +39,9 @@ interface DeleteConfirmProps {
    *  delete-all), so the caller's one toast (Undo-bearing or plain) reports
    *  it correctly either way. */
   onDeleted: (auditId: string | undefined, message: string) => void;
+  /** Called when the delete lost its connection, so it may have landed: the
+   *  caller refreshes the grid and drops the older undo. The dialog stays open. */
+  onMaybeWritten?: () => void;
 }
 
 /**
@@ -66,6 +69,7 @@ export function DeleteConfirm({
   readOnly = false,
   onClose,
   onDeleted,
+  onMaybeWritten,
 }: DeleteConfirmProps) {
   // Also used after a completed delete: focus returns to the opener only if it
   // survived the refresh (the list that `D` was typed in does; a clicked
@@ -191,6 +195,7 @@ export function DeleteConfirm({
       // here too; harmless if the request was refused before touching data.
       invalidateSampleSchemaCache(connectionId, dbName, collection);
       setErr(getErrorMessage(e, 'Delete failed'));
+      if (mayHaveWritten(e)) onMaybeWritten?.();
     } finally {
       setLoading(false);
     }

@@ -1,12 +1,13 @@
 import React from 'react';
 import { Button, Group, Modal, NativeSelect, Stack, Table, Text, TextInput } from '@mantine/core';
 import type { AuditEntry, ConnectionSummary } from '@shared/types';
-import { api, getErrorMessage } from '../api/atelier';
+import { api, getErrorMessage, mayHaveWritten } from '../api/atelier';
 import { undoFailureMessage } from '../utils/auditUndo';
 import { invalidateSampleSchemaCache } from '../features/fieldSuggestions/sources/sampleSchemaSource';
 import { invalidateSchemaEnumCache } from '../features/fieldSuggestions/sources/schemaEnumSource';
 import { useDialogFocusReturn } from '../hooks/useDialogFocusReturn';
 import { useTimeZone } from '../state/timeZone';
+import { rerunCollection } from './Workspace/undoStore';
 
 interface AuditLogModalProps {
   /** The Focused Tab's Connection; the picker falls back to the first one. */
@@ -19,6 +20,15 @@ function target(e: AuditEntry): string {
     return `${e.dbName}.${e.summary.fromName} → ${e.summary.toName}`;
   }
   return e.collection === null ? e.dbName : `${e.dbName}.${e.collection}`;
+}
+
+/**
+ * The collections whose open tabs a Revert of `e` changes. A rename has two:
+ * the entry is filed under the old name, and tabs followed it to the new one.
+ */
+function revertedCollections(e: AuditEntry): string[] {
+  if (e.summary.op === 'collectionRename') return [e.summary.fromName, e.summary.toName];
+  return e.collection === null ? [] : [e.collection];
 }
 
 const CHANGED_LABELS = {
@@ -117,10 +127,16 @@ export function AuditLogModal({ initialConnectionId, onClose }: AuditLogModalPro
   const revert = (entry: AuditEntry) => {
     setReverting(entry.id);
     setRevertError(null);
-    api.audit
+    void api.audit
       .undo({ entryId: entry.id })
-      .catch((err: unknown) => setRevertError(undoFailureMessage(err)))
-      .finally(() => {
+      .then(
+        () => true,
+        (err: unknown) => {
+          setRevertError(undoFailureMessage(err));
+          return mayHaveWritten(err);
+        },
+      )
+      .then((mayHaveLanded) => {
         // Undo rewrites documents, and the entry can be a rename, drop or
         // import with no single collection, so the whole Connection's
         // field-suggestion samples go. The entry's own Connection, not the
@@ -128,6 +144,10 @@ export function AuditLogModal({ initialConnectionId, onClose }: AuditLogModalPro
         // request failed, since it may have restored documents before that.
         invalidateSampleSchemaCache(entry.connectionId);
         invalidateSchemaEnumCache(entry.connectionId);
+        if (mayHaveLanded) {
+          const { connectionId, dbName } = entry;
+          for (const collection of revertedCollections(entry)) rerunCollection({ connectionId, dbName, collection });
+        }
         setReverting(null);
         setReload((n) => n + 1);
       });

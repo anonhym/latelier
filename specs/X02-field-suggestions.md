@@ -420,8 +420,13 @@ break, since the caret is inside a quoted string.
   earlier part may already have landed and an extra resample costs
   nothing: a rejected delete-many, update-many, `$merge` or Revert, a
   script that threw, and an import whose error carries
-  `details.insertedCount > 0` (a refusal before any batch carries none and
-  leaves the sample alone).
+  `details.insertedCount > 0` or is `NETWORK` (the batch in flight may
+  have landed, even with none acknowledged). A refusal before any batch
+  carries no count and leaves the sample alone.
+- A write of one document cannot fail part-way, but one that fails with
+  `NETWORK` may have landed whole, so it invalidates too: an insert, a
+  save in the Document Editor and a Quick Edit. So does an Undo that fails
+  with `NETWORK`, whatever it reverses.
 - Not wired, on purpose: the Mongo shell (a fire-and-forget stream with
   no completion point to hook), and collection create / drop / rename and
   database drop. The 5-minute TTL bounds these; a collection dropped and

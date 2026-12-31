@@ -87,14 +87,20 @@ export function classifyMongoOpError(
     message?: string;
     name?: string;
     errInfo?: unknown;
+    errorResponse?: { name?: string };
   };
   const msg = e.message ?? String(err);
   const withExtra = (details?: Record<string, unknown>): Record<string, unknown> | undefined =>
     extraDetails ? { ...details, ...extraDetails } : details;
 
   if (e.codeName === 'MaxTimeMSExpired') return new SystemError('TIMEOUT', msg, withExtra());
-  if (e.name === 'MongoNetworkError' || e.name === 'MongoNetworkTimeoutError') {
-    return new SystemError('NETWORK', msg, withExtra());
+  // A bulk write (`insertMany`, `bulkWrite`) rethrows a lost connection as a
+  // `MongoBulkWriteError`, which keeps the driver's own error here.
+  const thrownName = e.name === 'MongoBulkWriteError' ? e.errorResponse?.name : e.name;
+  if (thrownName === 'MongoNetworkError' || thrownName === 'MongoNetworkTimeoutError') {
+    // The batch in flight may have landed, so a count of zero is not "nothing
+    // was inserted": leave it out rather than report it.
+    return new SystemError('NETWORK', msg, extraDetails?.insertedCount === 0 ? undefined : withExtra());
   }
   if (e.codeName === 'Unauthorized' || e.code === 13) {
     return new SystemError('UNAUTHORIZED', msg, withExtra());
