@@ -4,6 +4,8 @@ import { themeVars } from '../../theme/themeVars';
 import { isIpcError } from '../../api/atelier';
 import { confirmDestructive } from '../../utils/confirm';
 import { useDialogFocusReturn } from '../../hooks/useDialogFocusReturn';
+import { useMountedRef } from '../../hooks/useMountedRef';
+import { notify } from '../../theme/notifications';
 import { SubmitButton } from '../../components/SubmitButton';
 import type { SavedQuery } from '@shared/types';
 
@@ -25,7 +27,11 @@ export function SaveDialog({ noun, placeholder, initialName, create, onClose, on
   const [err, setErr] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
 
-  // Dismiss paths only — a successful save keeps `onClose` raw.
+  // What the dialog saves can be replaced while the request is in flight, which
+  // closes the dialog: a failure then has nowhere to show but a toast.
+  const mountedRef = useMountedRef();
+
+  // A save closes through it too: ⌘S from the script editor must leave the user typing there.
   const close = useDialogFocusReturn(onClose);
 
   const requestClose = async () => {
@@ -53,17 +59,12 @@ export function SaveDialog({ noun, placeholder, initialName, create, onClose, on
     try {
       const saved = await create({ name: name.trim(), description: description.trim() || undefined });
       onSaved(saved);
-      onClose();
+      if (mountedRef.current) close();
     } catch (e) {
-      if (isIpcError(e)) {
-        if (e.code === 'CONFLICT') {
-          setErr(`A ${noun} named "${name.trim()}" already exists.`);
-        } else {
-          setErr(e.message);
-        }
-      } else {
-        setErr(String(e));
-      }
+      let message = isIpcError(e) ? e.message : String(e);
+      if (isIpcError(e) && e.code === 'CONFLICT') message = `A ${noun} named "${name.trim()}" already exists.`;
+      if (mountedRef.current) setErr(message);
+      else notify.error(message, { title: 'Save failed' });
     } finally {
       setSaving(false);
     }

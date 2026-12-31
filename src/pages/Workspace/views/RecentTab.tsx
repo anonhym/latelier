@@ -8,13 +8,15 @@ import { ActionIcon, Box, Button, Group, SegmentedControl, Text, TextInput, Tool
 import { themeVars } from '../../../theme/themeVars';
 import { SubmitButton } from '../../../components/SubmitButton';
 import { logFailure } from '../../../utils/rendererLog';
-import type { AgentCallRow, RecentQuery } from '@shared/types';
+import type { AgentCallRow, RecentKind, RecentQuery, Stage } from '@shared/types';
 import type { LegacySavedFindPayload } from '../legacyBuilder';
+import { pipelineJsonForCopy } from '../builderToPipeline';
+import { notify } from '../../../theme/notifications';
 import { findSeedPayload, requestText, resultText } from '../../../features/agents/activityRow';
 import { ago } from '../../../features/agents/agentsTime';
 import { useNow } from '../../../features/agents/useNow';
 import {
-  DOCUMENTS_HISTORY_TOOLS,
+  HISTORY_TOOLS,
   HISTORY_FILTERS,
   agentChip,
   agentChipTooltip,
@@ -26,7 +28,7 @@ import {
   type HistoryFilter,
   type HistoryRow,
 } from '../../../features/agents/historyMerge';
-import { mergeConsecutive, type MergedRecentQuery } from './recentRuns';
+import { mergeConsecutive, queryPreview, type MergedRecentQuery } from './recentRuns';
 import { useListPreview } from './useListPreview';
 import { useTimeZone } from '../../../state/timeZone';
 
@@ -36,13 +38,66 @@ const AGENT_ROWS = 50;
 // Stable, so it runs once per mount: an inline ref would refocus on every render.
 const focusOnMount = (el: HTMLInputElement | null) => el?.focus();
 
-interface RecentTabProps {
-  connectionId: string;
-  dbName: string;
-  collection: string;
+/** Each history's own words; everything else about the two lists is the same. */
+const WORDS = {
+  find: {
+    heading: 'Recent',
+    refresh: 'Refresh recent queries',
+    search: 'Search recent queries',
+    clearName: (c: string) => `Clear recent find history for ${c}`,
+    clearTitle: 'Clear recent history?',
+    clearBody: (c: string, db: string) =>
+      `Clears the find history for ${c} in ${db} on this connection. Aggregation history and saved queries are not affected.`,
+    readFailed: 'Failed to load recent queries',
+    deleteFailed: 'Failed to delete recent query',
+    clearFailed: 'Failed to clear recent queries',
+    noAgentRows: (c: string) => `No Agent has run a find or a count on ${c}.`,
+    empty: 'No recent queries yet. Anything you run in this collection shows up here.',
+    noText: 'no stored query',
+    thisRow: 'this recent query',
+    copy: 'Copy MQL',
+    footer: 'Load fills the editor, it never runs.',
+  },
+  aggregation: {
+    heading: 'Recent pipelines',
+    refresh: 'Refresh recent pipelines',
+    search: 'Search recent pipelines',
+    clearName: (c: string) => `Clear recent pipeline history for ${c}`,
+    clearTitle: 'Clear pipeline history?',
+    clearBody: (c: string, db: string) =>
+      `Clears the pipeline history for ${c} in ${db} on this connection. Find history and saved pipelines are not affected.`,
+    readFailed: 'Failed to load recent pipelines',
+    deleteFailed: 'Failed to delete recent pipeline',
+    clearFailed: 'Failed to clear recent pipelines',
+    noAgentRows: (c: string) => `No Agent has run an aggregation on ${c}.`,
+    empty: 'No recent pipelines yet. Any pipeline you run on this collection shows up here.',
+    noText: 'no stored pipeline',
+    thisRow: 'this recent pipeline',
+    copy: 'Copy pipeline',
+    footer: 'Load replaces the pipeline, it never runs.',
+  },
+} as const;
+
+type RecentTabProps = RecentTabCommonProps & (FindHistoryProps | AggregationHistoryProps);
+
+/** The Documents history: the user's finds run again, an Agent's find or count loads. */
+interface FindHistoryProps {
+  kind?: 'find';
   onRunHere: (recent: RecentQuery) => void;
   /** Fills the editor with an Agent's find or count; never runs it. */
   onLoad: (payload: LegacySavedFindPayload) => void;
+}
+
+/** The Aggregation history: every row loads, none runs. */
+interface AggregationHistoryProps {
+  kind: 'aggregation';
+  onLoad: (stages: Stage[], fromAgent: boolean) => void;
+}
+
+interface RecentTabCommonProps {
+  connectionId: string;
+  dbName: string;
+  collection: string;
   /** Opens All activity filtered to this collection. */
   onAgentActivity: () => void;
   /** Opens the session an Agent row's call belongs to in the Agents tab. */
@@ -55,15 +110,36 @@ interface RecentTabProps {
  * only a bare time and a duration, so every row looked the same and "Run"
  * was a blind action. `legacyCompileFilter` could reconstruct the pre-W13
  * rows, but dragging the frozen legacy shim into a read-only view to render
- * a preview is not worth it — those rows say so instead.
+ * a preview is not worth it — those rows say so instead. A pipeline's stages
+ * are always stored.
  */
 function previewOf(item: RecentQuery): string | null {
+  if (item.payload.kind === 'aggregation') return queryPreview(item.payload) || null;
   return item.payload.kind === 'find' && item.payload.queryRaw
     ? item.payload.queryRaw
     : null;
 }
 
-export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad, onAgentActivity, onAgentSession }: RecentTabProps) {
+/** A row's text inside an accessible name or a sentence: a pipeline's stages one after another, not one per line. */
+function inline(text: string, kind: RecentKind): string {
+  return kind === 'aggregation' ? text.replaceAll('\n', ' ') : text;
+}
+
+/** Copies a user's row: the filter, or the pipeline as an EJSON array that pastes anywhere. */
+function copyRun(item: RecentQuery, preview: string): void {
+  if (item.payload.kind !== 'aggregation') {
+    void copyToClipboard(preview, 'Query copied to the clipboard');
+    return;
+  }
+  const result = pipelineJsonForCopy(item.payload.stages);
+  if (result.ok) void copyToClipboard(result.json, 'Pipeline copied to the clipboard');
+  else notify.error(`Nothing copied — ${result.problem}`);
+}
+
+export function RecentTab(props: RecentTabProps) {
+  const { connectionId, dbName, collection, onAgentActivity, onAgentSession } = props;
+  const kind: RecentKind = props.kind ?? 'find';
+  const words = WORDS[kind];
   const timeZone = useTimeZone();
   const T = themeVars;
   const [items, setItems] = React.useState<RecentQuery[]>([]);
@@ -74,18 +150,29 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
   const [err, setErr] = React.useState<string | null>(null);
   const [deleting, setDeleting] = React.useState(false);
   const [search, setSearch] = React.useState('');
-  // X30 §9: the user's runs and the Agents' finds and counts, by time.
-  const all = React.useMemo(() => mergeHistory(mergeConsecutive(items), calls, filter), [items, calls, filter]);
+  // X30 §9: the user's runs and the Agents' calls, by time.
+  const all = React.useMemo(() => mergeHistory(mergeConsecutive(items), calls, filter, kind), [items, calls, filter, kind]);
   const rows = React.useMemo(() => searchHistory(all, search), [all, search]);
   const agentsUnread = filter === 'agents' && agentErr;
-  // Enter does what the row offers: run the user's, load an Agent's, nothing for Copy only.
+  // Enter, and the row's one button, do what the row offers: run a find of the
+  // user's, load a pipeline or an Agent's call, nothing for Copy only.
   const enter = (row: HistoryRow) => {
-    const action = rowAction(row);
-    if (row.kind === 'mine') onRunHere(row.item);
-    else if (action === 'load' && row.seed) onLoad(findSeedPayload(row.seed));
+    if (rowAction(row) === 'none') return;
+    if (props.kind === 'aggregation') {
+      if (row.kind === 'agent') {
+        if (row.seed?.kind === 'aggregate') props.onLoad(row.seed.stages, true);
+      } else if (row.item.payload.kind === 'aggregation') props.onLoad(row.item.payload.stages, false);
+    } else if (row.kind === 'mine') props.onRunHere(row.item);
+    else if (row.seed?.kind === 'find') props.onLoad(findSeedPayload(row.seed));
   };
   // W05 §9.6: ↑↓ in the search box move the highlight, Enter loads it.
   const list = useListPreview(rows, enter);
+  // ⌘↵ is the Aggregation view's Run, bound on the window: it must not also
+  // load the highlighted row, or one key press would load a pipeline and run it.
+  const onSearchKeyDown = (e: React.KeyboardEvent) => {
+    if (kind === 'aggregation' && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) return;
+    list.onKeyDown(e);
+  };
   const activePreview = list.active ? historyRowText(list.active) || null : null;
 
   // A reviewer flagged that this instance is reused when the active collection
@@ -103,7 +190,7 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
     try {
       // The Agent Read Log is read apart: a failure there leaves the user's own runs listed.
       const agentCalls = Promise.all(
-        DOCUMENTS_HISTORY_TOOLS.map((tool) =>
+        HISTORY_TOOLS[kind].map((tool) =>
           api.agentAccess.listCalls({ connectionId, database: dbName, collection, tool, outcome: 'all', limit: AGENT_ROWS }),
         ),
       ).then(
@@ -113,7 +200,7 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
           return { ok: false as const, rows: [] as AgentCallRow[] };
         },
       );
-      const list = await api.recent.list({ connectionId, dbName, collection, kind: 'find' });
+      const list = await api.recent.list({ connectionId, dbName, collection, kind });
       const agent = await agentCalls;
       if (token !== loadToken.current) return;
       setItems(list);
@@ -121,11 +208,11 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
       setAgentErr(!agent.ok);
     } catch (e) {
       if (token !== loadToken.current) return;
-      setErr(getErrorMessage(e, 'Failed to load recent queries'));
+      setErr(getErrorMessage(e, WORDS[kind].readFailed));
     } finally {
       if (token === loadToken.current) setLoading(false);
     }
-  }, [connectionId, dbName, collection]);
+  }, [connectionId, dbName, collection, kind]);
 
   React.useEffect(() => {
     queueMicrotask(() => { void load(); });
@@ -161,7 +248,7 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
     const n = item.ids.length;
     const proceed = await confirmDestructive({
       title: n > 1 ? `Delete these ${n} runs?` : 'Delete this run?',
-      body: `Removes ${preview ?? 'this run'}${n > 1 ? ` (${n} runs)` : ''} from the recent history. This action cannot be undone.`,
+      body: `Removes ${preview ? inline(preview, kind) : 'this run'}${n > 1 ? ` (${n} runs)` : ''} from the recent history. This action cannot be undone.`,
       confirmLabel: 'Delete',
     });
     if (!proceed) return;
@@ -171,24 +258,24 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
     // take history from another collection with it. The `AND` of id + scope
     // matches nothing rather than the wrong thing.
     await runDelete(
-      item.ids.map((id) => ({ id, connectionId, dbName, collection, kind: 'find' as const })),
-      'Failed to delete recent query',
+      item.ids.map((id) => ({ id, connectionId, dbName, collection, kind })),
+      words.deleteFailed,
     );
   };
 
   // Scoped to exactly what the tab shows — this connection, this database,
-  // this collection, `kind: 'find'`. Aggregation history for the same
-  // collection is history this view never listed, so it stays.
+  // this collection, this `kind`. The other history of the same collection is
+  // history this view never listed, so it stays.
   const requestClear = async () => {
     const proceed = await confirmDestructive({
-      title: 'Clear recent history?',
-      body: `Clears the find history for ${collection} in ${dbName} on this connection. Aggregation history and saved queries are not affected.`,
+      title: words.clearTitle,
+      body: words.clearBody(collection, dbName),
       confirmLabel: 'Clear history',
     });
     if (!proceed) return;
     await runDelete(
-      [{ connectionId, dbName, collection, kind: 'find' }],
-      'Failed to clear recent queries',
+      [{ connectionId, dbName, collection, kind }],
+      words.clearFailed,
     );
   };
 
@@ -208,7 +295,7 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
         c={T.textMuted}
         style={{ letterSpacing: 0.6, textTransform: 'uppercase' }}
       >
-        <span style={{ flex: 1 }}>Recent · {collection}</span>
+        <span style={{ flex: 1 }}>{words.heading} · {collection}</span>
         <SubmitButton
           variant="default"
           size="compact-xs"
@@ -218,7 +305,7 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
           c={loading ? undefined : T.textMuted}
           onClick={() => void load()}
           submitting={loading}
-          aria-label="Refresh recent queries"
+          aria-label={words.refresh}
         >
           Refresh
         </SubmitButton>
@@ -235,7 +322,7 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
             c={loading || deleting || items.length === 0 ? undefined : T.red}
             onClick={() => void requestClear()}
             disabled={loading || deleting || items.length === 0}
-            aria-label={`Clear recent find history for ${collection}`}
+            aria-label={words.clearName(collection)}
           >
             Clear
           </Button>
@@ -264,13 +351,13 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
         ref={focusOnMount}
         leftSection={I.search}
         placeholder="Search history"
-        aria-label="Search recent queries"
+        aria-label={words.search}
         value={search}
         onChange={(e) => {
           setSearch(e.currentTarget.value);
           list.highlight(0);
         }}
-        onKeyDown={list.onKeyDown}
+        onKeyDown={onSearchKeyDown}
       />
 
       {loading && (
@@ -295,8 +382,8 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
       {!loading && !err && !agentsUnread && all.length === 0 && (
         <Text fz={T.fsSm} c={T.textMuted} px={10} pt={4} pb={10}>
           {filter === 'agents'
-            ? `No Agent has run a find or a count on ${collection}.`
-            : 'No recent queries yet. Anything you run in this collection shows up here.'}
+            ? words.noAgentRows(collection)
+            : words.empty}
         </Text>
       )}
 
@@ -315,13 +402,17 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
               row={row}
               highlighted={highlighted}
               onHover={() => list.highlight(index)}
-              onLoad={onLoad}
+              kind={kind}
+              noText={words.noText}
+              onLoad={() => enter(row)}
               onSession={onAgentSession}
             />
           );
         }
         const item = row.item;
         const preview = previewOf(item);
+        const name = preview ? inline(preview, kind) : words.thisRow;
+        const loads = rowAction(row) === 'load';
         return (
           <Group
             key={row.key}
@@ -344,7 +435,7 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
                 truncate="end"
                 style={{ fontFamily: '"JetBrains Mono", monospace' }}
               >
-                {preview ?? 'no stored query'}
+                {preview ?? words.noText}
               </Text>
               <Text fz={T.fsXs} c={T.textGhost} mt={1}>
                 {/* `toLocaleTimeString` alone made a run from last Tuesday read
@@ -364,18 +455,18 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
                 )}
               </Text>
             </Box>
-            <Tooltip label="Run here" withArrow openDelay={400}>
+            <Tooltip label={loads ? 'Load into the editor; it does not run' : 'Run here'} withArrow openDelay={400}>
               <Button
                 variant="light"
                 size="compact-xs"
                 h={20}
                 px={7}
                 fz={T.fsXs}
-                leftSection={I.play}
-                onClick={() => onRunHere(item)}
-                aria-label={`Run ${preview ?? 'this recent query'} in this tab`}
+                leftSection={loads ? undefined : I.play}
+                onClick={() => enter(row)}
+                aria-label={loads ? `Load ${name} into the editor` : `Run ${name} in this tab`}
               >
-                Run
+                {loads ? 'Load' : 'Run'}
               </Button>
             </Tooltip>
             {/* W15 §13.7 — this used to early-return on a row with no
@@ -386,7 +477,7 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
                 pointer events the tooltip listens for, and a row with no
                 stored query is exactly when the explanation is wanted. */}
             <Tooltip
-              label={preview ? 'Copy MQL' : 'This run has no stored query to copy'}
+              label={preview ? words.copy : 'This run has no stored query to copy'}
               withArrow
               openDelay={400}
             >
@@ -395,9 +486,9 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
                   variant="default"
                   size={22}
                   c={preview ? T.textMuted : undefined}
-                  onClick={() => { if (preview) void copyToClipboard(preview, 'Query copied to the clipboard'); }}
+                  onClick={() => { if (preview) copyRun(item, preview); }}
                   disabled={!preview}
-                  aria-label={preview ? 'Copy MQL to the clipboard' : 'Copy MQL — this run has no stored query'}
+                  aria-label={preview ? `${words.copy} to the clipboard` : `${words.copy} — this run has no stored query`}
                 >
                   {I.copy}
                 </ActionIcon>
@@ -412,7 +503,7 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
                 c={deleting ? undefined : T.red}
                 onClick={() => void requestDelete(item, preview)}
                 disabled={deleting}
-                aria-label={`Delete ${preview ?? 'this recent query'} from recent history`}
+                aria-label={`Delete ${name} from recent history`}
               >
                 {I.trash}
               </ActionIcon>
@@ -442,14 +533,14 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
             overflowWrap: 'anywhere',
           }}
         >
-          {activePreview ?? 'no stored query'}
+          {activePreview ?? words.noText}
         </div>
       )}
 
-      {/* X30 §9: the session pages hold every Agent call; this list only the newest finds and counts. */}
+      {/* X30 §9: the session pages hold every Agent call; this list only the newest. */}
       <div style={{ padding: '6px 10px 8px', borderTop: `1px solid ${T.border}`, fontSize: T.fsXs, color: T.textMuted }}>
         {agentErr && filter === 'all' && <div style={{ color: T.warn, marginBottom: 4 }}>Agent calls could not be read.</div>}
-        <div>Agent calls are listed from the Agent Read Log — Load fills the editor, it never runs.</div>
+        <div>Agent calls are listed from the Agent Read Log — {words.footer}</div>
         <UnstyledButton
           onClick={onAgentActivity}
           style={{ marginTop: 4, fontSize: T.fsXs, color: T.accentInk, textDecoration: 'underline' }}
@@ -462,21 +553,25 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
 }
 
 /**
- * An Agent's find or count (X30 §9): its chip, what it ran, and Load, which
+ * An Agent's call (X30 §9): its chip, what it ran, and Load, which
  * fills the editor and never runs. A refused or cut call offers Copy only.
  * Every string on it came from an Agent and shows as text.
  */
 function AgentRow({
   row,
   highlighted,
+  kind,
+  noText,
   onHover,
   onLoad,
   onSession,
 }: {
   row: AgentHistoryRow;
   highlighted: boolean;
+  kind: RecentKind;
+  noText: string;
   onHover: () => void;
-  onLoad: (payload: LegacySavedFindPayload) => void;
+  onLoad: () => void;
   onSession: (call: AgentCallRow) => void;
 }) {
   const T = themeVars;
@@ -506,7 +601,7 @@ function AgentRow({
           truncate="end"
           style={{ fontFamily: '"JetBrains Mono", monospace' }}
         >
-          {preview || 'no stored query'}
+          {preview || noText}
         </Text>
         <Text fz={T.fsXs} c={T.textGhost} mt={1} component="div" style={{ display: 'flex', gap: themeVars.gapXs, alignItems: 'center' }}>
           <Tooltip label={tooltip} withArrow openDelay={400}>
@@ -542,8 +637,8 @@ function AgentRow({
             h={20}
             px={7}
             fz={T.fsXs}
-            onClick={() => onLoad(findSeedPayload(seed))}
-            aria-label={`Load ${preview || 'this Agent query'} into the editor`}
+            onClick={onLoad}
+            aria-label={`Load ${inline(preview, kind) || 'this Agent query'} into the editor`}
           >
             Load
           </Button>

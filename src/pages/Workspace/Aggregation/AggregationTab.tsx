@@ -2,7 +2,7 @@ import React from 'react';
 import { themeVars } from '../../../theme/themeVars';
 import { submittingProps } from '../../../components/SubmitButton';
 import { I } from '../../../icons';
-import { Button, Group, Menu, Modal, Tooltip } from '@mantine/core';
+import { Button, Group, Menu, Modal, Popover, Tooltip } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { api, getErrorMessage, isIpcError } from '../../../api/atelier';
@@ -54,6 +54,10 @@ import { notifyCollectionChanged } from '../../../state/collectionChanges';
 import { SaveAsViewModal } from './SaveAsViewModal';
 import { saveResultMessage } from './saveResultMessage';
 import { SavePipelineModal } from './SavePipelineModal';
+import { loadedPipelinePatch, restoredPipelinePatch } from './historyLoad';
+import { RecentTab } from '../views/RecentTab';
+import { modalIsOpen } from '../modalIsOpen';
+import { requestAgentsPage } from '../../../features/agents/agentsNav';
 import { pipelineJsonForCopy } from '../builderToPipeline';
 import { aggregateCode, CODE_LANGS, type CodeLang } from '../../../utils/driverCode';
 import { copyToClipboard } from '../../../utils/clipboard';
@@ -103,7 +107,8 @@ export function AggregationTab({
 
   const [running, setRunning] = React.useState(false);
   const [explainOpen, setExplainOpen] = React.useState(false);
-  const [saveOpen, setSaveOpen] = React.useState(false);
+  // Open while set; `isCurrent` says whether the tab still holds the pipeline being saved.
+  const [saveDialog, setSaveDialog] = React.useState<{ isCurrent: () => boolean } | null>(null);
   const [saveAsCollectionOpen, setSaveAsCollectionOpen] = React.useState(false);
   // The repaired stages the view is saved from, or null while the dialog is closed.
   const [saveAsViewStages, setSaveAsViewStages] = React.useState<Stage[] | null>(null);
@@ -136,15 +141,25 @@ export function AggregationTab({
   // whichever tab is active when it is called: a result that lands after a tab
   // change belongs to another tab, so it is dropped rather than written here.
   // `previewGenRef` also moves when a full run lands, so an older preview
-  // cannot replace the run's fresher sample.
+  // cannot replace the run's fresher sample. `pipelineGenRef` moves when
+  // History's Load or its Undo replaces the pipeline, so a run or a save of the
+  // old one never writes to the new one.
   const tabKey = [tabId ?? '', connectionId, dbName, collection].join('\u0000');
   const tabKeyRef = useLatest(tabKey);
   const previewGenRef = React.useRef(0);
+  const pipelineGenRef = React.useRef(0);
+  /** A check, for when a request settles, that its tab and pipeline are still the ones on screen. */
+  const pipelineCheck = React.useCallback(() => {
+    const gen = pipelineGenRef.current;
+    return () => tabKeyRef.current === tabKey && pipelineGenRef.current === gen;
+  }, [tabKey, tabKeyRef]);
+  const [historyOpen, setHistoryOpen] = React.useState(false);
   const [previewsFor, setPreviewsFor] = React.useState(tabKey);
   if (previewsFor !== tabKey) {
     setPreviewsFor(tabKey);
     setPreviews({});
     setPreviewLoading(new Set());
+    setHistoryOpen(false);
   }
   const lastRunRef = useLatest(state.lastRun);
 
@@ -210,11 +225,62 @@ export function AggregationTab({
   // instead of stacking a second one.
   const undoToastIdRef = React.useRef<string | null>(null);
 
-  React.useEffect(() => {
-    return () => {
-      if (undoToastIdRef.current) notifications.hide(undoToastIdRef.current);
-    };
-  }, []);
+  const hideToast = (ref: React.RefObject<string | null>) => {
+    if (ref.current) notifications.hide(ref.current);
+    ref.current = null;
+  };
+  // `onPatch` writes to the active tab, so an Undo goes with the tab it was
+  // for: on a tab change as on unmount.
+  React.useEffect(() => () => hideToast(undoToastIdRef), [tabKey]);
+
+  // ── History ──────────────────────────────────────────────────────────
+
+  const closeHistory = () => setHistoryOpen(false);
+
+  // The Undo of the last Load; it goes with its tab, as a removed stage's does.
+  const loadToastIdRef = React.useRef<string | null>(null);
+  React.useEffect(() => () => hideToast(loadToastIdRef), [tabKey]);
+
+  /** Puts another pipeline in the tab, and drops everything still tied to the one it held. */
+  const replacePipeline = (patch: Partial<AggregationTabState>) => {
+    // Stage ids repeat between pipelines, so an old preview, or an old removed
+    // stage's Undo, would land on the new one's stages.
+    previewGenRef.current += 1;
+    pipelineGenRef.current += 1;
+    setPreviews({});
+    setPreviewLoading(new Set());
+    hideToast(undoToastIdRef);
+    // Each was opened on the old pipeline and would act on the new one's
+    // stages: a confirmed write, a save, a write to a collection, an explain.
+    setWriteWarning(null);
+    setSaveDialog(null);
+    setSaveAsCollectionOpen(false);
+    setSaveAsViewStages(null);
+    setExplainOpen(false);
+    onPatchRef.current(patch);
+  };
+
+  const onLoadFromHistory = (loaded: Stage[], fromAgent: boolean) => {
+    closeHistory();
+    const replaced = restoredPipelinePatch(state);
+    replacePipeline(loadedPipelinePatch(loaded, fromAgent));
+    hideToast(loadToastIdRef);
+    if (replaced.stages.length === 0) return;
+    // docs/adr/0013: local editor state, so an Undo and no confirm.
+    const toastId = notify.info('Loaded a pipeline from History', {
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          // A toast retired by a tab change, an unmount or another Load can
+          // still be clicked on its way out.
+          if (loadToastIdRef.current !== toastId) return;
+          loadToastIdRef.current = null;
+          replacePipeline(replaced);
+        },
+      },
+    });
+    loadToastIdRef.current = toastId;
+  };
 
   // ── Pipeline ops ─────────────────────────────────────────────────────
 
@@ -235,11 +301,13 @@ export function AggregationTab({
     onPatch({ stages: next.stages, activeStageId: next.activeStageId, ...closeRemoved(state, id) });
     markDirty();
     if (!removedStage) return;
-    undoToastIdRef.current = notify.info(`Removed stage ${index + 1} (${removedStage.op})`, {
+    const toastId = notify.info(`Removed stage ${index + 1} (${removedStage.op})`, {
       id: undoToastIdRef.current ?? undefined,
       action: {
         label: 'Undo',
         onClick: () => {
+          // A toast retired by a tab change can still be clicked on its way out.
+          if (undoToastIdRef.current !== toastId) return;
           const restored = restoreStage(
             { stages: stagesRef.current, activeStageId: null },
             removedStage,
@@ -255,6 +323,7 @@ export function AggregationTab({
         },
       },
     });
+    undoToastIdRef.current = toastId;
   };
 
   const onDuplicateStage = (id: number) => {
@@ -350,7 +419,8 @@ export function AggregationTab({
       const pasteAtStart = latestPaste();
       const runStages = repairStageBodies();
       const runSigs = pipelineSigs(runStages);
-      const startedFor = tabKey;
+      const isCurrent = pipelineCheck();
+      setHistoryOpen(false);
       const token = crypto.randomUUID();
       runTokenRef.current = token;
       runIsWriteRef.current = allowWrite;
@@ -367,7 +437,7 @@ export function AggregationTab({
           allowWrite,
         });
         if (runTokenRef.current !== token) return;
-        if (tabKeyRef.current === startedFor) {
+        if (isCurrent()) {
           const lastRun: AggregationLastRun = {
             rows: result.rows,
             durationMs: result.durationMs,
@@ -413,7 +483,18 @@ export function AggregationTab({
           }
           return;
         }
-        if (tabKeyRef.current !== startedFor) return;
+        if (!isCurrent()) {
+          // No tab left to show the error in, but a confirmed write may have
+          // changed its target: say so, wherever the user is.
+          if (allowWrite) {
+            const op = runStages.find((s) => s.enabled && isWriteStage(s.op))?.op;
+            notify.error(
+              `${getErrorMessage(e, String(e))}${op === '$merge' ? ' It may already have written some documents, and they stay in the target.' : ''}`,
+              { title: `The ${op} write on ${dbName}.${collection} failed` },
+            );
+          }
+          return;
+        }
         if (isIpcError(e)) {
           const details = (e.details ?? {}) as {
             kind?: string;
@@ -467,7 +548,7 @@ export function AggregationTab({
         }
       }
     },
-    [connectionId, dbName, collection, repairStageBodies, validation.ok, onPatch, tabKey, tabKeyRef, lastRunRef, tabId],
+    [connectionId, dbName, collection, repairStageBodies, validation.ok, onPatch, pipelineCheck, lastRunRef, tabId],
   );
 
   // Every way of asking for a run that cannot start — the fake-disabled
@@ -565,9 +646,10 @@ export function AggregationTab({
     if (running || !state.dirty) return;
     const saveStages = repairStageBodies();
     if (!state.savedId) {
-      setSaveOpen(true);
+      setSaveDialog({ isCurrent: pipelineCheck() });
       return;
     }
+    const isCurrent = pipelineCheck();
     try {
       await api.saved.update({
         id: state.savedId,
@@ -575,7 +657,7 @@ export function AggregationTab({
           payload: { kind: 'aggregation', stages: saveStages },
         },
       });
-      onPatch({ dirty: false });
+      if (isCurrent()) onPatch({ dirty: false });
       notify.success(`Saved pipeline “${state.name ?? 'Unnamed'}”`);
     } catch (e) {
       notify.error(getErrorMessage(e, String(e)), { title: 'Save failed' });
@@ -584,7 +666,7 @@ export function AggregationTab({
 
   const onSaveAs = () => {
     repairStageBodies();
-    setSaveOpen(true);
+    setSaveDialog({ isCurrent: pipelineCheck() });
   };
 
   // ── Explain ──────────────────────────────────────────────────────
@@ -753,6 +835,7 @@ export function AggregationTab({
   let explainTip = `Explain the pipeline (${formatShortcut('⌘E', mac)})`;
   if (running) explainTip = 'Explain waits for the run to finish';
   else if (blockedReason) explainTip = blockedReason;
+  const historyTip = running ? 'History waits for the run to finish' : 'Past pipelines on this collection';
   let runTip = `Run the pipeline (${runShortcut})`;
   if (running) runTip = 'Cancel the run';
   else if (blockedReason) runTip = blockedReason;
@@ -879,6 +962,62 @@ export function AggregationTab({
             </Menu.Item>
           </Menu.Dropdown>
         </Menu>
+
+        {/* Built as the Filter Bar's Queries popover is: Escape is handled here,
+            and a confirm opened from the list is not a click outside it. */}
+        <Popover
+          opened={historyOpen}
+          onChange={(next) => !next && !modalIsOpen() && closeHistory()}
+          position="bottom-start"
+          shadow="md"
+          width={360}
+          withinPortal
+          closeOnEscape={false}
+          returnFocus
+        >
+          <Tooltip label={historyTip} withArrow disabled={historyOpen}>
+            <Popover.Target>
+              <Button
+                size="compact-xs"
+                variant="default"
+                leftSection={I.clock}
+                rightSection={I.chevD}
+                {...submittingProps(running)}
+                onClick={() => {
+                  if (!running) setHistoryOpen(!historyOpen);
+                }}
+                style={{ flexShrink: 0 }}
+              >
+                History
+              </Button>
+            </Popover.Target>
+          </Tooltip>
+          <Popover.Dropdown
+            p={0}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape' || e.defaultPrevented) return;
+              e.stopPropagation();
+              closeHistory();
+            }}
+          >
+            <RecentTab
+              kind="aggregation"
+              connectionId={connectionId}
+              dbName={dbName}
+              collection={collection}
+              onLoad={onLoadFromHistory}
+              onAgentActivity={() => {
+                closeHistory();
+                requestAgentsPage({ kind: 'activity', connectionId, database: dbName, collection });
+              }}
+              onAgentSession={(call) => {
+                closeHistory();
+                // Only a call with a session shows the link, so this is never null.
+                requestAgentsPage({ kind: 'session', sessionId: call.sessionId!, agentName: call.tokenName, tokenId: call.tokenId });
+              }}
+            />
+          </Popover.Dropdown>
+        </Popover>
 
         <div style={{ flex: 1 }} />
 
@@ -1043,16 +1182,16 @@ export function AggregationTab({
         />
       )}
 
-      {saveOpen && (
+      {saveDialog && (
         <SavePipelineModal
           connectionId={connectionId}
           dbName={dbName}
           collection={collection}
           stages={stages}
           initialName={state.name}
-          onClose={() => setSaveOpen(false)}
+          onClose={() => setSaveDialog(null)}
           onSaved={(saved) => {
-            onPatch({ savedId: saved.id, name: saved.name, dirty: false });
+            if (saveDialog.isCurrent()) onPatch({ savedId: saved.id, name: saved.name, dirty: false });
             notify.success(`Saved pipeline “${saved.name}”`);
           }}
         />

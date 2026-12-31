@@ -228,6 +228,17 @@ describe('Shortcuts', () => {
     await waitFor(() => expect(m.update).toHaveBeenCalledTimes(2));
   });
 
+  it('gives the focus back where ⌘S was pressed once the script is named and saved', async () => {
+    const m = mount({ a: { title: 'Script 1', source: '1 + 1' } });
+    title().focus();
+    fireEvent.keyDown(title(), { key: 's', metaKey: true });
+    const dialog = await saveDialog();
+    nameField(dialog).focus();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(m.state().savedId).toBe('new'));
+    await waitFor(() => expect(document.activeElement).toBe(title()));
+  });
+
   it('⌘⇧S and a plain s do nothing', () => {
     const m = mount({ a: { ...LINKED, title: 'Weekly' } });
     expect(fireEvent.keyDown(title(), { key: 'S', metaKey: true, shiftKey: true })).toBe(true);

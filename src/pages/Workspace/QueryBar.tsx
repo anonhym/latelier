@@ -2,7 +2,6 @@ import React, { memo } from 'react';
 import { ActionIcon, Button, Menu, Popover, Tabs, Tooltip, VisuallyHidden } from '@mantine/core';
 import { themeVars } from '../../theme/themeVars';
 import { I } from '../../icons';
-import { modalIsOpen } from '../../utils/modalIsOpen';
 import { useShellSyntaxField } from './useShellSyntaxField';
 import {
   compileFindOptions,
@@ -34,6 +33,7 @@ import { FieldAutocompleteInput } from '../../features/fieldSuggestions/FieldAut
 import { useTextareaAutocomplete } from '../../features/fieldSuggestions/useTextareaAutocomplete';
 import { useCollectionWorkspace } from './context';
 import { useCrossPaste } from './crossPaste';
+import { modalIsOpen } from './modalIsOpen';
 import { pathRefusal } from './literalField';
 import { notify } from '../../theme/notifications';
 import { PasteWarningStrip } from './PasteWarningStrip';

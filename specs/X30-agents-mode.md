@@ -22,7 +22,7 @@
 - **Setup & capabilities**: the Agent Access switch, the bridge, troubleshooting, and what Agents can and cannot do.
 - Toasts and the badge outside the Needs you list (§10.1).
 - The app icon's badge, and an OS notification behind a preference, for requests while the window is in the background (§8.1).
-- Agent calls in a collection's History popover.
+- Agent calls in a collection's two History popovers, Documents and Aggregation.
 - Settings → Agent Access reduced to a pointer.
 - The command palette entries and the `agents.share` hint.
 
@@ -225,12 +225,12 @@ One list model, used on Home, on a session page and by the toasts:
 - A Proposal set aside as `later` is not counted and does not notify, as in the in-app badge.
 ## 9. In a collection's History
 
-Agent calls on a collection appear in its Saved | History popover ([W10 §6](./W10-recent-preview.md)), beside the user's own runs:
+Agent calls on a collection appear in its two histories, beside the user's own runs: the Documents view's Saved | History popover ([W10 §6](./W10-recent-preview.md)) and the Aggregation view's History popover ([W10 §1](./W10-recent-preview.md), Aggregation tab usage):
 
 - A segmented filter, **All · Mine · Agents**, defaulting to All.
-- Agent rows come from `agentAccess:list-calls` filtered to the tab's Connection, database and collection: finds and counts in the Documents history. The Aggregation tab has no history yet, so Agent aggregations are not shown there; that waits for an Aggregation history, a separate piece of work. They merge with the user's rows by time. Nothing is written to `recent_queries` (X27 §6.3).
+- Agent rows come from `agentAccess:list-calls` filtered to the tab's Connection, database and collection: finds and counts in the Documents history, `aggregate` calls in the Aggregation history. They merge with the user's rows by time. Nothing is written to `recent_queries` (X27 §6.3).
 - Each Agent row carries a chip, "Agent · {client name}", and its tooltip names the Agent and session. A row whose call has a session also carries a **Session** link, which closes the History and shows that session's page in the Agents tab; a call with no session has none.
-- Agent rows offer **Load**, which fills the editor without running, never "Run here". Load marks the tab Agent-seeded as Open as query does (§5.2), so the loaded query never runs automatically, on a later connect or after a relaunch, until the user runs it. Refused and cut rows offer Copy only, for the reason in §5.2.
+- Agent rows offer **Load**, which fills the editor without running, never "Run here". Load marks the tab Agent-seeded as Open as query does (§5.2), so the loaded query never runs automatically, on a later connect or after a relaunch, until the user runs it. In the Aggregation history Load replaces the pipeline, with an Undo toast when it had stages, and marks the pipeline, not the tab's find, as from an Agent. Refused and cut rows, and a pipeline with `$out` or `$merge`, offer Copy only, for the reason in §5.2.
 - The footer links to the session pages: "All Agent activity on {collection}" opens All activity filtered to it.
 
 ## 10. Databases mode
@@ -332,7 +332,7 @@ Settled on 2026-12-17: for requests outside the window, **the icon badge comes f
 - A failed read of Agent Access state, of a Connection's last call, or of older calls says so with a Retry, and is logged.
 - Each new request toasts once, stays until acted on or dismissed, and folds into one from the fourth. While the Needs you list is on screen (the Agents tab in front, on Home) nothing toasts.
 - The status-bar Agents control is gone. The Switcher, Connections table and Server Tab have no Share entries. The navigator root keeps them, and the marker sits before the name.
-- A collection's History lists that collection's Agent calls with a chip, filters All · Mine · Agents, and Agent rows Load without running.
+- A collection's histories list that collection's Agent calls with a chip, finds and counts under Documents and `aggregate` calls under Aggregation; both filter All · Mine · Agents, and Agent rows Load without running.
 - Every Agent-supplied string renders as text only.
 
 ## 17. Test cases
@@ -352,6 +352,7 @@ Settled on 2026-12-17: for requests outside the window, **the icon badge comes f
 - `agents-home.spec.tsx`: the checklist ticking, the Connections table rows and states, the switch calling `set-shared`, the request tint and its Open.
 - `agents-session-page.spec.tsx`: identity sources, the folder "not reported", live append, Refused only, Open as query rules, End and Revoke.
 - `agents-connect-panel.spec.tsx`: "copied" only after resolve, cancel leaves step 1, a second Copy calls `copy-setup` on the same token, "Connected" on the first session, no token in the DOM.
+- `aggregation-history.spec.tsx`: Agent `aggregate` calls merged with the user's pipeline runs, Load without run and marked as from an Agent, Copy only on refused, cut and write-stage rows.
 - `history-agent-rows.spec.tsx`: merged rows, the chip, the filter, Load without run, Copy only on refused rows, the Session link.
 - `agents-tab.spec.tsx`: one tab only, always last, never sent to `tabs:*`, counted last by ⌘1–⌘9; ⌘W closes it and leaves the mode; focused at quit, the last focused stored tab is restored; All activity's filters and open call, a session's Outcome and an Agent page's Sort by and scroll come back after another tab was in front, and a cleared filter stays cleared (§5.0).
 

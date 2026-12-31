@@ -5,7 +5,7 @@ import { I } from '../../icons';
 import { themeVars } from '../../theme/themeVars';
 import { formatShortcut } from '../../commands/shortcutLabel';
 import { isMacRenderer } from '../../utils/platform';
-import { modalIsOpen } from '../../utils/modalIsOpen';
+import { modalIsOpen } from './modalIsOpen';
 import { consumeSavedRename, peekSavedRename, subscribeTabRequests } from './tabRequest';
 import { SaveDialog } from './SaveDialog';
 import { SavedTab } from './views/SavedTab';
