@@ -232,6 +232,12 @@ describe('collectionObject', () => {
       });
     });
 
+    it.each(['$x', ''])('a field named %j appends a clause, since a row cannot say it', async (path) => {
+      const { action, startQuery } = build();
+      await action('filter-field').fieldStep!()!.chooseField({ path, type: 'String' });
+      expect(startQuery).toHaveBeenCalledWith('t9', { node: existsNode(path), focus: 'value' });
+    });
+
     it('a field whose own name holds a dot appends a clause that finds it, not the nested path', async () => {
       const startQuery = vi.fn();
       const step = collectionObject({

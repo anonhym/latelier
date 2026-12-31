@@ -6,7 +6,7 @@ import type { NavigatorDialogRequest } from './DbCollectionNavigator';
 import { requestTab, type FilterRequest } from './tabRequest';
 import { FILTER_TEMPLATES } from './filterTemplates';
 import { FIELD_OPS, valTypeFromDisplayType } from './builder';
-import { existsNode } from './literalField';
+import { existsNode, operatorNames } from './literalField';
 import { notify } from '../../theme/notifications';
 
 // `inferType`'s vocabulary (schemaSummary.ts) as the field step's type tag.
@@ -142,7 +142,8 @@ export function collectionObject(args: {
                 starters: FILTER_TEMPLATES.map(({ id, label }) => ({ id, label })),
                 chooseField: (field) => {
                   const spelled = spellings.get(field.path);
-                  const node = spelled ? existsNode(field.path, spelled) : fieldCondition(field.path, sampledTypes.get(field.path));
+                  // A row cannot say a blank name or one starting with `$`.
+                  const node = spelled || field.path.trim() === '' || operatorNames(field.path) ? existsNode(field.path, spelled) : fieldCondition(field.path, sampledTypes.get(field.path));
                   return appendTo({ node, focus: 'value' });
                 },
                 chooseStarter: (id) => {

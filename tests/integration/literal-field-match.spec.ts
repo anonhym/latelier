@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Long, ObjectId } from 'bson';
+import { Binary, BSONRegExp, Long, ObjectId } from 'bson';
 import { MongoPool } from '../../electron/mongo/MongoPool';
 import { QueryService } from '../../electron/mongo/QueryService';
 import type { SecretsVault } from '../../electron/secrets/SecretsVault';
 import type { RecentQueryService } from '../../electron/services/RecentQueryService';
 import { andAtRoot, printFilter, type FilterNode } from '../../src/pages/Workspace/filterTree';
+import { nodeFromDragged } from '../../src/pages/Workspace/builder';
 import { existsNode, literalEquals } from '../../src/pages/Workspace/literalField';
 import { summarizeSchema } from '../../src/pages/Workspace/schemaSummary';
 import { getSharedMongoUri, makeConnection, makeReader, uriToHostPort } from '../helpers/mongo';
@@ -33,6 +34,9 @@ const DOCS = [
   { _id: 'underScalar', x: 5 },
   { _id: 'inArray', x: [{ z: 1 }, { 'a.b': 1 }] },
   { _id: 'digitKey', 'a.b': { l: { 0: 10 } } },
+  { _id: 'dollarName', $x: 1, '$y': { k: 2 } },
+  { _id: 'blankName', '': 1 },
+  { _id: 'odd', o: { k: 1 }, e: '', n: Number.NaN, r: new BSONRegExp('^a', 'i'), b: new Binary(Buffer.from('abc')) },
 ];
 
 describe('a filter on a field whose name holds a dot', () => {
@@ -102,5 +106,17 @@ describe('a filter on a field whose name holds a dot', () => {
       });
     }
     expect(await ids(existsNode('x.a.b', [['x', 'a.b']]))).toEqual(['under', 'nullUnder', 'inArray']);
+  });
+
+  it('finds the document a value or a name no row can hold came from', async () => {
+    const [odd] = await run('{"_id":"odd"}');
+    for (const field of ['o', 'e', 'n', 'r', 'b']) {
+      expect(await ids(nodeFromDragged({ field, value: odd[field] })), field).toEqual(['odd']);
+    }
+    expect(await ids(nodeFromDragged({ field: '', value: 1 }))).toEqual(['blankName']);
+    expect(await ids(nodeFromDragged({ field: '$x', value: 1 }))).toEqual(['dollarName']);
+    expect(await ids(nodeFromDragged({ field: '$y.k', value: 2 }))).toEqual(['dollarName']);
+    expect(await ids(existsNode(''))).toEqual(['blankName']);
+    expect(await ids(existsNode('$y.k'))).toEqual(['dollarName']);
   });
 });

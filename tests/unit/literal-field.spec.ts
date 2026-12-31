@@ -205,3 +205,20 @@ describe('a field whose name is blank', () => {
     expect(only(existsNode(' '))).toEqual({ ' ': { $exists: true } });
   });
 });
+
+// A query reads a leading `$` as an operator (#1109).
+describe('a field whose name starts with $', () => {
+  const x = { $getField: { $literal: '$x' } };
+  it('is filtered on through $getField', () => {
+    expect(only(nodeFromDragged({ field: '$x', value: 1 }))).toEqual({ $expr: { $eq: [x, 1] } });
+    expect(nodeFromDragged({ field: '$x.k', value: 1 })).toEqual(literalEquals(['$x', 'k'], 1));
+  });
+  it('stays a row when only a name below the first starts with $, which a query path takes', () => {
+    expect(nodeFromDragged({ field: 'a.$k', value: 1 })).toMatchObject({ kind: 'cond', field: 'a.$k' });
+  });
+  it('is found by the schema filter', () => {
+    expect(only(existsNode('$x'))).toEqual({ $expr: { $ne: [{ $type: x }, 'missing'] } });
+    expect(existsNode('$x.k')).toEqual(existsNode('$x.k', [['$x', 'k']]));
+    expect(existsNode('a.$k')).toMatchObject({ kind: 'cond' });
+  });
+});

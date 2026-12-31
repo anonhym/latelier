@@ -603,6 +603,9 @@ literally named `a.b`. Only an aggregation expression names that field.
   field…* (X07 §13.6) have no value to compare, so they add a Raw Clause that
   requires the field to be present. When the sample also held the nested path,
   that clause and the nested path's `$exists` go in one OR group.
+- A name starting with `$` gets the same clauses when it is the first of its
+  path: a query reads it there as an operator. Below the first it is a plain
+  name, and the field keeps its row.
 - It is a Raw Clause, edited as JSON, not a condition row: a row's field box
   holds a query path, which cannot say this name.
 - A drop of such a field on an existing row replaces it, asking first only when

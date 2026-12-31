@@ -11,7 +11,7 @@ import {
   type FilterNode,
   type RawNode,
 } from './filterTree';
-import { literalEquals } from './literalField';
+import { literalEquals, operatorNames } from './literalField';
 import { isRawProjection } from './projection';
 import { ownGet, ownSet } from '../../utils/ownProperty';
 import { repairToCanonicalEjson } from '../../utils/shellSyntax';
@@ -524,10 +524,12 @@ function rowHolds(row: CondNode, value: unknown): boolean {
 
 /**
  * The filter node for a dragged or menu-added field: a cond, or a raw clause
- * for a value or a blank name a row cannot hold (W13 §2b) and for a name holding a dot (§6b).
+ * for a value or a blank name a row cannot hold (W13 §2b) and for a
+ * name holding a dot or starting with `$` (§6b).
  */
 export function nodeFromDragged(dragged: DraggedField): CondNode | RawNode {
-  if (dragged.segments) return literalEquals(dragged.segments, dragged.value);
+  const names = dragged.segments ?? operatorNames(dragged.field);
+  if (names) return literalEquals(names, dragged.value);
   const row = condFromDragged(dragged);
   const named = dragged.field.trim() !== '';
   return named && rowHolds(row, dragged.value) ? row : rawPair(dragged.field, { $eq: dragged.value });

@@ -9,6 +9,14 @@ export function literalSegments(names: readonly string[]): string[] | undefined 
   return names.some((n) => n.includes('.')) ? [...names] : undefined;
 }
 
+/**
+ * The names of `path` when a query cannot say it because the first starts with
+ * `$`, which reads as an operator there. Below the first it is a plain name.
+ */
+export function operatorNames(path: string): string[] | undefined {
+  return path.startsWith('$') ? path.split('.') : undefined;
+}
+
 // A find sort, an index and a projection's exclusion have no `$getField`: their
 // keys are always paths, so there is nothing correct to send for such a field
 // and the actions are off.
@@ -119,7 +127,8 @@ export function existsNode(path: string, segmentations?: readonly string[][]): F
     path.trim() === ''
       ? { kind: 'raw', json: JSON.stringify({ [path]: { $exists: true } }) }
       : { kind: 'cond', field: path, op: '$exists', valType: 'boolean', value: 'true' };
-  if (!segmentations) return plain;
-  const nodes = segmentations.map((names) => (literalSegments(names) ? exprNode(present(getField(names[0]), names.slice(1))) : plain));
+  const operator = operatorNames(path);
+  if (!segmentations) return operator ? exprNode(present(getField(operator[0]), operator.slice(1))) : plain;
+  const nodes = segmentations.map((names) => (literalSegments(names) || operator ? exprNode(present(getField(names[0]), names.slice(1))) : plain));
   return nodes.length === 1 ? nodes[0] : { kind: 'group', logic: '$or', children: nodes };
 }
