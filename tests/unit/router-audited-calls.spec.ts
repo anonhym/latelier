@@ -57,6 +57,7 @@ describe('auditedCallsSettled', () => {
     void call(IPC_CHANNELS.docsOpenExternal, { url: 'x' });
     running.resolve({ matchedCount: 0, modifiedCount: 0 });
     await call(IPC_CHANNELS.docUpdateOne, payload);
-    await router.auditedCallsSettled();
+    const given = new Promise((r) => setTimeout(r, 200, 'still waiting'));
+    expect(await Promise.race([router.auditedCallsSettled().then(() => 'settled'), given])).toBe('settled');
   });
 });
