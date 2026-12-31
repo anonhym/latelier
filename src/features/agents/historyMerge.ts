@@ -1,12 +1,13 @@
-import type { AgentCallRow } from '@shared/types';
+import type { AgentCallRow, RecentKind } from '@shared/types';
 import type { MergedRecentQuery } from '../../pages/Workspace/views/recentRuns';
 import { queryPreview } from '../../pages/Workspace/views/recentRuns';
-import { querySeed, shortId, type FindSeed } from './activityRow';
+import { querySeed, shortId, type QuerySeed } from './activityRow';
 
 /**
- * A collection's History with the Agent calls on it (X30 §9): the user's own
- * runs and the Agent's finds and counts, merged by time. Agent rows are read
- * from the Agent Read Log; nothing is written to the user's history.
+ * A collection's two histories with the Agent calls on it (X30 §9): the user's
+ * own runs merged by time with the Agent's finds and counts (Documents), or
+ * with its aggregations (Aggregation). Agent rows are read from the Agent Read
+ * Log; nothing is written to the user's history.
  */
 
 export type HistoryFilter = 'all' | 'mine' | 'agents';
@@ -17,17 +18,20 @@ export const HISTORY_FILTERS: ReadonlyArray<{ value: HistoryFilter; label: strin
   { value: 'agents', label: 'Agents' },
 ];
 
-/** The Agent tools a Documents history lists. An aggregation waits for an Aggregation history. */
-export const DOCUMENTS_HISTORY_TOOLS: readonly string[] = ['find', 'count'];
+/** The Agent tools each history lists. */
+export const HISTORY_TOOLS: Readonly<Record<RecentKind, readonly string[]>> = {
+  find: ['find', 'count'],
+  aggregation: ['aggregate'],
+};
 
 export interface AgentHistoryRow {
   kind: 'agent';
   key: string;
   at: string;
   call: AgentCallRow;
-  /** What Load fills the Filter Bar with; null when the row offers Copy only. */
-  seed: FindSeed | null;
-  /** The row's one line: the filter it ran, else the request as stored. Untrusted text. */
+  /** What Load fills the editor with; null when the row offers Copy only. */
+  seed: QuerySeed | null;
+  /** The row's text: the filter or the stages it ran, else the request as stored. Untrusted text. */
   preview: string;
 }
 
@@ -40,12 +44,17 @@ export interface MineHistoryRow {
 
 export type HistoryRow = MineHistoryRow | AgentHistoryRow;
 
-/** One Agent call as a History row, or null for a tool a Documents history does not list. */
-export function agentHistoryRow(call: AgentCallRow): AgentHistoryRow | null {
-  if (!DOCUMENTS_HISTORY_TOOLS.includes(call.tool)) return null;
-  // A find or a count seeds a find, never a pipeline.
-  const seed = querySeed(call) as FindSeed | null;
-  return { kind: 'agent', key: `agent:${call.id}`, at: call.ts, call, seed, preview: seed?.queryRaw ?? call.request ?? '' };
+/** What a seed loads, as text; a pipeline reads as the user's own rows do. Empty for a pipeline with no stage. */
+function seedText(seed: QuerySeed): string {
+  return seed.kind === 'find' ? seed.queryRaw : queryPreview({ kind: 'aggregation', stages: seed.stages })!;
+}
+
+/** One Agent call as a row of the `kind` history, or null for a tool that history does not list. */
+export function agentHistoryRow(call: AgentCallRow, kind: RecentKind): AgentHistoryRow | null {
+  if (!HISTORY_TOOLS[kind].includes(call.tool)) return null;
+  const seed = querySeed(call);
+  const preview = (seed && seedText(seed)) || (call.request ?? '');
+  return { kind: 'agent', key: `agent:${call.id}`, at: call.ts, call, seed, preview };
 }
 
 function time(iso: string): number {
@@ -57,7 +66,12 @@ function time(iso: string): number {
  * The rows the filter keeps, newest first. Agent calls are deduplicated by
  * id, so a page read twice never shows a call twice.
  */
-export function mergeHistory(mine: readonly MergedRecentQuery[], calls: readonly AgentCallRow[], filter: HistoryFilter): HistoryRow[] {
+export function mergeHistory(
+  mine: readonly MergedRecentQuery[],
+  calls: readonly AgentCallRow[],
+  filter: HistoryFilter,
+  kind: RecentKind,
+): HistoryRow[] {
   const rows: HistoryRow[] = [];
   if (filter !== 'agents') for (const item of mine) rows.push({ kind: 'mine', key: `mine:${item.id}`, at: item.ranAt, item });
   if (filter !== 'mine') {
@@ -65,7 +79,7 @@ export function mergeHistory(mine: readonly MergedRecentQuery[], calls: readonly
     for (const call of calls) {
       if (ids.has(call.id)) continue;
       ids.add(call.id);
-      const row = agentHistoryRow(call);
+      const row = agentHistoryRow(call, kind);
       if (row) rows.push(row);
     }
   }
@@ -96,9 +110,12 @@ export function agentChipTooltip(call: Pick<AgentCallRow, 'tokenName' | 'session
   return call.sessionId ? `${agent} · session ${shortId(call.sessionId)}` : agent;
 }
 
-/** What Enter or a click does on a row: run a run of the user's, load an Agent's, or nothing for Copy only. */
+/**
+ * What Enter or a click does on a row: run a find of the user's, load a
+ * pipeline of the user's or a call of an Agent's, or nothing for Copy only.
+ */
 export function rowAction(row: HistoryRow): 'run' | 'load' | 'none' {
-  if (row.kind === 'mine') return 'run';
-  // A seed exists only for an `ok`, uncut find or count: a refused or cut row has none.
+  if (row.kind === 'mine') return row.item.kind === 'aggregation' ? 'load' : 'run';
+  // A seed exists only for an `ok`, uncut call with no write stage: a refused or cut row has none.
   return row.seed ? 'load' : 'none';
 }

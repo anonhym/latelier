@@ -2,7 +2,7 @@ import React from 'react';
 import { themeVars } from '../../../theme/themeVars';
 import { submittingProps } from '../../../components/SubmitButton';
 import { I } from '../../../icons';
-import { Button, Group, Menu, Modal, Tooltip } from '@mantine/core';
+import { Button, Group, Menu, Modal, Popover, Tooltip } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { api, getErrorMessage, isIpcError } from '../../../api/atelier';
@@ -54,6 +54,10 @@ import { notifyCollectionChanged } from '../../../state/collectionChanges';
 import { SaveAsViewModal } from './SaveAsViewModal';
 import { saveResultMessage } from './saveResultMessage';
 import { SavePipelineModal } from './SavePipelineModal';
+import { loadedPipelinePatch, restoredPipelinePatch } from './historyLoad';
+import { RecentTab } from '../views/RecentTab';
+import { modalIsOpen } from '../modalIsOpen';
+import { requestAgentsPage } from '../../../features/agents/agentsNav';
 import { pipelineJsonForCopy } from '../builderToPipeline';
 import { aggregateCode, CODE_LANGS, type CodeLang } from '../../../utils/driverCode';
 import { copyToClipboard } from '../../../utils/clipboard';
@@ -136,7 +140,8 @@ export function AggregationTab({
   // whichever tab is active when it is called: a result that lands after a tab
   // change belongs to another tab, so it is dropped rather than written here.
   // `previewGenRef` also moves when a full run lands, so an older preview
-  // cannot replace the run's fresher sample.
+  // cannot replace the run's fresher sample, and when History's Load or its
+  // Undo replaces the pipeline, so a preview or a run of the old one is dropped.
   const tabKey = [tabId ?? '', connectionId, dbName, collection].join('\u0000');
   const tabKeyRef = useLatest(tabKey);
   const previewGenRef = React.useRef(0);
@@ -215,6 +220,56 @@ export function AggregationTab({
       if (undoToastIdRef.current) notifications.hide(undoToastIdRef.current);
     };
   }, []);
+
+  // ── History ──────────────────────────────────────────────────────────
+
+  // Keyed by the tab it was opened on, so a tab switch closes it.
+  const [historyOpenOn, setHistoryOpenOn] = React.useState<string | null>(null);
+  const historyOpen = historyOpenOn === tabKey;
+  const closeHistory = () => setHistoryOpenOn(null);
+
+  // The Undo of the last Load. `onPatch` writes to the active tab, so it goes
+  // with the tab it was for: on a tab change as on unmount.
+  const loadToastIdRef = React.useRef<string | null>(null);
+  const hideToast = (ref: React.RefObject<string | null>) => {
+    if (ref.current) notifications.hide(ref.current);
+    ref.current = null;
+  };
+  React.useEffect(() => () => hideToast(loadToastIdRef), [tabKey]);
+
+  /** Puts another pipeline in the tab, and drops everything still tied to the one it held. */
+  const replacePipeline = (patch: Partial<AggregationTabState>) => {
+    // Stage ids repeat between pipelines, so an old preview, or an old removed
+    // stage's Undo, would land on the new one's stages.
+    previewGenRef.current += 1;
+    setPreviews({});
+    setPreviewLoading(new Set());
+    hideToast(undoToastIdRef);
+    // Its Proceed would write with the new stages to a target it never named.
+    setWriteWarning(null);
+    onPatchRef.current(patch);
+  };
+
+  const onLoadFromHistory = (loaded: Stage[], fromAgent: boolean) => {
+    closeHistory();
+    const replaced = restoredPipelinePatch(state);
+    const loadedOn = tabKey;
+    replacePipeline(loadedPipelinePatch(loaded, fromAgent));
+    hideToast(loadToastIdRef);
+    if (replaced.stages.length === 0) return;
+    // docs/adr/0013: local editor state, so an Undo and no confirm.
+    loadToastIdRef.current = notify.info('Loaded a pipeline from History', {
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          // A toast on its way out can still be clicked.
+          if (tabKeyRef.current !== loadedOn) return;
+          replacePipeline(replaced);
+          loadToastIdRef.current = null;
+        },
+      },
+    });
+  };
 
   // ── Pipeline ops ─────────────────────────────────────────────────────
 
@@ -351,6 +406,10 @@ export function AggregationTab({
       const runStages = repairStageBodies();
       const runSigs = pipelineSigs(runStages);
       const startedFor = tabKey;
+      const gen = previewGenRef.current;
+      // Still the tab and the pipeline this run is of.
+      const current = () => tabKeyRef.current === startedFor && previewGenRef.current === gen;
+      setHistoryOpenOn(null);
       const token = crypto.randomUUID();
       runTokenRef.current = token;
       runIsWriteRef.current = allowWrite;
@@ -367,7 +426,7 @@ export function AggregationTab({
           allowWrite,
         });
         if (runTokenRef.current !== token) return;
-        if (tabKeyRef.current === startedFor) {
+        if (current()) {
           const lastRun: AggregationLastRun = {
             rows: result.rows,
             durationMs: result.durationMs,
@@ -413,7 +472,7 @@ export function AggregationTab({
           }
           return;
         }
-        if (tabKeyRef.current !== startedFor) return;
+        if (!current()) return;
         if (isIpcError(e)) {
           const details = (e.details ?? {}) as {
             kind?: string;
@@ -753,6 +812,7 @@ export function AggregationTab({
   let explainTip = `Explain the pipeline (${formatShortcut('⌘E', mac)})`;
   if (running) explainTip = 'Explain waits for the run to finish';
   else if (blockedReason) explainTip = blockedReason;
+  const historyTip = running ? 'History waits for the run to finish' : 'Past pipelines on this collection';
   let runTip = `Run the pipeline (${runShortcut})`;
   if (running) runTip = 'Cancel the run';
   else if (blockedReason) runTip = blockedReason;
@@ -879,6 +939,62 @@ export function AggregationTab({
             </Menu.Item>
           </Menu.Dropdown>
         </Menu>
+
+        {/* Built as the Filter Bar's Queries popover is: Escape is handled here,
+            and a confirm opened from the list is not a click outside it. */}
+        <Popover
+          opened={historyOpen}
+          onChange={(next) => !next && !modalIsOpen() && closeHistory()}
+          position="bottom-start"
+          shadow="md"
+          width={360}
+          withinPortal
+          closeOnEscape={false}
+          returnFocus
+        >
+          <Tooltip label={historyTip} withArrow disabled={historyOpen}>
+            <Popover.Target>
+              <Button
+                size="compact-xs"
+                variant="default"
+                leftSection={I.clock}
+                rightSection={I.chevD}
+                {...submittingProps(running)}
+                onClick={() => {
+                  if (!running) setHistoryOpenOn(historyOpen ? null : tabKey);
+                }}
+                style={{ flexShrink: 0 }}
+              >
+                History
+              </Button>
+            </Popover.Target>
+          </Tooltip>
+          <Popover.Dropdown
+            p={0}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape' || e.defaultPrevented) return;
+              e.stopPropagation();
+              closeHistory();
+            }}
+          >
+            <RecentTab
+              kind="aggregation"
+              connectionId={connectionId}
+              dbName={dbName}
+              collection={collection}
+              onLoad={onLoadFromHistory}
+              onAgentActivity={() => {
+                closeHistory();
+                requestAgentsPage({ kind: 'activity', connectionId, database: dbName, collection });
+              }}
+              onAgentSession={(call) => {
+                closeHistory();
+                // Only a call with a session shows the link, so this is never null.
+                requestAgentsPage({ kind: 'session', sessionId: call.sessionId!, agentName: call.tokenName, tokenId: call.tokenId });
+              }}
+            />
+          </Popover.Dropdown>
+        </Popover>
 
         <div style={{ flex: 1 }} />
 

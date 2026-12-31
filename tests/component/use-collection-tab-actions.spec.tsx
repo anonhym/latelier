@@ -132,6 +132,16 @@ describe('useCollectionTabActions', () => {
     expect(tabs.patchCollectionState).not.toHaveBeenCalled();
   });
 
+  it('an Undo that puts a pipeline back with its last run and its own mark is not a Run', () => {
+    const tab = collectionTab({
+      state: { ...BASE_STATE, aggregation: { stages: [], activeStageId: null, outputHeight: 200, outputView: 'Table', agentSeeded: true } as never },
+    });
+    const { result, tabs } = mountActions(tab);
+    const patch = { lastRun: { rows: [], durationMs: 1, ranAt: NOW } as never, agentSeeded: true };
+    act(() => result.current.patchAggregation(patch));
+    expect(tabs.patchAggregationState).toHaveBeenLastCalledWith('t1', patch);
+  });
+
   it('a pipeline Run on a pipeline no Agent seeded patches it as given', () => {
     const { result, tabs } = mountActions(collectionTab());
     const lastRun = { rows: [], durationMs: 1, ranAt: NOW } as never;
