@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { api, isIpcError } from '../../api/atelier';
+import { api, isIpcError, mayHaveWritten } from '../../api/atelier';
 import { notify } from '../../theme/notifications';
 import { undoFailureMessage, undoneMessage } from '../../utils/auditUndo';
 
@@ -14,7 +14,7 @@ export interface UndoEntry {
   auditId: string;
   /** What the undo reverses, as the menu names it: `Undo: document updated`. */
   label: string;
-  /** Re-runs whatever showed the write, once it is undone. */
+  /** Re-runs whatever showed the write, once it is undone or may have been. */
   onUndone: () => void;
 }
 
@@ -71,7 +71,7 @@ let rerunTabsOn: (target: UndoTarget) => void = () => {};
 /**
  * The Workspace registers how to re-run every open tab on a collection, for
  * an undo raised where no tab list is at hand: an import's toast outlives its
- * dialog. Returns the unregister.
+ * dialog, and the audit log opens outside the Workspace. Returns the unregister.
  */
 export function registerCollectionRerun(rerun: (target: UndoTarget) => void): () => void {
   rerunTabsOn = rerun;
@@ -99,7 +99,8 @@ const FINAL_REFUSALS = new Set(['AUDIT_TARGET_CHANGED', 'AUDIT_ALREADY_UNDONE', 
  * Runs one undo the way the toast's button does. An entry that ran is
  * forgotten, since it cannot run twice, and so is one X13 refused, since it
  * never will. Any other failure (a dropped Connection, a server error) says
- * nothing about the change, so the entry stays for another try.
+ * nothing about the change, so the entry stays for another try. One that lost
+ * its connection may have landed all the same, so it re-runs like one that did.
  */
 export function runUndo(entry: UndoEntry): Promise<void> {
   return api.audit.undo({ entryId: entry.auditId }).then(
@@ -111,6 +112,7 @@ export function runUndo(entry: UndoEntry): Promise<void> {
     (e: unknown) => {
       if (isIpcError(e) && FINAL_REFUSALS.has(e.code)) forget(entry.auditId);
       notify.error(undoFailureMessage(e), { title: 'Undo failed' });
+      if (mayHaveWritten(e)) entry.onUndone();
     },
   );
 }

@@ -44,6 +44,22 @@ describe('offerUndo — the success toast of a Reversible write', () => {
     expect(onUndone).not.toHaveBeenCalled();
   });
 
+  // The server may have put the document back before the connection dropped.
+  it('an Undo that lost its connection says so and re-runs, since it may have landed', async () => {
+    installAtelierMock({
+      audit: { undo: async () => Promise.reject({ code: 'NETWORK', message: 'connection closed' }) },
+    });
+    const onUndone = vi.fn();
+    render(<div />);
+
+    offerUndo('Document updated', 'entry-3', onUndone);
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+
+    expect(await screen.findByText('connection closed')).toBeTruthy();
+    expect(screen.queryByText(/^Restored/)).toBeNull();
+    expect(onUndone).toHaveBeenCalledTimes(1);
+  });
+
   it('shows nothing when the write was not recorded Reversible', async () => {
     render(<div />);
 
