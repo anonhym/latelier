@@ -89,6 +89,47 @@ describe('TableView — quick sort', () => {
 });
 
 /**
+ * A sort key reads every dot as nesting, so a column literally named `a.b`
+ * cannot be sorted by: `{"a.b":1}` orders by the nested `a` → `b` (#1055).
+ */
+describe('TableView — a column whose own name holds a dot (#1055)', () => {
+  const REASON = "MongoDB can't sort by this field: it reads the dot in the name as nesting.";
+  const renderDotted = (sort: string, onSortField: (f: string) => void) =>
+    render(
+      <CollectionWorkspaceProvider state={emptyState()} actions={emptyWorkspaceActions()} meta={emptyWorkspaceMeta()}>
+        <TableView
+          documents={[{ _id: '1', 'a.b': 1, name: 'x' }]}
+          onColumnResize={vi.fn()}
+          onSortField={onSortField}
+          sort={sort}
+        />
+      </CollectionWorkspaceProvider>,
+    );
+
+  it('has no sort button and says why, while its neighbour still sorts', () => {
+    const onSortField = vi.fn();
+    renderDotted('', onSortField);
+    const header = screen.getByTestId('table-header-a.b');
+
+    expect(within(header).queryByRole('button')).toBeNull();
+    expect(header.getAttribute('title')).toBe(REASON);
+    expect(header.getAttribute('aria-sort')).toBeNull();
+    fireEvent.click(within(header).getByText('a.b'));
+    expect(onSortField).not.toHaveBeenCalled();
+
+    fireEvent.click(within(screen.getByTestId('table-header-name')).getByRole('button'));
+    expect(onSortField).toHaveBeenCalledWith('name');
+  });
+
+  it('draws no arrow for a typed sort on the nested path, and the header says the sort is elsewhere', () => {
+    renderDotted('{"a.b":1}', vi.fn());
+
+    expect(screen.getByTestId('table-header-a.b').textContent).not.toContain('↑');
+    expect(screen.getByLabelText('Sorted by a field that is not one of these columns')).toBeTruthy();
+  });
+});
+
+/**
  * W15 §3.2 — the header never silently claims "unsorted".
  *
  * The per-column arrows are drawn from `parseSortString`, which answers `{}`

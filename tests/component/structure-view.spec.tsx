@@ -665,6 +665,22 @@ describe('StructureView — schema rows', () => {
     expect(await screen.findByDisplayValue('items.qty')).toBeTruthy();
   });
 
+  it.each([
+    ['the literal field only', [['a.b']], true],
+    ['the literal and the nested field', [['a.b'], ['a', 'b']], false],
+  ])('Create index on a row that stands for %s (#1055)', async (_, segmentations, disabled) => {
+    mock();
+    const entry = { path: 'a.b', frequency: 1, types: { number: 1 }, segmentations };
+    renderStructure({ ...state, entries: [entry] });
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for a.b' }));
+    const item = await screen.findByRole<HTMLButtonElement>('menuitem', { name: 'Create index on this field' });
+    expect(item.disabled).toBe(disabled);
+    expect(item.title).toBe(
+      disabled ? "MongoDB can't index this field: it reads the dot in the name as nesting." : '',
+    );
+  });
+
   it('offers no index creation on a view or a Read-Only Connection, only the note item', async () => {
     mock('view');
     const { unmount } = render(

@@ -9,6 +9,21 @@ export function literalSegments(names: readonly string[]): string[] | undefined 
   return names.some((n) => n.includes('.')) ? [...names] : undefined;
 }
 
+// A find sort and an index have no `$getField`: their keys are always paths, so
+// there is nothing correct to send for such a field and the actions are off.
+// Stryker disable next-line StringLiteral: display text, asserted word for word by the component specs
+export const DOTTED_SORT_REASON = "MongoDB can't sort by this field: it reads the dot in the name as nesting.";
+// Stryker disable next-line StringLiteral: display text, asserted word for word by the component specs
+export const DOTTED_INDEX_REASON = "MongoDB can't index this field: it reads the dot in the name as nesting.";
+
+/**
+ * Whether a schema row stands only for fields a path cannot say. A row that
+ * also merges the nested path still has a field an index can be built on.
+ */
+export function onlyLiteral(segmentations: readonly string[][] | undefined): boolean {
+  return segmentations !== undefined && segmentations.every((names) => literalSegments(names) !== undefined);
+}
+
 type Expr = unknown;
 
 /** `$getField` takes a name that starts with `$` only as a `$literal`. */

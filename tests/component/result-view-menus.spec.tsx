@@ -186,6 +186,24 @@ describe('the column header menu', () => {
     expect(patch.columnConfig?.order).toEqual(['_id', 'a', 'b']);
   });
 
+  it('disables both sorts, with the reason, on a column whose own name holds a dot (#1055)', async () => {
+    const patch = vi.fn();
+    const run = vi.fn();
+    renderTable([{ _id: 1, 'a.b': 1 }], { patch, run }, vi.fn());
+
+    fireEvent.contextMenu(screen.getByTestId('table-header-a.b'));
+
+    const menu = await screen.findByRole('menu');
+    for (const name of ['Sort ascending', 'Sort descending']) {
+      const item = within(menu).getByRole<HTMLButtonElement>('menuitem', { name });
+      expect(item.disabled).toBe(true);
+      expect(item.title).toBe("MongoDB can't sort by this field: it reads the dot in the name as nesting.");
+      fireEvent.click(item);
+    }
+    expect(patch).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it('offers no sort where the table cannot sort', async () => {
     renderTable(DOCS);
 

@@ -4,6 +4,7 @@ import { withFieldPath, type CopySource } from '../../../utils/copyOrigin';
 import { formatDocsForCopy, type CopyFormat } from '../../../utils/copyFormat';
 import { isRecord, valueToClipboardText } from '../../../utils/displayValue';
 import { nodeFromDragged } from '../builder';
+import { DOTTED_SORT_REASON } from '../literalField';
 import type { FilterNode } from '../filterTree';
 import { getDocIdCopyText } from './docId';
 
@@ -156,9 +157,10 @@ export function headerMenuItems({
     },
   ];
   if (onSort) {
+    const dotted = { disabled: segments !== undefined, disabledTitle: DOTTED_SORT_REASON };
     items.push(
-      { kind: 'item', label: 'Sort ascending', onClick: () => onSort(1) },
-      { kind: 'item', label: 'Sort descending', onClick: () => onSort(-1) },
+      { kind: 'item', label: 'Sort ascending', ...dotted, onClick: () => onSort(1) },
+      { kind: 'item', label: 'Sort descending', ...dotted, onClick: () => onSort(-1) },
     );
   }
   items.push({ kind: 'item', label: 'Hide column', onClick: onHide });
