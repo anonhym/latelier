@@ -99,6 +99,16 @@ describe('the formatter cache', () => {
     expect(build).toHaveBeenCalledTimes(1);
   });
 
+  it('still notices a changed machine zone when a named zone is written first', () => {
+    const offset = vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(101);
+    formatDateTime(new Date(0), undefined);
+    offset.mockReturnValue(202);
+    formatDateTime(new Date(0), 'UTC');
+    const build = vi.spyOn(Intl, 'DateTimeFormat');
+    formatDateTime(new Date(0), undefined);
+    expect(build).toHaveBeenCalledTimes(1);
+  });
+
   it('says which part is missing if Intl leaves one out', () => {
     vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts').mockReturnValue([{ type: 'year', value: '2026' }]);
     expect(() => formatDateTime(new Date(0), 'UTC')).toThrow('Intl.DateTimeFormat gave no hour part for 1970-01-01T00:00:00.000Z');

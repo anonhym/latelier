@@ -182,7 +182,7 @@ The setting changes text on screen and nothing else. These stay UTC, whatever th
 - stored documents, what is sent to MongoDB, and saved queries;
 - anything copied, dragged into a filter, picked from a suggestion or exported;
 - EJSON text: the JSON view's `Canonical EJSON`, aggregation and script JSON, the View document dialog and the Document Editor's JSON;
-- the text typed in a date field or a filter's date value, the changes the Document Editor lists from it, and the suggestions offered for it.
+- the text typed in a date field or a filter's date value, the changes the Document Editor lists from it, both columns of its conflict table, and the suggestions offered for it.
 
 Text selected on screen and copied with the system's own Copy is what is shown, zone included. Shell form is the one such text meant to be run again, so there a date carries its offset, `ISODate("2026-11-18T08:01:24.000-05:00")`, which names the same instant.
 
