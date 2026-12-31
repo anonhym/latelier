@@ -19,7 +19,7 @@ This spec implements GitHub.
 - **In**: `ShellService` in main that starts one runner child per
   session, which hosts a `node:repl.REPLServer`, and answers the child's
   database calls over a `MongoClient` that `MongoPool` opens for the session, so the
-  shell never re-authenticates; IPC channels for start / write / stop
+  user is not asked to connect again; IPC channels for start / write / stop
   and an output event stream; renderer pane that renders the output as a
   monospace stream and forwards keystrokes to stdin; a "Shell" toggle
   button on the workspace chrome.

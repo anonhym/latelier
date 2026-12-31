@@ -136,7 +136,7 @@ one message back. The process is single-use and is killed as soon as it
 has answered.
 
 - **Timeout and cancel are kills.** Main arms one wall-clock timer per
-  run, covering spawn, the runner's connect, the script, and result
+  run, once it has connected, covering spawn, the script, and result
   encoding. When it fires, or `script:cancel` arrives, or the app quits
   (`cancelAll`), main kills the child and rejects with `TIMEOUT`
   (`script exceeded …ms …` or `script cancelled`). A sync loop, a

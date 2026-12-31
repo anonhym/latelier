@@ -531,7 +531,8 @@ finished it anyway: the user was told that a write had failed when it had not.
 returns both driver options for one call: `maxTimeMS`, and a `socketTimeoutMS` of the
 limit plus 5 s, or the Connection's own value when that is longer. A Connection value
 of 0, which the driver reads as no timeout, stays 0. The Connection's setting itself is
-never changed, so it still decides for every call that does not pass these options.
+never changed, so it still decides for every call that does not pass these options,
+except the calls of a script or the shell (§6.2).
 
 - **Writes.** Every `DocumentService` write, every write Undo makes, an import's
   inserts, building or dropping an index, renaming a collection, and dropping a

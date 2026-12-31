@@ -479,7 +479,7 @@ export class MongoPool extends EventEmitter {
   }
 
   /**
-   * The client one script run or one shell session works through (X18 §6.1).
+   * The client one script run or one shell session works through (X18 §6.2).
    * Built like the control client and never entered in `entries`; the caller
    * owns it and closes it when the run or the session ends.
    *
