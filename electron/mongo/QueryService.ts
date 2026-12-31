@@ -96,9 +96,8 @@ function parseHint(text: string): Hint {
  * A driver error as an AppError, for the four operations that take a read
  * preference. One no member can serve fails server selection after
  * `serverSelectionTimeoutMS` with the driver's "Server selection timed out",
- * which leaves the cause to guess: it is named instead. Still MONGO_ERROR,
- * as `classifyMongoOpError` has it: TIMEOUT would say the query itself ran
- * too long.
+ * which leaves the cause to guess: it is named instead, as MONGO_ERROR. TIMEOUT
+ * would say the query itself ran too long, and NETWORK that it was not at fault.
  *
  * With no read preference chosen, nothing in the query asked for a server that
  * is missing: the cluster is out of reach, so it is NETWORK, and the results
@@ -107,9 +106,9 @@ function parseHint(text: string): Hint {
 function classifyReadError(err: unknown, readPreference: ReadPreferenceMode | undefined): AppError {
   const classified = classifyMongoOpError(err);
   if ((err as { name?: unknown } | null)?.name !== 'MongoServerSelectionError') return classified;
-  if (readPreference === undefined) return new SystemError('NETWORK', classified.message);
+  if (readPreference === undefined) return classified;
   return new SystemError(
-    classified.code,
+    'MONGO_ERROR',
     `No server can serve the read preference ${readPreference}: server selection timed out. Choose another read preference, or clear it.`,
     { mongoMessage: classified.message },
   );

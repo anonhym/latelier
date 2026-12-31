@@ -71,7 +71,8 @@ Errors:
 - `DocumentValidationFailure` → `VALIDATION` with `details.schemaErrors`.
 - `Unauthorized` → `UNAUTHORIZED`.
 - Connection lost → `NETWORK`, including one `insertMany` rethrows as a
-  `MongoBulkWriteError`.
+  `MongoBulkWriteError`, and no server found: on a replica set that is how the
+  driver reports a write it could not send a second time.
 - Other Mongo errors → `MONGO_ERROR`.
 - `insertMany` only: because `ordered: true` stops the batch at the first write
   error, every error branch above additionally folds `err.result.insertedCount`
