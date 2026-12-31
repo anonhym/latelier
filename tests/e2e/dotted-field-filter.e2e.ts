@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import type { Page } from 'playwright';
+import type { Locator, Page } from 'playwright';
 import { stopAllMemoryServers } from '../helpers/e2eApp';
 import type { WorkspacePage } from './pages';
 import { withOpenOrders } from './helpers/uiSeed';
@@ -28,8 +28,11 @@ async function runAndExpectLiteralDocs(win: Page, ws: WorkspacePage): Promise<vo
   await expect(win.getByText('doc-literal').first()).toBeVisible();
 }
 
-async function addToFilterFromMenu(win: Page): Promise<void> {
-  await win.getByTitle(/Drag to add "a\.b \$eq/).first().click({ button: 'right' });
+async function addToFilterFromMenu(
+  win: Page,
+  target: Locator = win.getByTitle(/Drag to add "a\.b \$eq/).first(),
+): Promise<void> {
+  await target.click({ button: 'right' });
   await win.getByRole('menuitem', { name: 'Add to filter' }).click();
   await win.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click();
   await expect(win.getByRole('dialog')).toHaveCount(0);
@@ -47,6 +50,14 @@ test('Add to filter on a field named "a.b" finds that field, from a table cell',
   await withOpenOrders('Dotted Table', DOCS, 'doc-nested', async (win, ws) => {
     await ws.viewTableButton.click();
     await addToFilterFromMenu(win);
+    await runAndExpectLiteralDocs(win, ws);
+  });
+});
+
+test('Add to filter on a field named "a.b" finds that field, from its column header', async () => {
+  await withOpenOrders('Dotted Header', DOCS, 'doc-nested', async (win, ws) => {
+    await ws.viewTableButton.click();
+    await addToFilterFromMenu(win, win.getByTestId('table-header-a.b'));
     await runAndExpectLiteralDocs(win, ws);
   });
 });

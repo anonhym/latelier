@@ -584,15 +584,20 @@ MongoDB allows a dot inside a field name. A query path reads every dot as
 nesting, so `{ "a.b": 1 }` matches the field `b` under `a` and never a field
 literally named `a.b`. Only an aggregation expression names that field.
 
-- *Add to filter* (tree, table cell, column header), a drop into the drawer and
-  the schema's *Filter by this field* (W16 §16.6) know the field's names, not
-  only its dot-joined path. When one of those names holds a dot, they add a Raw
-  Clause: `{ "$expr": { "$eq": [{ "$getField": "a.b" }, 1] } }`
-  (`literalField.ts`). Every other field gets the condition it always got.
+- *Add to filter* (tree, table cell, column header) and a drop into the drawer
+  know the field's names, not only its dot-joined path. When one of those names
+  holds a dot, they add a Raw Clause:
+  `{ "$expr": { "$eq": [{ "$getField": "a.b" }, 1] } }` (`literalField.ts`).
+  Every other field gets the condition it always got.
+- The schema's *Filter by this field* (W16 §16.6) and the palette's *Filter by
+  field…* (X07 §13.6) have no value to compare, so they add a Raw Clause that
+  requires the field to be present. When the sample also held the nested path,
+  that clause and the nested path's `$exists` go in one OR group.
 - It is a Raw Clause, edited as JSON, not a condition row: a row's field box
   holds a query path, which cannot say this name.
-- A drop of such a field on an existing row replaces it, asking first as for any
-  Raw Clause. It never merges: a row on `a.b` is a condition on the nested path.
+- A drop of such a field on an existing row replaces it, asking first only when
+  that row is itself a non-empty Raw Clause, as any drop does. It never merges:
+  a row on `a.b` is a condition on the nested path.
 - The value is compared whole. A number in the path is an array index, or a key
   where the document holds an object there, as in a query path.
 - `$getField` needs MongoDB 5.0; an older server refuses the query and the

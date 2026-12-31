@@ -404,15 +404,21 @@ function focusRowFieldAfterRender(path: NodePath): void {
 
 /**
  * Puts the caret in the row's field box, or its value box. A row whose value
- * has no text box (a boolean's switch, a null) takes it in the field box.
+ * has no text box (a boolean's switch, a null) takes it in the field box, and
+ * a raw clause, which has neither, in its text. `path` may name a group, whose
+ * first row takes it.
  */
 function focusRowInput(path: NodePath, which: 'field' | 'value'): void {
-  const row = document.querySelector(`[data-row-path="${pathKey(path)}"]`);
+  const row = document.querySelector(`[data-row-path="${pathKey(path)}"], [data-group-path="${pathKey(path)}"]`);
   const value =
     which === 'value'
       ? row?.querySelector<HTMLElement>('textarea[placeholder="value"], input[placeholder="add a value, Enter"]')
       : null;
-  (value ?? row?.querySelector<HTMLElement>('input[placeholder="field"]'))?.focus();
+  (
+    value ??
+    row?.querySelector<HTMLElement>('input[placeholder="field"]') ??
+    row?.querySelector<HTMLElement>('textarea')
+  )?.focus();
 }
 
 /** The filter's first field box, or `+ Condition` when it has no row (the palette's Query…). */

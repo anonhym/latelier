@@ -28,6 +28,8 @@ const DOCS = [
   { _id: 'null', 'a.b': null },
   { _id: 'under', x: { 'a.b': 1 } },
   { _id: 'underNull', x: null },
+  { _id: 'nullUnder', x: { 'a.b': null } },
+  { _id: 'nullInArray', 'a.b': { l: [null] } },
   { _id: 'underScalar', x: 5 },
   { _id: 'inArray', x: [{ z: 1 }, { 'a.b': 1 }] },
   { _id: 'digitKey', 'a.b': { l: { 0: 10 } } },
@@ -75,6 +77,11 @@ describe('a filter on a field whose name holds a dot', () => {
     expect(await ids(literalEquals(['x', 'a.b'], 1))).toEqual(['under']);
   });
 
+  it('matches a null the field holds, not a null parent', async () => {
+    expect(await ids(literalEquals(['x', 'a.b'], null))).toEqual(['nullUnder']);
+    expect(await ids(literalEquals(['a.b', 'l', '0'], null))).toEqual(['nullInArray']);
+  });
+
   it('reads a number as an index or a key, whichever the document has, and errors on neither', async () => {
     expect(await ids(literalEquals(['a.b', 'l', '0'], 10))).toEqual(['object', 'digitKey']);
     expect(await ids(literalEquals(['a.b', 'l', '1', 'q'], 1))).toEqual(['object']);
@@ -93,6 +100,6 @@ describe('a filter on a field whose name holds a dot', () => {
         count: Math.round(e.frequency * docs.length),
       });
     }
-    expect(await ids(existsNode('x.a.b', [['x', 'a.b']]))).toEqual(['under', 'inArray']);
+    expect(await ids(existsNode('x.a.b', [['x', 'a.b']]))).toEqual(['under', 'nullUnder', 'inArray']);
   });
 });

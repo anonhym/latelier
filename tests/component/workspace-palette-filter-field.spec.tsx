@@ -402,3 +402,29 @@ describe('Query…', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add condition' })));
   });
 });
+
+describe('Filter by field… on a field literally named "a.b"', () => {
+  it('appends a clause that finds that field, with the caret in it', async () => {
+    invalidateSampleSchemaCache('c1', 'shop', 'orders');
+    mount({ sample: async () => ({ docs: [{ 'a.b': 'x' }] }) });
+    await screen.findByLabelText('Filter', { selector: 'textarea' });
+
+    await runAction('shop.orders', 'Filter by field');
+    await pickField('a.b');
+
+    await waitFor(() =>
+      expect(JSON.parse(filterBar().value)).toEqual({
+        $and: [
+          { status: { $eq: 'paid' } },
+          { $expr: { $ne: [{ $type: { $getField: 'a.b' } }, 'missing'] } },
+        ],
+      }),
+    );
+    await waitFor(() => {
+      expect(document.activeElement?.tagName).toBe('TEXTAREA');
+      expect((document.activeElement as HTMLTextAreaElement).value).toContain('$getField');
+      expect(document.activeElement?.closest('[data-row-path]')).not.toBeNull();
+    });
+    invalidateSampleSchemaCache('c1', 'shop', 'orders');
+  });
+});

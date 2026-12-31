@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { collectionObject, dominantType, fieldCondition } from '../../src/pages/Workspace/collectionObject';
 import { _resetTabRequestsForTests, tabRequested } from '../../src/pages/Workspace/tabRequest';
+import { existsNode } from '../../src/pages/Workspace/literalField';
 import { FILTER_TEMPLATES } from '../../src/pages/Workspace/filterTemplates';
 import type { SchemaSampleEntry } from '@shared/types';
 import type { WorkspaceTabsState } from '../../src/state/workspaceTabs';
@@ -229,6 +230,28 @@ describe('collectionObject', () => {
         node: { kind: 'cond', field: 'unseen', op: '$eq', valType: 'string', value: '' },
         focus: 'value',
       });
+    });
+
+    it('a field whose own name holds a dot appends a clause that finds it, not the nested path', async () => {
+      const startQuery = vi.fn();
+      const step = collectionObject({
+        ...input,
+        db: 'shop',
+        coll: 'orders',
+        isView: false,
+        connectionName: 'P',
+        tabs: () => ({ openCollection: async () => ({ id: 't9' }) }) as unknown as WorkspaceTabsState,
+        showStructure: () => {},
+        requestDialog: () => {},
+        dormant: () => false,
+        running: () => false,
+        sampleSchema: async () => [{ path: 'a.b', segmentations: [['a.b']], frequency: 1, types: { string: 1 } }],
+        startQuery,
+      }).actions.find((a) => a.id === 'filter-field')!.fieldStep!()!;
+      await step.loadFields();
+      await step.chooseField({ path: 'a.b', type: 'String' });
+      expect(startQuery).toHaveBeenCalledWith('t9', { node: existsNode('a.b', [['a.b']]), focus: 'value' });
+      expect(existsNode('a.b', [['a.b']]).kind).toBe('raw');
     });
 
     it('labels every sampled type', async () => {

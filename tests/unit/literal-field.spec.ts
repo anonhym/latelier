@@ -67,6 +67,20 @@ describe('literalEquals', () => {
   });
 });
 
+describe('literalEquals with null below another field', () => {
+  it('also requires the parent not to be null itself', () => {
+    expect(jsonOf(literalEquals(['x', 'a.b'], null))).toEqual({
+      $expr: {
+        $and: [
+          { $eq: [{ $getField: { field: 'a.b', input: { $getField: 'x' } } }, null] },
+          { $ne: [{ $type: { $getField: 'x' } }, 'null'] },
+        ],
+      },
+    });
+    expect(jsonOf(literalEquals(['a.b'], null))).toEqual({ $expr: { $eq: [{ $getField: 'a.b' }, null] } });
+  });
+});
+
 describe('existsNode', () => {
   const plain = { kind: 'cond', field: 'a.b', op: '$exists', valType: 'boolean', value: 'true' };
   const literal = { $expr: { $ne: [{ $type: { $getField: 'a.b' } }, 'missing'] } };

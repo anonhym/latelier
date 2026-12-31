@@ -615,6 +615,7 @@ The app builds queries with the builder; the palette does not take typed filter 
 
 - **Query…** (Collection action). Opens the collection, reusing an open tab, expands the query drawer and puts focus on the builder's first field input.
 - **Filter by field…** (Collection action). Opens a third step listing the collection's fields from the sampled schema, with each field's dominant type as the subtitle, followed by the starter rows of `FILTER_TEMPLATES` (`Last 7 days`, `Exists and is not null`, `Contains text (any case)` …). Choosing a field opens the collection and appends one condition on that field to the root of the filter, focus in its value input. Choosing a starter row appends that row with focus in its field input.
+  - A field whose own name holds a dot gets a clause that requires it to be present, since a condition row cannot name it ([W13](./W13-filter-tree-editor.md) §6b).
   - The condition is **appended** with `andAtRoot`, as one step of the builder's undo history. The filter already on the tab is kept, so there is no unsaved-edits question to ask.
   - The field list comes from the schema-sample cache the field suggestions already use. An uncached collection is sampled once; the step shows a loading row until it lands and `No fields sampled` when the sample is empty or fails. The starter rows are listed either way.
   - Nothing runs. The user fills in the value and runs the query as usual.
