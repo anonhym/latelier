@@ -1,4 +1,5 @@
 import React from 'react';
+import { notify } from '../../../theme/notifications';
 import { ActionIcon, UnstyledButton } from '@mantine/core';
 import {
   List,
@@ -146,6 +147,8 @@ const SORT_NOTE: Partial<Record<SortClass, { glyph: string; text: string; warn: 
 };
 
 interface TableCellProps {
+  /** The rows the table holds now, to tell a row that scrolled out from one that is gone. */
+  documentsRef: React.RefObject<unknown[]>;
   value: unknown;
   /** Dotted path or plain field name — drag payload, title, "Copy field path". */
   fieldPath: string;
@@ -193,6 +196,7 @@ interface TableCellProps {
  * for the same reason.
  */
 function TableCell({
+  documentsRef,
   value,
   fieldPath,
   isFieldColumn,
@@ -368,6 +372,38 @@ function TableCell({
     // no request) — one no-op rule instead of a second one duplicated here.
     submit(draft);
   };
+
+  // #1139 — scrolling the row out removes the editor, and React reports no
+  // blur for an element it removes, so the draft would go with it. Chromium does
+  // send a native `blur`, before the element is gone, hence the microtask.
+  const saveOnRemovalRef = React.useRef<() => void>(() => {});
+  React.useLayoutEffect(() => {
+    saveOnRemovalRef.current = () => {
+      // A failed write is already on screen as a toast, and is not re-sent by losing focus.
+      if (commitGuardRef.current || writeFailedRef.current) return;
+      if (isNumericKind) {
+        const parsed = parseAs(kind as FieldKind, draft);
+        if (!parsed.ok) {
+          notify.error(`${fieldPath} was not saved: ${parsed.error}`);
+          return;
+        }
+      }
+      commitEdit();
+    };
+  });
+  React.useEffect(() => {
+    const input = inputRef.current;
+    if (!editing || !input) return;
+    const grid = input.closest('[role="grid"]');
+    const onBlur = () =>
+      queueMicrotask(() => {
+        // Only a row that scrolled out: the table is still there and still holds the document.
+        if (input.isConnected || !grid?.isConnected || !documentsRef.current.includes(doc)) return;
+        saveOnRemovalRef.current();
+      });
+    input.addEventListener('blur', onBlur);
+    return () => input.removeEventListener('blur', onBlur);
+  }, [editing, doc, documentsRef]);
 
   // S9379 — an `autoFocus` attribute is a Sonar finding regardless of intent;
   // this is the same "focus the input once it mounts" behaviour without it.
@@ -692,6 +728,7 @@ function columnValue(doc: unknown, col: ResolvedColumn): unknown {
 
 interface TableRowProps {
   documents: unknown[];
+  documentsRef: React.RefObject<unknown[]>;
   /** Keeps a field the projection leaves out of the expanded document; display only. */
   hide: FieldHider | null;
   columns: ResolvedColumn[];
@@ -775,6 +812,7 @@ function TableRowImpl({
   index,
   style,
   documents,
+  documentsRef,
   hide,
   columns,
   widths,
@@ -970,6 +1008,7 @@ function TableRowImpl({
               refValue={nested?.value}
               isFieldColumn={col.kind === 'field'}
               doc={doc}
+              documentsRef={documentsRef}
               width={width}
               cellKey={cellKey}
               isCopied={isCopied}
@@ -1695,9 +1734,16 @@ export function TableView({
     [roving.onKeyDown, roving.activeIndex, roving.rowId, documents, handleSelect, listRef, onEditDoc, onDeleteDoc, canDelete, openDocMenu, columns, copyFormat, expandedRows, handleRowExpand, setDeepPathsExpanded],
   );
 
+  // Layout, not passive, effect: read in a microtask right after the commit that removes a row.
+  const documentsRef = React.useRef(documents);
+  React.useLayoutEffect(() => {
+    documentsRef.current = documents;
+  });
+
   const rowProps = React.useMemo<TableRowProps>(
     () => ({
       documents,
+      documentsRef,
       hide,
       columns,
       widths,
