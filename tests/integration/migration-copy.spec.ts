@@ -135,6 +135,30 @@ describe('opening a database across app versions', () => {
       expect(copies()).toEqual([copyName(LAST)]);
     });
 
+    it('is recorded before it appears, and a missing copy is not named', () => {
+      boot(shipped);
+      const upgrade = () => boot([...shipped, good, failing]);
+      const recorded = () => {
+        const db = new BetterSqlite3(file('latelier.db'), { readonly: true });
+        try {
+          return db.prepare("SELECT value_json FROM app_state WHERE key = 'db.migrationCopies'").pluck().get();
+        } finally {
+          db.close();
+        }
+      };
+      vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+        throw new Error('crashed here');
+      });
+      expect(upgrade).toThrow(MigrationCopyError);
+      vi.restoreAllMocks();
+      expect(copies()).toEqual([]);
+      expect(recorded()).toBe(JSON.stringify([copyName(LAST)]));
+
+      expect(upgrade).toThrow(MigrationFailedError);
+      fs.rmSync(file(copyName(LAST)));
+      expect(upgrade).toThrow(`from before this upgrade is at:\n${file(copyName(LAST + 1))}`);
+    });
+
     it('stops the upgrade when it cannot be written', () => {
       boot(shipped);
       const realPrepare = BetterSqlite3.prototype.prepare;

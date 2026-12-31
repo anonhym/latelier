@@ -167,7 +167,7 @@ function recordedCopies(db: Database): string[] {
 
 /**
  * Writes an owner-only copy of the database next to it. Returns the paths of
- * every recorded copy, oldest first.
+ * every recorded copy that exists, oldest first.
  * It is built under a temporary name and synced (VACUUM INTO does not sync its
  * output), so a crash never leaves a partial file under the copy's name.
  */
@@ -193,13 +193,15 @@ function copyBeforeMigrating(db: Database, dbPath: string, version: number): str
     } finally {
       fs.closeSync(fd);
     }
-    fs.renameSync(partial, target);
+    // Recorded first: a crash in between leaves a name with no file, which is
+    // harmless, and never a file that nothing would delete.
     setMaintenanceState(db, MIGRATION_COPIES_KEY, names);
+    fs.renameSync(partial, target);
   } catch (err) {
     fs.rmSync(partial, { force: true });
     throw new MigrationCopyError(err);
   }
-  return names.map((n) => path.join(dir, n));
+  return names.map((n) => path.join(dir, n)).filter((file) => fs.existsSync(file));
 }
 
 /**
