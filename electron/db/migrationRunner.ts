@@ -1,4 +1,11 @@
 import type { Database } from 'better-sqlite3';
+import {
+  DELIBERATE_REMOVALS,
+  NewerDatabaseError,
+  findLostRows,
+  lostRowsMessage,
+  parseAppVersion,
+} from './migrationSafety.ts';
 
 export interface Migration {
   /** Version number extracted from the filename (e.g., 001 -> 1). */
@@ -52,27 +59,63 @@ export function assertMigrationSequence(migrations: Migration[]): void {
   });
 }
 
+function hasTable(db: Database, name: string): boolean {
+  return db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+}
+
+/** The stored `schema_version`, 0 for a database no migration has run on. */
+export function readSchemaVersion(db: Database): number {
+  if (!hasTable(db, 'schema_version')) return 0;
+  const row = db.prepare('SELECT version FROM schema_version LIMIT 1').get() as { version: number } | undefined;
+  return row?.version ?? 0;
+}
+
+/** `app_state` key naming the app version that last migrated the database, for an older app to show. */
+export const MIGRATED_BY_KEY = 'db.migratedBy';
+
+/**
+ * Throws when a newer app has migrated this database. Without it an older app
+ * finds nothing to run and reads the newer schema as if it were its own.
+ */
+export function assertNotNewer(db: Database, migrations: Migration[]): void {
+  const found = readSchemaVersion(db);
+  const supported = migrations.at(-1)?.version ?? 0;
+  if (found <= supported) return;
+  const row = hasTable(db, 'app_state')
+    ? (db.prepare('SELECT value_json FROM app_state WHERE key = ?').get(MIGRATED_BY_KEY) as { value_json: string } | undefined)
+    : undefined;
+  throw new NewerDatabaseError(found, supported, row ? parseAppVersion(row.value_json) : null);
+}
+
+function countRows(db: Database): Map<string, number> {
+  const tables = db
+    .prepare(String.raw`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\_%' ESCAPE '\'`)
+    .all() as Array<{ name: string }>;
+  return new Map(
+    tables.map(({ name }) => {
+      const { n } = db.prepare(`SELECT count(*) AS n FROM "${name.replaceAll('"', '""')}"`).get() as { n: number };
+      return [name, n];
+    }),
+  );
+}
+
 /**
  * Apply any migrations newer than the DB's current schema_version.
- * Each migration runs in its own transaction — failures roll back.
+ * Each migration runs in its own transaction — failures roll back, and so does
+ * a migration that leaves a table with fewer rows without being listed in
+ * `removals`. `onApplied` runs inside each migration's transaction, so what it
+ * writes commits with the migration or not at all.
  * Returns how many migrations ran.
  */
-export function runMigrations(db: Database, migrations: Migration[]): number {
+export function runMigrations(
+  db: Database,
+  migrations: Migration[],
+  opts: { removals?: Readonly<Record<string, readonly string[]>>; onApplied?: () => void } = {},
+): number {
+  const removals = opts.removals ?? DELIBERATE_REMOVALS;
   assertMigrationSequence(migrations);
-  // Ensure schema_version exists. The first migration may create it; to handle
-  // fresh DBs safely we read conditionally.
-  const hasTable = db
-    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='schema_version'")
-    .get();
-
-  let current = 0;
-  if (hasTable) {
-    const row = db.prepare('SELECT version FROM schema_version LIMIT 1').get() as
-      | { version: number }
-      | undefined;
-    current = row?.version ?? 0;
-  }
-
+  assertNotNewer(db, migrations);
+  const current = readSchemaVersion(db);
   const pending = migrations.filter((m) => m.version > current);
   if (pending.length === 0) return 0;
 
@@ -89,19 +132,22 @@ export function runMigrations(db: Database, migrations: Migration[]): number {
         // ponytail: compares counts, so orphans from older FK-off rebuilds don't
         // brick boot; a migration that fixes and re-breaks rows goes unnoticed.
         const before = db.pragma('foreign_key_check') as unknown[];
+        const rowsBefore = countRows(db);
         db.exec(m.sql);
+        // Before the foreign-key check: a lost parent row also breaks its
+        // children, and the row counts name the cause.
+        const lost = findLostRows(rowsBefore, countRows(db), removals[m.name] ?? []);
+        if (lost.length > 0) throw new Error(lostRowsMessage(m.name, lost));
         const after = db.pragma('foreign_key_check') as unknown[];
         if (after.length > before.length) {
           throw new Error(
             `migration ${m.name} introduced ${after.length - before.length} foreign key violation(s): ${JSON.stringify(after.slice(0, 3))}`,
           );
         }
+        opts.onApplied?.();
       });
       tx();
-      const row = db.prepare('SELECT version FROM schema_version LIMIT 1').get() as
-        | { version: number }
-        | undefined;
-      if (!row || row.version < m.version) {
+      if (readSchemaVersion(db) < m.version) {
         throw new Error(
           `migration ${m.name} did not advance schema_version to ${m.version}`,
         );

@@ -11,7 +11,7 @@ import {
   DB_FILENAME,
   LEGACY_DB_FILENAME,
 } from '../../electron/db/sqlite';
-import { createTempDb, type TempDb, latestMigrationVersion } from '../helpers/db';
+import { createTempDb, type TempDb, latestMigrationVersion, loadMigrationsFromDisk } from '../helpers/db';
 
 describe('sqlite bootstrap', () => {
   let tmp: TempDb | null = null;
@@ -71,14 +71,8 @@ describe('sqlite bootstrap', () => {
     tmp = createTempDb();
     const v1 = tmp.db.prepare('SELECT version FROM schema_version').get() as { version: number };
     closeDatabase(tmp.db);
-    // Reopen directly with a non-existent migration that would fail if re-run:
-    const migrations = [
-      {
-        version: 1,
-        name: '001-init.sql',
-        sql: 'SELECT RAISE(FAIL, "should not run");',
-      },
-    ];
+    // Every version is known, and any of them would fail if it ran again.
+    const migrations = loadMigrationsFromDisk().map((m) => ({ ...m, sql: 'SELECT RAISE(FAIL, "should not run");' }));
     const db2 = openDatabase({ userDataDir: tmp.dir, migrations });
     expect(() => db2.prepare('SELECT 1 FROM connections').get()).not.toThrow();
     const v2 = db2.prepare('SELECT version FROM schema_version').get() as { version: number };

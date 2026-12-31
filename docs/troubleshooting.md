@@ -271,6 +271,25 @@ and the contents of the most recent `latelier.<date>.log` in the `logs`
 folder inside the L'Atelier folder listed in the table above (logs from
 before the rename are named `mongolab.<date>.log`).
 
+### An upgrade failed, or the data looks wrong after one
+
+Before an upgrade changes the database, L'Atelier saves a copy next to it,
+named after the version it had, such as `latelier.db.v29.bak`. The next
+successful start after the upgrade deletes the copy, so move it out of the
+folder first if you want to keep it.
+
+To go back to the copy, quit the app, move `latelier.db`, `latelier.db-wal`
+and `latelier.db-shm` out of the folder, and rename the copy to
+`latelier.db`. Then start the version you used before the upgrade. The newer
+version would upgrade the copy again.
+
+### "This data was upgraded by a newer L'Atelier"
+
+A newer version changed the database, and this one cannot read it safely.
+Nothing was changed. Install the version the message names, or the latest
+one. Versions without this check, 0.27.0 and older, open the database anyway
+and can damage it.
+
 ### Going back to an older version
 
 Versions up to 0.17.1 keep their data in `mongolab.db`. Later versions

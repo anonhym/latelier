@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, it, expect, afterEach } from 'vitest';
 import BetterSqlite3 from 'better-sqlite3';
 import { runMigrations } from '../../electron/db/migrationRunner';
+import { NewerDatabaseError } from '../../electron/db/migrationSafety';
 
 function tmpFile(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mongolab-mig-'));
@@ -175,5 +176,85 @@ describe('migrationRunner', () => {
       ]);
       expect(ran).toBe(1);
     });
+  });
+
+  describe('row counts', () => {
+    const base = {
+      version: 1,
+      name: '001-a.sql',
+      sql: `CREATE TABLE schema_version (version INTEGER NOT NULL);
+        INSERT INTO schema_version (version) VALUES (0);
+        CREATE TABLE items (id INTEGER PRIMARY KEY, v TEXT);
+        CREATE TABLE "odd ""name" (id INTEGER PRIMARY KEY AUTOINCREMENT);
+        INSERT INTO items (v) VALUES ('a'), (NULL), ('c');
+        INSERT INTO "odd ""name" (id) VALUES (1);
+        UPDATE schema_version SET version = 1;`,
+    };
+    const rebuild = (where: string) => ({
+      version: 2,
+      name: '002-rebuild.sql',
+      sql: `CREATE TABLE items_new (id INTEGER PRIMARY KEY, v TEXT);
+        INSERT INTO items_new SELECT id, v FROM items ${where};
+        DROP TABLE items;
+        ALTER TABLE items_new RENAME TO items;
+        UPDATE schema_version SET version = 2;`,
+    });
+    const seeded = (): BetterSqlite3.Database => {
+      const db = new BetterSqlite3(tmpFile());
+      opened.push(db);
+      runMigrations(db, [base]);
+      return db;
+    };
+    const rows = (db: BetterSqlite3.Database) => db.prepare('SELECT v FROM items ORDER BY id').pluck().all();
+
+    it('rolls back a rebuild that drops a row, naming the table and both counts', () => {
+      const db = seeded();
+      expect(() => runMigrations(db, [base, rebuild('WHERE v IS NOT NULL')])).toThrow(
+        'migration 002-rebuild.sql would lose rows: items had 3 row(s) before and 2 after',
+      );
+      expect(rows(db)).toEqual(['a', null, 'c']);
+      expect(db.prepare('SELECT version FROM schema_version').pluck().get()).toBe(1);
+    });
+
+    it('accepts a rebuild that keeps every row', () => {
+      const db = seeded();
+      expect(runMigrations(db, [base, rebuild('')])).toBe(1);
+      expect(rows(db)).toEqual(['a', null, 'c']);
+    });
+
+    it('accepts a removal declared for that table, and still catches one in another table', () => {
+      const lossy = rebuild('WHERE v IS NOT NULL');
+      expect(runMigrations(seeded(), [base, lossy], { removals: { '002-rebuild.sql': ['items'] } })).toBe(1);
+      const both = { ...lossy, sql: `DROP TABLE "odd ""name"; ${lossy.sql}` };
+      expect(() => runMigrations(seeded(), [base, both], { removals: { '002-rebuild.sql': ['items'] } })).toThrow(
+        /would lose rows: odd "name had 1 row\(s\) before and 0 after$/,
+      );
+    });
+
+    it('names the lost rows rather than the foreign keys they break', () => {
+      const db = seeded();
+      const child = {
+        version: 2,
+        name: '002-child.sql',
+        sql: `CREATE TABLE child (pid INTEGER REFERENCES items(id));
+          INSERT INTO child VALUES (2);
+          UPDATE schema_version SET version = 2;`,
+      };
+      const lossy = { ...rebuild('WHERE v IS NOT NULL'), version: 3, name: '003-rebuild.sql' };
+      expect(() => runMigrations(db, [base, child, lossy])).toThrow(/would lose rows: items/);
+    });
+  });
+
+  it('refuses a database a newer app migrated', () => {
+    const db = new BetterSqlite3(tmpFile());
+    opened.push(db);
+    const init = {
+      version: 1,
+      name: '001.sql',
+      sql: 'CREATE TABLE schema_version (version INTEGER NOT NULL); INSERT INTO schema_version VALUES (1);',
+    };
+    runMigrations(db, [init]);
+    db.exec('UPDATE schema_version SET version = 2');
+    expect(() => runMigrations(db, [init])).toThrow(NewerDatabaseError);
   });
 });

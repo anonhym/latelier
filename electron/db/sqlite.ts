@@ -3,7 +3,15 @@ import fs from 'node:fs';
 import { ensurePrivateDir, ensurePrivateFile } from '../utils/privateFs.ts';
 import BetterSqlite3 from 'better-sqlite3';
 import type { Database } from 'better-sqlite3';
-import { loadMigrations, runMigrations, type Migration } from './migrationRunner.ts';
+import {
+  MIGRATED_BY_KEY,
+  assertNotNewer,
+  loadMigrations,
+  readSchemaVersion,
+  runMigrations,
+  type Migration,
+} from './migrationRunner.ts';
+import { MigrationCopyError, MigrationFailedError, migrationCopyName, parseCopyNames } from './migrationSafety.ts';
 import type { Logger } from '../log.ts';
 
 export const DB_FILENAME = 'latelier.db';
@@ -19,6 +27,10 @@ export interface OpenDatabaseOptions {
   filename?: string;
   /** Receives a warning when the post-migration WAL checkpoint could not finish. */
   log?: Pick<Logger, 'warn'>;
+  /** This app's version, recorded when migrations run so that an older app can name it. */
+  appVersion?: string;
+  /** Called when this open ran migrations: the copies made for them must outlive this boot. */
+  onMigrated?: () => void;
 }
 
 /**
@@ -63,11 +75,15 @@ export function vacuumAndTruncateWal(db: Database, when: string, log?: Pick<Logg
  */
 export const VACUUM_PENDING_KEY = 'db.vacuumPending';
 
-export function markVacuumPending(db: Database): void {
+function setMaintenanceState(db: Database, key: string, value: unknown): void {
   db.prepare(
-    `INSERT INTO app_state (key, value_json, updated_at) VALUES (?, 'true', ?)
+    `INSERT INTO app_state (key, value_json, updated_at) VALUES (?, ?, ?)
      ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
-  ).run(VACUUM_PENDING_KEY, new Date().toISOString());
+  ).run(key, JSON.stringify(value), new Date().toISOString());
+}
+
+export function markVacuumPending(db: Database): void {
+  setMaintenanceState(db, VACUUM_PENDING_KEY, true);
 }
 
 export function isVacuumPending(db: Database): boolean {
@@ -134,6 +150,97 @@ export function adoptLegacyDatabase(userDataDir: string, log: Pick<Logger, 'info
   return DB_FILENAME;
 }
 
+/**
+ * `app_state` key listing the copies made before migrating this database. Only
+ * listed copies are ever deleted: after a failed upgrade the user may start
+ * over with an empty database in the same folder, and that database must not
+ * delete the only copy of the old one.
+ */
+export const MIGRATION_COPIES_KEY = 'db.migrationCopies';
+
+function recordedCopies(db: Database): string[] {
+  const row = db.prepare('SELECT value_json FROM app_state WHERE key = ?').get(MIGRATION_COPIES_KEY) as
+    | { value_json: string }
+    | undefined;
+  return row ? parseCopyNames(row.value_json) : [];
+}
+
+/**
+ * Writes an owner-only copy of the database next to it. Returns the paths of
+ * every recorded copy that exists, oldest first.
+ * It is built under a temporary name and synced (VACUUM INTO does not sync its
+ * output), so a crash never leaves a partial file under the copy's name.
+ */
+function copyBeforeMigrating(db: Database, dbPath: string, version: number): string[] {
+  const dir = path.dirname(dbPath);
+  const recorded = recordedCopies(db);
+  const name = migrationCopyName(
+    path.basename(dbPath),
+    version,
+    (n) => !recorded.includes(n) && fs.existsSync(path.join(dir, n)),
+  );
+  const target = path.join(dir, name);
+  const partial = `${target}.tmp`;
+  const names = [...recorded.filter((n) => n !== name), name];
+  try {
+    fs.rmSync(partial, { force: true });
+    // VACUUM INTO accepts an existing empty file and keeps its mode.
+    ensurePrivateFile(partial);
+    db.prepare('VACUUM INTO ?').run(partial);
+    const fd = fs.openSync(partial, 'r+');
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    // Recorded first: a crash in between leaves a name with no file, which is
+    // harmless, and never a file that nothing would delete.
+    setMaintenanceState(db, MIGRATION_COPIES_KEY, names);
+    fs.renameSync(partial, target);
+  } catch (err) {
+    fs.rmSync(partial, { force: true });
+    throw new MigrationCopyError(err);
+  }
+  return names.map((n) => path.join(dir, n)).filter((file) => fs.existsSync(file));
+}
+
+/**
+ * Deletes the copies made before migrating. Call it once a boot that ran no
+ * migration has succeeded. A copy that cannot be deleted stays recorded, so the
+ * next boot tries again.
+ */
+export function removeMigrationCopies(db: Database, userDataDir: string, log: Pick<Logger, 'info' | 'warn'>): void {
+  try {
+    const names = recordedCopies(db);
+    if (names.length === 0) return;
+    for (const name of names) fs.rmSync(path.join(userDataDir, name), { force: true });
+    db.prepare('DELETE FROM app_state WHERE key = ?').run(MIGRATION_COPIES_KEY);
+    log.info('db', 'removed the copies made before migrating', { names });
+  } catch (err) {
+    log.warn('db', 'could not remove the copies made before migrating', { message: String(err) });
+  }
+}
+
+/**
+ * Checks the version through a read-only connection, because the real one
+ * switches the journal mode and folds the WAL. SQLite still creates side files
+ * for a read-only open, so on refusal the ones that were not there are removed;
+ * a `-wal` that was already there holds the newer app's rows and is kept.
+ */
+function refuseNewerDatabase(dbPath: string, migrations: Migration[]): void {
+  if (!fs.existsSync(dbPath)) return;
+  const created = ['-wal', '-shm'].map((suffix) => dbPath + suffix).filter((file) => !fs.existsSync(file));
+  const probe = new BetterSqlite3(dbPath, { readonly: true });
+  try {
+    assertNotNewer(probe, migrations);
+  } catch (err) {
+    probe.close();
+    for (const file of created) fs.rmSync(file, { force: true });
+    throw err;
+  }
+  probe.close();
+}
+
 export function openDatabase(opts: OpenDatabaseOptions): Database {
   const filename = opts.filename ?? DB_FILENAME;
   ensurePrivateDir(opts.userDataDir);
@@ -144,6 +251,9 @@ export function openDatabase(opts: OpenDatabaseOptions): Database {
   for (const suffix of ['-wal', '-shm']) {
     if (fs.existsSync(dbPath + suffix)) ensurePrivateFile(dbPath + suffix);
   }
+
+  const migrations = opts.migrations ?? loadMigrations();
+  refuseNewerDatabase(dbPath, migrations);
 
   const db = new BetterSqlite3(dbPath);
   db.pragma('journal_mode = WAL');
@@ -157,11 +267,27 @@ export function openDatabase(opts: OpenDatabaseOptions): Database {
   // every still-plaintext row of an upgrade in a file nothing scrubs.
   db.pragma('temp_store = MEMORY');
 
-  const migrations = opts.migrations ?? loadMigrations();
+  // A new database has nothing to copy.
+  const from = readSchemaVersion(db);
+  const copyPaths =
+    from > 0 && migrations.some((m) => m.version > from) ? copyBeforeMigrating(db, dbPath, from) : null;
+  let ran: number;
+  try {
+    const { appVersion } = opts;
+    // With each migration, not after them all: a half-finished upgrade already
+    // needs this version or later to open the database.
+    ran = runMigrations(db, migrations, {
+      onApplied: appVersion === undefined ? undefined : () => setMaintenanceState(db, MIGRATED_BY_KEY, appVersion),
+    });
+  } catch (err) {
+    throw copyPaths === null ? err : new MigrationFailedError(err, copyPaths);
+  }
+
   // An upgrade's migrations may scrub data, so the file is rebuilt after them.
   // A failed VACUUM leaves the marker, so the post-open step retries it. With
   // a logger, neither failure fails the boot: the migrations have committed.
-  if (runMigrations(db, migrations) > 0) {
+  if (ran > 0) {
+    opts.onMigrated?.();
     if (!vacuumAndTruncateWal(db, 'after migrations', opts.log)) {
       try {
         markVacuumPending(db);
@@ -190,7 +316,8 @@ export function resetDatabaseInPlace(db: Database, log: Pick<Logger, 'warn'>): v
   db.transaction(() => {
     db.prepare('DELETE FROM connections').run();
     db.prepare('DELETE FROM connection_families').run();
-    db.prepare('DELETE FROM app_state').run();
+    // The schema and any copy on disk outlive the reset, so their records do too.
+    db.prepare('DELETE FROM app_state WHERE key NOT IN (?, ?)').run(MIGRATED_BY_KEY, MIGRATION_COPIES_KEY);
     markVacuumPending(db);
   })();
   runOwedVacuum(db, 'after the dev reset', log);

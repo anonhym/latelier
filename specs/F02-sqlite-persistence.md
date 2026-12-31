@@ -31,7 +31,7 @@ Provide a single, well-typed, versioned SQLite store for every piece of persiste
   PRAGMA temp_store = MEMORY;  -- VACUUM's temp copy of still-plaintext rows never reaches disk (X21)
   ```
 - On first run the file is created and migrations run to the latest version.
-- On subsequent runs migrations with version > `schema_version.version` run in a transaction.
+- On subsequent runs migrations with version > `schema_version.version` run in a transaction, after a copy of the database is made (§2.2). A database from a newer app is refused (§2.1).
 
 ```ts
 // electron/db/sqlite.ts
@@ -43,6 +43,7 @@ export function openDatabase(userDataDir: string): Database {
   db.pragma('busy_timeout = 5000');
   db.pragma('secure_delete = ON');
   db.pragma('temp_store = MEMORY');
+  // Elided: the newer-database check (§2.1) and the copy (§2.2).
   // VACUUM when an upgrade ran migrations: erases bytes freed before
   // secure_delete was on. Then fold and truncate the WAL.
   if (runMigrations(db) > 0) vacuumAndTruncateWal(db, 'after migrations', log);
@@ -61,6 +62,33 @@ export function openDatabase(userDataDir: string): Database {
   3. For each migration file with number > current, begin transaction, execute SQL, update version, commit.
   4. If any migration throws, rollback that migration and abort startup (log fatal, do not create window).
 - Migration files are **append-only**: once merged they are never edited. Fixes go in a new migration.
+- Foreign keys are off while migrations run, so a `DROP TABLE` in a rebuild does not cascade. A migration that adds foreign-key violations is rolled back.
+
+### 2.1 A database from a newer app
+
+When the stored `schema_version` is above the last bundled migration, the app does not open the database: an older app would find nothing to run and read the newer schema as if it were its own.
+
+- The check uses a read-only connection, before the pragmas. The database and an existing `-wal` are left as they are, and the side files SQLite creates for the check are removed.
+- The app writes its version to `app_state` under `db.migratedBy` inside each migration's transaction, so a half-finished upgrade names it too. The dialog names that version when it is there, says nothing was changed, and tells the user to install that version or later. It does not suggest moving the database aside.
+- Only versions that contain this check are protected. Older ones still open a newer database.
+
+### 2.2 A copy before migrating
+
+- When a migration is pending on a database that already has a `schema_version`, `VACUUM INTO` first writes `<database>.v<version>.bak` next to it, where `<version>` is the version before the upgrade. The copy is owner-only, like the database. It is built as `.tmp`, synced, then renamed.
+- If the copy cannot be written, no migration runs. The dialog asks for free disk space when the disk is full; otherwise it is the general one, because the database may be damaged.
+- If a migration fails, the error names every recorded copy, oldest first, and lists them with the files to move. A retry after a half-finished upgrade starts from a higher version, so its copy gets another name and the first one stays.
+- The names are recorded in `app_state` under `db.migrationCopies`. The first boot that runs no migration deletes the recorded copies once it is ready. A copy that is not recorded in the open database is never deleted: it may be the only copy of a database the user moved aside. For the same reason it is never replaced: the new copy is named `.v<version>-2.bak`, and so on.
+- To go back to a copy: quit, move the database and its `-wal` and `-shm` away, and rename the copy to the database's name.
+
+### 2.3 Row counts
+
+Inside each migration's transaction the runner counts the rows of every table before and after, and rolls back when a table has fewer, naming the table and both counts. A dropped or renamed table counts as empty. A migration that removes rows on purpose lists its file name and tables in `DELIBERATE_REMOVALS` (`electron/db/migrationSafety.ts`). It is a list because merged migrations cannot be edited to carry a marker.
+
+### 2.4 Writing a migration
+
+- Prefer an additive migration: `CREATE TABLE`, `ADD COLUMN`, a new index.
+- Rebuild a table only when nothing additive works, and say why in the spec that needs it.
+- Every new rebuild has a fixture test: a database at the previous version holding every row shape (each Engine, NULLs, encrypted payloads), migrated, then compared column by column. `migration-017-audit-collection-modify.spec.ts` is the model.
 
 ## 3. Schema (migration 001)
 
@@ -275,6 +303,10 @@ Repositories MAY nest transactions safely (`better-sqlite3` uses savepoints).
 - Re-running the app reads the existing DB without running migrations again.
 - Foreign-key cascades: deleting a connection removes its `connection_secrets`, `saved_queries`, `recent_queries`, `workspace_tabs`, `preview_fields`.
 - `PRAGMA foreign_keys` is confirmed `= 1` after open.
+- An app whose last migration is N refuses a database at N+1 with a readable message and changes nothing on disk.
+- A pending migration leaves an owner-only copy beside the database before it runs. The copy is gone after the next successful boot.
+- A migration that drops a row from a rebuilt table is rolled back, with a message naming the table and both counts.
+- A migration that declares a deliberate removal passes the row count check.
 
 ## 9. Test cases
 
@@ -284,7 +316,11 @@ Repositories MAY nest transactions safely (`better-sqlite3` uses savepoints).
   - Idempotent re-run does not throw and does not change version.
   - If a migration SQL contains a syntax error, `runMigrations` throws and `schema_version.version` is unchanged (rollback).
 
+  - A lossy rebuild rolls back; a declared removal passes, and a loss in another table still does not.
+- **migration-safety.spec.ts**: lost-row comparison, stored records, and the text of the "failed to start" dialog.
+
 ### Integration (Vitest + temp file)
+- **migration-copy.spec.ts**: the copy's life across boots, a failed and a half-finished upgrade, a copy that cannot be written or deleted, and the refusal of a newer database after a clean quit and after a crash.
 - **sqlite-bootstrap.spec.ts**
   - Creates DB at a temp path, closes, reopens: tables exist.
   - WAL mode active (`PRAGMA journal_mode` returns `wal`).
@@ -295,3 +331,6 @@ Repositories MAY nest transactions safely (`better-sqlite3` uses savepoints).
   - Insert a connection + secret + saved query + recent + tab + preview_fields.
   - Delete connection.
   - Assert all dependent rows gone.
+
+### E2E
+- **migration-copy.e2e.ts**: the built app leaves a copy after an upgrade and removes it on the next start.

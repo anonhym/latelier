@@ -19,7 +19,8 @@ import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import type { Database } from 'better-sqlite3';
-import { openDatabase, closeDatabase, truncateWal, adoptLegacyDatabase, resetDatabaseInPlace, DB_FILENAME } from './db/sqlite.ts';
+import { openFailureText } from './db/migrationSafety.ts';
+import { openDatabase, closeDatabase, truncateWal, adoptLegacyDatabase, resetDatabaseInPlace, removeMigrationCopies, DB_FILENAME } from './db/sqlite.ts';
 import { AppStateRepo } from './db/repositories/AppStateRepo.ts';
 import { AppStateService } from './services/AppStateService.ts';
 import { SecretsVault, type SafeStorageLike } from './secrets/SecretsVault.ts';
@@ -137,7 +138,6 @@ import {
   type RunningWork,
   type UnsavedWorkStore,
 } from './quitGuard.ts';
-import { PrivateModeError } from './utils/privateFs.ts';
 import { createRouter } from './ipc/router.ts';
 import { senderCheck } from './ipc/senderGuard.ts';
 import { makeAppLocationCheck } from './security/appLocation.ts';
@@ -803,24 +803,22 @@ app.whenReady().then(() => {
   }
 
   // 1. DB + migrations
+  let migrated = false;
   try {
     dbFilename = adoptLegacyDatabase(userDataDir, log);
-    db = openDatabase({ userDataDir, filename: dbFilename, log });
+    db = openDatabase({
+      userDataDir,
+      filename: dbFilename,
+      log,
+      appVersion: app.getVersion(),
+      onMigrated: () => {
+        migrated = true;
+      },
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     log.error('boot', 'db open failed', { message });
-    dialog.showErrorBox(
-      "L'Atelier failed to start",
-      // Moving the DB aside does not fix a permissions problem on a healthy one.
-      // Move, not delete: this path also catches errors on a healthy database
-      // (a migration that rolled back, a lock held past busy_timeout), which a
-      // later start or release can open again. The side files are named too: a
-      // `-wal` left behind on its own is replayed onto the fresh, empty database
-      // created in its place.
-      err instanceof PrivateModeError
-        ? `Could not open the database.\n\n${message}`
-        : `Could not open the database.\n\n${message}\n\nIf this keeps happening, quit L'Atelier and move these files together to a safe place, then start it again with a new, empty database. Keep the moved files: they hold your connections.\n${['', '-wal', '-shm'].map((s) => `${userDataDir}/${dbFilename}${s}`).join('\n')}`,
-    );
+    dialog.showErrorBox("L'Atelier failed to start", openFailureText(err, userDataDir, dbFilename));
     app.exit(1);
     return;
   }
@@ -1257,4 +1255,7 @@ app.whenReady().then(() => {
   registerDevResetShortcut();
 
   log.info('boot', 'ready');
+  // Only now, and not on the boot that migrated: the copies are the way back
+  // until the migrated data has carried a whole boot.
+  if (!migrated) removeMigrationCopies(db, userDataDir, log);
 }).catch((err: unknown) => reportFatalAndExit('Boot failed', err));
