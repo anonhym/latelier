@@ -82,7 +82,7 @@ export function isMaxTimeMSExpired(err: unknown): boolean {
  * user disconnected while it ran. A write among them may have landed, which
  * only NETWORK tells the renderer.
  */
-const CONNECTION_LOST: ReadonlySet<string> = new Set([
+const CONNECTION_LOST: ReadonlySet<string | undefined> = new Set([
   'MongoNetworkError',
   'MongoNetworkTimeoutError',
   'MongoClientClosedError',
@@ -116,7 +116,7 @@ export function classifyMongoOpError(
   // A bulk write (`insertMany`, `bulkWrite`) rethrows a lost connection as a
   // `MongoBulkWriteError`, which keeps the driver's own error here.
   const thrownName = e.name === 'MongoBulkWriteError' ? e.errorResponse?.name : e.name;
-  if (thrownName !== undefined && CONNECTION_LOST.has(thrownName)) {
+  if (CONNECTION_LOST.has(thrownName)) {
     // The batch in flight may have landed, so a count of zero is not "nothing
     // was inserted": leave it out rather than report it.
     return new SystemError('NETWORK', msg, extraDetails?.insertedCount === 0 ? undefined : withExtra());

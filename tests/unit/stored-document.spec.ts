@@ -1,6 +1,7 @@
 import { BSON, BSONRegExp, Double, Int32, Long, ObjectId, Timestamp, serialize } from 'bson';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { SystemError } from '../../electron/errors';
 import {
   asStored,
   documentFrom,
@@ -40,7 +41,9 @@ describe('documentFrom', () => {
 
   it('refuses a value nothing the driver writes can produce', () => {
     // { v: undefined } in BSON's old undefined type.
-    expect(() => documentFrom(Buffer.from('0800000006760000', 'hex'))).toThrow('This document holds a value that cannot be written back exactly.');
+    expect(() => documentFrom(Buffer.from('0800000006760000', 'hex'))).toThrow(
+      new SystemError('INTERNAL', 'This document holds a value that cannot be written back exactly.'),
+    );
   });
 
   it('reads a view into a larger buffer', () => {

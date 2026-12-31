@@ -534,13 +534,16 @@ export class DocumentService {
     // A read-back that fails, or a document missing from it, drops the whole
     // capture rather than storing a partial one the ceiling was meant to
     // prevent.
-    const ids = preImages.map((d) => idOf(documentFrom(d)));
-    const found = await boundEveryBatch(
-      coll.find({ _id: { $in: ids } } as Document, { ...RAW_BSON, ...captureBounds }),
-      captureBounds,
-    )
-      .toArray()
-      .catch((err: unknown) => this.captureFailed(err));
+    let found: Document[] | null;
+    try {
+      const ids = preImages.map((d) => idOf(documentFrom(d)));
+      found = await boundEveryBatch(
+        coll.find({ _id: { $in: ids } } as Document, { ...RAW_BSON, ...captureBounds }),
+        captureBounds,
+      ).toArray();
+    } catch (err) {
+      found = this.captureFailed(err);
+    }
     if (!found) return counts;
     // `_id` is immutable, so pre- and post-image carry the exact same stored
     // bytes — a type-exact key, not `String(_id)`, which collides a

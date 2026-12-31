@@ -173,6 +173,38 @@ describe('Undo of documents that text and JS objects cannot hold', () => {
     });
   });
 
+  // The driver reads a date outside JavaScript's range as an Invalid Date, and
+  // cannot write it back. That costs the Operation its Undo, never its result.
+  describe.each([
+    ['a field', { _id: new Int32(1), d: 'x' }, { $set: { d: { $toDate: Long.fromNumber(9e15) } } }],
+    ['the _id', { _id: new Int32(1) }, { $set: { _id: { $toDate: Long.fromNumber(9e15) } } }],
+  ])('with an out-of-range date in %s', (_name, doc, stage) => {
+    beforeEach(async () => {
+      await client.db(dbName).collection('seed').insertOne(doc as Document);
+      await client.db(dbName).collection('seed').aggregate([stage, { $out: 'c' }]).toArray();
+    });
+
+    it('updateMany reports what it updated, without an Undo', async () => {
+      const input = { ...ns(), filterJson: '{}', updateJson: '{"$set":{"z":1}}' };
+      const { confirmToken } = await docs.confirmUpdateMany(input);
+      const result = await docs.updateMany({ ...input, confirmToken });
+      expect(result).toEqual({ matchedCount: 1, modifiedCount: 1 });
+      expect(audit.record(IPC_CHANNELS.docUpdateMany, input, { ok: true, data: result }, Date.now(), 1)).toBeNull();
+      expect(await coll().countDocuments({ z: 1 })).toBe(1);
+    });
+
+    it('updateOne and deleteOne report what they did, without an Undo', async () => {
+      const update = { ...ns(), filterJson: '{"z":null}', updateJson: '{"$set":{"z":1}}' };
+      const updated = await docs.updateOne(update);
+      expect(updated).toEqual({ matchedCount: 1, modifiedCount: 1 });
+      expect(audit.record(IPC_CHANNELS.docUpdateOne, update, { ok: true, data: updated }, Date.now(), 1)).toBeNull();
+      const del = { ...ns(), filterJson: '{"z":1}' };
+      const deleted = await docs.deleteOne(del);
+      expect(deleted).toEqual({ deletedCount: 1 });
+      expect(audit.record(IPC_CHANNELS.docDeleteOne, del, { ok: true, data: deleted }, Date.now(), 1)).toBeNull();
+    });
+  });
+
   it('keeps a timestamp the user set apart from one the server filled in', async () => {
     const result = await docs.insertMany({ ...ns(), docsJson: '[{"_id":1,"at":{"$timestamp":{"t":5,"i":1}}}]' });
     await coll().updateOne({}, { $set: { at: new Timestamp({ t: 6, i: 1 }) } });

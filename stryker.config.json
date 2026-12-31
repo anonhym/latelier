@@ -127,6 +127,7 @@
     "electron/ipc/envelope.ts",
     "electron/ipc/auditChannels.ts",
     "electron/mongo/undo.ts",
+    "electron/mongo/storedDocument.ts",
     "electron/mongo/importParse.ts",
     "electron/mongo/csvImport.ts",
     "src/utils/auditUndo.ts",
