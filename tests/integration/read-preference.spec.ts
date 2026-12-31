@@ -13,6 +13,7 @@ import { SecretsVault } from '../../electron/secrets/SecretsVault';
 import { createSafeStorageMock } from '../helpers/safeStorageMock';
 import { createTempDb, createTempCipher, type TempDb } from '../helpers/db';
 import { uriToHostPort, makeConnection, makeReader } from '../helpers/mongo';
+import { retryPortInUse } from '../helpers/startMongoMemoryServer';
 
 // Two members, each profiling its own reads: which profile holds a command says
 // which member the real driver sent it to.
@@ -54,10 +55,12 @@ describe('which member a count or distinct reads on a Connection set to secondar
   beforeAll(async () => {
     // The second member neither votes nor stands for election, so the primary
     // cannot change under the test.
-    replSet = await MongoMemoryReplSet.create({
-      replSet: { count: 2 },
-      instanceOpts: [{}, { replicaMemberConfig: { priority: 0, votes: 0 } }],
-    });
+    replSet = await retryPortInUse(() =>
+      MongoMemoryReplSet.create({
+        replSet: { count: 2 },
+        instanceOpts: [{}, { replicaMemberConfig: { priority: 0, votes: 0 } }],
+      }),
+    );
     const hosts = replSet.servers.map((s) => uriToHostPort(s.getUri()));
     const members = await Promise.all(
       hosts.map((h) => MongoClient.connect(`mongodb://${h.host}:${h.port}/?directConnection=true`)),
