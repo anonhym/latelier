@@ -34,8 +34,8 @@ function mount(proposals: AgentProposal[], reviewing: string | null = null) {
   const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(async () => {}), onReview: vi.fn(), reviewsInPlace: (item) => item.proposal.id !== 'p-elsewhere', onOpenQuery: vi.fn() };
   render(
     <NeedsYouList
-      items={needsYouItems(null, NOW, proposals, [])}
-      later={laterItems(proposals, NOW, [])}
+      items={needsYouItems(null, NOW, undefined, proposals, [])}
+      later={laterItems(proposals, NOW, undefined, [])}
       handlers={handlers}
       reviewing={reviewing}
     />,
@@ -150,7 +150,7 @@ describe('Needs you, grouped by Connection', () => {
     const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(async () => {}), onReview: vi.fn(), reviewsInPlace: () => true, onOpenQuery: vi.fn() };
     render(
       <NeedsYouList
-        items={needsYouItems({ connectionRequests: requests }, NOW, proposals, [])}
+        items={needsYouItems({ connectionRequests: requests }, NOW, undefined, proposals, [])}
         later={[]}
         handlers={handlers}
       />,
@@ -284,8 +284,8 @@ describe('Needs you, Notes', () => {
     const more = { noteProposals, unreviewedNotes: opts.unreviewed ?? [] };
     render(
       <NeedsYouList
-        items={needsYouItems(null, NOW, opts.proposals ?? [], [], more)}
-        later={laterItems(opts.proposals ?? [], NOW, [], noteProposals)}
+        items={needsYouItems(null, NOW, undefined, opts.proposals ?? [], [], more)}
+        later={laterItems(opts.proposals ?? [], NOW, undefined, [], noteProposals)}
         handlers={handlers}
       />,
     );
@@ -394,7 +394,7 @@ describe('Needs you: a Query request (X30 §20.2)', () => {
     const declineQueryRequest = vi.fn(async () => ({ ok: true as const }));
     installAtelierMock({ agentProposals: { list: async () => [] }, agentAccess: { openQueryRequest, declineQueryRequest, ...agentAccess } });
     const handlers: NeedsYouHandlers = { onOpenConnection: vi.fn(), onNotNow: vi.fn(async () => {}), onReview: vi.fn(), reviewsInPlace: () => true, onOpenQuery: vi.fn() };
-    render(<NeedsYouList items={needsYouItems({ connectionRequests: [], queryRequests: [request] }, NOW, [], [])} later={[]} handlers={handlers} reviewing={null} />);
+    render(<NeedsYouList items={needsYouItems({ connectionRequests: [], queryRequests: [request] }, NOW, undefined, [], [])} later={[]} handlers={handlers} reviewing={null} />);
     return { handlers, openQueryRequest, declineQueryRequest };
   }
 

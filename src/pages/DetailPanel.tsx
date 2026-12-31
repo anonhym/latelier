@@ -19,10 +19,11 @@ import { RolesTab } from './RolesTab';
 import { MonitorTab } from './MonitorTab';
 import { CreateCollectionDrawer } from './Workspace/CreateCollectionDrawer';
 import { useTroubleshooting } from '../troubleshooting/TroubleshootingContext';
-import { relativeTime } from '../utils/relativeTime';
+import { exactTime, relativeTime } from '../utils/relativeTime';
 import { ownGet } from '../utils/ownProperty';
 import { humanBytes } from '../utils/humanBytes';
 import { ShareMarker } from '../features/agentAccess/ShareMarker';
+import { useTimeZone } from '../state/timeZone';
 
 const TABS = ['Overview', 'Monitor', 'Collections', 'Users', 'Roles'] as const;
 type Tab = typeof TABS[number];
@@ -75,6 +76,7 @@ function OverviewTab({ conn, runtime }: {
   conn: ConnectionSummary;
   runtime: ConnectionRuntime;
 }) {
+  const timeZone = useTimeZone();
   const T = themeVars;
   const help = useTroubleshooting();
   const [info, setInfo] = React.useState<ServerInfo | null>(null);
@@ -211,7 +213,7 @@ function OverviewTab({ conn, runtime }: {
         display: 'flex', alignItems: 'center', marginBottom: 12, gap: themeVars.gapSm,
       }}>
         <span style={{ fontSize: T.fsXs, color: T.textMuted }}>
-          {lastLoadedAt ? `Updated ${new Date(lastLoadedAt).toLocaleTimeString()}` : 'Never refreshed'}
+          {lastLoadedAt ? `Updated ${new Date(lastLoadedAt).toLocaleTimeString(undefined, { timeZone })}` : 'Never refreshed'}
         </span>
         {stale && (
           <span style={{
@@ -289,6 +291,7 @@ function CollectionsTab({ conn, runtime }: {
   conn: ConnectionSummary;
   runtime: ConnectionRuntime;
 }) {
+  const timeZone = useTimeZone();
   const T = themeVars;
   const navigate = useNavigate();
   const [dbs, setDbs] = React.useState<DbInfo[] | null>(null);
@@ -513,7 +516,7 @@ function CollectionsTab({ conn, runtime }: {
                             </Table.Td>
                             <Table.Td>{c.sizeBytes === undefined ? '—' : humanBytes(c.sizeBytes)}</Table.Td>
                             <Table.Td>{c.indexCount ?? '—'}</Table.Td>
-                            <Table.Td>{relativeTime(c.lastModified, '—')}</Table.Td>
+                            <Table.Td title={exactTime(c.lastModified, timeZone)}>{relativeTime(c.lastModified, timeZone, '—')}</Table.Td>
                             <Table.Td>
                               <Button size="compact-xs" variant="subtle" leftSection={I.open} onClick={() => {
                                 void api.conn.touchUsed(conn.id);

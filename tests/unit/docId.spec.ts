@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   getDocId,
   getDocIdText,
+  getShownDocIdText,
   getDocIdCopyText,
   getFullDocId,
   buildIdFilter,
@@ -20,12 +21,12 @@ const isInlineEditable = (value: unknown, fieldPath: string) =>
 describe('getDocId', () => {
   it('shows an ObjectId as an ellipsis and its last 8 hex digits', () => {
     const doc = { _id: { $oid: '507f1f77bcf86cd799439011' } };
-    expect(getDocId(doc)).toBe('…99439011');
+    expect(getDocId(doc, undefined)).toBe('…99439011');
   });
 
   it('returns "(no _id)" when _id is missing or null', () => {
-    expect(getDocId({})).toBe('(no _id)');
-    expect(getDocId({ _id: null })).toBe('(no _id)');
+    expect(getDocId({}, undefined)).toBe('(no _id)');
+    expect(getDocId({ _id: null }, undefined)).toBe('(no _id)');
   });
 
   // W06 §8.4 — the id reads like the Table cell does, never as its EJSON wrapper.
@@ -34,29 +35,29 @@ describe('getDocId', () => {
     ['Int64', { $numberLong: '9007199254740993' }, '900719925474…'],
     ['Decimal128', { $numberDecimal: '1.5' }, '1.5'],
     ['Double', { $numberDouble: '2.5' }, '2.5'],
-    ['Date', { $date: '2025-01-31T10:00:00.000Z' }, '2025-01-31T1…'],
+    ['Date', { $date: '2025-01-31T10:00:00.000Z' }, '2025-01-31 1…'],
     ['string', 'abc123', 'abc123'],
     ['number', 42, '42'],
   ])('shows a %s _id as its display text', (_name, id, expected) => {
-    expect(getDocId({ _id: id })).toBe(expected);
+    expect(getDocId({ _id: id }, 'UTC')).toBe(expected);
   });
 
   it('cuts a long string _id to 12 characters and an ellipsis', () => {
     const id = 'a-primitive-id-well-past-twelve-characters-long';
-    expect(getDocId({ _id: id })).toBe('a-primitive-…');
+    expect(getDocId({ _id: id }, undefined)).toBe('a-primitive-…');
   });
 
   it('keeps a 12 character _id whole', () => {
-    expect(getDocId({ _id: 'abcdefghijkl' })).toBe('abcdefghijkl');
+    expect(getDocId({ _id: 'abcdefghijkl' }, undefined)).toBe('abcdefghijkl');
   });
 
   it('shows an object or array _id by its size, not its JSON', () => {
-    expect(getDocId({ _id: { a: 1, b: 2 } })).toBe('{2}');
-    expect(getDocId({ _id: [1, 2, 3] })).toBe('[3]');
+    expect(getDocId({ _id: { a: 1, b: 2 } }, undefined)).toBe('{2}');
+    expect(getDocId({ _id: [1, 2, 3] }, undefined)).toBe('[3]');
   });
 
   it('falls back to the display text for non-record input', () => {
-    expect(getDocId('this string is much longer than twelve characters')).toBe('this string …');
+    expect(getDocId('this string is much longer than twelve characters', undefined)).toBe('this string …');
   });
 });
 
@@ -254,5 +255,19 @@ describe('stripIdForDuplicate', () => {
     // not just theoretical.
     const doc = { _id: { $oid: 'not-a-valid-hex-string' }, name: 'x' };
     expect(stripIdForDuplicate(doc)).toBe('{}');
+  });
+});
+
+describe('the id of a document whose _id is a date', () => {
+  const doc = { _id: { $date: '2026-11-18T03:01:24.000Z' } };
+
+  it('is shown in the zone, short and whole', () => {
+    expect(getDocId(doc, 'America/New_York')).toBe('2026-11-17 2…');
+    expect(getShownDocIdText(doc, 'America/New_York')).toBe('2026-11-17 22:01:24 EST');
+  });
+
+  it('is copied and filtered on in UTC', () => {
+    expect(getDocIdText(doc)).toBe('2026-11-18T03:01:24.000Z');
+    expect(getDocIdCopyText(doc, 'readable')).toContain('2026-11-18T03:01:24.000Z');
   });
 });

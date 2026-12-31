@@ -33,6 +33,7 @@ const names: AgentsPageNames = {
     { id: 's3', tokenId: 't2', tokenName: 'cursor-work', clientName: null, folder: null, startedAt: AT_0912 },
   ],
   now: NOW,
+  timeZone: undefined,
 };
 
 describe('folderLastSegment', () => {
@@ -106,6 +107,12 @@ describe('agentsTabLabel and agentsBreadcrumb', () => {
     expect(agentsTabLabel({ kind: 'session', sessionId: 'gone', agentName: 'desktop', where: 'shop-api', startedAt: at(9, 12, 27) }, names)).toBe(
       'Agents · desktop · shop-api · today 09:12',
     );
+  });
+
+  it('writes that start in the zone dates are shown in', () => {
+    const page = { kind: 'session', sessionId: 'gone', agentName: 'desktop', where: 'shop-api', startedAt: '2026-10-05T03:01:00.000Z' } as const;
+    expect(labels(agentsPageCrumbs(page, { ...names, timeZone: 'America/New_York' }))).toEqual(['desktop', 'shop-api · Oct 4 23:01']);
+    expect(labels(agentsPageCrumbs(page, { ...names, timeZone: 'Asia/Kolkata' }))).toEqual(['desktop', 'shop-api · Oct 5 08:31']);
   });
 });
 

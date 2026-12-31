@@ -1,4 +1,5 @@
-import { isRecord, toDisplayValue } from '../../../utils/displayValue';
+import type { TimeZone } from '../../../utils/dateTime';
+import { isRecord, shownText, toDisplayValue } from '../../../utils/displayValue';
 import { ejsonParse, ejsonStringify, ejsonStringifyReadable } from '../../../utils/ejson';
 import { formatDocsForCopy, type CopyFormat } from '../../../utils/copyFormat';
 import type { Kind } from '../documentFieldTypes';
@@ -14,6 +15,12 @@ export function getDocIdText(doc: unknown): string {
   const id = doc._id;
   if (id === null || id === undefined) return '(no _id)';
   return toDisplayValue(id).display;
+}
+
+/** `getDocIdText` as shown on screen: a date `_id` reads in `timeZone`, as its Table cell does. */
+export function getShownDocIdText(doc: unknown, timeZone: TimeZone): string {
+  const id = isRecord(doc) ? doc._id : doc;
+  return id === null || id === undefined ? getDocIdText(doc) : shownText(toDisplayValue(id), timeZone);
 }
 
 /**
@@ -39,8 +46,8 @@ export function getDocIdCopyText(doc: unknown, format: CopyFormat): string {
  * Expansion state (`state.expandedRows`) is keyed by `getFullDocId`, not this
  * short form, so changing how a row is *labelled* never moves a persisted key.
  */
-export function getDocId(doc: unknown): string {
-  const text = getDocIdText(doc);
+export function getDocId(doc: unknown, timeZone: TimeZone): string {
+  const text = getShownDocIdText(doc, timeZone);
   const id = isRecord(doc) ? doc._id : undefined;
   if (toDisplayValue(id).type === 'objectid') return `…${text.slice(-8)}`;
   return text.length > ID_CUT ? `${text.slice(0, ID_CUT)}…` : text;

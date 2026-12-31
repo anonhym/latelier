@@ -11,7 +11,7 @@ import { ejsonStringify } from '../../../utils/ejson';
 import { docKey } from '../../../utils/displayValue';
 import { tokenizeJson, type Token, type TokenKind } from '../../../utils/jsonHighlight';
 import { copyToClipboard } from '../../../utils/clipboard';
-import { COPY_ACTION_LABELS, formatDocsForCopy, toMongoshLiteral } from '../../../utils/copyFormat';
+import { COPY_ACTION_LABELS, formatDocsForCopy, toShownMongosh } from '../../../utils/copyFormat';
 import { anchorForRow, anchorFromRect, isContextMenuKey, isDeleteKey, isEditKey } from '../../../utils/contextMenuKey';
 import { useRovingFocus } from '../../../hooks/useRovingFocus';
 import { useCollectionWorkspace } from '../context';
@@ -26,6 +26,8 @@ import { useScrollMemory } from './useScrollMemory';
 import { useCopyFormat } from './useCopyFormat';
 import { hiddenFieldNames, projectionHider, redactHidden, type FieldHider } from '../projection';
 import { copyShortcutOf } from './copyShortcut';
+import type { TimeZone } from '../../../utils/dateTime';
+import { useTimeZone } from '../../../state/timeZone';
 
 interface JsonViewProps {
   documents: unknown[];
@@ -95,10 +97,10 @@ function buildJsonTree(tokens: Token[]): JsonNode[] {
 // The text a card renders. The card and the menu's Expand/Collapse all both
 // read group ids off this one string, so they always agree on which `{`/`[`
 // an id names.
-function cardJsonText(doc: unknown, hide: FieldHider | null, canonical: boolean): string {
+function cardJsonText(doc: unknown, hide: FieldHider | null, canonical: boolean, timeZone: TimeZone): string {
   const visible = redactHidden(doc, hide);
   try {
-    return canonical ? ejsonStringify(visible, 2) : toMongoshLiteral(visible);
+    return canonical ? ejsonStringify(visible, 2) : toShownMongosh(visible, timeZone);
   } catch {
     return JSON.stringify(visible, null, 2);
   }
@@ -319,12 +321,13 @@ function DocCard({
   onOpenRowMenu,
 }: DocCardProps) {
   const { state, meta } = useCollectionWorkspace();
+  const timeZone = useTimeZone();
   const isView = !!meta.isView;
   const canonical = state.jsonDisplay === 'canonical';
   const buttonTabIndex = isTabStop ? undefined : -1;
   const [copyFormat] = useCopyFormat();
   const copyLabel = COPY_ACTION_LABELS[copyFormat];
-  const json = React.useMemo(() => cardJsonText(doc, hide, canonical), [doc, hide, canonical]);
+  const json = React.useMemo(() => cardJsonText(doc, hide, canonical, timeZone), [doc, hide, canonical, timeZone]);
 
   // The card's actions show on hover, on focus within it and on the active
   // card (W06 §8.11), and stay for a selected one. Hidden by opacity alone, so
@@ -401,7 +404,7 @@ function DocCard({
       >
         <SelectToggle
           selected={isSelected}
-          docLabel={getDocId(doc)}
+          docLabel={getDocId(doc, timeZone)}
           onToggle={() => onToggle(idx)}
           tabIndex={buttonTabIndex}
         />
@@ -415,7 +418,7 @@ function DocCard({
               onCopy(doc, idx);
             }}
             tabIndex={buttonTabIndex}
-            aria-label={`${copyLabel} for document ${getDocId(doc)}`}
+            aria-label={`${copyLabel} for document ${getDocId(doc, timeZone)}`}
           >
             {isCopied ? I.check : I.copy}
           </ActionIcon>
@@ -430,7 +433,7 @@ function DocCard({
               onEdit(doc);
             }}
             tabIndex={buttonTabIndex}
-            aria-label={`${isView ? 'View' : 'Edit'} document ${getDocId(doc)}`}
+            aria-label={`${isView ? 'View' : 'Edit'} document ${getDocId(doc, timeZone)}`}
           >
             {I.edit}
           </ActionIcon>
@@ -448,7 +451,7 @@ function DocCard({
               });
             }}
             tabIndex={buttonTabIndex}
-            aria-label={`More actions for document ${getDocId(doc)}`}
+            aria-label={`More actions for document ${getDocId(doc, timeZone)}`}
           >
             {I.more}
           </ActionIcon>
@@ -531,6 +534,7 @@ function JsonRow({
 
 export function JsonView({ documents }: JsonViewProps) {
   const { state, actions, meta } = useCollectionWorkspace();
+  const timeZone = useTimeZone();
   const onEditDoc = actions.openEdit;
   const onDeleteDoc = actions.openDelete;
   const canDelete = !meta.isView && !meta.isReadOnly;
@@ -586,14 +590,14 @@ export function JsonView({ documents }: JsonViewProps) {
       const idx = documents.indexOf(doc);
       if (idx < 0) return;
       const prefix = `${docKey(doc, idx)}:`;
-      const ids = folded ? nestedFoldableIds(cardJsonText(doc, hide, canonical), !canonical) : [];
+      const ids = folded ? nestedFoldableIds(cardJsonText(doc, hide, canonical, timeZone), !canonical) : [];
       setCollapsedKeys((prev) => {
         const next = new Set([...prev].filter((k) => !k.startsWith(prefix)));
         for (const id of ids) next.add(`${prefix}${id}`);
         return next;
       });
     },
-    [documents, hide, canonical],
+    [documents, hide, canonical, timeZone],
   );
   const handleExpandAll = React.useCallback((doc: unknown) => setDocFolded(doc, false), [setDocFolded]);
   const handleCollapseAll = React.useCallback((doc: unknown) => setDocFolded(doc, true), [setDocFolded]);

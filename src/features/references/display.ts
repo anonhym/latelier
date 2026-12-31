@@ -1,5 +1,6 @@
 import type { ReferenceRule } from '@shared/types';
-import { toDisplayValue } from '../../utils/displayValue';
+import type { TimeZone } from '../../utils/dateTime';
+import { shownText, toDisplayValue } from '../../utils/displayValue';
 
 /** Unique per push so re-clicking the same ref still stacks. */
 export function makeFrameId(rule: ReferenceRule): string {
@@ -25,11 +26,13 @@ export function isSameReferenceTarget(
 
 /**
  * Expand `{field.path}` placeholders in a display template against a resolved
- * (EJSON-encoded) document. Missing paths render as empty.
+ * (EJSON-encoded) document. Missing paths render as empty,
+ * dates in `timeZone`.
  */
 export function renderDisplayTemplate(
   template: string,
   doc: Record<string, unknown>,
+  timeZone: TimeZone,
 ): string {
   return template.replace(/\{([^{}]+)\}/g, (_, path: string) => {
     const parts = path.split('.');
@@ -48,7 +51,7 @@ export function renderDisplayTemplate(
       if (dv.type === 'object' || dv.type === 'array' || dv.type === 'binary') {
         return JSON.stringify(current);
       }
-      return dv.display;
+      return shownText(dv, timeZone);
     }
     return String(current);
   });

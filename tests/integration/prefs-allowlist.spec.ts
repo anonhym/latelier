@@ -22,6 +22,7 @@ const ROUND_TRIPS: Array<[string, unknown]> = [
   ['ui.workspace.defaultView', 'Table'],
   ['ui.workspace.copyFormat', 'canonical'],
   ['ui.editor.fontSize', 16],
+  ['ui.timeZone', 'Asia/Tokyo'],
   ['ui.workspace.leftWidth', 240],
   ['ui.workspace.refDrawerWidth', 320],
   ['ui.workspace.innerHSplit', 61.5],

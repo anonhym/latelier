@@ -10,7 +10,7 @@ import { useRovingFocus } from '../../../hooks/useRovingFocus';
 import { ContextMenu } from '../../../components/ContextMenu';
 import { anchorForRow, anchorFromRect, isContextMenuKey, isDeleteKey, isEditKey } from '../../../utils/contextMenuKey';
 import { I } from '../../../icons';
-import { isRecord, toDisplayValue, valueToClipboardText } from '../../../utils/displayValue';
+import { isRecord, shownText, toDisplayValue, valueToClipboardText } from '../../../utils/displayValue';
 import type { ReferenceRule } from '@shared/types';
 import { ownGet } from '../../../utils/ownProperty';
 import { useCollectionWorkspace } from '../context';
@@ -35,6 +35,7 @@ import { useResultCopyOrigin } from './useResultCopyOrigin';
 import { useDeepPaths } from './useDeepPaths';
 import { summaryPairs } from '../../../features/rowSummary/rowSummaryDraft';
 import { useRowSummary } from '../../../features/rowSummary/useRowSummary';
+import { useTimeZone } from '../../../state/timeZone';
 
 interface TreeViewProps {
   documents: unknown[];
@@ -81,6 +82,7 @@ const CollapsedRowPreview = React.memo(function CollapsedRowPreview({
   doc,
   previewFields,
 }: CollapsedRowPreviewProps) {
+  const timeZone = useTimeZone();
   const preview = React.useMemo(
     () => getPreviewFields(doc, previewFields),
     [doc, previewFields],
@@ -105,7 +107,10 @@ const CollapsedRowPreview = React.memo(function CollapsedRowPreview({
         const rendered =
           dv.type === 'string'
             ? `"${truncatePreviewValue(dv.display)}"`
-            : truncatePreviewValue(dv.display);
+            : dv.type === 'date'
+              ? // Never cut: the zone is at the end.
+                shownText(dv, timeZone)
+              : truncatePreviewValue(dv.display);
         return (
           <span
             key={field}
@@ -235,9 +240,10 @@ function DocRowImpl({
 }: RowComponentProps<DocRowProps>) {
   const { meta, actions: { openEdit } } = useCollectionWorkspace();
   const isView = !!meta.isView;
+  const timeZone = useTimeZone();
   const doc = documents[index];
   const docId = getFullDocId(doc);
-  const shortId = getDocId(doc);
+  const shortId = getDocId(doc, timeZone);
   const isExpanded = !!ownGet(expandedRows, docId);
   // Stable identity per (doc, hidden set), so the field tree keeps its memo.
   const shownDoc = React.useMemo(() => redactHidden(doc, hide) as Record<string, unknown>, [doc, hide]);
@@ -332,7 +338,7 @@ function DocRowImpl({
       >
         <SelectToggle
           selected={isSelected}
-          docLabel={getDocId(doc)}
+          docLabel={getDocId(doc, timeZone)}
           tabIndex={buttonTabIndex}
           onToggle={() => {
             onToggleSelect(index);

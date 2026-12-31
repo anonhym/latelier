@@ -43,6 +43,8 @@
     "src/pages/Workspace/helperLine.ts",
     "src/pages/Workspace/kindChange.ts",
     "src/pages/Workspace/objectIdDate.ts",
+    "src/utils/dateTime.ts",
+    "src/utils/relativeTime.ts",
     "src/pages/Workspace/listPaste.ts",
     "src/pages/Workspace/fieldTypeSplit.ts",
     "src/pages/Workspace/mixedField.ts",

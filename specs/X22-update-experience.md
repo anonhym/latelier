@@ -121,7 +121,7 @@ There is a new rail entry under Maintenance, `SettingsSection` value `'about'`. 
 
 | State | Card |
 |---|---|
-| `ready` | Accent card: "Version 0.20.0 is ready to install" · "Downloaded today at 14:02." (read from `downloadedAt`) · **Restart now**. |
+| `ready` | Accent card: "Version 0.20.0 is ready to install" · "Downloaded today at 14:02." (read from `downloadedAt`, in the chosen time zone, [X01 §9](./X01-theme-window-state.md)) · **Restart now**. |
 | `up-to-date` | Check icon: "You're up to date" · "0.19.1 is the latest version. Checked just now." |
 | `checking` | Spinner: "Checking for updates…". The button is disabled. |
 | `downloading` | "Downloading 0.20.0", a 42% bar, and "Keep working; you'll be offered a restart when it's done." |

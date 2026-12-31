@@ -10,7 +10,7 @@ import { useRovingFocus } from '../../../hooks/useRovingFocus';
 import { ContextMenu } from '../../../components/ContextMenu';
 import { isContextMenuKey, isDeleteKey, isEditKey, anchorForRow, anchorFromRect } from '../../../utils/contextMenuKey';
 import { I } from '../../../icons';
-import { isRecord, toDisplayValue, valueToClipboardText } from '../../../utils/displayValue';
+import { isRecord, shownText, toDisplayValue, valueToClipboardText } from '../../../utils/displayValue';
 import { ownGet, ownSet } from '../../../utils/ownProperty';
 import { copyToClipboard } from '../../../utils/clipboard';
 import {
@@ -58,6 +58,7 @@ import {
 import { projectedOutFields, projectionHider, projectionPathHider, redactHidden, type FieldHider } from '../projection';
 import { rememberedOrder, tabKnownFields } from '../fieldsList';
 import { projectionPatch, toggleProjectionField } from '../projectionWriter';
+import { useTimeZone } from '../../../state/timeZone';
 
 interface TableViewProps {
   documents: unknown[];
@@ -209,7 +210,7 @@ function TableCell({
 }: TableCellProps) {
   const { actions, meta } = useCollectionWorkspace();
   const dv = toDisplayValue(value);
-  const display = dv.display;
+  const display = shownText(dv, useTimeZone());
   const draggable = value !== undefined;
   const [hovered, setHovered] = React.useState(false);
   const [expandOpen, setExpandOpen] = React.useState(false);
@@ -572,7 +573,7 @@ function TableCell({
               flexShrink: 1,
             }}
           >
-            {String(display)}
+            {display}
           </span>
           <ReferenceChip
             rule={rule}
@@ -583,7 +584,7 @@ function TableCell({
           />
         </span>
       ) : (
-        String(display)
+        display
       )}
 
       {/* W18 §8 — inline single-field edit: hover-revealed pencil turns the
@@ -659,7 +660,8 @@ function TableCell({
           stopPropagation, and pointer-events are off until hovered). */}
       {draggable && !editing && (
         <FullValuePopover
-          display={String(display)}
+          display={display}
+          copyText={dv.display}
           isString={dv.type === 'string'}
           fieldPath={fieldPath}
           typeLabel={dv.type}
@@ -796,6 +798,7 @@ function TableRowImpl({
   detailLeft,
   detailWidth,
 }: RowComponentProps<TableRowProps>) {
+  const timeZone = useTimeZone();
   const { meta, actions: { openEdit } } = useCollectionWorkspace();
   const isView = !!meta.isView;
   const doc = documents[index];
@@ -903,7 +906,7 @@ function TableRowImpl({
         >
           <SelectToggle
             selected={isSelected}
-            docLabel={getDocId(doc)}
+            docLabel={getDocId(doc, timeZone)}
             onToggle={() => onToggleSelect(index)}
             tabIndex={buttonTabIndex}
           />
@@ -1032,7 +1035,7 @@ function TableRowImpl({
                   onEditDoc(doc);
                 }}
                 tabIndex={buttonTabIndex}
-                aria-label={`${isView ? 'View' : 'Edit'} document ${getDocId(doc)}`}
+                aria-label={`${isView ? 'View' : 'Edit'} document ${getDocId(doc, timeZone)}`}
               >
                 {I.edit}
               </ActionIcon>
@@ -1054,7 +1057,7 @@ function TableRowImpl({
                   });
                 }}
                 tabIndex={buttonTabIndex}
-                aria-label={`More actions for document ${getDocId(doc)}`}
+                aria-label={`More actions for document ${getDocId(doc, timeZone)}`}
               >
                 {I.more}
               </ActionIcon>

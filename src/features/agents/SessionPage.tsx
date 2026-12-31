@@ -17,6 +17,7 @@ import { useAgentTokenActions } from './useAgentTokenActions';
 import { dismissRequests } from './dismissRequests';
 import { useSessionReached, useStoredSession } from './useActivity';
 import { useNow } from './useNow';
+import { useTimeZone } from '../../state/timeZone';
 
 const T = themeVars;
 
@@ -110,6 +111,7 @@ const when = dayAndClock;
  */
 export function SessionPage({ page, state, openConnection, onOpenQuery, onNavigate, view, onViewChange }: SessionPageProps) {
   const now = useNow();
+  const timeZone = useTimeZone();
   const live = state.sessions.find((s) => s.id === page.sessionId) ?? null;
   // A session that ends while shown is read again from the stored sessions;
   // the row read while it was live stays on screen meanwhile. So is a session
@@ -152,8 +154,8 @@ export function SessionPage({ page, state, openConnection, onOpenQuery, onNaviga
 
   const proposals = useOpenProposals().list;
   const noteProposals = useOpenNoteProposals().list;
-  const items = forSession(needsYouItems(state, now, proposals, state.sessions, { noteProposals }), page.sessionId);
-  const later = forSession(laterItems(proposals, now, state.sessions, noteProposals), page.sessionId);
+  const items = forSession(needsYouItems(state, now, timeZone, proposals, state.sessions, { noteProposals }), page.sessionId);
+  const later = forSession(laterItems(proposals, now, timeZone, state.sessions, noteProposals), page.sessionId);
   const [reviewing, setReviewing] = React.useState<string | null>(page.proposalId ?? null);
   const [outcome, setOutcome] = React.useState<AgentCallOutcomeFilter>(view?.filters?.outcome ?? 'all');
   React.useEffect(() => onViewChange?.({ filters: { outcome } }), [outcome, onViewChange]);
@@ -230,8 +232,8 @@ export function SessionPage({ page, state, openConnection, onOpenQuery, onNaviga
               label="Session"
               value={
                 <span data-testid="session-when">
-                  {shortId(known.id)} · connected {when(known.startedAt, now)} ·{' '}
-                  {known.endedAt ? `ended ${when(known.endedAt, now)} · ${endReasonWords(known.endReason)}` : 'live'}
+                  {shortId(known.id)} · connected {when(known.startedAt, now, timeZone)} ·{' '}
+                  {known.endedAt ? `ended ${when(known.endedAt, now, timeZone)} · ${endReasonWords(known.endReason)}` : 'live'}
                 </span>
               }
               note={null}

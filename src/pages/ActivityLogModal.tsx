@@ -2,6 +2,7 @@ import React from 'react';
 import { Button, Group, Modal, Stack, Table, Text } from '@mantine/core';
 import { clearActivity, getActivity, subscribeActivity } from '../theme/activityLog';
 import { useDialogFocusReturn } from '../hooks/useDialogFocusReturn';
+import { useTimeZone } from '../state/timeZone';
 
 interface ActivityLogModalProps {
   onClose: () => void;
@@ -15,6 +16,7 @@ const LEVEL_LABEL = { error: 'Error', warning: 'Warning' } as const;
  */
 export function ActivityLogModal({ onClose }: ActivityLogModalProps) {
   const close = useDialogFocusReturn(onClose);
+  const timeZone = useTimeZone();
   const entries = React.useSyncExternalStore(subscribeActivity, getActivity);
   const closeRef = React.useRef<HTMLButtonElement>(null);
   // Clear disables itself, which would drop focus to <body>; Close is the
@@ -44,7 +46,7 @@ export function ActivityLogModal({ onClose }: ActivityLogModalProps) {
             <Table.Tbody>
               {entries.map((e) => (
                 <Table.Tr key={e.id}>
-                  <Table.Td>{new Date(e.at).toLocaleTimeString()}</Table.Td>
+                  <Table.Td>{new Date(e.at).toLocaleTimeString(undefined, { timeZone })}</Table.Td>
                   <Table.Td>
                     <Text size="sm" c={e.level === 'error' ? 'red' : 'orange'}>
                       {LEVEL_LABEL[e.level]}

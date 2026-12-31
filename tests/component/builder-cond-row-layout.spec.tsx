@@ -6,6 +6,7 @@ import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock
 import type { CollectionTabState, WorkspaceTab } from '@shared/types';
 import type { IpcApi } from '@shared/ipc';
 import { pickValueType, removeCondition } from '../helpers/condRow';
+import { showDatesIn } from '../helpers/timeZone';
 
 const now = '2026-08-02T12:00:00.000Z';
 
@@ -152,7 +153,8 @@ describe('condition row, two lines', () => {
 
   it('a date keeps its preview, as a line under the box', async () => {
     mountWith(makeState({ queryRaw: '{"d":{"$gte":{"$date":"2026-01-01T00:00:00.000Z"}}}' }));
-    const preview = await screen.findByText('ISODate("2026-01-01T00:00:00.000Z")');
+    await showDatesIn('UTC');
+    const preview = await screen.findByText('2026-01-01 00:00:00 UTC');
     expect(box()?.contains(preview)).toBe(false);
   });
 

@@ -12,7 +12,7 @@ import { notifyReferenceRulesChanged } from './familyChanged';
 import { notifyRowSummaryChanged } from '../rowSummary/useRowSummary';
 import { notify } from '../../theme/notifications';
 import { tlsWarning } from '../../utils/hostLocality';
-import { relativeTime } from '../../utils/relativeTime';
+import { exactTime, relativeTime } from '../../utils/relativeTime';
 import { useRovingHighlight } from '../../hooks/useRovingHighlight';
 import { STATUS_PRESENTATION, matchesConnectionQuery } from './connectionStatus';
 import { RowActionIcon } from './RowActionIcon';
@@ -26,6 +26,7 @@ import { plural } from './familyCopy';
 import { FamilyView } from './FamilyView';
 import { ApplyFamilyExportDialog } from './ApplyFamilyExportDialog';
 import type { Connection, ConnectionFamily, ConnectionSummary } from '@shared/types';
+import { useTimeZone } from '../../state/timeZone';
 
 // the header row is built from this list (rather than each `Table.Th`
 // hand-written) so the empty-state row's and the detail row's `colSpan` —
@@ -305,6 +306,7 @@ export function ConnectionExpandedTable({
   tabCountFor,
   onDeleteMany,
 }: ConnectionExpandedTableProps) {
+  const timeZone = useTimeZone();
   const T = themeVars;
   const baseId = React.useId();
   const rowId = (connectionId: string) => `${baseId}-row-${connectionId}`;
@@ -550,7 +552,9 @@ export function ConnectionExpandedTable({
               <span style={{ color: T.textMuted }}>{presentation.label}</span>
             </div>
           </Table.Td>
-          <Table.Td style={{ color: T.textMuted, whiteSpace: 'nowrap' }}>{relativeTime(c.lastUsedAt, 'Never')}</Table.Td>
+          <Table.Td style={{ color: T.textMuted, whiteSpace: 'nowrap' }} title={exactTime(c.lastUsedAt, timeZone)}>
+            {relativeTime(c.lastUsedAt, timeZone, 'Never')}
+          </Table.Td>
           {/* Connect, Pin and the row's `⋯` render here, on the selected
               row only, matching the popover's own "act on the highlighted
               row" grammar. `stopPropagation` on every click is

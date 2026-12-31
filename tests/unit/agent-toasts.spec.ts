@@ -59,7 +59,7 @@ const queryRequest = (id: string, over: Partial<AgentQueryRequest> = {}): AgentQ
 });
 
 const items = (requests: AgentConnectionRequest[], proposals = [] as ReturnType<typeof proposal>[], queries: AgentQueryRequest[] = []): NeedsYouItem[] =>
-  needsYouItems({ connectionRequests: requests, queryRequests: queries }, NOW, proposals, []);
+  needsYouItems({ connectionRequests: requests, queryRequests: queries }, NOW, undefined, proposals, []);
 
 const step = (prev: ToastState, list: NeedsYouItem[], over: { needsYouVisible?: boolean; proposalsLoaded?: boolean } = {}) =>
   stepToasts(prev, { items: list, needsYouVisible: over.needsYouVisible ?? false, proposalsLoaded: over.proposalsLoaded ?? true });
@@ -354,7 +354,7 @@ describe('hideRequestToasts', () => {
 
 describe('Note Proposal toasts', () => {
   const notes = (...ids: string[]) =>
-    needsYouItems(null, NOW, [], [], { noteProposals: ids.map((id, i) => noteProposal({ id, createdAt: at(i + 1) })) });
+    needsYouItems(null, NOW, undefined, [], [], { noteProposals: ids.map((id, i) => noteProposal({ id, createdAt: at(i + 1) })) });
   const stepNotes = (prev: ToastState, list: NeedsYouItem[], over: { notesLoaded?: boolean; needsYouVisible?: boolean } = {}) =>
     stepToasts(prev, { items: list, needsYouVisible: over.needsYouVisible ?? false, proposalsLoaded: true, noteProposalsLoaded: over.notesLoaded });
 
@@ -391,7 +391,7 @@ describe('Note Proposal toasts', () => {
 
   it('never toasts an Unreviewed group, nor keeps it as seen', () => {
     const base = stepNotes(INITIAL_TOASTS, []);
-    const list = needsYouItems(null, NOW, [], [], { unreviewedNotes: [unreviewedNote()] });
+    const list = needsYouItems(null, NOW, undefined, [], [], { unreviewedNotes: [unreviewedNote()] });
     const s = stepNotes(base, list);
     expect(s.open).toEqual([]);
     expect(s.seen.size).toBe(0);
@@ -407,7 +407,7 @@ describe('Note Proposal toasts', () => {
   });
 
   it('folds each Agent apart, so a lone Agent keeps its own toast beside another\'s fold', () => {
-    const list = needsYouItems(null, NOW, [], [], {
+    const list = needsYouItems(null, NOW, undefined, [], [], {
       noteProposals: [
         noteProposal({ id: 'a', tokenId: 'tA', tokenName: 'alpha', createdAt: at(1) }),
         noteProposal({ id: 'b', tokenId: 'tB', tokenName: 'beta', createdAt: at(2) }),
@@ -428,7 +428,7 @@ describe('Note Proposal toasts', () => {
     expect(noteProposalFoldTitle(4, 'laptop-claude')).toBe('4 Note Proposals from laptop-claude');
     const list = [
       ...items([request('s1')]),
-      ...needsYouItems(null, NOW, [], [], {
+      ...needsYouItems(null, NOW, undefined, [], [], {
         noteProposals: [
           noteProposal({ id: 'a', tokenId: 'tA', createdAt: at(1) }),
           noteProposal({ id: 'b', tokenId: 'tB', createdAt: at(2) }),
@@ -451,7 +451,7 @@ describe('Query request and Note Proposal toasts together', () => {
       [],
       ['q1', 'q2', 'q3', 'q4'].map((id, i) => queryRequest(id, { createdAt: at(i + 1) })),
     ),
-    ...needsYouItems(null, NOW, [], [], { noteProposals: [noteProposal({ id: 'n1', createdAt: at(6) }), noteProposal({ id: 'n2', createdAt: at(7) })] }),
+    ...needsYouItems(null, NOW, undefined, [], [], { noteProposals: [noteProposal({ id: 'n1', createdAt: at(6) }), noteProposal({ id: 'n2', createdAt: at(7) })] }),
   ];
   const stepBoth = (prev: ToastState, list: NeedsYouItem[]) => stepToasts(prev, { items: list, needsYouVisible: false, proposalsLoaded: true, noteProposalsLoaded: true });
 

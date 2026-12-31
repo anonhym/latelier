@@ -886,8 +886,8 @@ Shipped: the value editor follows the row's type and operator.
 - A boolean with a comparison operator is a true / false choice. A blank value
   shows as false, and nothing is written until one is picked.
 - A date with a comparison operator keeps its text input and adds a "Pick
-  date" button. It opens a popover holding a date-and-time input in local
-  time and the presets Now, Start of today, 7 days ago, 30 days ago and Start
+  date" button. It opens a popover holding a date-and-time input in
+  the chosen time zone ([X01 §9](./X01-theme-window-state.md)) and the presets Now, Start of today, 7 days ago, 30 days ago and Start
   of this month.
   - The input works to the minute, so an edit made there drops the value's
     seconds and milliseconds.

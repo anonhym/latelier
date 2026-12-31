@@ -111,21 +111,21 @@ describe('formatDownloaded', () => {
   const now = new Date(2026, 10, 16, 18, 30).getTime();
 
   it('says today, yesterday, or the date, with a two-digit local clock', () => {
-    expect(formatDownloaded(at(2026, 10, 16, 14, 2), now)).toBe('today at 14:02');
-    expect(formatDownloaded(at(2026, 10, 16, 9, 5), now)).toBe('today at 09:05');
-    expect(formatDownloaded(at(2026, 10, 15, 23, 59), now)).toBe('yesterday at 23:59');
-    expect(formatDownloaded(at(2026, 10, 12, 9, 30), now)).toBe('on 12 Nov 2026 at 09:30');
+    expect(formatDownloaded(at(2026, 10, 16, 14, 2), now, undefined)).toBe('today at 14:02');
+    expect(formatDownloaded(at(2026, 10, 16, 9, 5), now, undefined)).toBe('today at 09:05');
+    expect(formatDownloaded(at(2026, 10, 15, 23, 59), now, undefined)).toBe('yesterday at 23:59');
+    expect(formatDownloaded(at(2026, 10, 12, 9, 30), now, undefined)).toBe('on 12 Nov 2026 at 09:30');
   });
 
   it('names every month', () => {
     const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     names.forEach((name, month) => {
-      expect(formatDownloaded(at(2026, month, 1, 8, 0), new Date(2027, 5, 1).getTime())).toBe(`on 1 ${name} 2026 at 08:00`);
+      expect(formatDownloaded(at(2026, month, 1, 8, 0), new Date(2027, 5, 1).getTime(), undefined)).toBe(`on 1 ${name} 2026 at 08:00`);
     });
   });
 
   it('is null for a timestamp that does not parse', () => {
-    expect(formatDownloaded('nope', now)).toBeNull();
+    expect(formatDownloaded('nope', now, undefined)).toBeNull();
   });
 });
 
@@ -142,7 +142,7 @@ describe('clampPercent', () => {
 });
 
 describe('statusCard', () => {
-  const card = (s: UpdateState) => statusCard(s, '0.19.1', NOW);
+  const card = (s: UpdateState) => statusCard(s, '0.19.1', NOW, undefined);
 
   it('has no card for idle and off', () => {
     expect(card({ status: 'idle' })).toBeNull();
@@ -150,7 +150,7 @@ describe('statusCard', () => {
   });
 
   it('ready: an accent card with Restart now', () => {
-    const c = statusCard(ready, '0.19.1', NOW);
+    const c = statusCard(ready, '0.19.1', NOW, undefined);
     expect(c).toMatchObject({
       tone: 'accent',
       title: 'Version 0.20.0 is ready to install',
@@ -159,7 +159,7 @@ describe('statusCard', () => {
       spinner: false,
     });
     // From downloadedAt (2 min ago), not lastCheckedAt (5 min ago): the clock time tells them apart.
-    expect(c?.detail).toBe(`Downloaded ${formatDownloaded(ago(2 * MIN), NOW)}.`);
+    expect(c?.detail).toBe(`Downloaded ${formatDownloaded(ago(2 * MIN), NOW, undefined)}.`);
   });
 
   it('ready with an unreadable timestamp drops the detail', () => {

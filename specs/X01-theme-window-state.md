@@ -1,6 +1,6 @@
 # X01 — Theme & window state persistence
 
-> **Status: Implemented.** §1–§8 shipped; theme changes arrive on `prefs:theme-event`, not on the `prefs:watch` channel named here.
+> **Status: Implemented.** §1–§9 shipped; theme changes arrive on `prefs:theme-event`, not on the `prefs:watch` channel named here.
 
 ## Purpose
 
@@ -26,6 +26,7 @@ Move theme preference and window geometry from renderer-only `localStorage` (cur
 | `window.maximized`    | `boolean`                                                 |
 | `ui.showSystemDbs`    | `boolean`                                                 |
 | `agg.instrumentation` | `'facet' \| 'separate' \| 'off'` (A04)                   |
+| `ui.timeZone`         | `'local'` or an IANA zone name (§9)                      |
 
 ## 2. Service
 
@@ -141,3 +142,64 @@ On first start after upgrade, if `localStorage['ml-theme']` exists, migrate it t
 
 - **Component**: the title bar renders no theme control; the palette's `Dark mode` toggle flips the theme.
 - **E2E** (`theme-persistence`): unchanged, through Settings.
+
+## 9. Amendment — the time zone dates are shown in
+
+> **Implemented.**
+
+Every date and time the app shows for reading is written in one zone, picked in Settings → Appearance → **Time zone**. The first choice, and the default, is `Local (current)`: the machine's own zone, whichever it is that day. The others are `UTC` and every IANA zone the running build knows, under its current name (`Asia/Kolkata`, not `Asia/Calcutta`). The list can be searched by typing.
+
+### The preference
+
+- Key `ui.timeZone`, read and written with `api.prefs`; `'local'` or an IANA name. Unset means `'local'`.
+- One renderer store (`src/state/timeZone.ts`) holds it. Each component that writes a date reads the store itself, so a change re-renders every date on screen at once, with no reload and no query run again.
+- A pick applies at once. When it cannot be saved, the previous zone comes back and a toast says why.
+- A stored name this build does not know is logged and read as `Local (current)`.
+
+### The formatter
+
+`src/utils/dateTime.ts` writes the standard form and does every zone calculation. The zone is a required argument of each function; undefined is the machine's zone.
+
+- The standard form is `2026-11-18 08:01:24 EST`: date, 24-hour time and the zone's short name at that moment. Milliseconds follow the seconds only when they are not zero, so two different dates never read the same.
+- A date outside the years 1 to 9999, or on the first or last day of them, is written as its UTC ISO text.
+- Lists that already had their own style keep it (`Nov 25`, `today at 14:02`, the machine locale's short date) and take only the zone from here.
+
+### What follows the zone
+
+- Query Builder: the line under a date value, the creation date under an ObjectId, the date picker's input, and the `Start of today` and `Start of this month` presets ([W04](./W04-query-builder-pane.md), [W15](./W15-query-composition.md)).
+- Results: Table cells, Tree and field-tree values, the full-value popover's text, a row's visible id when `_id` is a date, and `ISODate("…")` in the JSON view's shell form ([W06](./W06-result-views.md)).
+- Aggregation results: a Table or Tree cell that is itself a date.
+- The Document Editor's hint under a date field ([W18](./W18-document-editor.md)).
+- The ids listed before a delete, when `_id` is a date.
+- References: the drawer's fields and trail, the hover preview, and the display template's dates.
+- Lists and logs: Indexes, Monitor, collection details, saved queries, the activity and audit logs, Agents mode, and the time an update was downloaded.
+- Relative times ("3d ago") in the connections table, collection details, History, an Agent's page and a Proposal carry the exact date and time as a tooltip; everywhere, past five weeks the date they turn into is the zone's.
+
+### What stays UTC
+
+The setting changes text on screen and nothing else. These stay UTC, whatever the zone:
+
+- stored documents, what is sent to MongoDB, and saved queries;
+- anything copied, dragged into a filter, picked from a suggestion or exported;
+- EJSON text: the JSON view's `Canonical EJSON`, aggregation and script JSON, the View document dialog and the Document Editor's JSON;
+- the text typed in a date field or a filter's date value, the changes the Document Editor lists from it, and the suggestions offered for it.
+
+Text selected on screen and copied with the system's own Copy is what is shown, zone included. Shell form is the one such text meant to be run again, so there a date carries its offset, `ISODate("2026-11-18T08:01:24.000-05:00")`, which names the same instant.
+
+### Clock changes
+
+A time picked in the date picker is a time in the zone. One the clocks skip moves forward by the gap; one they repeat is the first of the two.
+
+### Acceptance criteria
+
+- Settings → Appearance has a `Time zone` control that shows `Local (current)` until another is picked, and lists `UTC` and the IANA zones.
+- Picking a zone rewrites the dates already on screen without a reload, and survives a relaunch.
+- A failed save puts the previous zone back and shows an error.
+- Each surface under "What follows the zone" shows its dates in the picked zone.
+- Copying, dragging, picking a suggestion and exporting give the same text in every zone.
+
+### Test cases
+
+- **Unit**: the formatter on both sides of both clock changes, in a half-hour zone, with milliseconds, at the ends of the readable years and for an unknown zone; text with an offset reads back as the same instant, and a picked time as the same minute, for random dates and zones.
+- **Unit**: the preference key takes a string and refuses anything else.
+- **Component**: the store (stored zone, unknown zone, failed save, a pick made before the stored value arrives); the Settings control; for each surface, the date in one zone, then in another after a switch while mounted, with copies unchanged.

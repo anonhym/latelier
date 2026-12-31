@@ -67,7 +67,7 @@ describe('needsYouCount', () => {
 
 describe('groupNeedsYou', () => {
   const group = (requests: AgentConnectionRequest[], proposals = [] as ReturnType<typeof proposal>[]) =>
-    groupNeedsYou(needsYouItems({ connectionRequests: requests }, NOW, proposals, []));
+    groupNeedsYou(needsYouItems({ connectionRequests: requests }, NOW, undefined, proposals, []));
 
   it('makes one group of the sessions asking for a Connection, newest request first inside it', () => {
     const [only, ...rest] = group([
@@ -118,14 +118,14 @@ describe('groupNeedsYou', () => {
   });
 
   it('does not change the items it was given', () => {
-    const items = needsYouItems({ connectionRequests: [request({ sessionId: 's1' }), request({ sessionId: 's2' })] }, NOW, [], []);
+    const items = needsYouItems({ connectionRequests: [request({ sessionId: 's1' }), request({ sessionId: 's2' })] }, NOW, undefined, [], []);
     const before = items.map((i) => i.key);
     groupNeedsYou(items);
     expect(items.map((i) => i.key)).toEqual(before);
   });
 
   it('groups only what forSession kept, so a session page never lists another session\'s request', () => {
-    const items = needsYouItems({ connectionRequests: [request({ sessionId: 's1' }), request({ sessionId: 's2' })] }, NOW, [], []);
+    const items = needsYouItems({ connectionRequests: [request({ sessionId: 's1' }), request({ sessionId: 's2' })] }, NOW, undefined, [], []);
     const [mine] = groupNeedsYou(forSession(items, 's1'));
     expect(mine?.kind === 'connection-group' && mine.requests.map((r) => r.sessionId)).toEqual(['s1']);
   });
@@ -136,6 +136,7 @@ describe('needsYouItems', () => {
     const items = needsYouItems(
       { connectionRequests: [request({ sessionId: 's-old', lastAt: minutesAgo(9) }), request({ sessionId: 's-new', lastAt: minutesAgo(1) })] },
       NOW,
+      undefined,
       [proposal({ id: 'mid', createdAt: minutesAgo(5) }), proposal({ id: 'later', status: 'later', createdAt: minutesAgo(0) })],
       [],
     );
@@ -144,18 +145,18 @@ describe('needsYouItems', () => {
 
   it('breaks a tie in time by key, so the order never flickers', () => {
     const at = minutesAgo(4);
-    const items = needsYouItems(null, NOW, [proposal({ id: 'b', createdAt: at }), proposal({ id: 'a', createdAt: at })], []);
+    const items = needsYouItems(null, NOW, undefined, [proposal({ id: 'b', createdAt: at }), proposal({ id: 'a', createdAt: at })], []);
     expect(items.map((i) => i.key)).toEqual(['proposal:a', 'proposal:b']);
   });
 
   it('orders a tie by key in code-unit order', () => {
     const at = minutesAgo(4);
-    const items = needsYouItems(null, NOW, [proposal({ id: 'a', createdAt: at }), proposal({ id: 'B', createdAt: at })], []);
+    const items = needsYouItems(null, NOW, undefined, [proposal({ id: 'a', createdAt: at }), proposal({ id: 'B', createdAt: at })], []);
     expect(items.map((i) => i.key)).toEqual(['proposal:B', 'proposal:a']);
   });
 
   it('builds a Proposal item: who, the pair, the session Review opens, and its meta', () => {
-    const [item] = needsYouItems(null, NOW, [proposal({ createdAt: minutesAgo(2), backers: [backer(), backer({ tokenId: 't2', sessionId: 's2' })] })], [
+    const [item] = needsYouItems(null, NOW, undefined, [proposal({ createdAt: minutesAgo(2), backers: [backer(), backer({ tokenId: 't2', sessionId: 's2' })] })], [
       { id: 's1', folder: '~/Projects/shop-api' },
     ]);
     expect(item).toMatchObject({
@@ -172,23 +173,23 @@ describe('needsYouItems', () => {
   });
 
   it('leaves out of the meta what was not reported or is not known', () => {
-    const item = proposalItem(proposal({ createdAt: minutesAgo(2), backers: [backer({ clientName: null, sessionId: null })] }), NOW, [
+    const item = proposalItem(proposal({ createdAt: minutesAgo(2), backers: [backer({ clientName: null, sessionId: null })] }), NOW, undefined, [
       { id: 's1', folder: '~/x' },
     ]);
     expect(item?.meta).toBe('2m ago');
     // An ended session's folder is not in the live list.
-    expect(proposalItem(proposal({ createdAt: minutesAgo(2) }), NOW, [])?.meta).toBe('claude-code · 2m ago');
-    expect(proposalItem(proposal({ createdAt: minutesAgo(2), backers: [] }), NOW, [])?.meta).toBe('2m ago');
+    expect(proposalItem(proposal({ createdAt: minutesAgo(2) }), NOW, undefined, [])?.meta).toBe('claude-code · 2m ago');
+    expect(proposalItem(proposal({ createdAt: minutesAgo(2), backers: [] }), NOW, undefined, [])?.meta).toBe('2m ago');
     // Another session's folder is not this one's.
-    expect(proposalItem(proposal({ createdAt: minutesAgo(2) }), NOW, [{ id: 's9', folder: '~/elsewhere' }])?.meta).toBe('claude-code · 2m ago');
+    expect(proposalItem(proposal({ createdAt: minutesAgo(2) }), NOW, undefined, [{ id: 's9', folder: '~/elsewhere' }])?.meta).toBe('claude-code · 2m ago');
   });
 
   it('makes no item of a decided Proposal', () => {
     for (const status of ['accepted', 'declined', 'expired', 'obsolete'] as const) {
-      expect(proposalItem(proposal({ status }), NOW, [])).toBeNull();
+      expect(proposalItem(proposal({ status }), NOW, undefined, [])).toBeNull();
     }
-    expect(proposalItem(proposal({ status: 'later' }), NOW, [])?.status).toBe('later');
-    expect(proposalItem(proposal({ status: 'pending' }), NOW, [])?.status).toBe('pending');
+    expect(proposalItem(proposal({ status: 'later' }), NOW, undefined, [])?.status).toBe('later');
+    expect(proposalItem(proposal({ status: 'pending' }), NOW, undefined, [])?.status).toBe('pending');
   });
 });
 
@@ -202,6 +203,7 @@ describe('laterItems', () => {
         proposal({ id: 'd', status: 'declined' }),
       ],
       NOW,
+      undefined,
       [{ id: 's1', folder: '~/Projects/shop-api' }],
     );
     expect(items[0]?.meta).toContain('~/Projects/shop-api');
@@ -217,7 +219,7 @@ describe('Query requests (X30 §20)', () => {
   });
 
   it('builds an item: who asks, a find or an aggregation, on which namespace, and its meta', () => {
-    const [item] = needsYouItems({ connectionRequests: [], queryRequests: [queryRequest()] }, NOW, [], []);
+    const [item] = needsYouItems({ connectionRequests: [], queryRequests: [queryRequest()] }, NOW, undefined, [], []);
     expect(item).toEqual({
       kind: 'query-request',
       key: 'query:q1',
@@ -234,25 +236,25 @@ describe('Query requests (X30 §20)', () => {
   });
 
   it('names an Agent whose name is empty "An Agent" too', () => {
-    const [item] = needsYouItems({ connectionRequests: [], queryRequests: [queryRequest({ tokenName: '' })] }, NOW, [], []);
+    const [item] = needsYouItems({ connectionRequests: [], queryRequests: [queryRequest({ tokenName: '' })] }, NOW, undefined, [], []);
     expect(item).toMatchObject({ agent: 'An Agent' });
   });
 
   it('names an Agent with no name "An Agent", and leaves unknown parts out of the meta', () => {
-    const [item] = needsYouItems({ connectionRequests: [], queryRequests: [queryRequest({ tokenName: null, clientName: null, folder: null })] }, NOW, [], []);
+    const [item] = needsYouItems({ connectionRequests: [], queryRequests: [queryRequest({ tokenName: null, clientName: null, folder: null })] }, NOW, undefined, [], []);
     expect(item).toMatchObject({ agent: 'An Agent', meta: '1m ago' });
   });
 
   it('merges with the other items newest first, and never groups', () => {
     const state = { connectionRequests: [request()], queryRequests: [queryRequest({ id: 'old', createdAt: minutesAgo(9) }), queryRequest({ id: 'new', createdAt: minutesAgo(0) })] };
-    const items = needsYouItems(state, NOW, [], []);
+    const items = needsYouItems(state, NOW, undefined, [], []);
     expect(items.map((i) => i.key)).toEqual(['query:new', 's1\u0000c-shop', 'query:old']);
     expect(groupNeedsYou(items).map((i) => i.kind)).toEqual(['query-request', 'connection-group', 'query-request']);
   });
 
   it("belongs to the session that filed it", () => {
     const state = { connectionRequests: [], queryRequests: [queryRequest({ id: 'a' }), queryRequest({ id: 'b', sessionId: 's2' })] };
-    expect(forSession(needsYouItems(state, NOW, [], []), 's2').map((i) => i.key)).toEqual(['query:b']);
+    expect(forSession(needsYouItems(state, NOW, undefined, [], []), 's2').map((i) => i.key)).toEqual(['query:b']);
   });
 });
 
@@ -261,6 +263,7 @@ describe('forSession', () => {
     const items = needsYouItems(
       { connectionRequests: [request({ sessionId: 's1' }), request({ sessionId: 's2', connectionId: 'c2' })] },
       NOW,
+      undefined,
       [
         proposal({ id: 'mine', backers: [backer({ sessionId: 's9' }), backer({ tokenId: 't2', sessionId: 's1' })] }),
         proposal({ id: 'theirs', backers: [backer({ sessionId: 's2' })] }),
@@ -276,6 +279,7 @@ describe('requestLabel', () => {
     const [a, b] = needsYouItems(
       { connectionRequests: [request({ sessionId: '0123456789abcdef' }), request({ sessionId: 'fedcba9876543210' })] },
       NOW,
+      undefined,
       [],
       [],
     );
@@ -302,7 +306,7 @@ describe('Note Proposals and Unreviewed Notes in Needs you', () => {
   });
 
   it('describes a Note Proposal: who, where, how many lines wait and when', () => {
-    const [item] = needsYouItems(null, NOW, [], [{ id: 's1', folder: '~/shop' }], {
+    const [item] = needsYouItems(null, NOW, undefined, [], [{ id: 's1', folder: '~/shop' }], {
       noteProposals: [
         noteProposal({ createdAt: minutesAgo(2), lines: [noteLine({ field: 'a' }), noteLine({ field: 'b' }), noteLine({ field: 'c', status: 'obsolete' }), noteLine({ field: 'd', status: 'declined' })] }),
       ],
@@ -320,20 +324,21 @@ describe('Note Proposals and Unreviewed Notes in Needs you', () => {
   });
 
   it('names a Database proposal by its database, and an Agent without a name "An Agent"', () => {
-    const [item] = needsYouItems(null, NOW, [], [], { noteProposals: [noteProposal({ collection: '', tokenName: null, clientName: null, createdAt: minutesAgo(1) })] });
+    const [item] = needsYouItems(null, NOW, undefined, [], [], { noteProposals: [noteProposal({ collection: '', tokenName: null, clientName: null, createdAt: minutesAgo(1) })] });
     expect(item).toMatchObject({ target: 'shop', agent: 'An Agent', meta: '1m ago' });
   });
 
   it('lists only pending Note Proposals among the items, and the later ones under Not now', () => {
     const notes = [noteProposal({ id: 'p' }), noteProposal({ id: 'l', status: 'later' }), noteProposal({ id: 'd', status: 'decided' })];
-    expect(needsYouItems(null, NOW, [], [], { noteProposals: notes }).map((i) => i.key)).toEqual(['note-proposal:p']);
-    expect(laterItems([], NOW, [], notes).map((i) => [i.kind, i.key])).toEqual([['note-proposal', 'note-proposal:l']]);
+    expect(needsYouItems(null, NOW, undefined, [], [], { noteProposals: notes }).map((i) => i.key)).toEqual(['note-proposal:p']);
+    expect(laterItems([], NOW, undefined, [], notes).map((i) => [i.kind, i.key])).toEqual([['note-proposal', 'note-proposal:l']]);
   });
 
   it('merges later Proposals and later Note Proposals newest first', () => {
     const later = laterItems(
       [proposal({ id: 'old', status: 'later', createdAt: minutesAgo(30) })],
       NOW,
+      undefined,
       [],
       [noteProposal({ id: 'new', status: 'later', createdAt: minutesAgo(5) })],
     );
@@ -346,7 +351,7 @@ describe('Note Proposals and Unreviewed Notes in Needs you', () => {
       unreviewedNote({ id: '2', authorTokenId: 't1', authorName: 'laptop-claude', updatedAt: minutesAgo(10) }),
       unreviewedNote({ id: '3', authorTokenId: 't2', authorName: null, updatedAt: minutesAgo(15) }),
     ];
-    const items = needsYouItems(null, NOW, [], [], { unreviewedNotes: notes });
+    const items = needsYouItems(null, NOW, undefined, [], [], { unreviewedNotes: notes });
     expect(items).toEqual([
       { kind: 'unreviewed-notes', key: 'unreviewed:t1', tokenId: 't1', agent: 'laptop-claude', count: 2, at: minutesAgo(10), meta: '10m ago' },
       { kind: 'unreviewed-notes', key: 'unreviewed:t2', tokenId: 't2', agent: 'An Agent', count: 1, at: minutesAgo(15), meta: '15m ago' },
@@ -354,14 +359,14 @@ describe('Note Proposals and Unreviewed Notes in Needs you', () => {
   });
 
   it('lists an Agent whose Unreviewed Notes are all unreadable, with no time to show', () => {
-    const items = needsYouItems(null, NOW, [], [], { unreviewedNotes: [], unreadableUnreviewed: new Map([['t9', 2]]) });
+    const items = needsYouItems(null, NOW, undefined, [], [], { unreviewedNotes: [], unreadableUnreviewed: new Map([['t9', 2]]) });
     expect(items).toEqual([
       { kind: 'unreviewed-notes', key: 'unreviewed:t9', tokenId: 't9', agent: 'An Agent', count: 2, at: '', meta: '' },
     ]);
   });
 
   it('lists every kind newest first, each as its own entry rather than a Connection group', () => {
-    const items = needsYouItems({ connectionRequests: [request({ lastAt: minutesAgo(4) })] }, NOW, [proposal({ createdAt: minutesAgo(3) })], [], {
+    const items = needsYouItems({ connectionRequests: [request({ lastAt: minutesAgo(4) })] }, NOW, undefined, [proposal({ createdAt: minutesAgo(3) })], [], {
       noteProposals: [noteProposal({ createdAt: minutesAgo(2) })],
       unreviewedNotes: [unreviewedNote({ updatedAt: minutesAgo(1) })],
     });
@@ -369,9 +374,9 @@ describe('Note Proposals and Unreviewed Notes in Needs you', () => {
   });
 
   it('puts a Note Proposal on the page of the session that filed it, and no Unreviewed group on any', () => {
-    const items = needsYouItems(null, NOW, [], [], more([noteProposal({ sessionId: 's1' }), noteProposal({ id: 'other', sessionId: 's2' }), noteProposal({ id: 'none', sessionId: null })]));
+    const items = needsYouItems(null, NOW, undefined, [], [], more([noteProposal({ sessionId: 's1' }), noteProposal({ id: 'other', sessionId: 's2' }), noteProposal({ id: 'none', sessionId: null })]));
     expect(forSession(items, 's1').map((i) => i.key)).toEqual(['note-proposal:np1']);
-    expect(forSession(needsYouItems(null, NOW, [], [], { unreviewedNotes: [unreviewedNote()] }), 's1')).toEqual([]);
+    expect(forSession(needsYouItems(null, NOW, undefined, [], [], { unreviewedNotes: [unreviewedNote()] }), 's1')).toEqual([]);
   });
 
   it('counts a pending Note Proposal against the session that filed it', () => {

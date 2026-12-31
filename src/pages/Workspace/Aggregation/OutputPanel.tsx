@@ -14,6 +14,9 @@ import { useElementWidth } from '../../../hooks/useElementWidth';
 import { formatShortcut } from '../../../commands/shortcutLabel';
 import { isMacRenderer } from '../../../utils/platform';
 import { runMeta, stagePreviewMeta } from './resultScope';
+import type { TimeZone } from '../../../utils/dateTime';
+import { shownText, toDisplayValue } from '../../../utils/displayValue';
+import { useTimeZone } from '../../../state/timeZone';
 
 /** The stage card selected in the stages column, when one is. */
 export interface PreviewStage {
@@ -527,6 +530,7 @@ function JsonOutput({ rows }: { rows: unknown[] }) {
 }
 
 function TreeOutput({ rows }: { rows: unknown[] }) {
+  const timeZone = useTimeZone();
   const T = themeVars;
   return (
     <div>
@@ -548,12 +552,12 @@ function TreeOutput({ rows }: { rows: unknown[] }) {
                   <span key={k} style={{ fontSize: T.fsXs, color: T.textMuted }}>
                     <span style={{ color: T.textMuted }}>{k}: </span>
                     <span style={{ color: typeof v === 'number' ? '#5B8FCA' : T.text }}>
-                      {tryStringify(v)}
+                      {cellText(v, timeZone)}
                     </span>
                   </span>
                 ))
               : (
-                <span style={{ fontSize: T.fsXs, color: T.text }}>{tryStringify(doc)}</span>
+                <span style={{ fontSize: T.fsXs, color: T.text }}>{cellText(doc, timeZone)}</span>
               )}
           </div>
         </div>
@@ -595,6 +599,7 @@ function getByPath(doc: unknown, path: string): unknown {
 }
 
 function TableOutput({ rows }: { rows: unknown[] }) {
+  const timeZone = useTimeZone();
   const T = themeVars;
   const columns = React.useMemo(() => {
     const set = new Set<string>();
@@ -635,7 +640,7 @@ function TableOutput({ rows }: { rows: unknown[] }) {
                   {v === undefined ? '' : typeof v === 'number' ? (
                     <span style={{ color: '#5B8FCA' }}>{v}</span>
                   ) : (
-                    tryStringify(v)
+                    cellText(v, timeZone)
                   )}
                 </td>
               );
@@ -645,6 +650,17 @@ function TableOutput({ rows }: { rows: unknown[] }) {
       </tbody>
     </table>
   );
+}
+
+/**
+ * A table or tree cell. A date reads in `timeZone`, as in the Documents views;
+ * anything else, a document holding dates included, is EJSON text and stays UTC.
+ */
+function cellText(v: unknown, timeZone: TimeZone): string {
+  const text = tryStringify(v);
+  if (!text.startsWith('{"$date":')) return text;
+  const dv = toDisplayValue(JSON.parse(text));
+  return dv.type === 'date' ? shownText(dv, timeZone) : text;
 }
 
 /**

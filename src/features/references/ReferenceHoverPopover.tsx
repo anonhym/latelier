@@ -1,7 +1,8 @@
 import { themeVars } from '../../theme/themeVars';
 import type { ReferenceResolveResult, ReferenceRule } from '@shared/types';
 import { renderDisplayTemplate } from './display';
-import { isRecord, toDisplayValue } from '../../utils/displayValue';
+import { isRecord, shownText, toDisplayValue } from '../../utils/displayValue';
+import { useTimeZone } from '../../state/timeZone';
 
 interface ReferenceHoverPopoverProps {
   rule: ReferenceRule;
@@ -20,6 +21,7 @@ export function ReferenceHoverPopover({
   loading,
   error,
 }: ReferenceHoverPopoverProps) {
+  const timeZone = useTimeZone();
   const T = themeVars;
 
   const top = anchorRect.bottom + 4;
@@ -35,7 +37,7 @@ export function ReferenceHoverPopover({
 
   const displayTitle =
     docRecord && rule.displayTemplate
-      ? renderDisplayTemplate(rule.displayTemplate, docRecord)
+      ? renderDisplayTemplate(rule.displayTemplate, docRecord, timeZone)
       : null;
 
   const previewEntries: Array<[string, unknown]> = docRecord
@@ -141,7 +143,7 @@ export function ReferenceHoverPopover({
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  {dv.type === 'string' ? `"${dv.display}"` : dv.display}
+                  {dv.type === 'string' ? `"${dv.display}"` : shownText(dv, timeZone)}
                 </span>
               </div>
             );

@@ -100,6 +100,7 @@ import {
 } from './Workspace/builder';
 import type { SuggestionContext } from '../features/fieldSuggestions/types';
 import { getStructureEntries, invalidateSampleSchemaCache } from '../features/fieldSuggestions/sources/sampleSchemaSource';
+import { useTimeZone } from '../state/timeZone';
 
 const OK: UpdateFieldOutcome = { ok: true };
 /** Collection listings the palette sweep keeps in flight at once. */
@@ -2105,7 +2106,8 @@ function WorkspaceInner() {
 
   const welcome = !connectionsLoading && connections.length === 0;
 
-  const agentsNames = { tokens: agentAccess?.tokens ?? [], sessions: agentAccess?.sessions ?? [], now: agentsNow };
+  const timeZone = useTimeZone();
+  const agentsNames = { tokens: agentAccess?.tokens ?? [], sessions: agentAccess?.sessions ?? [], now: agentsNow, timeZone };
   const agentsShell = {
     mode: sidebarMode,
     onMode: (mode: SidebarMode) => changeSidebarMode(mode),

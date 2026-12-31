@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { toDisplayValue, valueToClipboardText, isRecord, docKey } from '../../src/utils/displayValue';
+import { shownText, toDisplayValue, valueToClipboardText, isRecord, docKey } from '../../src/utils/displayValue';
 
 describe('toDisplayValue', () => {
   describe('EJSON shapes', () => {
@@ -386,5 +386,26 @@ describe('valueToClipboardText', () => {
   it('binary sentinel falls to the default branch → JSON.stringify, not dv.display', () => {
     const v = { $binary: { base64: 'aGVsbG8=', subType: '00' } };
     expect(valueToClipboardText(v)).toBe(JSON.stringify(v));
+  });
+});
+
+describe('shownText', () => {
+  const NY = 'America/New_York';
+
+  it('writes a date in the zone and leaves display, which copies and filters read, in UTC', () => {
+    const dv = toDisplayValue({ $date: { $numberLong: String(Date.parse('2026-11-18T03:01:24.000Z')) } });
+    expect(shownText(dv, NY)).toBe('2026-11-17 22:01:24 EST');
+    expect(dv.display).toBe('2026-11-18T03:01:24.000Z');
+  });
+
+  it('keeps the text of a date it cannot read', () => {
+    expect(shownText(toDisplayValue({ $date: 'not a date' }), NY)).toBe('not a date');
+  });
+
+  it('leaves every other type alone, a string that looks like a date included', () => {
+    for (const v of ['2026-11-18T03:01:24.000Z', 5, null, true, { $oid: '507f1f77bcf86cd799439011' }]) {
+      const dv = toDisplayValue(v);
+      expect(shownText(dv, NY)).toBe(dv.display);
+    }
   });
 });

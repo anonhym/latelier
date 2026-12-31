@@ -1,7 +1,8 @@
 /**
  * The time strings of Agents mode, with the clock passed in so every caller,
- * and every test, reads the same "now".
+ * and every test, reads the same "now", and the time zone dates are shown in.
  */
+import { calendarDaysBetween, formatClock, formatDay, type TimeZone } from '../../utils/dateTime';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -14,17 +15,17 @@ function parse(iso: string | null | undefined): number | null {
 }
 
 /**
- * The local calendar date, as the machine's locale writes it ("Oct 23, 2026"):
+ * The calendar date in `timeZone`, as the machine's locale writes it ("Oct 23, 2026"):
  * never the stored UTC date, which can be the day before or after. Empty for a
  * missing or bad time.
  */
-export function localDate(iso: string | null | undefined): string {
+export function shownDate(iso: string | null | undefined, timeZone: TimeZone): string {
   const t = parse(iso);
-  return t === null ? '' : new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  return t === null ? '' : new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone });
 }
 
-/** "just now", "5m ago", "3h ago", "2d ago", "3w ago", then the local date; `fallback` for a missing or bad time. */
-export function ago(iso: string | null | undefined, now: number, fallback = ''): string {
+/** "just now", "5m ago", "3h ago", "2d ago", "3w ago", then the date; `fallback` for a missing or bad time. */
+export function ago(iso: string | null | undefined, now: number, timeZone: TimeZone, fallback = ''): string {
   const t = parse(iso);
   if (t === null) return fallback;
   const delta = now - t;
@@ -37,7 +38,7 @@ export function ago(iso: string | null | undefined, now: number, fallback = ''):
   if (days < 7) return `${days}d ago`;
   const weeks = Math.floor(days / 7);
   if (weeks < 5) return `${weeks}w ago`;
-  return localDate(iso);
+  return shownDate(iso, timeZone);
 }
 
 /** How long since `iso`, short: "just now", "34 min", "2 h", "3 d". */
@@ -51,38 +52,29 @@ export function elapsedShort(iso: string | null | undefined, now: number): strin
   return `${Math.floor(delta / DAY)} d`;
 }
 
-const pad = (n: number) => String(n).padStart(2, '0');
-
-/** Local wall-clock time, "09:12". */
-export function clock(iso: string | null | undefined): string {
+/** Wall-clock time in `timeZone`, "09:12". */
+export function clock(iso: string | null | undefined, timeZone: TimeZone): string {
   const t = parse(iso);
-  if (t === null) return '';
-  const d = new Date(t);
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return t === null ? '' : formatClock(new Date(t), timeZone);
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 
-function startOfDay(t: number): number {
-  const d = new Date(t);
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-}
-
-/** "today", "yesterday", else "Nov 25" (local calendar days). */
-export function dayWord(iso: string | null | undefined, now: number): string {
+/** "today", "yesterday", else "Nov 25" (calendar days in `timeZone`). */
+export function dayWord(iso: string | null | undefined, now: number, timeZone: TimeZone): string {
   const t = parse(iso);
   if (t === null) return '';
-  const days = Math.round((startOfDay(now) - startOfDay(t)) / DAY);
+  const days = calendarDaysBetween(new Date(t), new Date(now), timeZone);
   if (days === 0) return 'today';
   if (days === 1) return 'yesterday';
-  const d = new Date(t);
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+  const [, month, day] = formatDay(new Date(t), timeZone).split('-').map(Number);
+  return `${MONTHS[month! - 1]} ${day}`;
 }
 
-/** "today 09:12", "yesterday 09:12" or "Nov 25 09:12": the day and the local clock time. */
-export function dayAndClock(iso: string | null | undefined, now: number): string {
-  const day = dayWord(iso, now);
-  return day === '' ? '' : `${day} ${clock(iso)}`;
+/** "today 09:12", "yesterday 09:12" or "Nov 25 09:12": the day and the clock time. */
+export function dayAndClock(iso: string | null | undefined, now: number, timeZone: TimeZone): string {
+  const day = dayWord(iso, now, timeZone);
+  return day === '' ? '' : `${day} ${clock(iso, timeZone)}`;
 }
 
 /** How long a session ran, short: "under 1 min", "34 min", "2 h", "3 d"; empty when either time is missing or bad. */
@@ -98,12 +90,12 @@ export function ranFor(startIso: string | null | undefined, endIso: string | nul
 }
 
 /**
- * The local date and time for a tooltip, as the machine's locale writes them.
+ * The date and time in `timeZone` for a tooltip, as the machine's locale writes them.
  * Never the stored UTC text. Empty for a missing or bad time.
  */
-export function localDateTime(iso: string | null | undefined): string {
+export function shownDateTime(iso: string | null | undefined, timeZone: TimeZone): string {
   const t = parse(iso);
-  return t === null ? '' : new Date(t).toLocaleString();
+  return t === null ? '' : new Date(t).toLocaleString(undefined, { timeZone });
 }
 
 /** How far back All activity's Time filter reaches (X30 §19.6). */

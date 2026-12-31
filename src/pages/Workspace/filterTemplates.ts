@@ -17,7 +17,7 @@ export const FILTER_TEMPLATES: FilterTemplate[] = [
     id: 'last7d',
     label: 'Last 7 days',
     operator: '$gte',
-    build: (now) => ({ kind: 'cond', field: '', op: '$gte', valType: 'date', value: datePresetValue('7d', now) }),
+    build: (now) => ({ kind: 'cond', field: '', op: '$gte', valType: 'date', value: datePresetValue('7d', now, undefined) }),
   },
   {
     id: 'notNull',

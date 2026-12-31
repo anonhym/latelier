@@ -4,9 +4,10 @@ import { I } from '../../../icons';
 import { copyToClipboard } from '../../../utils/clipboard';
 import { withFieldPath } from '../../../utils/copyOrigin';
 import { isRecord } from '../../../utils/displayValue';
-import { getDocId, getDocIdCopyText, getDocIdText } from './docId';
+import { getDocId, getDocIdCopyText, getShownDocIdText } from './docId';
 import { useCopyFormat } from './useCopyFormat';
 import { CollectionWorkspaceContext } from '../context';
+import { useTimeZone } from '../../../state/timeZone';
 
 /**
  * A row's visible id (W06 §8.4): plain monospace in the neutral text colour,
@@ -16,8 +17,9 @@ import { CollectionWorkspaceContext } from '../context';
  */
 export function DocIdLabel({ doc }: { doc: unknown }) {
   const [shown, setShown] = React.useState(false);
-  const short = getDocId(doc);
-  const full = getDocIdText(doc);
+  const timeZone = useTimeZone();
+  const short = getDocId(doc, timeZone);
+  const full = getShownDocIdText(doc, timeZone);
   const [copyFormat] = useCopyFormat();
   // Rendered inside a workspace, which names the tab the id is copied in; a bare render has none.
   const origin = use(CollectionWorkspaceContext)?.meta;

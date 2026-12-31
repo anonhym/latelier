@@ -5,6 +5,7 @@ import { fireEvent, render, screen, within, emptyWorkspaceActions, emptyWorkspac
 import { JsonView } from '../../src/pages/Workspace/views/JsonView';
 import { CollectionWorkspaceProvider } from '../../src/pages/Workspace/CollectionWorkspaceProvider';
 import type { CollectionTabState } from '@shared/types';
+import { showDatesIn } from '../helpers/timeZone';
 
 let originalClipboard: Clipboard | undefined;
 beforeEach(() => {
@@ -94,7 +95,8 @@ describe('JsonView — rendering', () => {
     big: { $numberLong: '9007199254740993' },
   };
 
-  it('writes a document in shell form by default: constructors, unquoted keys, plain numbers', () => {
+  it('writes a document in shell form by default: constructors, unquoted keys, plain numbers', async () => {
+    await showDatesIn('UTC');
     const { container } = renderJson([BSON_DOC]);
     const text = container.textContent ?? '';
     expect(text).toContain('ObjectId("507f1f77bcf86cd799439011")');

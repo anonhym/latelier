@@ -237,14 +237,15 @@ type and operator and never the typed text, so typing cannot move anything:
   only the most urgent shows: a value problem, then an Undo notice, then a type hint, then plain
   information (`pickHelperLine`; the first listed wins among equals). The problem text is the value
   input's accessible description. Row-level warning text from the §2b check renders beneath all of it.
-  Information is a parsed date's `ISODate("…")` form, or an ObjectId's date.
+  Information is the moment a parsed date names, or an ObjectId's date.
 - **Value editors**: the box follows the type and never changes the row's grid.
   - *Text* grows with what is typed up to 4 lines, then scrolls inside the box.
   - *ObjectId* is shown whole, never abbreviated. A valid one shows "created `<date time zone>`" as
-    its helper line, from the id's own timestamp, in the machine's time zone
-    (`2026-11-18 08:01:24 EST`). The formatter takes the time zone as an argument, so a later
-    setting can pass the person's choice; an unknown zone name throws rather than falling back. An
-    id that is not 24 hex digits shows no date.
+    its helper line, from the id's own timestamp, in the chosen time zone
+    ([X01 §9](./X01-theme-window-state.md); `2026-11-18 08:01:24 EST`). An id that is not 24 hex
+    digits shows no date.
+  - *Date* shows the moment its text names in the same form and zone, so `2026-04-01` reads as the
+    hour it starts there. Text that is not a date shows no such line.
   - *List* (`$in`, `$nin`) is a box of chips. Typing a comma, a tab or Enter ends a chip. Pasting splits on
     comma, newline and tab, trims every piece and drops the empty ones, so a spreadsheet column or a
     trailing newline pastes as clean chips. Quotes are not read by the split: a chip's text is
@@ -433,7 +434,7 @@ hand-edits to escape the flag.
   *Remove* lives in the `⋮` menu.
 - A value box has one helper line: a problem, an Undo notice, a type hint or information, the most
   urgent only. The text box grows to 4 lines and scrolls beyond; an ObjectId shows whole with its
-  creation date in the local time zone.
+  creation date in the chosen time zone.
 - A list pastes as chips split on comma, newline and tab with no empty chip; at rest it shows 3 lines
   of chips and 8 while editing, with an "N values · Show all" footer when it is longer; an object
   raw clause is capped at 6 lines, then scrolls (always, with resize off).

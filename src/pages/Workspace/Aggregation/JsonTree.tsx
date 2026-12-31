@@ -1,9 +1,11 @@
 import React from 'react';
 import { ActionIcon } from '@mantine/core';
 import { I } from '../../../icons';
-import { isRecord, toDisplayValue, type DisplayType, type DisplayValue } from '../../../utils/displayValue';
+import { isRecord, shownText, toDisplayValue, type DisplayType, type DisplayValue } from '../../../utils/displayValue';
 import { childKey, escapeKeySegment } from '../views/fieldPathKey';
 import { TYPE_HUES, TYPE_THEMED } from '../typeColors';
+import type { TimeZone } from '../../../utils/dateTime';
+import { useTimeZone } from '../../../state/timeZone';
 
 /**
  * Generic, self-contained collapsible JSON tree — renders an arbitrary
@@ -48,8 +50,8 @@ function TypeBadge({ type }: { type: DisplayType }) {
   );
 }
 
-function formatLeaf(dv: DisplayValue): string {
-  return dv.type === 'string' ? `"${dv.display}"` : dv.display;
+function formatLeaf(dv: DisplayValue, timeZone: TimeZone): string {
+  return dv.type === 'string' ? `"${dv.display}"` : shownText(dv, timeZone);
 }
 
 interface JsonNodeProps {
@@ -63,6 +65,7 @@ interface JsonNodeProps {
 }
 
 function JsonNodeImpl({ name, value, depth, path, expandedPaths, onToggle, highlightKeys }: JsonNodeProps) {
+  const timeZone = useTimeZone();
   const dv = toDisplayValue(value);
   const isExpandable = dv.type === 'object' || dv.type === 'array';
   const isExpanded = isExpandable && expandedPaths.has(path);
@@ -130,9 +133,9 @@ function JsonNodeImpl({ name, value, depth, path, expandedPaths, onToggle, highl
             whiteSpace: 'nowrap',
             minWidth: 0,
           }}
-          title={formatLeaf(dv)}
+          title={formatLeaf(dv, timeZone)}
         >
-          {formatLeaf(dv)}
+          {formatLeaf(dv, timeZone)}
         </span>
         <TypeBadge type={dv.type} />
       </div>
@@ -193,6 +196,7 @@ const JsonNode = React.memo(JsonNodeImpl, (prev, next) => {
 });
 
 export function JsonTree({ value, highlightKeys }: JsonTreeProps) {
+  const timeZone = useTimeZone();
   const [expandedPaths, setExpandedPaths] = React.useState<Set<string>>(() => new Set());
 
   const onToggle = React.useCallback((path: string) => {
@@ -214,7 +218,7 @@ export function JsonTree({ value, highlightKeys }: JsonTreeProps) {
     const dv = toDisplayValue(value);
     return (
       <div style={{ fontFamily: '"JetBrains Mono", monospace', fontSize: 'var(--atelier-fs-xs)', color: 'var(--atelier-text)' }}>
-        {formatLeaf(dv)}
+        {formatLeaf(dv, timeZone)}
       </div>
     );
   }

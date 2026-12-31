@@ -1,7 +1,7 @@
 import React from 'react';
 import { ActionIcon } from '@mantine/core';
 import { I } from '../../../icons';
-import { isRecord, toDisplayValue, type DisplayType } from '../../../utils/displayValue';
+import { isRecord, shownText, toDisplayValue, type DisplayType } from '../../../utils/displayValue';
 import { DRAGGED_FIELD_MIME, type DraggedField } from '../builder';
 import type { ReferenceRule } from '@shared/types';
 import { ReferenceChip } from '../../../features/references/ReferenceChip';
@@ -16,6 +16,7 @@ import { isContextMenuKey, anchorFromRect } from '../../../utils/contextMenuKey'
 import { childKey, pathCoversSubtree, rootKey } from './fieldPathKey';
 import { TYPE_HUES, TYPE_THEMED } from '../typeColors';
 import { FullValuePopover } from './FullValuePopover';
+import { useTimeZone } from '../../../state/timeZone';
 
 // Shared FIELD | VALUE | TYPE column layout — the Tree view's expanded-row
 // header (TreeView's sticky overlay) and the Table view's row-expand panel
@@ -148,6 +149,7 @@ function FieldNodeImpl({
   onFullValueChange,
 }: FieldNodeProps) {
   const dv = toDisplayValue(value);
+  const shown = shownText(dv, useTimeZone());
   const isExpandable = dv.type === 'object' || dv.type === 'array';
   const isExpanded = isExpandable && expandedPaths.has(path);
   const isCopied = copiedPath === path;
@@ -348,14 +350,15 @@ function FieldNodeImpl({
                   flexShrink: 1,
                 }}
               >
-                {dv.type === 'string' ? `"${dv.display}"` : dv.display}
+                {dv.type === 'string' ? `"${dv.display}"` : shown}
               </span>
               {/* A leaf's value is truncated to the column; this shows all
                   of it. Revealed on hover or while the row is active, so a
                   keyboard user sees which row Enter will open it for. */}
               {!isExpandable && draggable && (
                 <FullValuePopover
-                  display={dv.display}
+                  display={shown}
+                  copyText={dv.display}
                   isString={dv.type === 'string'}
                   fieldPath={fieldPath}
                   typeLabel={dv.type}

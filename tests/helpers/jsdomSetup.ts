@@ -3,6 +3,7 @@ import { configure } from '@testing-library/react';
 import { uninstallAtelierMock } from './atelierMock';
 import { installJsdomTeardown } from './jsdomTeardown';
 import { resetCopyFormatStore } from '../../src/pages/Workspace/views/useCopyFormat';
+import { resetTimeZoneStore } from '../../src/state/timeZone';
 import { clearCopyOrigin } from '../../src/utils/copyOrigin';
 import { resetPasteWarnings } from '../../src/state/pasteWarning';
 import { resetReferenceDiscovery } from '../../src/state/referenceDiscovery';
@@ -100,6 +101,7 @@ if (typeof Element !== 'undefined' && typeof Element.prototype.scrollIntoView !=
 //      so cleanup-time effects never crash regardless of hook ordering.
 beforeEach(() => {
   resetCopyFormatStore();
+  resetTimeZoneStore();
   clearCopyOrigin();
   resetPasteWarnings();
   resetReferenceDiscovery();

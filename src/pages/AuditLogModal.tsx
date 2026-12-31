@@ -6,6 +6,7 @@ import { undoFailureMessage } from '../utils/auditUndo';
 import { invalidateSampleSchemaCache } from '../features/fieldSuggestions/sources/sampleSchemaSource';
 import { invalidateSchemaEnumCache } from '../features/fieldSuggestions/sources/schemaEnumSource';
 import { useDialogFocusReturn } from '../hooks/useDialogFocusReturn';
+import { useTimeZone } from '../state/timeZone';
 
 interface AuditLogModalProps {
   /** The Focused Tab's Connection; the picker falls back to the first one. */
@@ -55,6 +56,7 @@ function outcome(e: AuditEntry): string {
  */
 export function AuditLogModal({ initialConnectionId, onClose }: AuditLogModalProps) {
   const close = useDialogFocusReturn(onClose);
+  const timeZone = useTimeZone();
   const [connections, setConnections] = React.useState<ConnectionSummary[]>([]);
   const [connectionId, setConnectionId] = React.useState(initialConnectionId);
   const [dbName, setDbName] = React.useState('');
@@ -175,7 +177,7 @@ export function AuditLogModal({ initialConnectionId, onClose }: AuditLogModalPro
             <Table.Tbody>
               {entries.map((e) => (
                 <Table.Tr key={e.id}>
-                  <Table.Td>{new Date(e.ranAt).toLocaleString()}</Table.Td>
+                  <Table.Td>{new Date(e.ranAt).toLocaleString(undefined, { timeZone })}</Table.Td>
                   <Table.Td>{e.op}</Table.Td>
                   <Table.Td>{target(e)}</Table.Td>
                   <Table.Td style={{ fontFamily: 'ui-monospace, monospace', wordBreak: 'break-all' }}>

@@ -19,6 +19,7 @@ import { NeedsYouList } from './NeedsYouList';
 import { AgentAccessToggle } from './SetupCapabilities';
 import { useAnySessionEver } from './useAnySessionEver';
 import { useNow } from './useNow';
+import { useTimeZone } from '../../state/timeZone';
 
 const T = themeVars;
 
@@ -279,6 +280,7 @@ export function AgentsHome({
   reviewProposalId?: string | null;
 }) {
   const now = useNow();
+  const timeZone = useTimeZone();
   const accessId = React.useId();
   const tableRef = React.useRef<HTMLElement>(null);
   const anySessionEver = useAnySessionEver(state.sessions.length);
@@ -288,19 +290,19 @@ export function AgentsHome({
     anyShared: connections.some((c) => c.shareWithAgents),
     anySessionEver,
   });
-  const allRows = connectionRows({ connections, state, activity, now });
+  const allRows = connectionRows({ connections, state, activity, now, timeZone });
   const [query, setQuery] = React.useState('');
   const [sort, setSort] = React.useState<ConnectionSort | null>(null);
   const rows = sortConnectionRows(filterConnectionRows(allRows, query), sort);
   const proposals = useOpenProposals().list;
   const noteProposals = useOpenNoteProposals().list;
   const unreviewed = useUnreviewedNotes();
-  const items = needsYouItems(state, now, proposals, state.sessions, {
+  const items = needsYouItems(state, now, timeZone, proposals, state.sessions, {
     noteProposals,
     unreviewedNotes: unreviewed.list,
     unreadableUnreviewed: unreviewed.unreadable,
   });
-  const later = laterItems(proposals, now, state.sessions, noteProposals);
+  const later = laterItems(proposals, now, timeZone, state.sessions, noteProposals);
   // Review opens a Proposal in its first backer's session page; one whose session was not kept opens here.
   const [reviewing, setReviewing] = React.useState<string | null>(reviewProposalId);
   const review = (item: ProposalItem) => {

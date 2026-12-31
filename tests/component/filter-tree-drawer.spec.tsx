@@ -15,9 +15,10 @@ import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock
 import { invalidateSampleSchemaCache } from '../../src/features/fieldSuggestions/sources/sampleSchemaSource';
 import type { CollectionTabState, GroupNode, RecentQuery, SavedQuery, WorkspaceTab } from '@shared/types';
 import type { IpcApi } from '@shared/ipc';
-import { isoToLocalInput, localInputToIso } from '../../src/pages/Workspace/condValue';
+import { isoToWallInput, wallInputToIso } from '../../src/pages/Workspace/condValue';
 import { openQueriesTab } from '../helpers/queriesPopover';
 import { pickValueType, removeCondition } from '../helpers/condRow';
+import { showDatesIn } from '../helpers/timeZone';
 
 const now = '2026-08-04T12:00:00.000Z';
 
@@ -964,13 +965,13 @@ describe('Filter drawer — type-aware value editors', () => {
   describe('date', () => {
     const START = '2026-01-01T00:00:00.000Z';
 
-    it('Pick date opens a datetime input holding the value in local time', async () => {
+    it('Pick date opens a datetime input holding the value in the machine zone by default', async () => {
       mountWith(makeState({ queryRaw: `{"d":{"$gte":{"$date":"${START}"}}}` }));
 
       fireEvent.click(await screen.findByRole('button', { name: 'Pick date' }));
       const input = (await screen.findByLabelText('Date and time')) as HTMLInputElement;
       expect(input.type).toBe('datetime-local');
-      expect(input.value).toBe(isoToLocalInput(START));
+      expect(input.value).toBe(isoToWallInput(START, undefined));
     });
 
     it('a preset writes its timestamp to queryRaw', async () => {
@@ -994,7 +995,7 @@ describe('Filter drawer — type-aware value editors', () => {
 
       await waitFor(() =>
         expect(lastWrittenQueryRaw(updateSpy)).toBe(
-          `{"d":{"$gte":{"$date":"${localInputToIso('2026-03-04T05:06')}"}}}`,
+          `{"d":{"$gte":{"$date":"${wallInputToIso('2026-03-04T05:06', undefined)}"}}}`,
         ),
       );
     });
@@ -1019,7 +1020,7 @@ describe('Filter drawer — type-aware value editors', () => {
       fireEvent.change(input, { target: { value: '2026-03-04T05:06' } });
       fireEvent.change(input, { target: { value: '2026-03-04T05:07' } });
       await waitFor(() =>
-        expect(lastWrittenQueryRaw(updateSpy)).toBe(`{"d":{"$gte":{"$date":"${localInputToIso('2026-03-04T05:07')}"}}}`),
+        expect(lastWrittenQueryRaw(updateSpy)).toBe(`{"d":{"$gte":{"$date":"${wallInputToIso('2026-03-04T05:07', undefined)}"}}}`),
       );
 
       fireEvent.click(screen.getByRole('button', { name: 'Undo filter edit' }));
@@ -1273,10 +1274,11 @@ describe('Filter drawer — type-aware value editors', () => {
     await setValueType('date');
     fireEvent.change(screen.getByPlaceholderText('value'), { target: { value: 'nonsense' } });
     await waitFor(() => expect(descriptionOf(screen.getByPlaceholderText('value'))).not.toBe(''));
-    expect(screen.queryByText(/^ISODate\(/)).toBeNull();
+    expect(screen.queryByText(/^\d{4}-\d{2}-\d{2} /)).toBeNull();
 
     fireEvent.change(screen.getByPlaceholderText('value'), { target: { value: '2026-01-01T00:00:00.000Z' } });
-    const preview = await screen.findByText('ISODate("2026-01-01T00:00:00.000Z")');
+    await showDatesIn('UTC');
+    const preview = await screen.findByText('2026-01-01 00:00:00 UTC');
     expect(preview.getAttribute('aria-hidden')).toBe('true');
     // Under the box, not inside it.
     expect(preview.closest('[data-value-box]')).toBeNull();

@@ -8,7 +8,7 @@ import type { AgentAccessState, AgentSessionRow, AgentSessionSort } from '@share
 import { endReasonWords, shortId } from './activityRow';
 import { AgentTokenDialogs } from './AgentTokenDialogs';
 import { sessionWhere, type AgentsPage, type AgentsPageView } from './agentsPage';
-import { ago, clock, dayAndClock, dayWord, ranFor } from './agentsTime';
+import { ago, clock, dayAndClock, dayWord, ranFor, shownDateTime } from './agentsTime';
 import { ClearSessionsDialog } from './ClearSessionsDialog';
 import { deleteUnreviewedLabel } from './noteProposalView';
 import { UnreviewedNotesDialog } from './UnreviewedNotesDialog';
@@ -18,6 +18,7 @@ import { callCountParts, overlayLive, sessionsHeader } from './sessionList';
 import { useAgentSessions } from './useAgentSessions';
 import { useAgentTokenActions } from './useAgentTokenActions';
 import { useNow } from './useNow';
+import { useTimeZone } from '../../state/timeZone';
 
 const T = themeVars;
 /** How long typing in the folder field waits before it filters. */
@@ -59,6 +60,7 @@ export function AgentPage({
   onViewChange?: (patch: Partial<AgentsPageView>) => void;
 }) {
   const now = useNow();
+  const timeZone = useTimeZone();
   const token = state.tokens.find((t) => t.id === page.tokenId);
   const liveSessions = state.sessions.filter((s) => s.tokenId === page.tokenId);
   const liveIds = liveSessions.map((s) => s.id);
@@ -109,7 +111,7 @@ export function AgentPage({
         <div style={{ minWidth: 0 }}>
           <h1 style={{ margin: 0, fontSize: T.fsLg, fontWeight: 600, overflowWrap: 'anywhere' }}>{token.name}</h1>
           <div data-testid="agent-page-dates" style={{ fontSize: T.fsMd, color: T.textMuted, marginTop: 3 }}>
-            Created {dayWord(token.createdAt, now)} · {token.lastUsedAt ? `last used ${ago(token.lastUsedAt, now)}` : 'never used'}
+            Created {dayWord(token.createdAt, now, timeZone)} · {token.lastUsedAt ? <span title={shownDateTime(token.lastUsedAt, timeZone)}>last used {ago(token.lastUsedAt, now, timeZone)}</span> : 'never used'}
           </div>
         </div>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: themeVars.gapXs, flexWrap: 'wrap' }}>
@@ -258,8 +260,8 @@ export function AgentPage({
                       {[
                         [s.clientName ?? 'unknown client', s.clientVersion].filter(Boolean).join(' '),
                         isLive
-                          ? `live · since ${clock(s.startedAt)}`
-                          : `${dayAndClock(s.startedAt, now)}–${clock(s.endedAt)} · ran ${ranFor(s.startedAt, s.endedAt)} · ${endReasonWords(s.endReason)}`,
+                          ? `live · since ${clock(s.startedAt, timeZone)}`
+                          : `${dayAndClock(s.startedAt, now, timeZone)}–${clock(s.endedAt, timeZone)} · ran ${ranFor(s.startedAt, s.endedAt)} · ${endReasonWords(s.endReason)}`,
                       ].join(' · ')}
                     </span>
                   </span>
