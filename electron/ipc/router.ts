@@ -74,7 +74,7 @@ export interface Router {
 /** What `createRouter` returns: the part `main.ts` alone uses rides beside `register`. */
 export interface AppRouter extends Router {
   /**
-   * Resolves once every audited call now running has been recorded. Quitting
+   * Resolves once every call now running that writes to the Audit log has done so. Quitting
    * waits for it before it closes the database the Audit log lives in: a write
    * may land on the server as its connection closes, and its row is what says so.
    */

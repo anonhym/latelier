@@ -35,6 +35,7 @@ describe('auditedCallsSettled', () => {
     router.register(IPC_CHANNELS.auditUndo, zodValidator(z.object({ entryId: z.string() })), async () => {
       await finishUndo.promise;
       undone();
+      return { restored: 1, skipped: 0 };
     });
     const call = (channel: string, raw: unknown) => handlers.get(channel)!(invokeEvent, raw);
     return { router, record, running, call, undone, finishUndo };
