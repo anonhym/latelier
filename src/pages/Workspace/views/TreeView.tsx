@@ -1,5 +1,5 @@
 import React from 'react';
-import { ActionIcon, Tooltip } from '@mantine/core';
+import { ActionIcon } from '@mantine/core';
 import {
   List,
   useDynamicRowHeight,
@@ -20,6 +20,7 @@ import { DocFieldTree, DOC_FIELD_TREE_GRID_TEMPLATE, type FieldMenuOpenPayload }
 import { getDocId, getFullDocId } from './docId';
 import { deriveColumns, orderFields } from './tableColumns';
 import { hiddenFieldNames, projectionHider, redactHidden, type FieldHider } from '../projection';
+import { RowTooltip } from './RowTooltip';
 import { SelectToggle } from './SelectToggle';
 import { DocIdLabel } from './DocIdLabel';
 import { copyDocument, copyShortcutOf } from './copyShortcut';
@@ -375,7 +376,7 @@ function DocRowImpl({
           onBlur={() => setActionsFocused(false)}
           style={{ display: 'flex', gap: 'var(--atelier-gap-xs)', flexShrink: 0, opacity: actionsVisible ? 1 : 0 }}
         >
-          <Tooltip label={isView ? 'View document' : 'Edit document'} withArrow openDelay={400}>
+          <RowTooltip label={isView ? 'View document' : 'Edit document'}>
             <ActionIcon
               variant="default"
               size={24}
@@ -389,8 +390,8 @@ function DocRowImpl({
             >
               {I.edit}
             </ActionIcon>
-          </Tooltip>
-          <Tooltip label="More actions" withArrow openDelay={400}>
+          </RowTooltip>
+          <RowTooltip label="More actions">
             <ActionIcon
               variant="default"
               size={24}
@@ -407,7 +408,7 @@ function DocRowImpl({
             >
               {I.more}
             </ActionIcon>
-          </Tooltip>
+          </RowTooltip>
         </div>
       </div>
 

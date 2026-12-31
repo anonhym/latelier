@@ -1200,7 +1200,8 @@ describe('TableView — rendering and interaction', () => {
     it('shows the Edit document tooltip when keyboard focus lands on the icon button', async () => {
       const { getByRole } = renderTable([{ _id: 1, sku: 'a' }]);
 
-      fireEvent.focus(getByRole('button', { name: 'Edit document 1' }));
+      // Really focused: the tooltip asks the button whether its focus is the keyboard's.
+      act(() => getByRole('button', { name: 'Edit document 1' }).focus());
 
       const tip = await screen.findByRole('tooltip');
       expect(tip.textContent).toBe('Edit document');

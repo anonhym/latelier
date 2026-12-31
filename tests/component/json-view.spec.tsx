@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { cleanup } from '@testing-library/react';
-import { fireEvent, render, screen, within, emptyWorkspaceActions, emptyWorkspaceMeta } from '../helpers/render';
+import { act, fireEvent, render, screen, within, emptyWorkspaceActions, emptyWorkspaceMeta } from '../helpers/render';
 import { JsonView } from '../../src/pages/Workspace/views/JsonView';
 import { CollectionWorkspaceProvider } from '../../src/pages/Workspace/CollectionWorkspaceProvider';
 import type { CollectionTabState } from '@shared/types';
@@ -132,7 +132,8 @@ describe('JsonView — rendering', () => {
   it('shows the Copy JSON tooltip when keyboard focus lands on the icon button', async () => {
     renderJson([{ _id: 1, sku: 'a' }]);
 
-    fireEvent.focus(screen.getByRole('button', { name: /^Copy JSON for document/ }));
+    // Really focused: the tooltip asks the button whether its focus is the keyboard's.
+    act(() => screen.getByRole('button', { name: /^Copy JSON for document/ }).focus());
 
     const tip = await screen.findByRole('tooltip');
     expect(tip.textContent).toBe('Copy JSON');
