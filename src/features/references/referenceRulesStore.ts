@@ -66,12 +66,6 @@ export function getRulesSnapshot(target: RulesTarget): CollectionRules {
   return entries.get(keyOf(target))?.snapshot ?? UNREAD;
 }
 
-/** Reads the Collection's rules again for everyone reading them; nothing when nobody is. */
-export async function refreshRules(target: RulesTarget): Promise<void> {
-  const entry = entries.get(keyOf(target));
-  if (entry) await read(entry);
-}
-
 /** Starts reading a Collection's rules for one reader. Returns the stop. */
 export function subscribeRules(target: RulesTarget, listener: () => void): () => void {
   const key = keyOf(target);

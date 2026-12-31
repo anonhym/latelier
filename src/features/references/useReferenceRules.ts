@@ -1,6 +1,6 @@
 import React from 'react';
 import type { EffectiveReferenceRule, ReferenceRule } from '@shared/types';
-import { getRulesSnapshot, refreshRules, subscribeRules, type CollectionRules } from './referenceRulesStore';
+import { getRulesSnapshot, subscribeRules, type CollectionRules } from './referenceRulesStore';
 
 export interface UseReferenceRulesResult {
   /** What the Connection uses: its own rules plus its Family's shared ones it does not override. */
@@ -10,7 +10,6 @@ export interface UseReferenceRulesResult {
   loaded: boolean;
   loading: boolean;
   error: string | null;
-  reload: () => Promise<void>;
 }
 
 const NO_COLLECTION: CollectionRules = { rules: [], loaded: false, loading: false, error: null };
@@ -37,9 +36,6 @@ export function useReferenceRules(
   const { rules, loaded, loading, error } = React.useSyncExternalStore(subscribe, () =>
     target ? getRulesSnapshot(target) : NO_COLLECTION,
   );
-  const reload = React.useCallback(async () => {
-    if (target) await refreshRules(target);
-  }, [target]);
 
   const byField = React.useMemo(() => {
     const map = new Map<string, ReferenceRule>();
@@ -47,5 +43,5 @@ export function useReferenceRules(
     return map;
   }, [rules]);
 
-  return { rules, byField, loaded, loading, error, reload };
+  return { rules, byField, loaded, loading, error };
 }

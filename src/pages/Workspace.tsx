@@ -23,7 +23,6 @@ import { ONE_PANEL_BUILDER_PX } from './Workspace/sidePanels';
 import type { CollectionView, SavedQuerySummary, ServerSection, WorkspaceTab } from '@shared/types';
 import { DEFAULT_AGGREGATION_TAB_STATE, DEFAULT_SCHEMA_TAB_STATE } from '@shared/defaults';
 import { useReferenceRules } from '../features/references/useReferenceRules';
-import { onSuggestionSaved } from './Workspace/referenceDiscovery';
 import { useReferenceDrawer } from './Workspace/useReferenceDrawer';
 import { groupTabsByConnection } from './Workspace/tabGroups';
 import {
@@ -296,10 +295,6 @@ function WorkspaceInner() {
     activeCollection?.collection ?? null,
   );
 
-  // A rule saved from the discovery strip is not saved through the rules editor, so nothing else tells this reader.
-  const reloadReferenceRules = referenceRules.reload;
-  React.useEffect(() => onSuggestionSaved(() => void reloadReferenceRules()), [reloadReferenceRules]);
-
   const {
     refStack,
     setRefStack,
@@ -323,8 +318,8 @@ function WorkspaceInner() {
   const lastRunDocs = activeCollection?.state.lastRun?.documents;
   const refsConfigureWhen = React.useMemo(() => {
     if (!lastRunDocs || lastRunDocs.length === 0) return false;
-    // Until the rules are read, none in hand does not mean none configured.
-    if (!referenceRules.loaded || referenceRules.rules.length > 0) return false;
+    // Unless the rules were read, none in hand does not mean none configured.
+    if (!referenceRules.loaded || referenceRules.error !== null || referenceRules.rules.length > 0) return false;
     return lastRunDocs.slice(0, 25).some(
       (doc) =>
         typeof doc === 'object' &&
@@ -332,7 +327,7 @@ function WorkspaceInner() {
         !Array.isArray(doc) &&
         Object.keys(doc as Record<string, unknown>).some(looksLikeForeignIdField),
     );
-  }, [lastRunDocs, referenceRules.loaded, referenceRules.rules.length]);
+  }, [lastRunDocs, referenceRules.loaded, referenceRules.error, referenceRules.rules.length]);
   const refsConfigureHint = useFeatureHint('refs.configure', refsConfigureWhen);
 
   // Saved vs Dormant isn't a `status` distinction — it's whether any tab is

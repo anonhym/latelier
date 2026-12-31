@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EffectiveReferenceRule } from '@shared/types';
 import { notifyReferenceRulesChanged } from '../../src/features/connections/familyChanged';
-import { getRulesSnapshot, refreshRules, subscribeRules, type RulesTarget } from '../../src/features/references/referenceRulesStore';
+import { getRulesSnapshot, subscribeRules, type RulesTarget } from '../../src/features/references/referenceRulesStore';
 
 const ORDERS: RulesTarget = { connectionId: 'c1', dbName: 'shop', collection: 'orders' };
 const USERS: RulesTarget = { ...ORDERS, collection: 'users' };
@@ -119,20 +119,6 @@ describe('referenceRulesStore', () => {
     reads[0]!.answer([rule('before')]);
     await flush();
     expect(ids(ORDERS)).toEqual(['after']);
-  });
-
-  it('refreshes one Collection, settling once the answer is in, and does nothing for one nobody reads', async () => {
-    subscribe(ORDERS);
-    reads[0]!.answer([]);
-    await flush();
-    const done = refreshRules(ORDERS);
-    expect(reads).toHaveLength(2);
-    reads[1]!.answer([rule('a')]);
-    await done;
-    expect(ids(ORDERS)).toEqual(['a']);
-
-    await refreshRules(USERS);
-    expect(reads).toHaveLength(2);
   });
 
   it('keeps the copy until its last reader leaves, then asks again and ignores the old read', async () => {

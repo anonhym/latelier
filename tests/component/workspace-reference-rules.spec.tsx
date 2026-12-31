@@ -126,4 +126,13 @@ describe('Workspace: the reference rules of the open Collection', () => {
     await act(async () => answer([]));
     expect(await screen.findByRole('dialog', { name: HINT })).toBeTruthy();
   });
+
+  it('does not offer it when the rules could not be read', async () => {
+    const list = vi.fn<IpcApi['refs']['list']>(async () => { throw new Error('locked'); });
+    mount({ list });
+    await screen.findByText(/widget/);
+    await act(() => new Promise((r) => setTimeout(r, SETTLE_WAIT_MS)));
+    expect(list).toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: HINT })).toBeNull();
+  });
 });

@@ -105,9 +105,7 @@ describe('useReferenceRules: readers of one Collection share its rules', () => {
   it('reads nothing without a Collection', async () => {
     const list = install();
     const { result } = renderHook(() => useReferenceRules(null, null, null));
-    await act(async () => {
-      await result.current.reload();
-    });
+    act(() => notifyReferenceRulesChanged());
     expect(list).not.toHaveBeenCalled();
     expect(result.current).toMatchObject({ rules: [], loaded: false, loading: false, error: null });
   });

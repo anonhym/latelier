@@ -1,4 +1,5 @@
 import { api } from '../../api/atelier';
+import { notifyReferenceRulesChanged } from '../../features/connections/familyChanged';
 import { logFailure } from '../../utils/rendererLog';
 import { getCopyOrigin } from '../../utils/copyOrigin';
 import {
@@ -98,20 +99,6 @@ export async function settleReferenceDiscovery(target: DiscoveryTarget, document
 /** Where a saved suggestion lives: the Family it is shared with by default, or the Connection alone. */
 export type SuggestionScope = 'default' | 'connection';
 
-const savedListeners = new Set<() => void>();
-
-/**
- * Runs `listener` after a suggested rule is saved, so a reader of the rules
- * (the mounted tab's `useReferenceRules`) can reload them: without it the
- * results gain no chip for the new rule until the tab changes. Returns the unsubscribe.
- */
-export function onSuggestionSaved(listener: () => void): () => void {
-  savedListeners.add(listener);
-  return () => {
-    savedListeners.delete(listener);
-  };
-}
-
 /** Create the suggested rule. The strip stays when this throws. */
 export async function saveSuggestion(tabId: string, s: ReferenceSuggestion, scope: SuggestionScope): Promise<void> {
   // The Family was captured when the suggestion was made. Joining or leaving one since would send the rule to a Family this Connection is no longer in.
@@ -130,7 +117,8 @@ export async function saveSuggestion(tabId: string, s: ReferenceSuggestion, scop
     targetCollection: s.pair.target.collection,
     targetField: s.pair.target.field,
   });
-  for (const listener of savedListeners) listener();
+  // The rule's source is often not the Collection in the tab, so every reader is told, not just the tab's.
+  notifyReferenceRulesChanged();
   clearSuggestion(tabId);
 }
 
