@@ -22,6 +22,7 @@ import {
 } from './connectPanel';
 import { afterPasteLines, pasteWhere, TOKEN_PLACEHOLDER } from './connectCopy';
 import { announceCopied, clientLabel } from './useAgentTokenActions';
+import { useTimeZone } from '../../state/timeZone';
 
 const T = themeVars;
 
@@ -173,6 +174,7 @@ export function ConnectAgentPanel({
   onAction: (tokenId: string | undefined, action: ConnectPanelAction) => void;
   onNavigate: (page: AgentsPage) => void;
 }) {
+  const timeZone = useTimeZone();
   const panel = connectDraft(drafts, tokenId, DEFAULT_AGENT_CLIENT);
   const dispatch = (action: ConnectPanelAction) => onAction(tokenId, action);
   const token = panel.tokenId ? state.tokens.find((t) => t.id === panel.tokenId) : undefined;
@@ -264,13 +266,13 @@ export function ConnectAgentPanel({
               data-testid="connect-copied"
               style={{ background: T.greenSoft, border: `1px solid ${T.greenBorder}`, borderRadius: T.r, padding: '10px 12px', fontSize: T.fsSm }}
             >
-              <div style={{ fontWeight: 600, color: T.greenText }}>✓ Copied to your clipboard at {clock(panel.copiedAt)}</div>
+              <div style={{ fontWeight: 600, color: T.greenText }}>✓ Copied to your clipboard at {clock(panel.copiedAt, timeZone)}</div>
               <div style={{ marginTop: 4 }}>
                 {label}&apos;s setup for “{name}”, with its new Agent Token, is in your clipboard. Paste it in step 2. The token is never
                 shown on screen; L&apos;Atelier keeps only a hash of it.
               </div>
               <div style={{ marginTop: 4, color: T.textMuted }}>
-                If it is still in your clipboard at {clock(clipboardClearAt(panel.copiedAt))}, L&apos;Atelier clears it.
+                If it is still in your clipboard at {clock(clipboardClearAt(panel.copiedAt), timeZone)}, L&apos;Atelier clears it.
               </div>
             </div>
           ) : (

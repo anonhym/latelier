@@ -27,6 +27,8 @@ import { AboutUpdatesSection } from '../features/updates/AboutUpdatesSection';
 import { useUpdateState } from '../features/updates/updateStateContext';
 import type { ResultViewMode } from '@shared/types';
 import { CROSS_PASTE_PREF_KEY } from '../state/pasteWarning';
+import { LOCAL_TIME_ZONE, setTimeZone, useTimeZone } from '../state/timeZone';
+import { timeZoneNames } from '../utils/dateTime';
 
 const RESTORE_TABS_KEY = 'ui.workspace.restoreTabs';
 const CONFIRM_DESTRUCTIVE_KEY = CONFIRM_DESTRUCTIVE_PREF_KEY;
@@ -35,6 +37,11 @@ const THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
   { value: 'system', label: 'System' },
+];
+
+const TIME_ZONE_OPTIONS = [
+  { value: LOCAL_TIME_ZONE, label: 'Local (current)' },
+  ...timeZoneNames().map((name) => ({ value: name, label: name })),
 ];
 
 const PAGE_SIZE_SELECT_DATA = PAGE_SIZE_OPTIONS.map(String);
@@ -197,6 +204,13 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
   };
 
   const [themeMode, setThemeMode] = useThemeMode();
+  const timeZone = useTimeZone();
+  const handleTimeZone = (value: string | null) => {
+    if (value === null) return;
+    setTimeZone(value === LOCAL_TIME_ZONE ? undefined : value).catch((err: unknown) =>
+      notify.error(getErrorMessage(err, 'Failed to save the time zone setting.')),
+    );
+  };
 
   // Unset values show the defaults the app applies: 50 rows, Tree, 13px.
   const [pageSize, setPageSize] = React.useState<number>(50);
@@ -358,6 +372,28 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
                 data={THEME_OPTIONS}
                 value={themeMode}
                 onChange={(v) => setThemeMode(v as ThemeMode)}
+              />
+            </Group>
+
+            <Group justify="space-between" align="flex-start" wrap="nowrap">
+              <Stack gap="var(--atelier-gap-xs)" style={{ flex: 1 }}>
+                <Text size="sm" fw={600}>
+                  Time zone
+                </Text>
+                <Text size="xs" c="dimmed">
+                  How dates and times are shown. Stored values, queries, copies and exports stay in UTC.
+                </Text>
+              </Stack>
+              <Select
+                size="xs"
+                w={210}
+                aria-label="Time zone"
+                searchable
+                allowDeselect={false}
+                nothingFoundMessage="No time zone matches"
+                data={TIME_ZONE_OPTIONS}
+                value={timeZone ?? LOCAL_TIME_ZONE}
+                onChange={handleTimeZone}
               />
             </Group>
           </Section>

@@ -9,6 +9,7 @@ import { resetCopyFormatStore } from '../../src/pages/Workspace/views/useCopyFor
 import { invalidateSampleSchemaCache } from '../../src/features/fieldSuggestions/sources/sampleSchemaSource';
 import type { IpcApi } from '@shared/ipc';
 import type { ScriptEditorProps } from '../../src/components/ScriptEditor';
+import { formatDateTime } from '../../src/utils/dateTime';
 
 /**
  * `ScriptEditor` mounts a real CodeMirror 6 view, which needs layout APIs
@@ -295,7 +296,7 @@ describe('DocumentEditor — Fields view', () => {
 
   it('shows the local time beneath a date', () => {
     setup();
-    expect(within(row('at')).getByText(`Local: ${new Date(0).toLocaleString()}`)).toBeTruthy();
+    expect(within(row('at')).getByText(`Shown as: ${formatDateTime(new Date(0), undefined)}`)).toBeTruthy();
   });
 
   it('never offers an input for a field name no update path can address', () => {

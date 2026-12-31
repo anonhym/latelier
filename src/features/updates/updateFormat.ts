@@ -3,6 +3,7 @@
 // files export nothing but components (react-refresh).
 
 import type { UpdateState } from '@shared/types';
+import { calendarDaysBetween, formatClock, formatDay, type TimeZone } from '../../utils/dateTime';
 
 /** Where the Linux "Off" copy sends the reader (X22 §5.3). */
 export const RELEASES_URL = 'https://github.com/anonhym/latelier/releases';
@@ -71,18 +72,17 @@ export function offReasonText(reason: 'development' | 'linux'): string {
     : 'Updates are off in development builds.';
 }
 
-/** "today at 14:02", "yesterday at 09:30" or "on 12 Nov 2026 at 09:30", in local time. */
-export function formatDownloaded(iso: string, nowMs: number): string | null {
+/** "today at 14:02", "yesterday at 09:30" or "on 12 Nov 2026 at 09:30", in `timeZone`. */
+export function formatDownloaded(iso: string, nowMs: number, timeZone: TimeZone): string | null {
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return null;
   const d = new Date(t);
-  const now = new Date(nowMs);
-  const clock = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  const dayStart = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const daysAgo = Math.round((dayStart(now) - dayStart(d)) / (MS_PER_MINUTE * MINUTES_PER_HOUR * HOURS_PER_DAY));
+  const clock = formatClock(d, timeZone);
+  const daysAgo = calendarDaysBetween(d, new Date(nowMs), timeZone);
   if (daysAgo === 0) return `today at ${clock}`;
   if (daysAgo === 1) return `yesterday at ${clock}`;
-  return `on ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()} at ${clock}`;
+  const [year, month, day] = formatDay(d, timeZone).split('-').map(Number);
+  return `on ${day} ${MONTHS[month! - 1]} ${year} at ${clock}`;
 }
 
 export interface StatusCard {
@@ -98,11 +98,11 @@ export interface StatusCard {
 }
 
 /** The Settings status card for a state (X22 §5.2); null for `idle` and `off`, which show only the button. */
-export function statusCard(state: UpdateState, current: string, nowMs: number): StatusCard | null {
+export function statusCard(state: UpdateState, current: string, nowMs: number, timeZone: TimeZone): StatusCard | null {
   const base = { detail: null, percent: null, spinner: false, icon: null, action: null } as const;
   switch (state.status) {
     case 'ready': {
-      const when = formatDownloaded(state.downloadedAt, nowMs);
+      const when = formatDownloaded(state.downloadedAt, nowMs, timeZone);
       return {
         ...base,
         tone: 'accent',

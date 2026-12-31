@@ -7,7 +7,7 @@ import {
   DEFAULT_COPY_FORMAT,
   MONGOSH_HINT,
   formatDocsForCopy,
-  toMongoshLiteral,
+  toMongoshLiteral, toShownMongosh,
 } from '../../src/utils/copyFormat';
 import { ejsonStringify } from '../../src/utils/ejson';
 
@@ -277,5 +277,21 @@ describe('toMongoshLiteral', () => {
 
   it('formatDocsForCopy picks the mongosh literal for the mongosh format', () => {
     expect(formatDocsForCopy([{ _id: new ObjectId(OID) }], 'mongosh')).toBe(`{\n  _id: ObjectId("${OID}")\n}`);
+  });
+});
+
+describe('toShownMongosh', () => {
+  const at = new Date('2026-11-18T13:01:24.120Z');
+
+  it('writes each ISODate with the offset of the zone, at any depth, and nothing else differently', () => {
+    const doc = { at, list: [{ at }], text: '2026-11-18T13:01:24.120Z' };
+    expect(toShownMongosh(doc, 'America/New_York')).toBe(
+      toMongoshLiteral(doc).replaceAll('ISODate("2026-11-18T13:01:24.120Z")', 'ISODate("2026-11-18T08:01:24.120-05:00")'),
+    );
+    expect(toMongoshLiteral(doc)).toContain('ISODate("2026-11-18T13:01:24.120Z")');
+  });
+
+  it('is the copy text itself in UTC', () => {
+    expect(toShownMongosh({ at }, 'UTC')).toBe('{\n  at: ISODate("2026-11-18T13:01:24.120Z")\n}');
   });
 });

@@ -3,11 +3,12 @@ import { IconLink } from '@tabler/icons-react';
 import { themeVars } from '../../theme/themeVars';
 import type { AgentProposal, AgentProposalCheck } from '@shared/types';
 import { DECLINE, MOVE_BACK, NOT_NOW } from './actionWords';
-import { ago } from './agentsTime';
+import { ago, shownDateTime } from './agentsTime';
 import { addLabel, backerLine, checkSegments, checkTone, proposalPairText, proposalWho, reasonLabel } from './proposalView';
 import { OpenCollectionLink } from './OpenCollectionLink';
 import { useFamilyOf, useProposalCheck, type ProposalActions } from './useProposalActions';
 import { useNow } from './useNow';
+import { useTimeZone } from '../../state/timeZone';
 
 const T = themeVars;
 const MONO = 'var(--atelier-font-mono, "JetBrains Mono", monospace)';
@@ -66,13 +67,14 @@ export function CheckPill({ check, failed }: { check: AgentProposalCheck | null;
  */
 export function ProposalReasons({ proposal, withBackers }: { proposal: AgentProposal; withBackers: boolean }) {
   const now = useNow();
+  const timeZone = useTimeZone();
   return (
     <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: themeVars.gapXs }}>
       {proposal.backers.map((b) => (
         <li key={b.tokenId} data-testid="proposal-backer" style={{ minWidth: 0 }}>
           {withBackers && (
             <div style={{ fontSize: T.fsSm, color: T.textGhost, marginBottom: 3, overflowWrap: 'anywhere' }}>
-              {backerLine(b)} · {ago(b.createdAt, now)}
+              {backerLine(b)} · <span title={shownDateTime(b.createdAt, timeZone)}>{ago(b.createdAt, now, timeZone)}</span>
             </div>
           )}
           {b.reason !== null && (

@@ -57,7 +57,7 @@ One row per top-level field, in document order. Each row has three parts: the fi
 | String | single-line text; grows to multi-line past one line |
 | Int32 / Int64 / Double / Decimal128 | numeric input. The type is kept as loaded: editing `42` in an Int64 field saves an Int64. |
 | Boolean | switch |
-| Date | ISO-8601 UTC text (`2026-09-24T20:31:00Z`), with the local time shown beneath as a hint. The stored value is what is typed; no time-zone conversion on save. |
+| Date | ISO-8601 UTC text (`2026-09-24T20:31:00Z`), with the same moment in the chosen time zone ([X01 §9](./X01-theme-window-state.md)) shown beneath as a hint. The stored value is what is typed; no time-zone conversion on save. |
 | ObjectId | text validated as 24 hex characters |
 | Null | a `null` chip; the type selector changes it |
 | Object | an expandable row whose children are indented rows of the same kind, recursively |

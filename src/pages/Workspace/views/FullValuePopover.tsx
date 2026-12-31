@@ -6,8 +6,10 @@ import { CollectionWorkspaceContext } from '../context';
 import { MountedTarget } from '../../../components/MountedTarget';
 
 interface FullValuePopoverProps {
-  /** The value's display text, untruncated. */
+  /** The value's text as shown on screen, untruncated. */
   display: string;
+  /** What Copy puts on the clipboard: a date is shown in the chosen time zone and copied as UTC. */
+  copyText: string;
   /** Strings are shown quoted, so `"1"` and `1` stay distinguishable. */
   isString: boolean;
   /** The field's dotted path, shown in the header. */
@@ -45,6 +47,7 @@ interface FullValuePopoverProps {
  */
 export function FullValuePopover({
   display,
+  copyText,
   isString,
   fieldPath,
   typeLabel,
@@ -170,7 +173,7 @@ export function FullValuePopover({
                 variant="default"
                 onClick={() =>
                   void copyToClipboard(
-                    display,
+                    copyText,
                     'Value copied to the clipboard.',
                     fieldPath === undefined ? origin : withFieldPath(origin, fieldPath),
                   )

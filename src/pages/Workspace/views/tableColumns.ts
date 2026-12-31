@@ -30,13 +30,13 @@ export function deriveColumns(documents: unknown[]): string[] {
 
 export const DEFAULT_COLUMN_WIDTH = 160;
 const ID_COLUMN_WIDTH = 200;
-// Wide enough for a full ISO timestamp (`2026-01-01T00:00:00.000Z`) in the cell font.
-const DATE_COLUMN_WIDTH = 210;
+// Wide enough for the longest usual date (`2026-01-01 00:00:00.000 GMT+5:30`) in the cell font.
+const DATE_COLUMN_WIDTH = 236;
 
 /**
  * Width a column gets before the user resizes it: `_id` is wider, and so is
  * a column whose first defined value (within the first 50 documents) is a
- * date, so an ISO timestamp is not cut off.
+ * date, so its time zone is not cut off.
  */
 export function defaultColumnWidth(field: string, documents: unknown[]): number {
   if (field === '_id') return ID_COLUMN_WIDTH;

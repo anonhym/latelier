@@ -59,27 +59,27 @@ const request = (over: Partial<AgentConnectionRequest> = {}): AgentConnectionReq
 
 describe('agentsTime', () => {
   it('ago steps from just now through minutes, hours, days and weeks to a date', () => {
-    expect(ago(minutesAgo(0.5), NOW)).toBe('just now');
-    expect(ago(minutesAgo(1), NOW)).toBe('1m ago');
-    expect(ago(minutesAgo(59), NOW)).toBe('59m ago');
-    expect(ago(minutesAgo(60), NOW)).toBe('1h ago');
-    expect(ago(minutesAgo(60 * 23), NOW)).toBe('23h ago');
-    expect(ago(minutesAgo(60 * 24), NOW)).toBe('1d ago');
-    expect(ago(minutesAgo(60 * 24 * 6), NOW)).toBe('6d ago');
-    expect(ago(minutesAgo(60 * 24 * 7), NOW)).toBe('1w ago');
-    expect(ago(minutesAgo(60 * 24 * 34), NOW)).toBe('4w ago');
+    expect(ago(minutesAgo(0.5), NOW, undefined)).toBe('just now');
+    expect(ago(minutesAgo(1), NOW, undefined)).toBe('1m ago');
+    expect(ago(minutesAgo(59), NOW, undefined)).toBe('59m ago');
+    expect(ago(minutesAgo(60), NOW, undefined)).toBe('1h ago');
+    expect(ago(minutesAgo(60 * 23), NOW, undefined)).toBe('23h ago');
+    expect(ago(minutesAgo(60 * 24), NOW, undefined)).toBe('1d ago');
+    expect(ago(minutesAgo(60 * 24 * 6), NOW, undefined)).toBe('6d ago');
+    expect(ago(minutesAgo(60 * 24 * 7), NOW, undefined)).toBe('1w ago');
+    expect(ago(minutesAgo(60 * 24 * 34), NOW, undefined)).toBe('4w ago');
     // Past five weeks: the local date, in the machine's locale (agents-time-local-date.spec.ts pins the zone).
-    expect(ago(minutesAgo(60 * 24 * 35), NOW)).toBe(new Date(NOW - 35 * 24 * 60 * 60_000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }));
-    expect(ago(new Date(NOW + 60_000).toISOString(), NOW)).toBe('just now');
+    expect(ago(minutesAgo(60 * 24 * 35), NOW, undefined)).toBe(new Date(NOW - 35 * 24 * 60 * 60_000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }));
+    expect(ago(new Date(NOW + 60_000).toISOString(), NOW, undefined)).toBe('just now');
   });
 
   it('ago and the others give the fallback or nothing for a missing or bad time', () => {
-    expect(ago(null, NOW, '—')).toBe('—');
-    expect(ago('nope', NOW, '—')).toBe('—');
-    expect(ago(undefined, NOW)).toBe('');
+    expect(ago(null, NOW, undefined, '—')).toBe('—');
+    expect(ago('nope', NOW, undefined, '—')).toBe('—');
+    expect(ago(undefined, NOW, undefined)).toBe('');
     expect(elapsedShort(null, NOW)).toBe('');
-    expect(clock('nope')).toBe('');
-    expect(dayWord(undefined, NOW)).toBe('');
+    expect(clock('nope', undefined)).toBe('');
+    expect(dayWord(undefined, NOW, undefined)).toBe('');
   });
 
   it('elapsedShort reads minutes, hours and days', () => {
@@ -94,12 +94,12 @@ describe('agentsTime', () => {
   it('clock and dayWord read local calendar time', () => {
     const local = (d: number, h: number, m: number) => new Date(2026, 10, d, h, m).toISOString();
     const now = new Date(2026, 10, 27, 15, 0).getTime();
-    expect(clock(local(27, 9, 5))).toBe('09:05');
-    expect(clock(local(27, 23, 40))).toBe('23:40');
-    expect(dayWord(local(27, 0, 1), now)).toBe('today');
-    expect(dayWord(local(26, 23, 59), now)).toBe('yesterday');
-    expect(dayWord(local(25, 12, 0), now)).toBe('Nov 25');
-    expect(dayWord(new Date(2026, 0, 3, 12).toISOString(), now)).toBe('Jan 3');
+    expect(clock(local(27, 9, 5), undefined)).toBe('09:05');
+    expect(clock(local(27, 23, 40), undefined)).toBe('23:40');
+    expect(dayWord(local(27, 0, 1), now, undefined)).toBe('today');
+    expect(dayWord(local(26, 23, 59), now, undefined)).toBe('yesterday');
+    expect(dayWord(local(25, 12, 0), now, undefined)).toBe('Nov 25');
+    expect(dayWord(new Date(2026, 0, 3, 12).toISOString(), now, undefined)).toBe('Jan 3');
   });
 });
 
@@ -201,22 +201,22 @@ describe('usedNowText and lastCallText', () => {
   });
 
   it('reads the last call, refused or not, or never', () => {
-    expect(lastCallText(undefined, NOW)).toBe('never');
+    expect(lastCallText(undefined, NOW, undefined)).toBe('never');
     const ok = foldActivity([{ connectionId: 'c', sessionId: null, ts: minutesAgo(2), outcome: 'ok' }]).get('c');
-    expect(lastCallText(ok, NOW)).toBe('2m ago');
+    expect(lastCallText(ok, NOW, undefined)).toBe('2m ago');
     const paused = foldActivity([{ connectionId: 'c', sessionId: null, ts: minutesAgo(2), outcome: 'INPUT_REQUIRED' }]).get('c');
-    expect(lastCallText(paused, NOW)).toBe('2m ago');
+    expect(lastCallText(paused, NOW, undefined)).toBe('2m ago');
     const refused = foldActivity([{ connectionId: 'c', sessionId: null, ts: minutesAgo(2), outcome: 'NOT_OPEN' }]).get('c');
-    expect(lastCallText(refused, NOW)).toBe('refused · 2m ago');
+    expect(lastCallText(refused, NOW, undefined)).toBe('refused · 2m ago');
     const failed = foldActivity([{ connectionId: 'c', sessionId: null, ts: minutesAgo(2), outcome: 'TIMEOUT' }]).get('c');
-    expect(lastCallText(failed, NOW)).toBe('failed · 2m ago');
+    expect(lastCallText(failed, NOW, undefined)).toBe('failed · 2m ago');
     const future = foldActivity([{ connectionId: 'c', sessionId: null, ts: minutesAgo(2), outcome: 'FUTURE_CODE' }]).get('c');
-    expect(lastCallText(future, NOW)).toBe('failed · 2m ago');
+    expect(lastCallText(future, NOW, undefined)).toBe('failed · 2m ago');
   });
 
   it('says it could not read, never "never", for a Connection whose log failed', () => {
     const failed = markFailed(new Map(), 'c').get('c');
-    expect(lastCallText(failed, NOW)).toBe('could not read');
+    expect(lastCallText(failed, NOW, undefined)).toBe('could not read');
     expect(usedNowText(failed, live, NOW)).toBe('—');
   });
 });
@@ -233,7 +233,7 @@ describe('a failed read of a Connection log', () => {
     const failed = markFailed(new Map(), 'c');
     const folded = foldActivity([row], failed).get('c')!;
     expect(folded.failed).toBeUndefined();
-    expect(lastCallText(folded, NOW)).toBe('2m ago');
+    expect(lastCallText(folded, NOW, undefined)).toBe('2m ago');
   });
 
   it('retrying drops the failed record only, so fresh rows fold in as a first read', () => {
@@ -254,6 +254,7 @@ describe('connectionRows with a failed read', () => {
       state: { privilege: {}, sessions: [], connectionRequests: [] },
       activity: markFailed(new Map(), 'a'),
       now: NOW,
+      timeZone: undefined,
     });
     expect(rows[0]).toMatchObject({ lastCall: 'could not read', lastCallFailed: true, hasCall: false });
     expect(rows[1]).toMatchObject({ lastCall: 'never', lastCallFailed: false, hasCall: false });
@@ -270,7 +271,7 @@ describe('connectionRows', () => {
   ];
 
   const rowsOf = (list: Parameters<typeof connectionRows>[0]['connections']) =>
-    connectionRows({ connections: list, state: { privilege: {}, sessions: [], connectionRequests: [] }, activity: new Map(), now: NOW });
+    connectionRows({ connections: list, state: { privilege: {}, sessions: [], connectionRequests: [] }, activity: new Map(), now: NOW, timeZone: undefined });
 
   it('lists shared first, then by name, with each status', () => {
     const rows = connectionRows({
@@ -278,6 +279,7 @@ describe('connectionRows', () => {
       state: { privilege: {}, sessions: [], connectionRequests: [] },
       activity: new Map(),
       now: NOW,
+      timeZone: undefined,
     });
     expect(rows.map((r) => [r.name, r.shared, r.open, r.status, r.tone, r.showOpen])).toEqual([
       ['Local dev', true, true, 'Open · reachable', 'ok', false],
@@ -332,6 +334,7 @@ describe('connectionRows', () => {
       },
       activity: foldActivity([{ connectionId: 'c-local', sessionId: 's1', ts: minutesAgo(1), outcome: 'ok' }]),
       now: NOW,
+      timeZone: undefined,
     });
     const shop = rows.find((r) => r.id === 'c-shop')!;
     expect(shop.askedBy).toEqual(['laptop-claude', 'an Agent']);
@@ -366,12 +369,12 @@ describe('needsYou', () => {
   });
 
   it('builds the meta line from what was reported', () => {
-    expect(requestMeta(request(), NOW)).toBe('claude-code · ~/Projects/shop-api · 2m ago · find on shop.orders');
-    expect(requestMeta(request({ clientName: null, folder: null, collection: null }), NOW)).toBe('2m ago · find on shop');
-    expect(requestMeta(request({ database: null, collection: null }), NOW)).toBe(
+    expect(requestMeta(request(), NOW, undefined)).toBe('claude-code · ~/Projects/shop-api · 2m ago · find on shop.orders');
+    expect(requestMeta(request({ clientName: null, folder: null, collection: null }), NOW, undefined)).toBe('2m ago · find on shop');
+    expect(requestMeta(request({ database: null, collection: null }), NOW, undefined)).toBe(
       'claude-code · ~/Projects/shop-api · 2m ago · find',
     );
-    expect(requestMeta(request({ database: null }), NOW)).toBe('claude-code · ~/Projects/shop-api · 2m ago · find on orders');
+    expect(requestMeta(request({ database: null }), NOW, undefined)).toBe('claude-code · ~/Projects/shop-api · 2m ago · find on orders');
   });
 
   it('lists every request newest first, naming an unnamed Agent', () => {
@@ -383,6 +386,7 @@ describe('needsYou', () => {
         ],
       },
       NOW,
+      undefined,
       [],
       [],
     );
@@ -399,7 +403,7 @@ describe('needsYou', () => {
       at: minutesAgo(1),
       meta: 'claude-code · ~/Projects/shop-api · 1m ago · find on shop.orders',
     });
-    expect(needsYouItems(null, NOW, [], [])).toEqual([]);
+    expect(needsYouItems(null, NOW, undefined, [], [])).toEqual([]);
   });
 
   it('counts requests per session', () => {

@@ -29,6 +29,7 @@ import type { IndexSuggestion } from '../utils/indexSuggestion';
 import { humanBytes } from '../utils/humanBytes';
 import { FeatureHint } from '../hints/FeatureHint';
 import { useFeatureHint } from '../hints/useFeatureHint';
+import { useTimeZone } from '../state/timeZone';
 
 /**
  * A one-shot request from `ExplainDrawer`'s "Create an index for this
@@ -149,6 +150,7 @@ export function IndexesTab({
   /** An index was created or dropped, so figures derived from them (the statistics header) are stale. */
   onChanged?: () => void;
 }) {
+  const timeZone = useTimeZone();
   const T = themeVars;
   const target = React.useMemo(() => ({ dbName, collection }), [dbName, collection]);
   const [indexes, setIndexes] = React.useState<IndexInfo[] | null>(null);
@@ -475,7 +477,7 @@ export function IndexesTab({
                           size="xs"
                           c="dimmed"
                           style={{ fontVariantNumeric: 'tabular-nums' }}
-                          title={idx.usage ? `since ${idx.usage.since}` : undefined}
+                          title={idx.usage ? `since ${new Date(idx.usage.since).toLocaleString(undefined, { timeZone })}` : undefined}
                         >
                           {idx.usage ? humanCount(idx.usage.ops) : '—'}
                         </Text>
@@ -546,7 +548,7 @@ export function IndexesTab({
                                 <span style={{ color: T.textMuted }}>Usage</span>
                                 {' · '}
                                 {idx.usage.ops.toLocaleString()} ops since{' '}
-                                {new Date(idx.usage.since).toLocaleString()}
+                                {new Date(idx.usage.since).toLocaleString(undefined, { timeZone })}
                               </Text>
                             )}
                           </Stack>

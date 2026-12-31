@@ -16,12 +16,14 @@ import {
   chipsFromValue,
   condValueKind,
   datePresetValue,
-  isoToLocalInput,
-  localInputToIso,
+  isoToWallInput,
+  wallInputToIso,
   parseChipText,
   valueFromChips,
 } from './condValue';
-import { objectIdTimestamp, formatLocalDateTime } from './objectIdDate';
+import { formatDateTime, type TimeZone } from '../../utils/dateTime';
+import { useTimeZone } from '../../state/timeZone';
+import { objectIdTimestamp } from './objectIdDate';
 import { pickHelperLine, type HelperCandidate } from './helperLine';
 import { splitPastedList } from './listPaste';
 import { useGrowToLines } from './useGrowToLines';
@@ -65,12 +67,14 @@ function singleLine(text: string): string {
 }
 
 /**
- * The mongosh form of a parsed date, shown under the value box so the person
- * sees what the wrapped MQL will hold (`ISODate("2026-04-01")`). Every other
- * type reads the same as what was typed, so it gets no preview line.
+ * A typed date as the moment it names, in the time zone dates are shown in, so
+ * the person sees which day and hour `2026-04-01` means. Null for text that is
+ * not a date. Every other type reads the same as what was typed, so it gets no
+ * preview line.
  */
-function formatDatePreview(value: string): string {
-  return `ISODate("${value}")`;
+function formatDatePreview(value: string, timeZone: TimeZone): string | null {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : formatDateTime(date, timeZone);
 }
 
 /** A note under the box that carries one action: an Undo after a change, or a way to apply an offer. */
@@ -365,6 +369,7 @@ export function CondValueEditor({
   /** The row's note that its value disagrees with the sampled type; a hint, so it yields to a problem or a notice. */
   sampleWarning?: string;
 }) {
+  const timeZone = useTimeZone();
   const T = themeVars;
   const onValuePaste = useCrossPaste('builder');
   const kind = condValueKind(node);
@@ -708,11 +713,11 @@ export function CondValueEditor({
   }
 
   const isDate = node.valType === 'date' && SIMPLE_OPS.has(node.op);
-  const datePreview: HelperCandidate | null =
-    isDate && node.value !== '' ? { kind: 'info', text: formatDatePreview(node.value) } : null;
+  const dateText = isDate ? formatDatePreview(node.value, timeZone) : null;
+  const datePreview: HelperCandidate | null = dateText === null ? null : { kind: 'info', text: dateText };
 
   const idDate = node.valType === 'objectid' && SIMPLE_OPS.has(node.op) ? objectIdTimestamp(node.value.trim()) : null;
-  const idInfo: HelperCandidate | null = idDate ? { kind: 'info', text: `created ${formatLocalDateTime(idDate)}` } : null;
+  const idInfo: HelperCandidate | null = idDate ? { kind: 'info', text: `created ${formatDateTime(idDate, timeZone)}` } : null;
 
   const isRegexRow = node.op === '$regex';
   const optionsText = isRegexRow ? regexOptionsText(node.options ?? '') : null;
@@ -802,11 +807,11 @@ export function CondValueEditor({
               <input
                 type="datetime-local"
                 aria-label="Date and time"
-                value={isoToLocalInput(node.value)}
+                value={isoToWallInput(node.value, timeZone)}
                 onChange={(e) => {
                   // Mid-edit the input reports '' until every segment is
                   // filled; writing that would blank the value under it.
-                  const iso = localInputToIso(e.target.value);
+                  const iso = wallInputToIso(e.target.value, timeZone);
                   if (iso) onPatch({ value: iso }, 'date');
                 }}
                 style={{
@@ -829,7 +834,7 @@ export function CondValueEditor({
                     size="compact-xs"
                     styles={{ inner: { justifyContent: 'flex-start' } }}
                     onClick={() => {
-                      onPatch({ value: datePresetValue(p.id, new Date()) });
+                      onPatch({ value: datePresetValue(p.id, new Date(), timeZone) });
                       setDatePickerOpen(false);
                     }}
                   >

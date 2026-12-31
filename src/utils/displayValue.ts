@@ -1,3 +1,5 @@
+import { formatDateTime, type TimeZone } from './dateTime';
+
 export type DisplayType =
   | 'objectid'
   | 'date'
@@ -63,6 +65,17 @@ export function valueToClipboardText(val: unknown): string {
     return dv.display;
   }
   return JSON.stringify(val);
+}
+
+/**
+ * A value's text as shown on screen: `display`, with a date written in
+ * `timeZone`. Only for rendering. `display` itself stays UTC because copies,
+ * filters, suggestions and row keys are built from it.
+ */
+export function shownText(dv: DisplayValue, timeZone: TimeZone): string {
+  if (dv.type !== 'date') return dv.display;
+  const date = new Date(dv.display);
+  return Number.isNaN(date.getTime()) ? dv.display : formatDateTime(date, timeZone);
 }
 
 export function toDisplayValue(v: unknown): DisplayValue {

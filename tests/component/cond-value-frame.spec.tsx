@@ -6,6 +6,7 @@ import { render, screen, fireEvent } from '../helpers/render';
 import { CondValueEditor } from '../../src/pages/Workspace/CondValueEditor';
 import { themeVars } from '../../src/theme/themeVars';
 import type { CondNode, ValType } from '@shared/types';
+import { showDatesIn } from '../helpers/timeZone';
 
 const BOX_TYPES: ValType[] = ['string', 'number', 'long', 'decimal', 'date', 'regex', 'objectid', 'array'];
 
@@ -63,15 +64,21 @@ describe('value box frame, every type', () => {
 });
 
 describe('value box helper line', () => {
-  it('shows the parsed date preview when nothing is wrong', () => {
+  it('shows the moment a date names when nothing is wrong', async () => {
+    await showDatesIn('America/New_York');
     mount({ valType: 'date', value: '2026-04-01' });
-    expect(screen.getByText('ISODate("2026-04-01")').textContent).toBe('ISODate("2026-04-01")');
+    expect(screen.getByText('2026-03-31 20:00:00 EDT').getAttribute('aria-hidden')).toBe('true');
   });
 
   it('shows the problem instead of the date preview, never both', () => {
     mount({ valType: 'date', value: 'nope' }, 'Not a date');
     expect(screen.getByText('Not a date').textContent).toBe('Not a date');
-    expect(screen.queryByText(/ISODate/)).toBeNull();
+    expect(screen.queryByText(/Invalid Date/)).toBeNull();
+  });
+
+  it('shows no date line for text that is not a date', () => {
+    const { container } = mount({ valType: 'date', value: 'nope' });
+    expect(container.querySelectorAll('[data-value-box] ~ div')).toHaveLength(0);
   });
 
   it('shows no line for a plain valid string', () => {
@@ -146,16 +153,17 @@ describe('number and date boxes', () => {
     expect(screen.getByRole('textbox').hasAttribute('inputmode')).toBe(false);
   });
 
-  it('date: the parsed preview is the one line under the box and the picker sits in the box', () => {
+  it('date: the parsed preview is the one line under the box and the picker sits in the box', async () => {
+    await showDatesIn('UTC');
     const { container } = mount({ valType: 'date', value: '2026-04-01T10:00:00Z' });
-    const preview = screen.getByText('ISODate("2026-04-01T10:00:00Z")');
+    const preview = screen.getByText('2026-04-01 10:00:00 UTC');
     expect(boxOf(container).contains(preview)).toBe(false);
     expect(boxOf(container).contains(screen.getByRole('button', { name: 'Pick date' }))).toBe(true);
   });
 
   it('date: an empty box has no preview', () => {
-    mount({ valType: 'date', value: '' });
-    expect(screen.queryByText(/ISODate/)).toBeNull();
+    const { container } = mount({ valType: 'date', value: '' });
+    expect(container.querySelectorAll('[data-value-box] ~ div')).toHaveLength(0);
   });
 });
 

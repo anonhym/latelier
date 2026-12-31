@@ -1,4 +1,5 @@
 import type { AgentSessionSort, AgentTokenInfo } from '@shared/types';
+import type { TimeZone } from '../../utils/dateTime';
 import { dayAndClock, type SinceWindow } from './agentsTime';
 
 /** What the one Agents tab shows (X30 §4–§7). */
@@ -156,6 +157,8 @@ export interface AgentsPageNames {
   sessions: ReadonlyArray<AgentsPageSession>;
   /** The clock the start time is read against ("today" or a date). */
   now: number;
+  /** The zone that start time is shown in. */
+  timeZone: TimeZone;
 }
 
 /** The last segment of a reported folder, `shop-api` for `~/Projects/shop-api`. Text only. */
@@ -206,7 +209,7 @@ export function agentsPageCrumbs(page: AgentsPage, names: AgentsPageNames): Agen
       const agent = live?.tokenName ?? page.agentName ?? 'Agent';
       const tokenId = live?.tokenId ?? page.tokenId ?? null;
       const where = (live ? sessionWhere(live) : page.where) ?? 'Session';
-      const start = dayAndClock(live?.startedAt ?? page.startedAt, names.now);
+      const start = dayAndClock(live?.startedAt ?? page.startedAt, names.now, names.timeZone);
       return [
         { label: agent, page: tokenId === null ? null : { kind: 'agent', tokenId } },
         { label: start === '' ? where : `${where} · ${start}`, page },

@@ -372,11 +372,11 @@ describe('defaultColumnWidth', () => {
   });
 
   it('gives a date column room for a full ISO timestamp', () => {
-    expect(defaultColumnWidth('createdAt', [{ createdAt: date }])).toBe(210);
+    expect(defaultColumnWidth('createdAt', [{ createdAt: date }])).toBe(236);
   });
 
   it('classifies by the first defined value, skipping documents without the field', () => {
-    expect(defaultColumnWidth('createdAt', [{ a: 1 }, null, { createdAt: date }])).toBe(210);
+    expect(defaultColumnWidth('createdAt', [{ a: 1 }, null, { createdAt: date }])).toBe(236);
   });
 
   it('does not widen a column whose first defined value is not a date', () => {
@@ -394,7 +394,7 @@ describe('defaultColumnWidth', () => {
     docs.push({ createdAt: date });
     expect(defaultColumnWidth('createdAt', docs)).toBe(160);
     docs.splice(49, 1, { createdAt: date });
-    expect(defaultColumnWidth('createdAt', docs)).toBe(210);
+    expect(defaultColumnWidth('createdAt', docs)).toBe(236);
   });
 });
 

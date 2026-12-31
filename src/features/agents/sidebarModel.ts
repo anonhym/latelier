@@ -1,6 +1,7 @@
 import type { AgentSessionInfo, AgentSessionRow, AgentTokenInfo } from '@shared/types';
 import { folderLastSegment } from './agentsPage';
 import { shortId } from './activityRow';
+import type { TimeZone } from '../../utils/dateTime';
 import { ago, clock, dayWord, elapsedShort } from './agentsTime';
 import { compareCodeUnits } from '../../utils/codeUnitOrder';
 
@@ -21,6 +22,7 @@ export function agentRows(
   tokens: ReadonlyArray<AgentTokenInfo>,
   sessions: ReadonlyArray<AgentSessionInfo>,
   now: number,
+  timeZone: TimeZone,
 ): AgentRow[] {
   return [...tokens]
     .sort((a, b) => a.name.localeCompare(b.name))
@@ -32,7 +34,7 @@ export function agentRows(
         live.length > 0
           ? `${live.length} live`
           : t.lastUsedAt
-            ? `last seen ${ago(t.lastUsedAt, now)}`
+            ? `last seen ${ago(t.lastUsedAt, now, timeZone)}`
             : 'never connected';
       return { id: t.id, name: t.name, live, meta };
     });
@@ -51,9 +53,9 @@ export function liveSessionLine(
 }
 
 /** "ended · today 09:12–09:40 · 12 calls". */
-export function endedSessionLine(session: Pick<AgentSessionRow, 'startedAt' | 'endedAt' | 'callCount'>, now: number): string {
-  const end = session.endedAt ? `–${clock(session.endedAt)}` : '';
-  return `ended · ${dayWord(session.startedAt, now)} ${clock(session.startedAt)}${end} · ${callsText(session.callCount)}`;
+export function endedSessionLine(session: Pick<AgentSessionRow, 'startedAt' | 'endedAt' | 'callCount'>, now: number, timeZone: TimeZone): string {
+  const end = session.endedAt ? `–${clock(session.endedAt, timeZone)}` : '';
+  return `ended · ${dayWord(session.startedAt, now, timeZone)} ${clock(session.startedAt, timeZone)}${end} · ${callsText(session.callCount)}`;
 }
 
 /** The first line of an ended row: the folder's last segment, else the client, else "Unknown client". */

@@ -27,6 +27,7 @@ import { declineQueryRequest, openQueryRequest } from './queryRequestActions';
 import { useNoteProposalActions } from './useNoteProposalActions';
 import { useProposalActions } from './useProposalActions';
 import { useNow } from './useNow';
+import { useTimeZone } from '../../state/timeZone';
 
 const T = themeVars;
 
@@ -254,8 +255,9 @@ export function AgentToastStack({
   handlers: AgentToastHandlers;
 }) {
   const now = useNow();
+  const timeZone = useTimeZone();
   // No Unreviewed group here: it is saved already, and never toasts.
-  const items = needsYouItems(state, now, proposals, state?.sessions ?? [], { noteProposals });
+  const items = needsYouItems(state, now, timeZone, proposals, state?.sessions ?? [], { noteProposals });
   const [toasts, setToasts] = React.useState<ToastState>(INITIAL_TOASTS);
   const [reviewingNote, setReviewingNote] = React.useState<string | null>(null);
   // The toast that opened a review is gone once it opens: focus goes back to the region it stood in.

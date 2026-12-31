@@ -18,6 +18,7 @@ import {
 } from './updateFormat';
 import { useMinuteClock, useUpdateState } from './updateStateContext';
 import { useWhatsNew } from './whatsNewContext';
+import { useTimeZone } from '../../state/timeZone';
 
 const CARD_COLORS = {
   accent: { background: themeVars.accentSoft, border: themeVars.accentBorder },
@@ -31,6 +32,7 @@ export function AboutUpdatesSection() {
   const whatsNew = useWhatsNew();
   // Refreshed every minute while the section is open.
   const now = useMinuteClock();
+  const timeZone = useTimeZone();
   const [pending, setPending] = React.useState(false);
   // Null until main answers, and for good if it fails: the line then shows the version alone.
   const [info, setInfo] = React.useState<{ platform: string; arch: string } | null>(null);
@@ -59,7 +61,7 @@ export function AboutUpdatesSection() {
     }
   };
 
-  const card = statusCard(state, __APP_VERSION__, now);
+  const card = statusCard(state, __APP_VERSION__, now, timeZone);
   const off = state.status === 'off' ? state : null;
   const checkDisabled = off !== null || state.status === 'checking' || pending;
 

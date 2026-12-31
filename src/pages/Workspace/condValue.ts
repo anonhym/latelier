@@ -4,6 +4,7 @@
 import type { CondNode, SchemaSampleEntry, ValType } from '@shared/types';
 import { FIELD_OPS } from './builder';
 import { checkFieldType, inferType, type TypeWarning } from './schemaSummary';
+import { formatClock, formatDay, wallTimeToDate, type TimeZone } from '../../utils/dateTime';
 import { SIMPLE_OPS, coerceArrayElementWire, parseJsonArrayLenient } from './filterTree';
 
 export type DatePresetId = 'now' | 'startOfToday' | '7d' | '30d' | 'startOfMonth';
@@ -20,37 +21,33 @@ const DAY_MS = 86_400_000;
 
 /**
  * The ISO timestamp a date preset stands for at `now`. "N days ago" is exact
- * elapsed time; the day and month boundaries are local midnight, which is
- * what a person means by "today".
+ * elapsed time; the day and month boundaries are midnight in the zone dates
+ * are shown in, which is what a person means by "today".
  */
-export function datePresetValue(id: DatePresetId, now: Date): string {
+export function datePresetValue(id: DatePresetId, now: Date, timeZone: TimeZone): string {
   switch (id) {
     case 'now':
       return now.toISOString();
     case 'startOfToday':
-      return new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+      return wallInputToIso(`${formatDay(now, timeZone)}T00:00`, timeZone);
     case '7d':
       return new Date(now.getTime() - 7 * DAY_MS).toISOString();
     case '30d':
       return new Date(now.getTime() - 30 * DAY_MS).toISOString();
     case 'startOfMonth':
-      return new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+      return wallInputToIso(`${formatDay(now, timeZone).slice(0, -2)}01T00:00`, timeZone);
   }
 }
 
-/** A `datetime-local` input's text (local time) as an ISO timestamp; `''` when it isn't a date. */
-export function localInputToIso(v: string): string {
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? '' : d.toISOString();
+/** A `datetime-local` input's text, read as a time in `timeZone`, as a UTC ISO timestamp; `''` when it isn't a date. */
+export function wallInputToIso(v: string, timeZone: TimeZone): string {
+  return wallTimeToDate(v, timeZone)?.toISOString() ?? '';
 }
 
-const pad2 = (n: number): string => String(n).padStart(2, '0');
-
-/** An ISO timestamp as a `datetime-local` input's `YYYY-MM-DDTHH:mm`, local time; `''` when it isn't a date. */
-export function isoToLocalInput(iso: string): string {
+/** An ISO timestamp as a `datetime-local` input's `YYYY-MM-DDTHH:mm` in `timeZone`; `''` when it isn't a date. */
+export function isoToWallInput(iso: string, timeZone: TimeZone): string {
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return Number.isNaN(d.getTime()) ? '' : `${formatDay(d, timeZone)}T${formatClock(d, timeZone)}`;
 }
 
 export type Chip = string | number | boolean | null;

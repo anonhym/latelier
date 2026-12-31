@@ -11,6 +11,7 @@ vi.mock('../../src/utils/displayValue', async (importOriginal) => {
 });
 
 import { toDisplayValue } from '../../src/utils/displayValue';
+import { showDatesIn } from '../helpers/timeZone';
 
 describe('JsonTree', () => {
   it('renders top-level keys, with nested objects collapsed by default', () => {
@@ -74,7 +75,8 @@ describe('JsonTree', () => {
     expect(screen.getAllByText('null').length).toBeGreaterThan(0);
   });
 
-  it('formats EJSON leaf shapes via toDisplayValue (objectid, date)', () => {
+  it('formats EJSON leaf shapes via toDisplayValue (objectid, date)', async () => {
+    await showDatesIn('UTC');
     render(
       <JsonTree
         value={{
@@ -84,7 +86,7 @@ describe('JsonTree', () => {
       />,
     );
     expect(screen.getByText('507f1f77bcf86cd799439011')).toBeTruthy();
-    expect(screen.getByText('2024-01-15T12:00:00.000Z')).toBeTruthy();
+    expect(screen.getByText('2024-01-15 12:00:00 UTC')).toBeTruthy();
     // Type badges render the EJSON type name.
     expect(screen.getByText('objectid')).toBeTruthy();
     expect(screen.getByText('date')).toBeTruthy();

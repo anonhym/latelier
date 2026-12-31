@@ -1,7 +1,7 @@
 import React from 'react';
 import { I } from '../../../icons';
 import { api, getErrorMessage } from '../../../api/atelier';
-import { relativeTime } from '../../../utils/relativeTime';
+import { exactTime, relativeTime } from '../../../utils/relativeTime';
 import { copyToClipboard } from '../../../utils/clipboard';
 import { confirmDestructive } from '../../../utils/confirm';
 import { ActionIcon, Box, Button, Group, SegmentedControl, Text, TextInput, Tooltip, UnstyledButton, VisuallyHidden } from '@mantine/core';
@@ -28,6 +28,7 @@ import {
 } from '../../../features/agents/historyMerge';
 import { mergeConsecutive, type MergedRecentQuery } from './recentRuns';
 import { useListPreview } from './useListPreview';
+import { useTimeZone } from '../../../state/timeZone';
 
 /** Agent calls read per tool: the newest, as the user's own history keeps its newest. */
 const AGENT_ROWS = 50;
@@ -63,6 +64,7 @@ function previewOf(item: RecentQuery): string | null {
 }
 
 export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad, onAgentActivity, onAgentSession }: RecentTabProps) {
+  const timeZone = useTimeZone();
   const T = themeVars;
   const [items, setItems] = React.useState<RecentQuery[]>([]);
   const [calls, setCalls] = React.useState<AgentCallRow[]>([]);
@@ -347,7 +349,7 @@ export function RecentTab({ connectionId, dbName, collection, onRunHere, onLoad,
               <Text fz={T.fsXs} c={T.textGhost} mt={1}>
                 {/* `toLocaleTimeString` alone made a run from last Tuesday read
                     `14:32`, indistinguishable from one an hour ago. */}
-                {relativeTime(item.ranAt, item.ranAt)} — {item.durationMs}ms
+                <span title={exactTime(item.ranAt, timeZone)}>{relativeTime(item.ranAt, timeZone, item.ranAt)}</span> — {item.durationMs}ms
                 {item.ids.length > 1 && (
                   <span style={{ marginLeft: 6 }}>
                     <span aria-hidden="true">×{item.ids.length}</span>
@@ -480,6 +482,7 @@ function AgentRow({
   const T = themeVars;
   const { call, seed, preview } = row;
   const now = useNow();
+  const timeZone = useTimeZone();
   const request = requestText(call);
   const tooltip = agentChipTooltip(call);
   return (
@@ -516,7 +519,7 @@ function AgentRow({
             </span>
           </Tooltip>
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {ago(call.ts, now, call.ts)} — {call.tool} · {resultText(call)}
+            <span title={exactTime(call.ts, timeZone)}>{ago(call.ts, now, timeZone, call.ts)}</span> — {call.tool} · {resultText(call)}
           </span>
           {/* A call with no session (one written before sessions were kept) has nowhere to go. */}
           {call.sessionId && (

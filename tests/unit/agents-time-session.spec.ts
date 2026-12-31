@@ -1,21 +1,21 @@
 // X30 §19.3, §19.5: the day-and-clock start of a session and how long it ran.
 import { describe, it, expect } from 'vitest';
-import { asSinceWindow, dayAndClock, localDateTime, ranFor, SINCE_OPTIONS, sinceFor } from '../../src/features/agents/agentsTime';
+import { asSinceWindow, dayAndClock, shownDateTime, ranFor, SINCE_OPTIONS, sinceFor } from '../../src/features/agents/agentsTime';
 
 const NOW = new Date(2026, 10, 27, 12, 0).getTime();
 const at = (d: number, h: number, m: number, s = 0) => new Date(2026, 10, d, h, m, s).toISOString();
 
 describe('dayAndClock', () => {
   it('reads the day word and the local clock time', () => {
-    expect(dayAndClock(at(27, 9, 12), NOW)).toBe('today 09:12');
-    expect(dayAndClock(at(26, 18, 5), NOW)).toBe('yesterday 18:05');
-    expect(dayAndClock(at(20, 8, 30), NOW)).toBe('Nov 20 08:30');
+    expect(dayAndClock(at(27, 9, 12), NOW, undefined)).toBe('today 09:12');
+    expect(dayAndClock(at(26, 18, 5), NOW, undefined)).toBe('yesterday 18:05');
+    expect(dayAndClock(at(20, 8, 30), NOW, undefined)).toBe('Nov 20 08:30');
   });
 
   it('reads nothing for a missing or bad time', () => {
-    expect(dayAndClock(null, NOW)).toBe('');
-    expect(dayAndClock(undefined, NOW)).toBe('');
-    expect(dayAndClock('not a time', NOW)).toBe('');
+    expect(dayAndClock(null, NOW, undefined)).toBe('');
+    expect(dayAndClock(undefined, NOW, undefined)).toBe('');
+    expect(dayAndClock('not a time', NOW, undefined)).toBe('');
   });
 });
 
@@ -38,11 +38,11 @@ describe('ranFor', () => {
 });
 
 // X30 §19.6, §19.8: the time cell's tooltip is the local date and time, and the Time filter's windows.
-describe('localDateTime', () => {
+describe('shownDateTime', () => {
   it('writes the machine\'s local date and time, not the stored UTC text', () => {
     const local = new Date(2026, 10, 27, 9, 12, 5);
     const iso = local.toISOString();
-    const text = localDateTime(iso);
+    const text = shownDateTime(iso, undefined);
     expect(text).toBe(local.toLocaleString());
     expect(text).not.toBe(iso);
     expect(text).not.toMatch(/[TZ]/);
@@ -51,10 +51,10 @@ describe('localDateTime', () => {
   });
 
   it('reads nothing for a missing or bad time', () => {
-    expect(localDateTime(null)).toBe('');
-    expect(localDateTime(undefined)).toBe('');
-    expect(localDateTime('')).toBe('');
-    expect(localDateTime('not a time')).toBe('');
+    expect(shownDateTime(null, undefined)).toBe('');
+    expect(shownDateTime(undefined, undefined)).toBe('');
+    expect(shownDateTime('', undefined)).toBe('');
+    expect(shownDateTime('not a time', undefined)).toBe('');
   });
 });
 

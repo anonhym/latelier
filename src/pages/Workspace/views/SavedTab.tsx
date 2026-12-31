@@ -11,6 +11,7 @@ import { logFailure } from '../../../utils/rendererLog';
 import type { SavedKind, SavedQuery, SavedQuerySummary } from '@shared/types';
 import { queryPreview } from './recentRuns';
 import { useListPreview } from './useListPreview';
+import { useTimeZone } from '../../../state/timeZone';
 
 const KIND_LABEL: Record<SavedKind, string> = {
   find: 'Find',
@@ -56,6 +57,7 @@ export function SavedTab({
   tabId,
   onRenamed,
 }: SavedTabProps) {
+  const timeZone = useTimeZone();
   const T = themeVars;
   const [items, setItems] = React.useState<SavedQuerySummary[]>([]);
   const [loading, setLoading] = React.useState(false);
@@ -354,7 +356,7 @@ export function SavedTab({
               </UnstyledButton>
             )}
             <Text fz={T.fsXs} c={T.textGhost} mt={1}>
-              {new Date(item.updatedAt).toLocaleDateString()}
+              {new Date(item.updatedAt).toLocaleDateString(undefined, { timeZone })}
             </Text>
             {item.description && (
               <Text title={item.description} fz={T.fsXs} c={T.textGhost} mt={1} truncate="end">

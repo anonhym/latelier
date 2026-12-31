@@ -17,6 +17,8 @@ import type {
   ProfileLevel,
   ProfileStatus,
 } from '@shared/types';
+import { useTimeZone } from '../state/timeZone';
+import type { TimeZone } from '../utils/dateTime';
 
 const MIN_SECS_DEBOUNCE_MS = 300;
 const PROFILE_ROWS = 50;
@@ -56,11 +58,11 @@ function errText(err: unknown): string {
 }
 
 /** A `system.profile` row read off its canonical EJSON. */
-function profileRow(doc: unknown): { ts: string; op: string; ns: string; millis: string; plan: string } {
+function profileRow(doc: unknown, timeZone: TimeZone): { ts: string; op: string; ns: string; millis: string; plan: string } {
   const d = ejsonParse<Record<string, unknown>>(JSON.stringify(doc));
   const text = (v: unknown) => (typeof v === 'string' ? v : '—');
   return {
-    ts: d.ts instanceof Date ? d.ts.toLocaleString() : '—',
+    ts: d.ts instanceof Date ? d.ts.toLocaleString(undefined, { timeZone }) : '—',
     op: text(d.op),
     ns: text(d.ns),
     millis: d.millis === undefined ? '—' : String(d.millis),
@@ -70,6 +72,7 @@ function profileRow(doc: unknown): { ts: string; op: string; ns: string; millis:
 
 export function MonitorTab({ conn, runtime }: { conn: ConnectionSummary; runtime: ConnectionRuntime }) {
   const T = themeVars;
+  const timeZone = useTimeZone();
   const connected = runtime.status === 'connected';
   const readOnlyNoteId = React.useId();
   // Every disabled write control points at the visible read-only note.
@@ -286,7 +289,7 @@ export function MonitorTab({ conn, runtime }: { conn: ConnectionSummary; runtime
             {paused
               ? 'Paused'
               : updatedAt
-                ? `Updated ${new Date(updatedAt).toLocaleTimeString()}`
+                ? `Updated ${new Date(updatedAt).toLocaleTimeString(undefined, { timeZone })}`
                 : 'Loading…'}
           </span>
           <Button
@@ -450,7 +453,7 @@ export function MonitorTab({ conn, runtime }: { conn: ConnectionSummary; runtime
             </Table.Thead>
             <Table.Tbody>
               {profile.map((doc, i) => {
-                const r = profileRow(doc);
+                const r = profileRow(doc, timeZone);
                 return (
                   // ponytail: index key; system.profile rows have no id and the list is replaced wholesale.
                   <Table.Tr key={i}>

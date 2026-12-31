@@ -2,8 +2,8 @@ import { describe, it, expect, afterAll } from 'vitest';
 import {
   DATE_PRESETS,
   datePresetValue,
-  localInputToIso,
-  isoToLocalInput,
+  wallInputToIso,
+  isoToWallInput,
   chipsFromValue,
   chipText,
   parseChipText,
@@ -28,19 +28,28 @@ describe('date presets', () => {
   });
 
   it('counts 7 and 30 days back from now to the millisecond', () => {
-    expect(datePresetValue('7d', NOW)).toBe('2026-10-08T12:00:00.000Z');
-    expect(datePresetValue('30d', NOW)).toBe('2026-09-15T12:00:00.000Z');
+    expect(datePresetValue('7d', NOW, undefined)).toBe('2026-10-08T12:00:00.000Z');
+    expect(datePresetValue('30d', NOW, undefined)).toBe('2026-09-15T12:00:00.000Z');
   });
 
   it('puts the day and month boundaries at local midnight', () => {
     const y = NOW.getFullYear();
     const m = NOW.getMonth();
-    expect(datePresetValue('startOfToday', NOW)).toBe(new Date(y, m, NOW.getDate()).toISOString());
-    expect(datePresetValue('startOfMonth', NOW)).toBe(new Date(y, m, 1).toISOString());
+    expect(datePresetValue('startOfToday', NOW, undefined)).toBe(new Date(y, m, NOW.getDate()).toISOString());
+    expect(datePresetValue('startOfMonth', NOW, undefined)).toBe(new Date(y, m, 1).toISOString());
+  });
+
+  it('puts them at midnight in a chosen zone, whose day and month can differ from UTC', () => {
+    // 22:30 on 31 October in New York.
+    const now = new Date('2026-11-01T02:30:00.000Z');
+    expect(datePresetValue('startOfToday', now, 'America/New_York')).toBe('2026-10-31T04:00:00.000Z');
+    expect(datePresetValue('startOfMonth', now, 'America/New_York')).toBe('2026-10-01T04:00:00.000Z');
+    expect(datePresetValue('startOfToday', now, 'UTC')).toBe('2026-11-01T00:00:00.000Z');
+    expect(datePresetValue('startOfMonth', now, 'Asia/Kolkata')).toBe('2026-10-31T18:30:00.000Z');
   });
 
   it('gives now as itself', () => {
-    expect(datePresetValue('now', NOW)).toBe(NOW.toISOString());
+    expect(datePresetValue('now', NOW, undefined)).toBe(NOW.toISOString());
   });
 });
 
@@ -51,20 +60,27 @@ describe('date presets', () => {
 // assignment), so these assertions hold in whatever zone the run is in.
 describe('datetime-local conversion', () => {
   it('reads the input as local time', () => {
-    expect(localInputToIso('2026-10-15T09:30')).toBe(new Date(2026, 9, 15, 9, 30).toISOString());
-    expect(localInputToIso('2026-01-05T23:59')).toBe(new Date(2026, 0, 5, 23, 59).toISOString());
+    expect(wallInputToIso('2026-10-15T09:30', undefined)).toBe(new Date(2026, 9, 15, 9, 30).toISOString());
+    expect(wallInputToIso('2026-01-05T23:59', undefined)).toBe(new Date(2026, 0, 5, 23, 59).toISOString());
   });
 
   it('gives "" for text that is not a date', () => {
-    expect(localInputToIso('x')).toBe('');
-    expect(localInputToIso('')).toBe('');
-    expect(isoToLocalInput('bad')).toBe('');
-    expect(isoToLocalInput('')).toBe('');
+    expect(wallInputToIso('x', undefined)).toBe('');
+    expect(wallInputToIso('', undefined)).toBe('');
+    expect(isoToWallInput('bad', undefined)).toBe('');
+    expect(isoToWallInput('', undefined)).toBe('');
   });
 
   it('writes local minutes, zero-padded, dropping seconds and milliseconds', () => {
-    expect(isoToLocalInput(new Date(2026, 0, 5, 7, 3, 59, 999).toISOString())).toBe('2026-01-05T07:03');
-    expect(isoToLocalInput(new Date(2026, 10, 9, 17, 45).toISOString())).toBe('2026-11-09T17:45');
+    expect(isoToWallInput(new Date(2026, 0, 5, 7, 3, 59, 999).toISOString(), undefined)).toBe('2026-01-05T07:03');
+    expect(isoToWallInput(new Date(2026, 10, 9, 17, 45).toISOString(), undefined)).toBe('2026-11-09T17:45');
+  });
+});
+
+describe('datetime-local conversion in a chosen zone', () => {
+  it('reads and writes the zone, not the machine', () => {
+    expect(wallInputToIso('2026-07-15T03:00', 'Asia/Kolkata')).toBe('2026-07-14T21:30:00.000Z');
+    expect(isoToWallInput('2026-07-14T21:30:59.999Z', 'Asia/Kolkata')).toBe('2026-07-15T03:00');
   });
 });
 
@@ -86,9 +102,9 @@ describe.runIf(inNewYork)('datetime-local conversion across a DST fall-back hour
   // (EST). The input's text can't say which, and reading it back picks the
   // first, so a value in the second hour moves an hour earlier once edited.
   it('reads the repeated 01:30 as the first one', () => {
-    expect(isoToLocalInput('2026-11-01T06:30:00.000Z')).toBe('2026-11-01T01:30');
-    expect(isoToLocalInput('2026-11-01T05:30:00.000Z')).toBe('2026-11-01T01:30');
-    expect(localInputToIso('2026-11-01T01:30')).toBe('2026-11-01T05:30:00.000Z');
+    expect(isoToWallInput('2026-11-01T06:30:00.000Z', undefined)).toBe('2026-11-01T01:30');
+    expect(isoToWallInput('2026-11-01T05:30:00.000Z', undefined)).toBe('2026-11-01T01:30');
+    expect(wallInputToIso('2026-11-01T01:30', undefined)).toBe('2026-11-01T05:30:00.000Z');
   });
 });
 

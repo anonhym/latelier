@@ -5,8 +5,8 @@ import {
   valueFromChips,
   chipText,
   parseChipText,
-  isoToLocalInput,
-  localInputToIso,
+  isoToWallInput,
+  wallInputToIso,
   type Chip,
 } from '../../src/pages/Workspace/condValue';
 import type { ValType } from '@shared/types';
@@ -78,9 +78,9 @@ describe('condValue properties', () => {
         ),
         (d) => {
           const minute = new Date(Math.floor(d.getTime() / 60_000) * 60_000);
-          const text = isoToLocalInput(minute.toISOString());
-          const back = localInputToIso(text);
-          expect(isoToLocalInput(back)).toBe(text);
+          const text = isoToWallInput(minute.toISOString(), undefined);
+          const back = wallInputToIso(text, undefined);
+          expect(isoToWallInput(back, undefined)).toBe(text);
           // Only a repeated local time may read back differently, and then
           // as its earlier occurrence (an hour, or half one in a few zones).
           if (back !== minute.toISOString()) expect(Date.parse(back)).toBeLessThan(minute.getTime());

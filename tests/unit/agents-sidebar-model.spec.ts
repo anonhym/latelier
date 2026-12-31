@@ -70,6 +70,7 @@ describe('agentRows', () => {
         live({ id: 'c', tokenId: 't2' }),
       ],
       NOW,
+      undefined,
     );
     expect(rows.map((r) => [r.name, r.meta])).toEqual([
       ['cursor-work', '1 live'],
@@ -79,7 +80,7 @@ describe('agentRows', () => {
     ]);
     expect(rows[2]!.live.map((s) => s.id)).toEqual(['b', 'a']);
     // Live sessions order by start in code-unit order too: the later start first.
-    const tied = agentRows([token('t1', 'x')], [live({ id: 'p', startedAt: 'B' }), live({ id: 'q', startedAt: 'a' })], NOW);
+    const tied = agentRows([token('t1', 'x')], [live({ id: 'p', startedAt: 'B' }), live({ id: 'q', startedAt: 'a' })], NOW, undefined);
     expect(tied[0]!.live.map((s) => s.id)).toEqual(['q', 'p']);
     expect(rows[2]!.id).toBe('t1');
   });
@@ -100,9 +101,9 @@ describe('liveSessionLine', () => {
 describe('endedSessionLine', () => {
   it('reads the day and the span', () => {
     const at = (h: number, m: number, d = 27) => new Date(2026, 10, d, h, m).toISOString();
-    expect(endedSessionLine({ startedAt: at(9, 12), endedAt: at(9, 40), callCount: 12 }, NOW)).toBe('ended · today 09:12–09:40 · 12 calls');
-    expect(endedSessionLine({ startedAt: at(18, 0, 26), endedAt: at(18, 5, 26), callCount: 1 }, NOW)).toBe('ended · yesterday 18:00–18:05 · 1 call');
-    expect(endedSessionLine({ startedAt: at(9, 12), endedAt: null, callCount: 0 }, NOW)).toBe('ended · today 09:12 · 0 calls');
+    expect(endedSessionLine({ startedAt: at(9, 12), endedAt: at(9, 40), callCount: 12 }, NOW, undefined)).toBe('ended · today 09:12–09:40 · 12 calls');
+    expect(endedSessionLine({ startedAt: at(18, 0, 26), endedAt: at(18, 5, 26), callCount: 1 }, NOW, undefined)).toBe('ended · yesterday 18:00–18:05 · 1 call');
+    expect(endedSessionLine({ startedAt: at(9, 12), endedAt: null, callCount: 0 }, NOW, undefined)).toBe('ended · today 09:12 · 0 calls');
   });
 });
 

@@ -9,9 +9,10 @@ import type { AgentCallRow } from '@shared/types';
 import { ActivityDetail } from './ActivityDetail';
 import { outcomeTint, resultText, rowKind, targetText, type ActivityFilter, type QuerySeed } from './activityRow';
 import { prependedCount, ROW_HEIGHT, rowIndexOf, selfSizedHeight, shouldLoadOlder } from './activityGrid';
-import { clock, dayWord, localDateTime } from './agentsTime';
+import { clock, dayWord, shownDateTime } from './agentsTime';
 import { useActivityRows } from './useActivity';
 import { useNow } from './useNow';
+import { useTimeZone } from '../../state/timeZone';
 
 const T = themeVars;
 const MONO = 'var(--atelier-font-mono, "JetBrains Mono", monospace)';
@@ -64,7 +65,8 @@ function ActivityRow({
   const kind = rowKind(row);
   const tint = outcomeTint(kind);
   const open = openId === row.id;
-  const day = dayWord(row.ts, now);
+  const timeZone = useTimeZone();
+  const day = dayWord(row.ts, now, timeZone);
   const target = targetText(row);
   const result = resultText(row);
   const opensSession = onOpenSession !== undefined && row.sessionId !== null;
@@ -99,8 +101,8 @@ function ActivityRow({
         outlineOffset: index === activeIndex ? -2 : undefined,
       }}
     >
-      <div role="gridcell" style={cellStyle({ color: T.textGhost })} title={localDateTime(row.ts)}>
-        <span style={ELLIPSIS}>{day === today ? clock(row.ts) : `${day} ${clock(row.ts)}`}</span>
+      <div role="gridcell" style={cellStyle({ color: T.textGhost })} title={shownDateTime(row.ts, timeZone)}>
+        <span style={ELLIPSIS}>{day === today ? clock(row.ts, timeZone) : `${day} ${clock(row.ts, timeZone)}`}</span>
       </div>
       {showAgent && (
         <div role="gridcell" data-testid="activity-agent" style={cellStyle()}>
@@ -204,7 +206,8 @@ export function ActivityTable({
   const viewChange = useLatest(onViewChange);
   React.useEffect(() => viewChange.current?.({ openRowId: openId ?? undefined }), [openId, viewChange]);
   const now = useNow();
-  const today = dayWord(new Date(now).toISOString(), now);
+  const timeZone = useTimeZone();
+  const today = dayWord(new Date(now).toISOString(), now, timeZone);
   // A different filter is a different list: its rows are measured afresh and the highlight starts at the top.
   const filterKey = JSON.stringify(filter);
   const rowHeight = useDynamicRowHeight({ defaultRowHeight: ROW_HEIGHT, key: filterKey });

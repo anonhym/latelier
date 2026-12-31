@@ -201,7 +201,7 @@ describe('getDocId: a scalar BSON _id never shows its EJSON wrapper', () => {
   it('never starts with {"$', () => {
     fc.assert(
       fc.property(fc.oneof(scalar, fc.integer()), (id) => {
-        const label = getDocId({ _id: JSON.parse(ejsonStringify({ _id: id }))._id });
+        const label = getDocId({ _id: JSON.parse(ejsonStringify({ _id: id }))._id }, undefined);
         expect(label.startsWith('{"$')).toBe(false);
         expect(label).not.toContain('$number');
         expect(label).not.toContain('$oid');

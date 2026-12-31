@@ -1,4 +1,5 @@
 import type { AgentAccessState, AgentCallSummary, AgentSessionInfo, ConnectionSummary, PrivilegeResult } from '@shared/types';
+import type { TimeZone } from '../../utils/dateTime';
 import { ago } from './agentsTime';
 import { outcomeKind } from './outcomeClass';
 
@@ -170,10 +171,10 @@ export function usedNowText(
 }
 
 /** "2m ago", "refused · 2m ago", "failed · 2m ago", "never", or "could not read" when the log could not be. */
-export function lastCallText(activity: ConnectionActivity | undefined, now: number): string {
+export function lastCallText(activity: ConnectionActivity | undefined, now: number, timeZone: TimeZone): string {
   if (!activity) return 'never';
   if (activity.failed) return 'could not read';
-  const when = ago(activity.lastAt, now);
+  const when = ago(activity.lastAt, now, timeZone);
   const kind = outcomeKind(activity.lastOutcome);
   return kind === 'refused' || kind === 'failed' ? `${kind} · ${when}` : when;
 }
@@ -187,8 +188,9 @@ export function connectionRows(input: {
   state: Pick<AgentAccessState, 'privilege' | 'sessions' | 'connectionRequests'>;
   activity: ReadonlyMap<string, ConnectionActivity>;
   now: number;
+  timeZone: TimeZone;
 }): ConnectionRow[] {
-  const { connections, state, activity, now } = input;
+  const { connections, state, activity, now, timeZone } = input;
   return [...connections]
     .sort((a, b) => {
       const byShare = Number(!!b.shareWithAgents) - Number(!!a.shareWithAgents);
@@ -210,7 +212,7 @@ export function connectionRows(input: {
         privilege: state.privilege[c.id],
         askedBy,
         usedNowBy: usedNowText(a, state.sessions, now),
-        lastCall: lastCallText(a, now),
+        lastCall: lastCallText(a, now, timeZone),
         lastCallFailed: a?.failed === true,
         lastCallAt: a && !a.failed ? new Date(a.lastAt).getTime() || 0 : 0,
         hasCall: a !== undefined && !a.failed,

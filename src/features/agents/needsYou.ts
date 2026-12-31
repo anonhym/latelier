@@ -1,5 +1,6 @@
 import type { AgentAccessState, AgentConnectionRequest, AgentNoteProposal, AgentProposal, AgentQueryRequest, AgentSessionInfo, Note } from '@shared/types';
 import { shortId } from './activityRow';
+import type { TimeZone } from '../../utils/dateTime';
 import { ago } from './agentsTime';
 import { noteProposalCount, noteProposalTarget, unreviewedGroups } from './noteProposalView';
 import { proposalPairText, proposalWho, reviewSessionId } from './proposalView';
@@ -169,14 +170,14 @@ function target(req: AgentConnectionRequest): string | null {
 }
 
 /** Client · folder · time · `{tool} on {db.collection}`, skipping what was not reported. */
-export function requestMeta(req: AgentConnectionRequest, now: number): string {
+export function requestMeta(req: AgentConnectionRequest, now: number, timeZone: TimeZone): string {
   const on = target(req);
-  return [req.clientName, req.folder, ago(req.lastAt, now), on ? `${req.lastTool} on ${on}` : req.lastTool]
+  return [req.clientName, req.folder, ago(req.lastAt, now, timeZone), on ? `${req.lastTool} on ${on}` : req.lastTool]
     .filter((p): p is string => !!p)
     .join(' · ');
 }
 
-function requestItems(state: Requests, now: number): ConnectionRequestItem[] {
+function requestItems(state: Requests, now: number, timeZone: TimeZone): ConnectionRequestItem[] {
   if (!state) return [];
   return state.connectionRequests.map((req) => ({
     kind: 'connection-request' as const,
@@ -188,7 +189,7 @@ function requestItems(state: Requests, now: number): ConnectionRequestItem[] {
     outcome: req.lastOutcome,
     client: req.clientName,
     at: req.lastAt,
-    meta: requestMeta(req, now),
+    meta: requestMeta(req, now, timeZone),
   }));
 }
 
@@ -197,7 +198,7 @@ export function queryWhat(kind: AgentQueryRequest['kind']): string {
   return kind === 'aggregate' ? 'an aggregation' : 'a find';
 }
 
-function queryItems(state: Requests, now: number): QueryRequestItem[] {
+function queryItems(state: Requests, now: number, timeZone: TimeZone): QueryRequestItem[] {
   return (state?.queryRequests ?? []).map((req) => ({
     kind: 'query-request' as const,
     key: `query:${req.id}`,
@@ -207,7 +208,7 @@ function queryItems(state: Requests, now: number): QueryRequestItem[] {
     what: queryWhat(req.kind),
     namespace: `${req.database}.${req.collection}`,
     at: req.createdAt,
-    meta: [req.clientName, req.folder, ago(req.createdAt, now)].filter((x): x is string => !!x).join(' · '),
+    meta: [req.clientName, req.folder, ago(req.createdAt, now, timeZone)].filter((x): x is string => !!x).join(' · '),
   }));
 }
 
@@ -217,7 +218,7 @@ function isOpen(p: AgentProposal): p is OpenProposal {
   return p.status === 'pending' || p.status === 'later';
 }
 
-function toItem(p: OpenProposal, now: number, sessions: Sessions): ProposalItem {
+function toItem(p: OpenProposal, now: number, timeZone: TimeZone, sessions: Sessions): ProposalItem {
   const sessionId = reviewSessionId(p);
   // Only a live session's folder is known here.
   const folder = sessions.find((s) => s.id === sessionId)?.folder ?? null;
@@ -232,22 +233,22 @@ function toItem(p: OpenProposal, now: number, sessions: Sessions): ProposalItem 
     pair: proposalPairText(p),
     sessionId,
     at: p.createdAt,
-    meta: [p.backers[0]?.clientName, folder, ago(p.createdAt, now)].filter((x): x is string => !!x).join(' · '),
+    meta: [p.backers[0]?.clientName, folder, ago(p.createdAt, now, timeZone)].filter((x): x is string => !!x).join(' · '),
   };
 }
 
 /** One open Proposal as a Needs you item, or null for one that is not open. */
-export function proposalItem(p: AgentProposal, now: number, sessions: Sessions): ProposalItem | null {
-  return isOpen(p) ? toItem(p, now, sessions) : null;
+export function proposalItem(p: AgentProposal, now: number, timeZone: TimeZone, sessions: Sessions): ProposalItem | null {
+  return isOpen(p) ? toItem(p, now, timeZone, sessions) : null;
 }
 
-function withStatus(proposals: readonly AgentProposal[], status: OpenProposal['status'], now: number, sessions: Sessions): ProposalItem[] {
-  return proposals.filter((p): p is OpenProposal => p.status === status).map((p) => toItem(p, now, sessions));
+function withStatus(proposals: readonly AgentProposal[], status: OpenProposal['status'], now: number, timeZone: TimeZone, sessions: Sessions): ProposalItem[] {
+  return proposals.filter((p): p is OpenProposal => p.status === status).map((p) => toItem(p, now, timeZone, sessions));
 }
 
 type OpenNoteProposal = AgentNoteProposal & { status: 'pending' | 'later' };
 
-function toNoteItem(p: OpenNoteProposal, now: number, sessions: Sessions): NoteProposalItem {
+function toNoteItem(p: OpenNoteProposal, now: number, timeZone: TimeZone, sessions: Sessions): NoteProposalItem {
   const folder = sessions.find((s) => s.id === p.sessionId)?.folder ?? null;
   return {
     kind: 'note-proposal',
@@ -258,16 +259,16 @@ function toNoteItem(p: OpenNoteProposal, now: number, sessions: Sessions): NoteP
     target: noteProposalTarget(p.dbName, p.collection),
     count: noteProposalCount(p),
     at: p.createdAt,
-    meta: [p.clientName, folder, ago(p.createdAt, now)].filter((x): x is string => !!x).join(' · '),
+    meta: [p.clientName, folder, ago(p.createdAt, now, timeZone)].filter((x): x is string => !!x).join(' · '),
   };
 }
 
-function noteItems(proposals: readonly AgentNoteProposal[], status: OpenNoteProposal['status'], now: number, sessions: Sessions): NoteProposalItem[] {
-  return proposals.filter((p): p is OpenNoteProposal => p.status === status).map((p) => toNoteItem(p, now, sessions));
+function noteItems(proposals: readonly AgentNoteProposal[], status: OpenNoteProposal['status'], now: number, timeZone: TimeZone, sessions: Sessions): NoteProposalItem[] {
+  return proposals.filter((p): p is OpenNoteProposal => p.status === status).map((p) => toNoteItem(p, now, timeZone, sessions));
 }
 
-function unreviewedItems(notes: readonly Note[], unreadable: ReadonlyMap<string, number>, now: number): UnreviewedNotesItem[] {
-  return unreviewedGroups(notes, unreadable).map((g) => ({ kind: 'unreviewed-notes' as const, key: `unreviewed:${g.tokenId}`, ...g, meta: ago(g.at, now) }));
+function unreviewedItems(notes: readonly Note[], unreadable: ReadonlyMap<string, number>, now: number, timeZone: TimeZone): UnreviewedNotesItem[] {
+  return unreviewedGroups(notes, unreadable).map((g) => ({ kind: 'unreviewed-notes' as const, key: `unreviewed:${g.tokenId}`, ...g, meta: ago(g.at, now, timeZone) }));
 }
 
 function newestFirst<T extends { at: string; key: string }>(items: T[]): T[] {
@@ -278,16 +279,17 @@ function newestFirst<T extends { at: string; key: string }>(items: T[]): T[] {
 export function needsYouItems(
   state: Requests,
   now: number,
+  timeZone: TimeZone,
   proposals: readonly AgentProposal[],
   sessions: Sessions,
   more: MoreNeedsYou = {},
 ): NeedsYouItem[] {
   return newestFirst<NeedsYouItem>([
-    ...requestItems(state, now),
-    ...withStatus(proposals, 'pending', now, sessions),
-    ...noteItems(more.noteProposals ?? [], 'pending', now, sessions),
-    ...unreviewedItems(more.unreviewedNotes ?? [], more.unreadableUnreviewed ?? new Map(), now),
-    ...queryItems(state, now),
+    ...requestItems(state, now, timeZone),
+    ...withStatus(proposals, 'pending', now, timeZone, sessions),
+    ...noteItems(more.noteProposals ?? [], 'pending', now, timeZone, sessions),
+    ...unreviewedItems(more.unreviewedNotes ?? [], more.unreadableUnreviewed ?? new Map(), now, timeZone),
+    ...queryItems(state, now, timeZone),
   ]);
 }
 
@@ -332,10 +334,11 @@ export function groupNeedsYou(items: readonly NeedsYouItem[]): NeedsYouListItem[
 export function laterItems(
   proposals: readonly AgentProposal[],
   now: number,
+  timeZone: TimeZone,
   sessions: Sessions,
   noteProposals: readonly AgentNoteProposal[] = [],
 ): LaterItem[] {
-  return newestFirst<LaterItem>([...withStatus(proposals, 'later', now, sessions), ...noteItems(noteProposals, 'later', now, sessions)]);
+  return newestFirst<LaterItem>([...withStatus(proposals, 'later', now, timeZone, sessions), ...noteItems(noteProposals, 'later', now, timeZone, sessions)]);
 }
 
 /**

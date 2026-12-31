@@ -400,7 +400,7 @@ A real profile had 61 sessions, 59 of them with no call. The Agent page blanked 
 
 ### 19.5 Session page
 
-- The tab label and the last crumb read "{folder or client} · {start}", the start as "today 09:12" or a local date, so sessions in one folder differ.
+- The tab label and the last crumb read "{folder or client} · {start}", the start as "today 09:12" or a date in the chosen time zone ([X01 §9](./X01-theme-window-state.md)), so sessions in one folder differ.
 - The page reads its session with `agentAccess:get-session`, and the Reached pills from `agentAccess:session-reached`; it no longer pages through every session or every call.
 - Each **Reached** pill opens All activity filtered to this session and that Connection.
 - **Previous session** and **Next session** buttons move through the same Agent's sessions by start time, skipping ended ones with no call. Each is disabled at the end of the list. Both are read again when another session starts, so **Next session** enables on the newest session's page when a newer one starts.
@@ -413,7 +413,7 @@ A real profile had 61 sessions, 59 of them with no call. The Agent page blanked 
 - The detail panel gains **View session** when the row has one.
 - **Result** says what came back in the tool's own unit and, for a cut result, why: `50 documents · 38 ms`, `1 count · 38 ms`, `50 documents · cut at the limit (50)`, `12 documents · cut at the size limit`, `200 documents · cut at the limit (200) and the size limit` when both hit, and just `7 documents · cut` for a row written before the reason was stored (X27 §11.1). The unit by tool: `find` and `aggregate` documents, `distinct` values, `collection_schema`, `describe_collection` and `suggest_references` "documents sampled" (the count is what was read to build the answer, not what the answer holds), a `count` always "1 count" (the number it holds is the answer, not rows read), `list_connections` Connections, `list_databases` databases, `list_collections` and `describe_database` collections, `search_catalog` matches, `list_indexes` indexes, `list_references` rules, `propose_reference_rule` Proposals, and "items" for any tool not named. A limit cut quotes its number only where the count is the row cap; for a sampling tool and for `list_connections` it reads just "cut at the limit". A size cut never quotes a number, since the stored size includes the wrapper and the cap can be raised by `maxKiB`, which a row does not store.
 - The table fills the page and is virtualized with `react-window`. It is a `role="grid"` with a header row screen readers read and `aria-rowcount`. Arrow keys move between rows, Enter or Space opens a row's detail, and older rows load as the end comes into view. When an older read fails, the rows already shown stay, and "Could not load older calls." appears beside a **Retry** button that reads the same page again; a failure is never taken for the end of the log.
-- The time cell's tooltip is the local date and time, never the stored UTC text.
+- The time cell's tooltip is the date and time in the chosen time zone, never the stored UTC text.
 
 ### 19.7 Needs you
 
@@ -427,7 +427,7 @@ A real profile had 61 sessions, 59 of them with no call. The Agent page blanked 
 - The breadcrumb is drawn at the top of the Agents page, inside the tab, and not in the title bar.
 - Every crumb but the last is a link to its page, keyboard-reachable.
 - Home's **Last Agent call** cell opens All activity filtered to that Connection.
-- A relative time older than five weeks shows the local date, never a UTC one.
+- A relative time older than five weeks shows the date in the chosen time zone, never the stored UTC one.
 
 ### 19.9 Acceptance criteria
 
@@ -441,13 +441,13 @@ A real profile had 61 sessions, 59 of them with no call. The Agent page blanked 
 - The app icon's badge carries the in-app count and clears at zero; with the preference on and the window not focused, each new item shows one notification and none for what was open at launch; the preference is off until the user turns it on.
 - Setup says why the bridge is not installed, from a fixed list, and Retry copies it again.
 - A result says its tool's unit and, when cut, which limit cut it; a legacy cut row says only "cut".
-- Crumbs and the Last Agent call cell navigate; no time is shown or tooltipped in UTC.
+- Crumbs and the Last Agent call cell navigate; no time is shown or tooltipped in UTC unless that is the chosen zone.
 
 ### 19.10 Test cases
 
 **Unit**
 
-- `agent-activity-row.spec.ts` (extend): refused and failed words and tints for every code; `outcome` filter matching; local time text.
+- `agent-activity-row.spec.ts` (extend): refused and failed words and tints for every code; `outcome` filter matching. The rows' time text in the chosen zone is in `time-zone-surfaces.spec.tsx`.
 - `agents-sidebar-model.spec.ts` (extend): live and ended lines with call counts, markers, hidden empties, the Show all count.
 - `agents-page.spec.ts` (extend): the session label with its start time; crumbs carrying their pages.
 - `needs-you.spec.ts` (extend): grouping by Connection, the badge counting groups.
@@ -455,7 +455,7 @@ A real profile had 61 sessions, 59 of them with no call. The Agent page blanked 
 - `needs-you-focus.spec.ts` (new): a click with no window opens one and focuses it once its page has loaded; a click while loading is held.
 - `agent-bridge-reason.spec.ts` (new): each reason of the fixed list.
 - `agents-home-model.spec.ts` (extend): Last Agent call with refused and failed.
-- An `agentsTime` test: past five weeks, the local date.
+- An `agentsTime` test: past five weeks, the date in the chosen zone.
 
 **Component** (mocked `window.atelier`)
 

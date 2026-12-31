@@ -1,3 +1,4 @@
+import { formatIsoWithOffset, type TimeZone } from './dateTime';
 import { ejsonStringify, ejsonStringifyReadable } from './ejson';
 
 /**
@@ -63,27 +64,40 @@ const UNLITERAL_PATTERN = /[/\n\r\u2028\u2029]/;
  * rules.
  */
 export function toMongoshLiteral(value: unknown, layout: 'indented' | 'inline' = 'indented'): string {
-  return printNode(JSON.parse(ejsonStringifyReadable(value)) as unknown, layout === 'indented' ? '' : null);
+  return printNode(JSON.parse(ejsonStringifyReadable(value)) as unknown, layout === 'indented' ? '' : null, utcDateText);
 }
+
+/**
+ * The same source text for reading on screen: each `ISODate` carries the
+ * offset of `timeZone`. It names the same instant, so text selected and copied
+ * off the screen still evaluates to the same document.
+ */
+export function toShownMongosh(value: unknown, timeZone: TimeZone): string {
+  return printNode(JSON.parse(ejsonStringifyReadable(value)) as unknown, '', (iso) => formatIsoWithOffset(new Date(iso), timeZone));
+}
+
+/** How a valid `$date` text is written inside `ISODate("…")`. */
+type DateText = (iso: string) => string;
+const utcDateText: DateText = (iso) => iso;
 
 /**
  * `indent` is the current line's indentation, or null for the one-line layout a
  * snippet embeds in a call (`{ a: 1, b: [2, 3] }`).
  */
-function printNode(node: unknown, indent: string | null): string {
+function printNode(node: unknown, indent: string | null, dateText: DateText): string {
   if (node === null || typeof node !== 'object') return JSON.stringify(node);
   const inner = indent === null ? null : `${indent}  `;
   if (Array.isArray(node)) {
     if (node.length === 0) return '[]';
-    const items = node.map((n) => printNode(n, inner));
+    const items = node.map((n) => printNode(n, inner, dateText));
     return inner === null ? `[${items.join(', ')}]` : `[\n${items.map((i) => `${inner}${i}`).join(',\n')}\n${indent}]`;
   }
   const obj = node as Record<string, unknown>;
-  const constructed = printConstructor(obj);
+  const constructed = printConstructor(obj, dateText);
   if (constructed !== null) return constructed;
   const entries = Object.entries(obj);
   if (entries.length === 0) return '{}';
-  const fields = entries.map(([k, v]) => `${printKey(k)}: ${printNode(v, inner)}`);
+  const fields = entries.map(([k, v]) => `${printKey(k)}: ${printNode(v, inner, dateText)}`);
   return inner === null ? `{ ${fields.join(', ')} }` : `{\n${fields.map((f) => `${inner}${f}`).join(',\n')}\n${indent}}`;
 }
 
@@ -94,7 +108,7 @@ function printKey(k: string): string {
   return SAFE_KEY.test(k) ? k : JSON.stringify(k);
 }
 
-function printConstructor(obj: Record<string, unknown>): string | null {
+function printConstructor(obj: Record<string, unknown>, dateText: DateText): string | null {
   const keys = Object.keys(obj);
   if (keys.length !== 1) return null;
   const v = obj[keys[0]];
@@ -106,7 +120,7 @@ function printConstructor(obj: Record<string, unknown>): string | null {
     case '$numberDecimal':
       return typeof v === 'string' ? `NumberDecimal(${JSON.stringify(v)})` : null;
     case '$date':
-      return typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? `ISODate(${JSON.stringify(v)})` : null;
+      return typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? `ISODate(${JSON.stringify(dateText(v))})` : null;
     case '$regularExpression':
       return printRegex(v);
     case '$numberDouble':

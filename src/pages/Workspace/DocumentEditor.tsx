@@ -61,6 +61,8 @@ import {
   rekeySetAfterRemoval,
 } from './editorRowKeys';
 import type { SchemaSampleEntry } from '@shared/types';
+import { formatDateTime } from '../../utils/dateTime';
+import { useTimeZone } from '../../state/timeZone';
 
 type Doc = Record<string, unknown>;
 
@@ -219,6 +221,7 @@ const VALUE_STOP = { 'data-mantine-stop-propagation': 'true' } as const;
 const ROW_SELECTOR = '[data-field-row]';
 
 function FieldRow({ ctx, segments }: { ctx: RowCtx; segments: string[] }) {
+  const timeZone = useTimeZone();
   const T = themeVars;
   const rowRef = React.useRef<HTMLDivElement>(null);
   const valueRef = React.useRef<HTMLElement | null>(null);
@@ -455,7 +458,7 @@ function FieldRow({ ctx, segments }: { ctx: RowCtx; segments: string[] }) {
               size="xs"
               ff="monospace"
               spellCheck={false}
-              description={kind === 'date' && value instanceof Date ? `Local: ${value.toLocaleString()}` : undefined}
+              description={kind === 'date' && value instanceof Date ? `Shown as: ${formatDateTime(value, timeZone)}` : undefined}
               inputWrapperOrder={['label', 'input', 'description', 'error']}
             />
           )}
