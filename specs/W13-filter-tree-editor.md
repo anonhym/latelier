@@ -604,6 +604,12 @@ literally named `a.b`. Only an aggregation expression names that field.
   results show its error. No index serves the clause, because none can be built
   on such a name.
 - A path typed by hand, in the bar or in a row, still means nesting.
+- A find sort and an index have no `$getField`, so nothing correct can be sent
+  for such a field. The Table header does not sort by it and its menu's two sort
+  items are disabled, a drop on Sort is refused with a message, and the schema's
+  *Create index on this field* is disabled (W16 §16.6). Each says why. A sort
+  typed on that path is a sort on the nested field, so the header draws no arrow
+  on this column for it.
 
 ## 7. Single owner, single Run
 
@@ -852,11 +858,13 @@ Retired test ids and controls, so the churn isn't a surprise:
 - **filter-tree-print-failure.spec.tsx**: a bad value leaves `queryRaw` untouched and surfaces the row message.
 - **saved-legacy-payload.spec.tsx**: the §8 shim — legacy payload hydrates to its original filter.
 - **builder-drag-merge-replace.spec.tsx**: the group-with strip — hidden until a field is over a row; a drop on it makes the OR (under AND) or AND (under OR) group; a raw row's clause kept without a confirm; gone on `dragend`; never shown read-only.
+- **table-view-quick-sort**, **result-view-menus**, **query-bar-sort-drop**: a Table column named `a.b`, its menu and a drop of it on Sort do not sort and say why; a nested `a.b` dropped on Sort still does (§6b).
 - **drawer-tree-presentation.spec.tsx**: the root's labelled add and its menu, a starter from the menu landing below existing rows, and the status line's row counts.
 
 ### E2E
 - **workspace-filter-tree.e2e.ts**: open a seeded collection → build `(a AND (b OR c))` in the drawer → Run → results → hand-edit the bar to an `$elemMatch` → the drawer shows a raw clause rather than disabling → Run still works. A second test switches a condition off and runs without it, keeps it across a switch to another tab and back, then negates it and runs NOT.
 - **filter-tree-group-with-drop.e2e.ts**: a real held drag over the only root condition and onto its group-with strip makes an `$or` of the two; a drag that passes a nested row's strip on its way to the group's own strip still lands in that group.
+- **dotted-field-sort-index.e2e.ts**: a field named `a.b` cannot be sorted by from its header, header menu or a drag, and has no index action in the schema (§6b).
 - **dotted-field-filter.e2e.ts**: a field named `a.b` filtered from the tree, from a table cell, by a drag and from the schema finds the documents that hold it (§6b).
 - **workspace-filter-tree.e2e.ts** also holds §6's fixed regions: the add control, the list and the bottom row keep their bounding boxes across 12 added rows, and the list takes the overflow.
 

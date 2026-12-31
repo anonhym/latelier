@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { existsNode, literalEquals, literalSegments } from '../../src/pages/Workspace/literalField';
+import { existsNode, literalEquals, literalSegments, onlyLiteral } from '../../src/pages/Workspace/literalField';
 import { condFromDragged, dropOnRow, nodeFromDragged } from '../../src/pages/Workspace/builder';
 import { andAtRoot, parseFilter, printFilter, type CondNode, type FilterNode } from '../../src/pages/Workspace/filterTree';
 
@@ -111,6 +111,15 @@ describe('existsNode', () => {
     expect(node.logic).toBe('$or');
     expect(jsonOf(node.children[0])).toEqual(literal);
     expect(node.children[1]).toEqual(plain);
+  });
+});
+
+describe('onlyLiteral', () => {
+  it('is true only when no spelling of the row is a plain path', () => {
+    expect(onlyLiteral(undefined)).toBe(false);
+    expect(onlyLiteral([['a.b']])).toBe(true);
+    expect(onlyLiteral([['a.b', 'c'], ['a', 'b.c']])).toBe(true);
+    expect(onlyLiteral([['a.b'], ['a', 'b']])).toBe(false);
   });
 });
 

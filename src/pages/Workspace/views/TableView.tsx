@@ -55,7 +55,7 @@ import {
   DEFAULT_COLUMN_WIDTH,
   type ResolvedColumn,
 } from './tableColumns';
-import { literalSegments } from '../literalField';
+import { DOTTED_SORT_REASON, literalSegments } from '../literalField';
 import { projectedOutFields, projectionHider, projectionPathHider, redactHidden, type FieldHider } from '../projection';
 import { rememberedOrder, tabKnownFields } from '../fieldsList';
 import { projectionPatch, toggleProjectionField } from '../projectionWriter';
@@ -1264,14 +1264,15 @@ export function TableView({
   }, [documents, columns]);
   const sortMap = React.useMemo(() => parseSortString(sort ?? ''), [sort]);
   // Excludes computed columns — a computed column named after a sort key
-  // must not count as "drawn" and silence the note.
+  // must not count as "drawn" and silence the note. A column whose own name
+  // holds a dot is out too: a sort key of that text means the nested path.
   const shownFields = React.useMemo(
-    () => new Set(columns.filter((c) => c.kind === 'field').map((c) => c.field)),
+    () => new Set(columns.filter((c) => c.kind === 'field' && !literalSegments([c.field])).map((c) => c.field)),
     [columns],
   );
   // The derived list before `hidden` is applied, so an excluded-by-projection
   // key reads "absent" rather than a chooser-unreachable "hidden".
-  const schemaFields = React.useMemo(() => new Set(derivedFields), [derivedFields]);
+  const schemaFields = React.useMemo(() => new Set(derivedFields.filter((f) => !literalSegments([f]))), [derivedFields]);
   const sortNote = SORT_NOTE[classifySort(sort ?? '', shownFields, schemaFields)];
   const multiFieldSort = Object.keys(sortMap).length > 1;
 
@@ -1846,8 +1847,9 @@ export function TableView({
         </div>
         {columns.map((col) => {
           const w = ownGet(widths, col.field) ?? DEFAULT_COLUMN_WIDTH;
-          const sortable = !!onSortField && col.kind === 'field';
-          const dir = col.kind === 'field' ? ownGet(sortMap, col.field) : undefined;
+          const dotted = col.kind === 'field' && literalSegments([col.field]) !== undefined;
+          const sortable = !!onSortField && col.kind === 'field' && !dotted;
+          const dir = col.kind === 'field' && !dotted ? ownGet(sortMap, col.field) : undefined;
           const indicator = dir === 1 ? '↑' : dir === -1 ? '↓' : null;
           const label = col.kind === 'field' ? col.field : col.label ?? col.path;
           const headerTitle = sortable
@@ -1861,7 +1863,9 @@ export function TableView({
                 : '')
             : col.kind === 'computed'
               ? label
-              : undefined;
+              : onSortField && dotted
+                ? DOTTED_SORT_REASON
+                : undefined;
           const noteText = col.kind === 'field' ? noteFor(notes, meta.dbName, meta.collection, col.field)?.text : undefined;
           const headerTitleWithNote = noteText
             ? headerTitle

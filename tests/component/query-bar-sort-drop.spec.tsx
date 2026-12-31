@@ -133,6 +133,28 @@ describe('#323 — drop a field onto Sort', () => {
     expect(pill.textContent).toBe('Sort: age ↑');
   });
 
+  it('refuses a field whose own name holds a dot, and says why (#1055)', async () => {
+    mount();
+    const pill = await screen.findByTestId('option-pill-sort');
+    const dataTransfer = transfer(
+      [DRAGGED_FIELD_MIME],
+      JSON.stringify({ field: 'a.b', value: 1, segments: ['a.b'] }),
+    );
+    fireEvent.drop(screen.getByTestId('query-bar-sort-drop'), { dataTransfer });
+
+    expect(
+      await screen.findByText("Sort not changed. MongoDB can't sort by this field: it reads the dot in the name as nesting."),
+    ).toBeTruthy();
+    expect(pill.textContent).toBe('Sort: name ↑');
+  });
+
+  it('still sorts by a nested path, which has no segments', async () => {
+    mount();
+    const pill = await screen.findByTestId('option-pill-sort');
+    fireEvent.drop(screen.getByTestId('query-bar-sort-drop'), { dataTransfer: fieldDrag('a.b') });
+    await waitFor(() => expect(pill.textContent).toBe('Sort: a.b ↑'));
+  });
+
   it('ignores a drag that is not a field, or a malformed one', async () => {
     // A handler that throws does not fail `fireEvent`; React reports it on
     // window instead, so collect those reports.

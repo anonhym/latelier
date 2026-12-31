@@ -7,6 +7,7 @@ import type { SchemaSampleEntry, SchemaTabState } from '@shared/types';
 import { SCHEMA_SAMPLE_MAX } from '@shared/defaults';
 import { ContextMenu, type ContextMenuState } from '../../components/ContextMenu';
 import { summarizeSchema, fieldDisplay } from './schemaSummary';
+import { DOTTED_INDEX_REASON, onlyLiteral } from './literalField';
 import { useConnectionFamily } from '../../features/connections/useConnectionFamily';
 import { NoteEditor } from '../../features/notes/NoteEditor';
 import { COLLECTION_NOTE_LABEL, NOTES_HEADING, NOT_SEEN_HEADING } from '../../features/notes/noteCopy';
@@ -55,12 +56,20 @@ export function SchemaView({
       label: hasNote ? 'Edit note' : 'Add note',
       onClick: () => setOpenSignals((s) => ({ ...s, [notePath]: (s[notePath] ?? 0) + 1 })),
     });
+    const segmentations = state.entries?.find((e) => e.path === path)?.segmentations;
     if (onFilterField) {
-      const segmentations = state.entries?.find((e) => e.path === path)?.segmentations;
       items.push({ kind: 'item', label: 'Filter by this field', onClick: () => onFilterField(path, segmentations) });
     }
     // An index on `_id` always exists.
-    if (onCreateIndex && path !== '_id') items.push({ kind: 'item', label: 'Create index on this field', onClick: () => onCreateIndex(path) });
+    if (onCreateIndex && path !== '_id') {
+      items.push({
+        kind: 'item',
+        label: 'Create index on this field',
+        disabled: onlyLiteral(segmentations),
+        disabledTitle: DOTTED_INDEX_REASON,
+        onClick: () => onCreateIndex(path),
+      });
+    }
     setMenu({ x, y, items, returnFocusTo });
   };
   const [sampling, setSampling] = React.useState(false);

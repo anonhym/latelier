@@ -34,6 +34,8 @@ import { FieldAutocompleteInput } from '../../features/fieldSuggestions/FieldAut
 import { useTextareaAutocomplete } from '../../features/fieldSuggestions/useTextareaAutocomplete';
 import { useCollectionWorkspace } from './context';
 import { useCrossPaste } from './crossPaste';
+import { DOTTED_SORT_REASON } from './literalField';
+import { notify } from '../../theme/notifications';
 import { PasteWarningStrip } from './PasteWarningStrip';
 import { ReferenceDiscoveryStrip } from './ReferenceDiscoveryStrip';
 import {
@@ -417,6 +419,10 @@ function QueryBarInner({
       return;
     }
     if (typeof dragged?.field !== 'string' || !dragged.field) return;
+    if (dragged.segments) {
+      notify.error(`Sort not changed. ${DOTTED_SORT_REASON}`);
+      return;
+    }
     handleSortChange(JSON.stringify({ [dragged.field]: 1 }));
   };
   const sortDropProps = {
