@@ -170,9 +170,27 @@ field), `MONGO_ERROR` (target query failed).
 
 ### `useReferenceRules(connectionId, dbName, collection)`
 
-Loads rules once per (connection, db, collection); exposes `{rules,
-byField, loading, error, reload}`. Filters disabled rules out of
-`byField`.
+Exposes `{rules, byField, loaded, loading, error}` for one
+(connection, db, collection), disabled rules left out.
+
+Every reader of the same three shares one copy (`referenceRulesStore.ts`),
+so the open tab and a drawer over the same Collection cost one `refs:list`
+between them, and show the same rules:
+
+- The first reader asks for the rules. A later one takes the copy, or joins
+  the read still in flight. After a failed read, the next reader to arrive
+  tries again.
+- The copy lasts while something reads it. It has no time limit: reopening
+  the Collection after its last reader left asks again.
+- A saved, deleted or reset rule, one saved from the discovery strip (X26),
+  an accepted Agent Proposal and a Connection Family change re-read each copy
+  in use, once. A re-read never joins a read already in flight,
+  which may predate the change, and only the newest answer is kept.
+- `loaded` is false until the first read settles. The "Configure references"
+  hint waits for it, and stays away when the read failed: no rules in hand
+  does not mean none configured.
+
+`ReferenceRulesEditor` lists disabled rules too, and keeps its own read.
 
 ### `ReferenceChip`
 
@@ -212,13 +230,15 @@ current `lastRun.documents`.
   `ResultArea`, see X11) → `TreeView` → `FieldNode`.
 - Only collection tabs show the feature; aggregation tabs are out of
   scope (v1).
-- Drawer state is session-only; pinning is an in-session flag, not
-  persisted to `app_state` or `workspace_tabs.state_json`.
+- An unpinned drawer's stack is kept with its tab, in
+  `workspace_tabs.state_json`; pinning is an in-session flag and is not
+  persisted.
 
 ## 8. Persistence
 
 - Rules: SQLite, CASCADE on connection deletion.
-- Drawer stack / pin / hover: renderer-only memory state.
+- Drawer stack: `workspace_tabs.state_json`, while unpinned. Pin and hover:
+  renderer-only memory state.
 
 ## 9. Error handling
 
@@ -250,6 +270,8 @@ current `lastRun.documents`.
 - `reference-autodetect.spec.ts` — `detectCandidateFieldsFromDocs`
   across snake/camel, nested, multi-doc dedup, `_id` exclusion, EJSON
   sentinels.
+- `reference-rules-store.spec.ts` — one read shared by several readers, a
+  re-read per announced change, late answers ignored, a failed read retried.
 
 ### Integration
 - `reference-rules.spec.ts` — repo + service + pool wired against
@@ -266,6 +288,10 @@ current `lastRun.documents`.
     or `listCollections` fails
 
 ### Component
+- `use-reference-rules-sharing.spec.tsx` — a drawer over the tab's own
+  Collection reads no rules of its own; `loaded` across a Collection change.
+- `workspace-reference-rules.spec.tsx` — a rule deleted in the editor is
+  re-read once for the tab; the hint waits for the rules.
 - `reference-chip.spec.tsx` — chip fires click with anchor rect,
   fires hover after the debounce; drawer renders the projected doc
   + display-template title + close button.
@@ -292,5 +318,4 @@ current `lastRun.documents`.
 - Table chips resolve dotted rules: a rule on `address.userId` puts its chip on the `address` object cell (the first nested rule by `localeCompare` whose target is a leaf, ObjectId sentinels included), and hover/open act on the nested path and value.
 - *(Follow-up)* Chip rendering in JsonView.
 - *(Follow-up)* Auto-detect for aggregation tabs.
-- *(Follow-up)* Drawer state persisted in
-  `workspace_tabs.state_json` for tab switching while unpinned.
+- Drawer state persisted in `workspace_tabs.state_json` for tab switching while unpinned.

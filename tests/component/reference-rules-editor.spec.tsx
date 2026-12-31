@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { render, screen, fireEvent, waitFor } from '../helpers/render';
 import type { EffectiveReferenceRule } from '@shared/types';
 import { ReferenceRulesEditor } from '../../src/features/references/ReferenceRulesEditor';
+import { onFamilyChanged } from '../../src/features/connections/familyChanged';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 
 function withTheme(ui: React.ReactElement) {
@@ -102,8 +103,9 @@ describe('ReferenceRulesEditor — delete confirm', () => {
     expect(deleteSpy).not.toHaveBeenCalled();
   });
 
-  it('only the second click (Confirm delete) calls api.refs.delete', async () => {
+  it('only the second click (Confirm delete) calls api.refs.delete, and tells the rule readers', async () => {
     const onChanged = vi.fn();
+    const off = onFamilyChanged(onChanged);
     render(
       withTheme(
         <ReferenceRulesEditor
@@ -111,7 +113,6 @@ describe('ReferenceRulesEditor — delete confirm', () => {
           dbName="shop"
           collection="orders"
           onClose={() => {}}
-          onChanged={onChanged}
         />,
       ),
     );
@@ -120,7 +121,8 @@ describe('ReferenceRulesEditor — delete confirm', () => {
     fireEvent.click(await screen.findByLabelText('Confirm delete'));
 
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith({ id: 'rule-1' }));
-    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce());
+    off();
   });
 
   /**

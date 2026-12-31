@@ -346,7 +346,6 @@ export function ApplyFamilyExportDialog({ families, connections, initialFamilyId
           dbName={editing.dbName}
           collection={editing.collection}
           onClose={() => setEditing(null)}
-          onChanged={() => undefined}
         />
       )}
     </Modal>

@@ -18,6 +18,7 @@
     "src/features/agents/agentsPage.ts",
     "src/features/agents/scrollRestore.ts",
     "src/features/notes/noteLookup.ts",
+    "src/features/references/referenceRulesStore.ts",
     "src/utils/notePath.ts",
     "electron/agent/catalogView.ts",
     "electron/agent/noteProposalLifecycle.ts",

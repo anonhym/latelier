@@ -26,8 +26,6 @@ interface ReferenceRulesEditorProps {
   /** Optional sample docs (e.g., lastRun) handed to the auto-detector. */
   sampleDocs?: unknown[];
   onClose: () => void;
-  /** Called after any mutation so the parent can refresh its own cache. */
-  onChanged?: () => void;
 }
 
 type FormState = {
@@ -86,7 +84,6 @@ export function ReferenceRulesEditor({
   collection,
   sampleDocs,
   onClose,
-  onChanged,
 }: ReferenceRulesEditorProps) {
   const T = themeVars;
   const [rules, setRules] = React.useState<EffectiveReferenceRule[]>([]);
@@ -178,9 +175,8 @@ export function ReferenceRulesEditor({
 
   const refresh = async () => {
     await loadRules();
-    // Every host of this editor has readers of the same rules mounted elsewhere (the open tab's chips); a host's own `onChanged` is not what keeps them current.
+    // The rules are read elsewhere too (the open tab's chips), and no host of this editor tells those readers.
     notifyReferenceRulesChanged();
-    onChanged?.();
   };
 
   const handleSave = async (scope?: SaveScope) => {

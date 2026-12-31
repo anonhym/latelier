@@ -17,7 +17,8 @@ import { QueryBar } from '../../src/pages/Workspace/QueryBar';
 import { CollectionWorkspaceProvider } from '../../src/pages/Workspace/CollectionWorkspaceProvider';
 import { ReferenceDiscoveryStrip } from '../../src/pages/Workspace/ReferenceDiscoveryStrip';
 import { latestPaste } from '../../src/state/pasteClock';
-import { onSuggestionSaved, settleReferenceDiscovery } from '../../src/pages/Workspace/referenceDiscovery';
+import { onFamilyChanged } from '../../src/features/connections/familyChanged';
+import { settleReferenceDiscovery } from '../../src/pages/Workspace/referenceDiscovery';
 import { clearCopyOrigin, recordCopyOrigin } from '../../src/utils/copyOrigin';
 import type { CollectionTabState, ReferenceRule, ReferenceRuleCreateInput } from '@shared/types';
 import type { IpcApi } from '@shared/ipc';
@@ -221,7 +222,7 @@ describe('Save', () => {
 
   it('tells the rule readers once the rule is saved, and not after it is unsubscribed or when the save fails', async () => {
     const listener = vi.fn();
-    const off = onSuggestionSaved(listener);
+    const off = onFamilyChanged(listener);
     create.mockRejectedValueOnce(Object.assign(new Error('nope'), { code: 'CONFLICT' }));
     render(<Tab />);
     await pasteAndRun();
