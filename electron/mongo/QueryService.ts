@@ -216,7 +216,11 @@ export class QueryService {
       return { documentsJson, durationMs, hasMore: docs.length === limit };
     } catch (err) {
       const durationMs = Date.now() - t0;
-      const classified = this.explainFindCap(classifyReadError(err, input.readPreference), maxTimeMS);
+      // The driver reports a cancel as a bare abort, which would classify as a
+      // server error.
+      const classified = ctrl.signal.aborted
+        ? new SystemError('TIMEOUT', 'The query was cancelled.')
+        : this.explainFindCap(classifyReadError(err, input.readPreference), maxTimeMS);
       void this.recent
         .recordFind(input, durationMs, 0, classified.code)
         .catch((e: unknown) => logRecentWriteFailure(this.log, e));

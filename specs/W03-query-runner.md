@@ -169,7 +169,7 @@ On the renderer side, we **lazy-parse**. JSON view and Tree view can render EJSO
 - `ObjectId` round-trip: input filter with `{ "_id": { "$oid": "…" } }` finds the doc; returned doc's `_id` is also an `$oid` shape.
 - `limit: 0` is rejected by validation (must be ≥ 1).
 - `limit: 10` plus a result of exactly 10 docs yields `hasMore: true`; a result of 9 docs yields `hasMore: false`.
-- `query:cancel` aborts an in-flight long query and the handler returns a VALIDATION-free TIMEOUT-like error.
+- `query:cancel` aborts an in-flight long query and the handler rejects with code `TIMEOUT`.
 - `query:count` with a pathological filter times out within ~5 seconds.
 
 ## 10. Test cases
