@@ -935,6 +935,15 @@ export interface CollectionTabState {
    * Absent on tabs persisted before it, which restore as before.
    */
   agentSeeded?: boolean;
+  /**
+   * The tab was opened without a query, by a `latelier://` link (X32 §6) or
+   * Open collection on an Agent surface (X30 §5.2), and the user has not run
+   * it since. Held back from every automatic run as `agentSeeded` is, and
+   * cleared by the first Run too, but it says nothing about an Agent: a link
+   * need not come from one, so the strip shows no tag for it. Absent on tabs
+   * persisted before it, which restore as before.
+   */
+  heldUnrun?: boolean;
   /** Never persisted — see the interface doc. Absent on a restored tab. */
   lastRun?: LastRun;
   columns?: Record<string, { width: number }>;

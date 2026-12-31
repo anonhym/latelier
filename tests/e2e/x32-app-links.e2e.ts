@@ -1,5 +1,5 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test';
-import { freshUserData, startMemoryServer, stopAllMemoryServers, withAppOnUserData } from '../helpers/e2eApp';
+import { baseConnInput, freshUserData, startMemoryServer, stopAllMemoryServers, withAppOnUserData } from '../helpers/e2eApp';
 import { WorkspacePage } from './pages';
 import fs from 'node:fs';
 
@@ -110,6 +110,66 @@ test('a link reveals a closed Connection without connecting it, from a cold star
       },
       { extraArgs: [`latelier://connection/${ids.first}`] },
     );
+  } finally {
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+test("a collection link's tab is still unrun after a relaunch, and restores as normal once the user has run it", async () => {
+  const { host, port } = await startMemoryServer();
+  const userDataDir = freshUserData();
+  const MARKER = 'x32-held-tab-row';
+  const UNRUN = 'Run the query to see results';
+  try {
+    await withAppOnUserData(userDataDir, async (app) => {
+      const win = await app.firstWindow();
+      await win.waitForLoadState('domcontentloaded');
+      const id = await win.evaluate(
+        async ({ input, marker }) => {
+          const api = (
+            window as unknown as {
+              atelier: BridgeApi & {
+                mongo: { connect: (id: string) => Promise<{ status: string }> };
+                doc: { insert: (i: unknown) => Promise<unknown> };
+              };
+            }
+          ).atelier;
+          const c = await api.conn.create(input);
+          const connected = await api.mongo.connect(c.id);
+          if (connected.status !== 'connected') throw new Error(`not connected: ${connected.status}`);
+          await api.doc.insert({ connectionId: c.id, dbName: 'shop', collection: 'orders', docJson: JSON.stringify({ marker }) });
+          return c.id;
+        },
+        { input: baseConnInput(host, port), marker: MARKER },
+      );
+      await win.reload();
+      await expect(win.getByText(/ is connected$/)).toBeVisible({ timeout: 10_000 });
+      await sendByOpenUrl(app, `latelier://collection/${id}/shop/orders`);
+      await expect(win.getByRole('tab', { name: /orders/ })).toHaveAttribute('aria-selected', 'true');
+      await expect(win.getByText(UNRUN)).toBeVisible();
+    });
+
+    // The tab restored in front, on a Connection the launch connects: any other tab runs here.
+    await withAppOnUserData(userDataDir, async (app) => {
+      const win = await app.firstWindow();
+      const ws = new WorkspacePage(win);
+      await expect(win.getByRole('tab', { name: /orders/ })).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
+      const { connectionId } = (await activeTab(win))!;
+      await expect.poll(() => statusOf(win, connectionId), { timeout: 15_000 }).toBe('connected');
+      await expect(win.getByText(UNRUN)).toBeVisible();
+      // Long enough for an automatic run to have fired and shown its row.
+      await win.waitForTimeout(1_000);
+      await expect(win.getByText(UNRUN)).toBeVisible();
+      await expect(win.getByText(MARKER)).toHaveCount(0);
+
+      await ws.queryBarRunButton.click();
+      await expect(win.getByText(MARKER)).toBeVisible({ timeout: 10_000 });
+    });
+
+    await withAppOnUserData(userDataDir, async (app) => {
+      const win = await app.firstWindow();
+      await expect(win.getByText(MARKER)).toBeVisible({ timeout: 15_000 });
+    });
   } finally {
     fs.rmSync(userDataDir, { recursive: true, force: true });
   }
