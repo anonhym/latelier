@@ -337,15 +337,23 @@ describe('Aggregation history: tabs and runs', () => {
     await searchGone();
   });
 
-  it('a tab switch retires the Undo, which never writes to the other tab', async () => {
+  it('a tab switch takes the Undo toast away', async () => {
+    const m = mount({ a: { stages: [stage(1, '$sort')] }, runs: [mine('r1', 1, MATCH)] });
+    await open();
+    await load(/^Load \$match/);
+    await screen.findByRole('button', { name: 'Undo' });
+    act(() => m.live.go('b'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull());
+  });
+
+  it('an Undo clicked as the tab changes never writes to the other tab', async () => {
     const m = mount({ a: { stages: [stage(1, '$sort')] }, runs: [mine('r1', 1, MATCH)] });
     await open();
     await load(/^Load \$match/);
     const button = await screen.findByRole('button', { name: 'Undo' });
     act(() => m.live.go('b'));
-    // Clicked on its way out, it does nothing.
+    // On its way out, it can still be clicked.
     fireEvent.click(button);
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull());
     expect(m.live.tabs.b.stages.map((s) => s.op)).toEqual(['$count']);
     expect(m.ops()).toEqual(['$match', '$limit']);
   });
