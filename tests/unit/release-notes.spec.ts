@@ -152,8 +152,10 @@ describe('extractHighlights', () => {
     for (const html of inputs) {
       const t0 = performance.now();
       const out = extractHighlights(html);
-      expect(performance.now() - t0).toBeLessThan(1500);
+      // Under 100ms per input plain, but past 1.5s under Stryker's per-test
+      // coverage. Superlinear scanning of 1 MB still overshoots 5s.
+      expect(performance.now() - t0).toBeLessThan(5000);
       expect(out.highlights.length).toBeLessThanOrEqual(3);
     }
-  });
+  }, 30_000);
 });

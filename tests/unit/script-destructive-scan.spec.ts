@@ -72,8 +72,8 @@ describe('scanDestructive', () => {
     ];
     const started = performance.now();
     for (const src of inputs) scanDestructive(src);
-    expect(performance.now() - started).toBeLessThan(5000);
-  });
+    expect(performance.now() - started).toBeLessThan(20_000);
+  }, 60_000);
 
   it('names the setting by its stored key', () => {
     expect(CONFIRM_DESTRUCTIVE_PREF_KEY).toBe('ui.scripts.confirmDestructive');
@@ -176,8 +176,10 @@ describe('scanDestructive', () => {
     scanDestructive('x = (/[ '.repeat(40_000));
     scanDestructive('/'.repeat(200_000));
     scanDestructive('a /[ '.repeat(50_000));
-    expect(performance.now() - started).toBeLessThan(5000);
-  });
+    // Under 100ms plain, but past 5s under Stryker's per-test coverage. A
+    // quadratic scan over these sizes still overshoots 20s.
+    expect(performance.now() - started).toBeLessThan(20_000);
+  }, 60_000);
 
   it.each(['return', 'typeof', 'case', 'in', 'of', 'delete', 'void', 'throw', 'new', 'else', 'do', 'yield', 'await'])(
     'reads a slash after the keyword %s as a regular expression',
