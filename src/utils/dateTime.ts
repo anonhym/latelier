@@ -13,17 +13,33 @@ const DAY = 86_400_000;
 // Building an Intl.DateTimeFormat costs far more than using one, and a table
 // formats a date per cell while it scrolls.
 const formatters = new Map<string, Intl.DateTimeFormat>();
-let localOffset: number | null = null;
+
+// The name of the zone the local formatter was built in, and whether it was
+// already compared with the machine's in this synchronous run.
+let localZone: string | null = null;
+let localZoneChecked = false;
+
+/**
+ * The machine can change zone while the app runs; a kept formatter would go on
+ * using the one it was built in. The zone's name is compared, not its offset:
+ * New York and Lima share one in winter and not in summer. Reading the name
+ * costs about twenty times a format, so a render that prints a whole table
+ * reads it once.
+ */
+function dropStaleLocalFormatter(): void {
+  if (localZoneChecked) return;
+  localZoneChecked = true;
+  queueMicrotask(() => {
+    localZoneChecked = false;
+  });
+  const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (zone !== localZone) formatters.delete('');
+  localZone = zone;
+}
 
 function formatterFor(timeZone: TimeZone): Intl.DateTimeFormat {
   const key = timeZone ?? '';
-  if (timeZone === undefined) {
-    // The machine can change zone while the app runs; a kept formatter would
-    // go on using the one it was built in.
-    const offset = new Date().getTimezoneOffset();
-    if (offset !== localOffset) formatters.delete(key);
-    localOffset = offset;
-  }
+  if (timeZone === undefined) dropStaleLocalFormatter();
   let formatter = formatters.get(key);
   if (!formatter) {
     formatter = new Intl.DateTimeFormat('en-US', {

@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import {
   calendarDaysBetween,
   formatClock,
@@ -88,25 +88,52 @@ describe('the formatter cache', () => {
     expect(build).toHaveBeenCalledTimes(1);
   });
 
-  it('builds the machine zone again once its offset changes, and only then', () => {
-    const offset = vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(101);
-    formatDateTime(new Date(0), undefined);
-    const build = vi.spyOn(Intl, 'DateTimeFormat');
-    formatDateTime(new Date(0), undefined);
-    expect(build).not.toHaveBeenCalled();
-    offset.mockReturnValue(202);
-    formatDateTime(new Date(0), undefined);
-    expect(build).toHaveBeenCalledTimes(1);
-  });
+  describe('when the machine changes zone', () => {
+    const SUMMER = new Date('2026-07-18T12:00:00.000Z');
+    const RealFormat = Intl.DateTimeFormat;
+    let machineZone = 'UTC';
+    let build: ReturnType<typeof vi.spyOn>;
+    // Stands in for the machine's zone. `process.env.TZ` would not do: it has no effect in a worker thread.
+    beforeEach(() => {
+      build = vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (locale, options) {
+        return new RealFormat(locale, { ...options, timeZone: options?.timeZone ?? machineZone });
+      });
+    });
+    const moveTo = async (zone: string) => {
+      machineZone = zone;
+      // The zone is read once per synchronous run.
+      await Promise.resolve();
+    };
+    // The next test starts with the zone unread.
+    afterEach(() => Promise.resolve());
 
-  it('still notices a changed machine zone when a named zone is written first', () => {
-    const offset = vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(101);
-    formatDateTime(new Date(0), undefined);
-    offset.mockReturnValue(202);
-    formatDateTime(new Date(0), 'UTC');
-    const build = vi.spyOn(Intl, 'DateTimeFormat');
-    formatDateTime(new Date(0), undefined);
-    expect(build).toHaveBeenCalledTimes(1);
+    it('follows it between two zones that share an offset today', async () => {
+      // In winter New York and Lima are both five hours behind UTC; in summer they are not.
+      vi.spyOn(Date.prototype, 'getTimezoneOffset').mockReturnValue(300);
+      await moveTo('America/New_York');
+      expect(formatDateTime(SUMMER, undefined)).toBe('2026-07-18 08:00:00 EDT');
+      await moveTo('America/Lima');
+      expect(formatDateTime(SUMMER, undefined)).toBe('2026-07-18 07:00:00 GMT-5');
+      expect(wallTimeToDate('2026-07-18T07:00', undefined)?.toISOString()).toBe(SUMMER.toISOString());
+    });
+
+    it('follows it when a named zone is written first', async () => {
+      await moveTo('America/New_York');
+      formatDateTime(SUMMER, undefined);
+      await moveTo('Asia/Tokyo');
+      formatDateTime(SUMMER, 'UTC');
+      expect(formatDateTime(SUMMER, undefined)).toBe('2026-07-18 21:00:00 GMT+9');
+    });
+
+    it('reads the zone once per synchronous run, and keeps the formatter while it stays', async () => {
+      await moveTo('America/New_York');
+      formatDateTime(SUMMER, undefined);
+      await Promise.resolve();
+      build.mockClear();
+      formatDateTime(SUMMER, undefined);
+      formatDateTime(SUMMER, undefined);
+      expect(build).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('says which part is missing if Intl leaves one out', () => {
@@ -161,6 +188,11 @@ describe('formatIsoWithOffset', () => {
     // New York ran on local mean time, 4:56:02 behind, until 1883.
     expect(formatIsoWithOffset(new Date('1850-01-01T12:00:00.000Z'), NY)).toBe('1850-01-01T12:00:00.000Z');
     expect(formatIsoWithOffset(new Date('0001-01-01T00:00:00.000Z'), NY)).toBe('0001-01-01T00:00:00.000Z');
+  });
+
+  it('keeps the Z form for year 0, which Intl would read as year 1', () => {
+    const date = new Date('0000-12-29T22:00:00.000Z');
+    expect(formatIsoWithOffset(date, 'UTC')).toBe(date.toISOString());
   });
 });
 
