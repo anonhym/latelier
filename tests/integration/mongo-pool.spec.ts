@@ -1001,6 +1001,58 @@ describe('MongoPool', () => {
     });
   });
 
+  describe('a connection lost before the connect finished', () => {
+    function setup() {
+      tmp = createTempDb();
+      vault = new SecretsVault(tmp.db, createSafeStorageMock());
+      const lost = Object.assign(new Error('read ECONNRESET'), { name: 'MongoServerSelectionError' });
+      const attempts: { closed: boolean; fail: () => void }[] = [];
+      const pool = new MongoPool({
+        repo: makeReader([makeConnection('c1', hp)]),
+        vault,
+        clientFactory: () => {
+          let fail!: () => void;
+          const buildInfo = new Promise((_, reject) => {
+            fail = () => reject(lost);
+          });
+          const attempt = { closed: false, fail };
+          attempts.push(attempt);
+          return {
+            connect: async () => {},
+            close: async () => {
+              attempt.closed = true;
+            },
+            on: () => {},
+            db: () => ({ command: () => buildInfo }),
+          } as unknown as import('mongodb').MongoClient;
+        },
+      });
+      return { pool, attempts };
+    }
+
+    // A client left open keeps its sockets, and its monitor reconnects forever.
+    it('closes the client it opened', async () => {
+      const { pool, attempts } = setup();
+      const connecting = pool.connect('c1');
+      await vi.waitFor(() => expect(attempts).toHaveLength(1));
+      attempts[0]!.fail();
+      expect(await connecting).toMatchObject({ status: 'error', errorCode: 'TIMEOUT' });
+      expect(attempts[0]!.closed).toBe(true);
+    });
+
+    it('answers a second connect and a waiting read as it answers the first', async () => {
+      const { pool, attempts } = setup();
+      const first = pool.connect('c1');
+      const second = pool.connect('c1');
+      const read = pool.readDb('c1', 'admin').catch((e: unknown) => e);
+      await vi.waitFor(() => expect(attempts).toHaveLength(1));
+      attempts[0]!.fail();
+      expect(await second).toEqual(await first);
+      expect(await read).toMatchObject({ code: 'DB_ERROR', message: 'read ECONNRESET', details: { errorCode: 'TIMEOUT' } });
+      expect(attempts).toHaveLength(1);
+    });
+  });
+
   // X16 §4.1 / test cases 1 and 3. These replace the old
   // "connecting one connection disconnects any other that was previously
   // connected", which pinned the deleted preemption loop.

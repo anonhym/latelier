@@ -362,7 +362,7 @@ export class MongoPool extends EventEmitter {
     }
     const existing = this.entries.get(id);
     if (existing?.status === 'connected' && existing.client) return existing.client;
-    if (existing?.connectPromise) return existing.connectPromise;
+    // Joins a connect already in flight.
     return this.connect(id).then((r) => {
       if (r.status !== 'connected') {
         throw new SystemError(
@@ -572,6 +572,16 @@ export class MongoPool extends EventEmitter {
   }
 
   async connect(id: string): Promise<ConnectionRuntime> {
+    // Reuse an in-flight connect only when the entry is still actually
+    // 'connecting'. After a Cancel the status flipped to 'disconnected' but
+    // the old connectPromise may still be settling; awaiting it would make a
+    // fresh connect attempt return the dying one's status.
+    const joined = this.entries.get(id);
+    if (joined?.connectPromise && joined.status === 'connecting') {
+      // Its failure is in the status, which is how the first caller hears of it.
+      await joined.connectPromise.catch(() => {});
+      return this.status(id);
+    }
     const conn = this.repo.findById(id);
     if (!conn) throw new NotFoundError(`connection ${id} not found`);
     this.closedByUser.delete(id);
@@ -595,15 +605,6 @@ export class MongoPool extends EventEmitter {
       entry = { status: 'disconnected' };
       this.entries.set(id, entry);
     }
-    // Reuse an in-flight connect only when the entry is still actually
-    // 'connecting'. After a Cancel the status flipped to 'disconnected' but
-    // the old connectPromise may still be settling; awaiting it would make a
-    // fresh connect attempt return the dying one's status.
-    if (entry.connectPromise && entry.status === 'connecting') {
-      await entry.connectPromise;
-      return this.status(id);
-    }
-
     // Stake this attempt's claim on the entry before anything async runs. Every
     // write below is gated on still holding it, so a superseded attempt settling
     // late is inert rather than destructive. The map lookup is part of the
@@ -613,9 +614,11 @@ export class MongoPool extends EventEmitter {
     entry.connectGen = gen;
     const isCurrent = () => this.entries.get(id) === entry && entry.connectGen === gen;
 
+    let opened: MongoClient | undefined;
     const run = async (): Promise<MongoClient> => {
       const { uri, opts } = this.connectArgs(id, conn);
       const client = this.clientFactory(uri, opts);
+      opened = client;
       this.attachDriverEventListeners(client, id);
       // Reconnecting on an id that already holds a client (edit-reconnect,
       // error-retry, or just re-clicking an already-connected row post-#504)
@@ -679,6 +682,11 @@ export class MongoPool extends EventEmitter {
     this.emit('status', this.status(id));
     entry.connectPromise = run()
       .catch((err) => {
+        // Whatever failed, nothing else will ever close this client: left open,
+        // its monitor would keep reconnecting. Not awaited, as a close can hang.
+        void opened?.close().catch((closeErr: unknown) => {
+          this.log?.warn('mongo', 'close failed (failed connect)', { connectionId: id, err: String(closeErr) });
+        });
         const cls = classifyMongoError(err);
         // Only touch the entry while we still own it. A retry started after a
         // Cancel owns it instead, and both the client clear and the status
