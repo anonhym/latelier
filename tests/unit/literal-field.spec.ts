@@ -77,6 +77,16 @@ describe('literalEquals with null below another field', () => {
         ],
       },
     });
+    // The parent is everything above the last name, not just the first one.
+    const parent = { $getField: { field: 'y', input: { $getField: 'x' } } };
+    expect(jsonOf(literalEquals(['x', 'y', 'a.b'], null))).toEqual({
+      $expr: {
+        $and: [
+          { $eq: [{ $getField: { field: 'a.b', input: parent } }, null] },
+          { $ne: [{ $type: parent }, 'null'] },
+        ],
+      },
+    });
     expect(jsonOf(literalEquals(['a.b'], null))).toEqual({ $expr: { $eq: [{ $getField: 'a.b' }, null] } });
   });
 });
@@ -91,6 +101,25 @@ describe('existsNode', () => {
 
   it('is one raw clause when the sample only held the literal name', () => {
     expect(jsonOf(existsNode('a.b', [['a.b']]))).toEqual(literal);
+  });
+
+  it('looks in every array element, or the one object, at each level above the name', () => {
+    const items = { $getField: 'items' };
+    expect(jsonOf(existsNode('items.q.r', [['items', 'q.r']]))).toEqual({
+      $expr: {
+        $anyElementTrue: {
+          $map: {
+            input: { $cond: [{ $isArray: [items] }, items, [items]] },
+            in: {
+              $and: [
+                { $eq: [{ $type: '$$this' }, 'object'] },
+                { $ne: [{ $type: { $getField: { field: 'q.r', input: '$$this' } } }, 'missing'] },
+              ],
+            },
+          },
+        },
+      },
+    });
   });
 
   it('matches either field when the sample held both', () => {

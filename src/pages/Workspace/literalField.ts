@@ -51,7 +51,7 @@ function exprNode(expr: Expr): RawNode {
 
 /** The field at `names`, a position in one document, equals `value`. */
 export function literalEquals(names: readonly string[], value: unknown): RawNode {
-  const at = ([first, ...rest]: readonly string[]) => rest.reduce<Expr>(step, getField(first));
+  const at = ([first, ...rest]: readonly string[]) => rest.reduce<Expr>((input, name) => step(input, name), getField(first));
   const equals = { $eq: [at(names), operand(value)] };
   if (value !== null || names.length === 1) return exprNode(equals);
   // `$getField` on null gives null too, so a null parent would match as if it held the field.
