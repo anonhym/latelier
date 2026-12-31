@@ -3,12 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
 import { _electron as electron, type ElectronApplication } from 'playwright';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import type { MongoMemoryServer } from 'mongodb-memory-server';
 import Database from 'better-sqlite3';
 import {
   failOnCiWhenKeychainMissing,
   nativeCredentialStoreLaunch,
   selectedStorageBackend,
+  startMemoryServer,
 } from '../helpers/e2eApp';
 
 /**
@@ -70,17 +71,15 @@ test('secret round-trips through safeStorage across a quit + relaunch', async ()
   let mongoServer: MongoMemoryServer | null = null;
   let userDataDir: string | null = null;
   try {
-    mongoServer = await MongoMemoryServer.create({
+    const target = await startMemoryServer({
       auth: {
         enable: true,
         customRootName: 'admin',
         customRootPwd: 'rootpw',
       },
     });
-    const m = mongoServer.getUri().match(/mongodb:\/\/([^:/]+):(\d+)/);
-    if (!m) throw new Error('cannot parse memory mongo uri');
-    const host = m[1]!;
-    const port = Number(m[2]!);
+    mongoServer = target.server;
+    const { host, port } = target;
 
     userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mongolab-e2e-'));
 

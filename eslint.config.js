@@ -59,6 +59,22 @@ export default defineConfig([
     },
   },
   {
+    // A mongod started without the retry fails its test whenever another process
+    // takes the port first.
+    files: ['tests/**/*.{ts,tsx}'],
+    ignores: ['tests/helpers/startMongoMemoryServer.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "CallExpression[callee.object.name=/^MongoMemory/][callee.property.name='create']:not(CallExpression[callee.name='retryPortInUse'] CallExpression)",
+          message: 'Start a test mongod with startMongoMemoryServer (or startMemoryServer in E2E), or wrap the start in retryPortInUse.',
+        },
+      ],
+    },
+  },
+  {
     // Enforce main-process-only modules cannot be imported from renderer.
     files: ['src/**/*.{ts,tsx}'],
     rules: {

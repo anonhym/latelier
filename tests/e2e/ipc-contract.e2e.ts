@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
 import { _electron as electron, type ElectronApplication } from 'playwright';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { startMemoryServer, stopAllMemoryServers } from '../helpers/e2eApp';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -23,19 +23,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
  * buttons.
  */
 
-const MEMORY_SERVERS: MongoMemoryServer[] = [];
-
-test.afterAll(async () => {
-  await Promise.all(MEMORY_SERVERS.map((m) => m.stop()));
-});
-
-async function startMemoryServer(): Promise<{ host: string; port: number }> {
-  const ms = await MongoMemoryServer.create();
-  MEMORY_SERVERS.push(ms);
-  const m = ms.getUri().match(/mongodb:\/\/([^:/]+):(\d+)/);
-  if (!m) throw new Error('cannot parse memory mongo uri');
-  return { host: m[1]!, port: Number(m[2]!) };
-}
+test.afterAll(stopAllMemoryServers);
 
 function freshUserData(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'mongolab-e2e-'));
