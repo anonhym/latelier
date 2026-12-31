@@ -1,13 +1,15 @@
 #!/bin/bash
 # Setup script for Claude Code cloud sessions.
 #
-# Paste into: claude.ai/code -> environment selector (cloud icon) -> settings
-#             -> "Setup script". It is NOT read from the repo; this file is
-#             just where the source of truth lives so it can be reviewed.
+# The cloud environment's "Setup script" setting does not hold a copy of this
+# file. It runs the one in the checkout:
 #
-# Contract (docs/en/cloud-environments): runs as root on Ubuntu 24.04, before
-# Claude Code launches, once per environment cache (~7 days or on edit). Must
-# exit 0 or the session fails to start, and finish inside ~5 minutes.
+#   [ -f latelier/scripts/cloud-setup.sh ] && bash latelier/scripts/cloud-setup.sh; exit 0
+#
+# Contract (docs/en/cloud-environments): runs as root on Ubuntu 24.04, after the
+# repository is cloned and before Claude Code launches, once per environment
+# cache (~7 days or on edit). Must exit 0 or the session fails to start, and
+# finish inside ~5 minutes.
 #
 # The repo's .claude/settings.json enables only official-marketplace plugins.
 # The two third-party plugins below (ponytail, mattpocock-skills) are the
@@ -24,15 +26,27 @@ apt-get install -y --no-install-recommends \
   gh xvfb libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 \
   libgbm1 libasound2t64 libgtk-3-0t64 libxss1 || true
 
-# Node 24. The VM ships 20/21/22 via nvm; pin to match CI (and better-sqlite3's
-# `engines: node >=22`) before installing.
-for d in "$NVM_DIR" /usr/local/nvm /usr/local/share/nvm /root/.nvm /opt/nvm; do
-  if [[ -s "$d/nvm.sh" ]]; then export NVM_DIR="$d"; . "$d/nvm.sh"; break; fi
-done
-if command -v nvm >/dev/null 2>&1; then
-  nvm install 24 || true
-  nvm alias default 24 || true
-  nvm use 24 || true
+# A session keyring: the two secrets-vault e2e specs need one on Linux.
+apt-get install -y --no-install-recommends \
+  gnome-keyring libsecret-1-0 dbus-daemon dbus-bin || true
+
+# Node 24, to match CI and `engines`. The image ships it in /opt/node24, but
+# sessions put /opt/node22/bin first on PATH and keep nothing this script
+# exports, so relink the three binaries there. nvm covers an image without it.
+if [[ -x /opt/node24/bin/node ]]; then
+  export PATH="/opt/node24/bin:$PATH"
+  if [[ -d /opt/node22/bin ]]; then
+    for bin in node npm npx; do ln -sfn "/opt/node24/bin/$bin" "/opt/node22/bin/$bin"; done
+  fi
+else
+  for d in "$NVM_DIR" /usr/local/nvm /usr/local/share/nvm /root/.nvm /opt/nvm; do
+    if [[ -s "$d/nvm.sh" ]]; then export NVM_DIR="$d"; . "$d/nvm.sh"; break; fi
+  done
+  if command -v nvm >/dev/null 2>&1; then
+    nvm install 24 || true
+    nvm alias default 24 || true
+    nvm use 24 || true
+  fi
 fi
 
 # Rust, for the Agent Bridge (bridge/, X27): scripts/build-bridge.mjs runs
@@ -70,7 +84,7 @@ done
 # what the CLI's own resolver prefers (npx on npm 11 hits the arborist crash).
 # The index itself is gitignored, so scripts/gitnexus-autoindex.mjs
 # builds it in the background on the first cloud session.
-npm i -g gitnexus --ignore-scripts || true
+npm i -g gitnexus@1.6.12 --ignore-scripts || true
 
 # ...and then onto a PATH the session actually has. `nvm use 24` above moved
 # the global prefix under /opt/nvm/versions/node/<ver>/lib/node_modules, but
@@ -82,7 +96,8 @@ npm i -g gitnexus --ignore-scripts || true
 # `engines: node >=22` and the VM's non-nvm Node is 22.22.2.
 gn="$(npm root -g 2>/dev/null)/gitnexus/dist/cli/index.js"
 if [[ -f "$gn" ]]; then
-  ln -sf "$gn" /usr/local/bin/gitnexus
+  chmod +x "$gn"
+  ln -sfn "$gn" /usr/local/bin/gitnexus
 else
   echo "WARNING: gitnexus not found at $gn — CLI and .mcp.json will not resolve"
 fi
@@ -93,8 +108,32 @@ fi
 pkg=$(find /home /workspace /root /srv -maxdepth 4 -name package.json \
         -not -path '*/node_modules/*' 2>/dev/null | head -1)
 if [[ -n "$pkg" ]]; then
-  cd "$(dirname "$pkg")" && npm ci --ignore-scripts || true
+  (
+    cd "$(dirname "$pkg")" || exit
+    npm ci --ignore-scripts || exit
+    # `npm ci` does not fetch the Electron binary; mongod is warmed as CI does.
+    npx --no-install install-electron --no
+    node node_modules/mongodb-memory-server/postinstall.js
+    [[ -d bridge ]] && cd bridge && rustup toolchain install
+  ) || echo "WARNING: could not prepare the checkout — run npm ci by hand"
 fi
+
+# `latelier-e2e [args]`: `npm run test:e2e` with what Linux needs around it, run
+# from any checkout or worktree. A fresh XDG_DATA_HOME each run, because a
+# keyring left by an earlier run stays locked with that run's password.
+cat > /usr/local/bin/latelier-e2e <<'EOS'
+#!/bin/bash
+set -euo pipefail
+npx --no-install install-electron --no
+export XDG_CURRENT_DESKTOP=GNOME CI=1 XDG_DATA_HOME="$(mktemp -d)"
+exec dbus-run-session -- bash -c '
+  set -euo pipefail
+  openssl rand -hex 16 | tr -d "\n" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+  sleep 2
+  exec xvfb-run -a --server-args="-screen 0 1280x1024x24" npm run test:e2e -- "$@"
+' bash "$@"
+EOS
+chmod +x /usr/local/bin/latelier-e2e
 
 # Plugin marketplaces, pre-seeded.
 #

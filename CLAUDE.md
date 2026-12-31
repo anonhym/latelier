@@ -20,7 +20,7 @@ Two environments, and they differ enough that guessing wastes a session. Check o
 | `npm run test:e2e` | works | needs `xvfb-run` |
 | `gh` CLI | works once authenticated | unauthenticated unless the environment supplies a valid token |
 
-`scripts/cloud-setup.sh` is not read from the repo: it is pasted into the cloud environment's "Setup script" setting, and it is what installs `gh`, `xvfb`, Node 24 and the pinned Rust toolchain there. A cloud environment without it lacks all of those.
+`scripts/cloud-setup.sh` runs only where the cloud environment's "Setup script" setting calls it (the line is in its header), and it is what installs `gh`, `xvfb`, Node 24, the pinned Rust toolchain, a session keyring and `latelier-e2e` there. A cloud environment without it lacks all of those.
 
 **GitNexus MCP is not reachable in cloud.** `.mcp.json` is never read there — the harness supplies its own MCP config and a tool allow-list with no `mcp__gitnexus__*` in it. No amount of repo config changes this. The CLI reads the same graph; run impact analysis this way instead:
 
