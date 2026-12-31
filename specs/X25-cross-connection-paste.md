@@ -121,7 +121,7 @@ Booleans, `null`, and strings or numbers shorter than that are never distinctive
   - Dismiss, and Escape with `stopPropagation`, proved by a parent spy;
   - cleared after a Run with results;
   - the emphasised wording after an empty Run.
-- `paste-run-order.spec.tsx`: a paste during a Run waits for the next one, in the Collection tab and in Aggregation, and a paste just before a Run is settled by it even when the preference is read slowly.
+- `paste-run-order.spec.tsx`: a paste during a Run waits for the next one, in the Collection tab and in Aggregation, and a paste just before a Run is settled by it even when the preference answers after the Run started, as long as it answers before the Run finishes.
 - `workspace-tabs-paste-state.spec.tsx`: each way a tab closes drops its warning, its pending discovery and its suggestion, and one that arrives late is dropped too.
 
 ### E2E

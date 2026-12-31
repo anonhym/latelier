@@ -49,7 +49,7 @@ The pending discovery holds the tab id, the Copy Origin's Database, Collection, 
 
 ## 3. Match
 
-When the tab's next Run finishes with at least one document, the pending discovery is taken (it is gone whatever happens next) and the documents are searched for its values. The next Run is one started after the paste: a Run already in flight never held the value, so it leaves the pending discovery for the one that follows. Closing the tab drops its pending discovery and its suggestion.
+When the tab's next Run finishes, the pending discovery is taken (it is gone whatever happens next) and the documents are searched for its values. The next Run is one started after the paste: a Run already in flight never held the value, so it leaves the pending discovery for the one that follows. Closing the tab drops its pending discovery and its suggestion.
 
 - The documents are what the Run delivered: canonical Extended JSON, parsed but not revived, so an ObjectId is `{"$oid": …}`, an integer `{"$numberInt": …}`, and a UUID a `{"$binary": …}` of subtype `04`.
 - A value **matches** a scalar leaf of a document when one of the leaf's text forms equals it exactly: a string as written; an ObjectId's hex; a plain number, `$numberInt`, `$numberLong`, `$numberDouble` or `$numberDecimal` as its decimal text; a `$binary` as its base64 text, and as its canonical UUID text when it is a 16-byte subtype `04`. Hex ids and UUIDs compare without regard to case, as in X25. Dates, booleans, null and the rest are never matched. A value wrapper such as `{"$date": …}` is a leaf, never searched inside.
