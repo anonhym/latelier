@@ -84,7 +84,8 @@ async function readWhole(filePath: string): Promise<string> {
  * main and inserts unordered in batches, so a malformed line or a rejected
  * document is counted in the report rather than stopping the import. An error
  * that does stop it part-way carries `insertedCount` in its details, which is
- * what records the audit row as `partial`.
+ * what records the audit row as `partial`. A lost connection leaves out a count
+ * of 0, because the batch in flight may have landed.
  */
 export class ImportService {
   private pool: MongoPool;
