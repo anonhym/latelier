@@ -1,9 +1,12 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
-import { MongoClient } from 'mongodb';
+import { MongoClient, type Document } from 'mongodb';
 import { MongoPool } from '../../electron/mongo/MongoPool';
 import { QueryService } from '../../electron/mongo/QueryService';
 import { DocumentService } from '../../electron/mongo/DocumentService';
+import { runDistinct } from '../../electron/agent/readOps';
+import type { AgentGate } from '../../electron/agent/AgentGate';
+import type { ToolContext } from '../../electron/agent/tools';
 import { RecentQueryService } from '../../electron/services/RecentQueryService';
 import { RecentQueryRepo } from '../../electron/db/repositories/RecentQueryRepo';
 import { SecretsVault } from '../../electron/secrets/SecretsVault';
@@ -11,15 +14,16 @@ import { createSafeStorageMock } from '../helpers/safeStorageMock';
 import { createTempDb, createTempCipher, type TempDb } from '../helpers/db';
 import { uriToHostPort, makeConnection, makeReader } from '../helpers/mongo';
 
-// A one-member set has a primary and no secondary, so a read that carries the
-// Connection's `secondary` preference finds no server, and one that reads the
-// primary answers. That tells the two apart through the real driver.
-describe('a count on a Connection whose read preference no member serves', () => {
+// Two members, each profiling its own reads: which profile holds a command says
+// which member the real driver sent it to.
+describe('which member a count or distinct reads on a Connection set to secondary', () => {
   let replSet: MongoMemoryReplSet;
   let tmp: TempDb;
   let pool: MongoPool;
   let query: QueryService;
   let docs: DocumentService;
+  let primary: MongoClient;
+  let secondary: MongoClient;
 
   const target = { connectionId: 'rs', dbName: 'read_preference', collection: 'things' };
   const filters = [
@@ -27,42 +31,87 @@ describe('a count on a Connection whose read preference no member serves', () =>
     ['a $where', '{"$where":"this.n >= 1"}'],
   ] as const;
 
+  /** The reads of the collection each member has served since the last reset. */
+  async function served(): Promise<{ primary: number; secondary: number }> {
+    const count = (client: MongoClient) =>
+      client
+        .db(target.dbName)
+        .collection<Document>('system.profile')
+        .countDocuments({
+          $or: [{ 'command.count': target.collection }, { 'command.aggregate': target.collection }, { 'command.distinct': target.collection }],
+        });
+    return { primary: await count(primary), secondary: await count(secondary) };
+  }
+
   beforeAll(async () => {
-    replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-    const seed = await MongoClient.connect(replSet.getUri());
-    await seed.db(target.dbName).collection(target.collection).insertMany([{ n: 0 }, { n: 1 }, { n: 2 }]);
-    await seed.close();
+    replSet = await MongoMemoryReplSet.create({ replSet: { count: 2 } });
+    const hosts = replSet.servers.map((s) => uriToHostPort(s.getUri()));
+    const members = await Promise.all(
+      hosts.map((h) => MongoClient.connect(`mongodb://${h.host}:${h.port}/?directConnection=true`)),
+    );
+    for (const member of members) {
+      const hello = await member.db('admin').command({ hello: 1 });
+      if (hello.isWritablePrimary) primary = member;
+      else secondary = member;
+    }
+    await primary
+      .db(target.dbName)
+      .collection(target.collection)
+      .insertMany([{ n: 0 }, { n: 1 }, { n: 2 }], { writeConcern: { w: 2 } });
 
     tmp = createTempDb();
     const base = makeConnection('rs', uriToHostPort(replSet.getUri()));
     const connection = {
       ...base,
-      advanced: { ...base.advanced, readPreference: 'secondary' as const, directConnection: false, serverSelectionTimeoutMs: 500 },
+      advanced: { ...base.advanced, readPreference: 'secondary' as const, directConnection: false },
     };
     pool = new MongoPool({ repo: makeReader([connection]), vault: new SecretsVault(tmp.db, createSafeStorageMock()) });
     query = new QueryService(pool, new RecentQueryService(new RecentQueryRepo(tmp.db, createTempCipher())));
     docs = new DocumentService(pool);
-  }, 90_000);
+  }, 120_000);
+
+  beforeEach(async () => {
+    for (const member of [primary, secondary]) {
+      const db = member.db(target.dbName);
+      await db.command({ profile: 0 });
+      await db.collection('system.profile').drop();
+      await db.command({ profile: 2 });
+    }
+  });
 
   afterAll(async () => {
     docs?.dispose();
     await pool?.disconnectAll();
+    await primary?.close();
+    await secondary?.close();
     tmp?.cleanup();
     await replSet?.stop();
   }, 60_000);
 
   describe.each(filters)('with %s filter', (_label, filter) => {
-    it('fails the query pane count, as find would', async () => {
-      await expect(query.count({ ...target, filter })).rejects.toMatchObject({ code: 'NETWORK' });
+    it('counts for the query pane on the secondary', async () => {
+      await expect(query.count({ ...target, filter })).resolves.toEqual({ count: 2 });
+      expect(await served()).toEqual({ primary: 0, secondary: 1 });
     });
 
-    it('answers the query pane count that asks for the primary itself', async () => {
+    it("counts on the primary when the query's own read preference says so", async () => {
       await expect(query.count({ ...target, filter, readPreference: 'primary' })).resolves.toEqual({ count: 2 });
+      expect(await served()).toEqual({ primary: 1, secondary: 0 });
     });
 
-    it('still counts for the bulk delete and update confirms, on the primary', async () => {
+    it('counts for the bulk delete and update confirms on the primary', async () => {
       await expect(docs.confirmDeleteMany({ ...target, filterJson: filter })).resolves.toMatchObject({ count: 2 });
       await expect(docs.confirmUpdateMany({ ...target, filterJson: filter, updateJson: '{"$set":{"n":9}}' })).resolves.toMatchObject({ count: 2 });
+      expect(await served()).toEqual({ primary: 2, secondary: 0 });
     });
+  });
+
+  it("reads an Agent's distinct on the secondary", async () => {
+    const client = await pool.readClient('rs');
+    const lease = { client, signal: new AbortController().signal, assertStill: () => undefined, release: () => undefined };
+    const gate = { acquire: async () => lease } as unknown as AgentGate;
+    const input = { connectionId: 'rs', database: target.dbName, collection: target.collection, field: 'n', limit: 10 };
+    await expect(runDistinct(input, { gate } as unknown as ToolContext)).resolves.toMatchObject({ count: 3 });
+    expect(await served()).toEqual({ primary: 0, secondary: 1 });
   });
 });
