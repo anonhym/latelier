@@ -8,6 +8,9 @@ import {
   requestFilter,
   peekFilterRequest,
   takeFilterRequest,
+  requestSavedRename,
+  peekSavedRename,
+  consumeSavedRename,
 } from '../../src/pages/Workspace/tabRequest';
 
 afterEach(() => _resetTabRequestsForTests());
@@ -104,5 +107,32 @@ describe('filter requests', () => {
     requestFilter('t1', { node, focus: 'field' });
     _resetTabRequestsForTests();
     expect(peekFilterRequest('t1')).toBeNull();
+  });
+});
+
+describe('saved-entry rename requests', () => {
+  it('waits for its tab until that tab consumes it', () => {
+    const cb = vi.fn();
+    const off = subscribeTabRequests(cb);
+    requestSavedRename('t1', 's1');
+    off();
+    expect(cb).toHaveBeenCalledTimes(1);
+    expect(tabRequested('renameSaved', 't1')).toBe(true);
+    expect(peekSavedRename('t2')).toBeNull();
+    consumeSavedRename('t2');
+    expect(peekSavedRename('t1')).toBe('s1');
+    consumeSavedRename('t1');
+    expect(tabRequested('renameSaved', 't1')).toBe(false);
+    expect(peekSavedRename('t1')).toBeNull();
+  });
+
+  it('a consume from another tab leaves the saved entry to rename in place', () => {
+    requestSavedRename('t1', 's1');
+    consumeSavedRename('t2');
+    requestTab('renameSaved', 't2');
+    expect(peekSavedRename('t2')).toBe('s1');
+    consumeSavedRename('t2');
+    requestTab('renameSaved', 't2');
+    expect(peekSavedRename('t2')).toBeNull();
   });
 });

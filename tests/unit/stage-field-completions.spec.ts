@@ -319,3 +319,44 @@ describe('inside a $lookup sub-pipeline: the joined collection\'s fields', () =>
     expect(unquoted.pick('$name')).toBe('{ _id: "$name" }');
   });
 });
+
+describe('the edges of a value slot', () => {
+  it('offers source fields as known ones when there is no pipeline or in the joined collection', async () => {
+    const local = await run('$group', '{ _id: "$█" }');
+    const foreign = await run('$lookup', '{ from: "customers", foreignField: "█" }');
+    for (const r of [local, foreign]) {
+      expect(r.result?.options.length).toBeGreaterThan(0);
+      expect(r.result?.options.every((o) => o.type === 'property' && o.detail !== 'unknown shape')).toBe(true);
+    }
+  });
+
+  it('replaces the whole quoted string, and only the word of an unquoted one', async () => {
+    const quoted = await run('$group', '{ _id: "$na█me-x" }');
+    expect(quoted.pick('$name')).toBe('{ _id: "$name" }');
+    const unquoted = await run('$group', '{ _id: $na█, n: 1 }', true);
+    expect(unquoted.pick('$name')).toBe('{ _id: "$name", n: 1 }');
+  });
+
+  it('offers nothing for a bare name that starts with $', async () => {
+    expect((await run('$unset', '"$na█"', true)).result).toBeNull();
+  });
+
+  it('offers nothing where there is neither a key nor a value slot', async () => {
+    expect((await run('$limit', '5█', true)).result).toBeNull();
+  });
+
+  it('samples no collection for a sub-pipeline whose $lookup names none', async () => {
+    const value = await run('$lookup', '{ pipeline: [{ $group: { _id: "$█" } }] }');
+    expect(value.result).toBeNull();
+    expect(sampleSchema).not.toHaveBeenCalled();
+    const key = await run('$lookup', '{ pipeline: [{ $match: { █ } }] }');
+    expect(key.result?.options.length).toBeGreaterThan(0);
+    expect(key.result?.options.every((o) => o.type === 'keyword')).toBe(true);
+  });
+
+  it('offers no fields once part of an operator is typed', async () => {
+    const r = await run('$match', '{ $an█ }');
+    expect(r.labels).toContain('$and');
+    expect(r.result?.options.every((o) => o.type === 'keyword')).toBe(true);
+  });
+});
