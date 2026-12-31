@@ -34,7 +34,7 @@ interface RawOp {
  * of it is audited (ADR 0002).
  *
  * `currentOp` and `killOp` run over a control client of their own, like
- * `AggregationService.killWrite`: on the pooled client they would queue behind
+ * `AggregationService.killSent`: on the pooled client they would queue behind
  * any op holding the pool's last connection, which is exactly the op a user
  * opens this tab to see and stop. Profiler reads and writes stay pooled.
  */

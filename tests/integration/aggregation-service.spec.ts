@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { Double, Int32, Long } from 'bson';
-import { Collection, Db, MongoServerError, type Document } from 'mongodb';
+import { AggregationCursor, Collection, Db, MongoServerError, type Document } from 'mongodb';
 import type { Stage } from '@shared/types';
 import { MongoPool } from '../../electron/mongo/MongoPool';
 import { AggregationService } from '../../electron/mongo/AggregationService';
@@ -818,6 +818,104 @@ describe('AggregationService', () => {
       await (await db()).dropDatabase();
     });
 
+    it('a cancelled explain rejects at once, stops working on the server and frees its token', async () => {
+      const token = 'cancel-explain';
+      const active = (svc as unknown as { active: Map<string, unknown> }).active;
+      const explain = svc
+        .explain({
+          connectionId: connId,
+          dbName: cancelDb,
+          collection: slowColl,
+          stages: [slowMatch],
+          // The one below it only plans; this one runs the pipeline.
+          verbosity: 'executionStats',
+          cancelToken: token,
+        })
+        .catch((e: unknown) => e);
+      await untilAggregateRunning(15_000);
+      const t0 = Date.now();
+      svc.cancel(token);
+      const err = await explain;
+      const elapsed = Date.now() - t0;
+
+      expect(err).toMatchObject({ code: 'INTERNAL', message: 'cancelled' });
+      // The uncancelled explain takes ~4.5s from here.
+      expect(elapsed).toBeLessThan(2500);
+      expect(await untilNoAggregate(3000)).toBe(0);
+      expect(active.has(token)).toBe(false);
+    });
+
+    it('an explain cancelled while its Connection is still opening never reaches the server', async () => {
+      const token = 'cancel-explain-connect';
+      const sent = vi.spyOn(AggregationCursor.prototype, 'explain');
+      const readDb = pool.readDb.bind(pool);
+      const opening = vi.spyOn(pool, 'readDb').mockImplementationOnce(async (...args) => {
+        const handle = await readDb(...args);
+        svc.cancel(token);
+        return handle;
+      });
+      try {
+        await expect(
+          svc.explain({
+            connectionId: connId,
+            dbName: cancelDb,
+            collection: slowColl,
+            stages: [slowMatch],
+            verbosity: 'executionStats',
+            cancelToken: token,
+          }),
+        ).rejects.toMatchObject({ code: 'INTERNAL', message: 'cancelled' });
+        expect(sent).not.toHaveBeenCalled();
+      } finally {
+        opening.mockRestore();
+        sent.mockRestore();
+      }
+    });
+
+    it('a cancelled explain on a read-only connection sends no kill and still reports the cancel', async () => {
+      const token = 'cancel-explain-read-only';
+      const readOnly = vi.spyOn(pool, 'isReadOnly').mockReturnValue(true);
+      const control = vi.spyOn(pool, 'openControlClient');
+      const sent = vi.spyOn(AggregationCursor.prototype, 'explain');
+      try {
+        const explain = svc
+          .explain({
+            connectionId: connId,
+            dbName: cancelDb,
+            collection: slowColl,
+            stages: [slowMatch],
+            verbosity: 'executionStats',
+            cancelToken: token,
+          })
+          .catch((e: unknown) => e);
+        await vi.waitFor(() => expect(sent).toHaveBeenCalled());
+        svc.cancel(token);
+        expect(await explain).toMatchObject({ code: 'INTERNAL', message: 'cancelled' });
+        expect(control).not.toHaveBeenCalled();
+      } finally {
+        readOnly.mockRestore();
+        control.mockRestore();
+        sent.mockRestore();
+      }
+    });
+
+    it('an explain that ends without a cancel frees its token', async () => {
+      const active = (svc as unknown as { active: Map<string, unknown> }).active;
+      const base = { connectionId: connId, dbName: cancelDb, collection: slowColl, verbosity: 'queryPlanner' as const };
+      await svc.explain({ ...base, stages: [slowMatch], cancelToken: 'explain-ok' });
+      await expect(
+        svc.explain({
+          ...base,
+          stages: [{ id: 1, op: '$match', body: '{"$nope":1}', enabled: true }],
+          cancelToken: 'explain-refused',
+        }),
+      ).rejects.toThrow('$nope');
+      await expect(
+        svc.explain({ ...base, connectionId: 'no-such-connection', stages: [slowMatch], cancelToken: 'explain-unopened' }),
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      expect([...active.keys()].filter((k) => k.startsWith('explain-'))).toEqual([]);
+    });
+
     it('a cancelled read pipeline rejects at once and stops working on the server', async () => {
       const token = 'cancel-read-mid-pipeline';
       const run = svc
@@ -1005,7 +1103,7 @@ describe('AggregationService', () => {
       expect(await (await db()).collection(target).countDocuments()).toBe(docCount);
       expect(warn).toHaveBeenCalledWith(
         'agg',
-        'could not stop the write on the server; it runs to completion',
+        'could not stop the operation on the server; it runs to completion',
         { message: 'not authorized' },
       );
     });

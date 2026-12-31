@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Collection, Document, MongoClient } from 'mongodb';
+import type { AggregationCursor, Collection, Document, MongoClient } from 'mongodb';
 import type {
   AggExplainInput,
   AggInput,
@@ -162,7 +162,7 @@ export class AggregationService {
         if (controller.signal.aborted) throw new SystemError('INTERNAL', 'cancelled');
         writeSent = true;
         const written = cursor.toArray();
-        const stop = () => void this.killWrite(input.connectionId, comment, written);
+        const stop = () => void this.killSent(input.connectionId, comment, written);
         controller.signal.addEventListener('abort', stop, { once: true });
         try {
           await written;
@@ -405,16 +405,31 @@ export class AggregationService {
       throw new ValidationError('nothing to explain after removing write stages');
     }
     const pipeline = nonWrite.map((s) => parseStage(s));
-    const { coll, bounds } = await this.getCollection(
-      input.connectionId,
-      input.dbName,
-      input.collection,
-      null,
-    );
-    const cursor = coll.aggregate(pipeline, { allowDiskUse: true, ...bounds });
+    const controller = this.registerCancel(input.cancelToken);
+    let cursor: AggregationCursor | undefined;
     try {
+      const { coll, bounds } = await this.getCollection(
+        input.connectionId,
+        input.dbName,
+        input.collection,
+        null,
+      );
+      controller.signal.throwIfAborted();
+      // No `signal`, as for a write in `run`: the server does not stop an
+      // explain when its client disconnects, so a cancel finds it by its
+      // comment and kills it.
+      const comment = `latelier-agg:${randomUUID()}`;
+      cursor = coll.aggregate(pipeline, { allowDiskUse: true, ...bounds, comment });
       // On the explain itself: inside the explained aggregate, the server ignores it.
-      const plan = await cursor.explain({ verbosity: input.verbosity, maxTimeMS: bounds.maxTimeMS });
+      const explained = cursor.explain({ verbosity: input.verbosity, maxTimeMS: bounds.maxTimeMS });
+      const stop = () => {
+        // A read-only connection never sends a kill (ADR 0005): its explain runs on until the time limit.
+        if (!this.pool.isReadOnly(input.connectionId)) void this.killSent(input.connectionId, comment, explained);
+      };
+      controller.signal.addEventListener('abort', stop, { once: true });
+      const plan = await explained;
+      // A killed explain can still answer, with the counts it had so far.
+      controller.signal.throwIfAborted();
       assertExplainFinished(plan);
       return {
         plan: ejsonEncode(plan as object, false),
@@ -422,42 +437,45 @@ export class AggregationService {
         writeStageOmitted,
       };
     } catch (err) {
+      if (controller.signal.aborted) throw new SystemError('INTERNAL', 'cancelled');
+      if (cursor === undefined) throw err;
       throw classifyMongoOpError(err);
     } finally {
+      this.clearCancel(input.cancelToken);
       // Same rationale as QueryService.explain — close eagerly so the
       // server-side cursor doesn't linger until the session times out.
-      await cursor.close().catch(() => {});
+      await cursor?.close().catch(() => {});
     }
   }
 
   // ─── internals ─────────────────────────────────────────────────────────
 
   /**
-   * Kills a sent write on the server. The op is found by the comment `run()`
-   * tagged it with; the comment survives in `currentOp` even when a long
+   * Kills a sent write or explain on the server. The op is found by the comment
+   * its caller tagged it with; the comment survives in `currentOp` even when a long
    * command shows as `command.$truncated`. `$ownOps` lets a user without the
    * `inprog` privilege see their own ops. The cursor is lazy, so the command
    * may not have reached the server when Cancel lands: keep looking until the
-   * op shows up or the write settles. `killOp` answers ok for any opid, so
-   * whether the write stopped is read from how `written` settles, not here.
+   * op shows up or the call settles. `killOp` answers ok for any opid, so
+   * whether it stopped is read from how `sent` settles, not here.
    *
    * The commands go over a control client of their own: on the pooled client
    * they would queue behind the very aggregate they are meant to stop
    * whenever it holds the pool's last connection.
    *
    * A refusal (no `killop` privilege, a hosted tier that disallows these
-   * commands) only costs the stop: the write runs to completion as before.
+   * commands) only costs the stop: the operation runs to completion as before.
    */
-  private async killWrite(
+  private async killSent(
     connectionId: string,
     comment: string,
-    written: Promise<unknown>,
+    sent: Promise<unknown>,
   ): Promise<void> {
     let settled = false;
     const markSettled = () => {
       settled = true;
     };
-    written.then(markSettled, markSettled);
+    sent.then(markSettled, markSettled);
     let control: MongoClient | undefined;
     try {
       control = await this.pool.openControlClient(connectionId);
@@ -479,7 +497,7 @@ export class AggregationService {
         await new Promise((r) => setTimeout(r, KILL_POLL_MS));
       }
     } catch (err) {
-      this.log?.warn('agg', 'could not stop the write on the server; it runs to completion', {
+      this.log?.warn('agg', 'could not stop the operation on the server; it runs to completion', {
         message: err instanceof Error ? err.message : String(err),
       });
     } finally {
