@@ -11,7 +11,7 @@ import { AggregationTab } from '../../src/pages/Workspace/Aggregation/Aggregatio
 import { takeAgentsPageRequest } from '../../src/features/agents/agentsNav';
 import { DEFAULT_AGGREGATION_TAB_STATE } from '@shared/defaults';
 import type { IpcApi } from '@shared/ipc';
-import type { AgentCallRow, AggregationTabState, AggResult, AggStagePreview, RecentQuery, Stage } from '@shared/types';
+import type { AgentCallRow, AggregationTabState, AggResult, AggStagePreview, RecentQuery, SavedQuery, Stage } from '@shared/types';
 
 vi.mock('../../src/components/ScriptEditor', () => ({
   ScriptEditor: ({ value, onChange, testId }: import('../../src/components/ScriptEditor').ScriptEditorProps) => (
@@ -72,11 +72,13 @@ function mount({
   runs = [],
   calls = [],
   agg = {},
+  saved = {},
 }: {
   a?: Partial<AggregationTabState>;
   runs?: RecentQuery[];
   calls?: AgentCallRow[];
   agg?: Partial<IpcApi['agg']>;
+  saved?: Partial<IpcApi['saved']>;
 } = {}) {
   let stored = runs;
   const run = vi.fn<IpcApi['agg']['run']>(async () => ranOk);
@@ -91,7 +93,7 @@ function mount({
   installAtelierMock({
     agg: { run, ...agg },
     recent: { list, clear },
-    saved: { update },
+    saved: { update, ...saved },
     agentAccess: { listCalls },
   });
   const live: { tabs: Record<'a' | 'b', AggregationTabState>; go: (t: 'a' | 'b') => void; leaveView: () => void } = {
@@ -419,6 +421,67 @@ describe('Aggregation history: tabs and runs', () => {
     expect(m.live.tabs.a.lastRun).toBeUndefined();
     expect(m.live.tabs.a.agentSeeded).toBe(true);
     expect(screen.queryByText('Confirm write')).toBeNull();
+  });
+
+  it('says a confirmed write failed when Undo came first, without putting the error on the restored pipeline', async () => {
+    const writing = deferred<AggResult>();
+    const run = vi.fn<IpcApi['agg']['run']>(async (input) => {
+      if (input.allowWrite) return writing.promise;
+      throw { code: 'VALIDATION', message: 'writes', details: { kind: 'writeStage', writeStageOp: '$merge', targetCollection: 'copy' } };
+    });
+    const m = mount({ a: { stages: [stage(1, '$sort')] }, runs: [mine('r1', 1, [stage(1, '$merge', '{"into":"copy"}')])], agg: { run } });
+    await open();
+    await load(/^Load \$merge/);
+    await waitFor(() => expect(m.ops()).toEqual(['$merge']));
+    fireEvent.click(runButton());
+    fireEvent.click(await screen.findByRole('button', { name: 'Proceed' }));
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    await undo();
+    await waitFor(() => expect(m.ops()).toEqual(['$sort']));
+    await act(async () => {
+      writing.reject({ code: 'UNREACHABLE', message: 'connection lost' });
+      await writing.promise.catch(() => undefined);
+    });
+    expect(await screen.findByText('The $merge write on shop.orders failed')).toBeTruthy();
+    expect(screen.getByText(/connection lost.*may already have written/)).toBeTruthy();
+    expect(m.live.tabs.a.lastRun).toBeUndefined();
+  });
+
+  it.each(['lands', 'fails'])('a Save as still in flight when Undo is clicked: it %s and never links the restored pipeline', async (how) => {
+    const saving = deferred<SavedQuery>();
+    const m = mount({ a: { stages: [stage(1, '$sort')], savedId: 's0', name: 'Old', dirty: false }, runs: [mine('r1', 1, MATCH)], saved: { create: () => saving.promise } });
+    await open();
+    await load(/^Load \$match/);
+    const button = await screen.findByRole('button', { name: 'Undo' });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Save as…' }));
+    const dialog = await screen.findByRole('dialog', { name: /save/i });
+    fireEvent.change(within(dialog).getByLabelText(/^Name/), { target: { value: 'New' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Save/ }));
+    fireEvent.click(button);
+    await waitFor(() => expect(m.ops()).toEqual(['$sort']));
+    await act(async () => {
+      if (how === 'lands') saving.resolve({ id: 's1', name: 'New' } as SavedQuery);
+      else saving.reject({ code: 'CONFLICT', message: 'taken' });
+      await saving.promise.catch(() => undefined);
+    });
+    expect(await screen.findByText(how === 'lands' ? 'Saved pipeline “New”' : 'A pipeline named "New" already exists.')).toBeTruthy();
+    expect(m.live.tabs.a).toMatchObject({ savedId: 's0', name: 'Old', dirty: false });
+  });
+
+  it('a Save still in flight when another pipeline is loaded never marks that one as saved', async () => {
+    const saving = deferred<SavedQuery>();
+    const update = vi.fn(() => saving.promise);
+    const m = mount({ a: { stages: [stage(1, '$sort')], savedId: 's0', name: 'Old', dirty: true }, runs: [mine('r1', 1, MATCH)], saved: { update } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Save' }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    await open();
+    await load(/^Load \$match/);
+    await waitFor(() => expect(m.ops()).toEqual(['$match', '$limit']));
+    await act(async () => saving.resolve({ id: 's0', name: 'Old' } as SavedQuery));
+    expect(await screen.findByText('Saved pipeline “Old”')).toBeTruthy();
+    expect(m.live.tabs.a.dirty).toBe(true);
   });
 
   it('Undo closes an open write confirm, whose Proceed would write with the restored stages', async () => {

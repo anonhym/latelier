@@ -107,7 +107,8 @@ export function AggregationTab({
 
   const [running, setRunning] = React.useState(false);
   const [explainOpen, setExplainOpen] = React.useState(false);
-  const [saveOpen, setSaveOpen] = React.useState(false);
+  // Open while set; `isCurrent` says whether the tab still holds the pipeline being saved.
+  const [saveDialog, setSaveDialog] = React.useState<{ isCurrent: () => boolean } | null>(null);
   const [saveAsCollectionOpen, setSaveAsCollectionOpen] = React.useState(false);
   // The repaired stages the view is saved from, or null while the dialog is closed.
   const [saveAsViewStages, setSaveAsViewStages] = React.useState<Stage[] | null>(null);
@@ -140,11 +141,18 @@ export function AggregationTab({
   // whichever tab is active when it is called: a result that lands after a tab
   // change belongs to another tab, so it is dropped rather than written here.
   // `previewGenRef` also moves when a full run lands, so an older preview
-  // cannot replace the run's fresher sample, and when History's Load or its
-  // Undo replaces the pipeline, so a preview or a run of the old one is dropped.
+  // cannot replace the run's fresher sample. `pipelineGenRef` moves when
+  // History's Load or its Undo replaces the pipeline, so a run or a save of the
+  // old one never writes to the new one.
   const tabKey = [tabId ?? '', connectionId, dbName, collection].join('\u0000');
   const tabKeyRef = useLatest(tabKey);
   const previewGenRef = React.useRef(0);
+  const pipelineGenRef = React.useRef(0);
+  /** A check, for when a request settles, that its tab and pipeline are still the ones on screen. */
+  const pipelineCheck = React.useCallback(() => {
+    const gen = pipelineGenRef.current;
+    return () => tabKeyRef.current === tabKey && pipelineGenRef.current === gen;
+  }, [tabKey, tabKeyRef]);
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const [previewsFor, setPreviewsFor] = React.useState(tabKey);
   if (previewsFor !== tabKey) {
@@ -238,13 +246,14 @@ export function AggregationTab({
     // Stage ids repeat between pipelines, so an old preview, or an old removed
     // stage's Undo, would land on the new one's stages.
     previewGenRef.current += 1;
+    pipelineGenRef.current += 1;
     setPreviews({});
     setPreviewLoading(new Set());
     hideToast(undoToastIdRef);
     // Each was opened on the old pipeline and would act on the new one's
     // stages: a confirmed write, a save, a write to a collection, an explain.
     setWriteWarning(null);
-    setSaveOpen(false);
+    setSaveDialog(null);
     setSaveAsCollectionOpen(false);
     setSaveAsViewStages(null);
     setExplainOpen(false);
@@ -410,10 +419,7 @@ export function AggregationTab({
       const pasteAtStart = latestPaste();
       const runStages = repairStageBodies();
       const runSigs = pipelineSigs(runStages);
-      const startedFor = tabKey;
-      const gen = previewGenRef.current;
-      // Still the tab and the pipeline this run is of.
-      const current = () => tabKeyRef.current === startedFor && previewGenRef.current === gen;
+      const isCurrent = pipelineCheck();
       setHistoryOpen(false);
       const token = crypto.randomUUID();
       runTokenRef.current = token;
@@ -431,7 +437,7 @@ export function AggregationTab({
           allowWrite,
         });
         if (runTokenRef.current !== token) return;
-        if (current()) {
+        if (isCurrent()) {
           const lastRun: AggregationLastRun = {
             rows: result.rows,
             durationMs: result.durationMs,
@@ -477,7 +483,18 @@ export function AggregationTab({
           }
           return;
         }
-        if (!current()) return;
+        if (!isCurrent()) {
+          // No tab left to show the error in, but a confirmed write may have
+          // changed its target: say so, wherever the user is.
+          if (allowWrite) {
+            const op = runStages.find((s) => s.enabled && isWriteStage(s.op))?.op;
+            notify.error(
+              `${getErrorMessage(e, String(e))}${op === '$merge' ? ' It may already have written some documents, and they stay in the target.' : ''}`,
+              { title: `The ${op} write on ${dbName}.${collection} failed` },
+            );
+          }
+          return;
+        }
         if (isIpcError(e)) {
           const details = (e.details ?? {}) as {
             kind?: string;
@@ -531,7 +548,7 @@ export function AggregationTab({
         }
       }
     },
-    [connectionId, dbName, collection, repairStageBodies, validation.ok, onPatch, tabKey, tabKeyRef, lastRunRef, tabId],
+    [connectionId, dbName, collection, repairStageBodies, validation.ok, onPatch, pipelineCheck, lastRunRef, tabId],
   );
 
   // Every way of asking for a run that cannot start — the fake-disabled
@@ -629,9 +646,10 @@ export function AggregationTab({
     if (running || !state.dirty) return;
     const saveStages = repairStageBodies();
     if (!state.savedId) {
-      setSaveOpen(true);
+      setSaveDialog({ isCurrent: pipelineCheck() });
       return;
     }
+    const isCurrent = pipelineCheck();
     try {
       await api.saved.update({
         id: state.savedId,
@@ -639,7 +657,7 @@ export function AggregationTab({
           payload: { kind: 'aggregation', stages: saveStages },
         },
       });
-      onPatch({ dirty: false });
+      if (isCurrent()) onPatch({ dirty: false });
       notify.success(`Saved pipeline “${state.name ?? 'Unnamed'}”`);
     } catch (e) {
       notify.error(getErrorMessage(e, String(e)), { title: 'Save failed' });
@@ -648,7 +666,7 @@ export function AggregationTab({
 
   const onSaveAs = () => {
     repairStageBodies();
-    setSaveOpen(true);
+    setSaveDialog({ isCurrent: pipelineCheck() });
   };
 
   // ── Explain ──────────────────────────────────────────────────────
@@ -1164,16 +1182,16 @@ export function AggregationTab({
         />
       )}
 
-      {saveOpen && (
+      {saveDialog && (
         <SavePipelineModal
           connectionId={connectionId}
           dbName={dbName}
           collection={collection}
           stages={stages}
           initialName={state.name}
-          onClose={() => setSaveOpen(false)}
+          onClose={() => setSaveDialog(null)}
           onSaved={(saved) => {
-            onPatch({ savedId: saved.id, name: saved.name, dirty: false });
+            if (saveDialog.isCurrent()) onPatch({ savedId: saved.id, name: saved.name, dirty: false });
             notify.success(`Saved pipeline “${saved.name}”`);
           }}
         />
