@@ -3,7 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { ActionIcon } from '@mantine/core';
 import { act, fireEvent, render, screen, waitFor } from '../helpers/render';
 import { FullValuePopover } from '../../src/pages/Workspace/views/FullValuePopover';
-import { RowTooltip } from '../../src/pages/Workspace/views/RowTooltip';
+import { RowTooltip } from '../../src/components/RowTooltip';
 
 afterEach(() => {
   vi.useRealTimers();

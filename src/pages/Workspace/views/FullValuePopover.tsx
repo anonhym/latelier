@@ -3,7 +3,7 @@ import { ActionIcon, Button, Popover, VisuallyHidden } from '@mantine/core';
 import { copyToClipboard } from '../../../utils/clipboard';
 import { withFieldPath } from '../../../utils/copyOrigin';
 import { CollectionWorkspaceContext } from '../context';
-import { MountedTarget } from './MountedTarget';
+import { MountedTarget } from '../../../components/MountedTarget';
 
 interface FullValuePopoverProps {
   /** The value's display text, untruncated. */

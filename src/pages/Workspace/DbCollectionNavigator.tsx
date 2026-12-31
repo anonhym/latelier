@@ -30,6 +30,7 @@ import {
   ContextMenu,
   type ContextMenuItem,
 } from '../../components/ContextMenu';
+import { RowTooltip } from '../../components/RowTooltip';
 import { CreateCollectionDrawer } from './CreateCollectionDrawer';
 import { RenameCollectionModal } from './RenameCollectionModal';
 import { NoteEditDialog } from '../../features/notes/NoteEditDialog';
@@ -2415,7 +2416,7 @@ function HoverBarButton({
   onClick: (e: React.MouseEvent) => void;
 }) {
   return (
-    <Tooltip label={label} withArrow openDelay={400}>
+    <RowTooltip label={label}>
       <ActionIcon
         variant="subtle"
         color="gray"
@@ -2432,7 +2433,7 @@ function HoverBarButton({
       >
         {icon}
       </ActionIcon>
-    </Tooltip>
+    </RowTooltip>
   );
 }
 

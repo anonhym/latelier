@@ -20,7 +20,7 @@ import { DocFieldTree, DOC_FIELD_TREE_GRID_TEMPLATE, type FieldMenuOpenPayload }
 import { getDocId, getFullDocId } from './docId';
 import { deriveColumns, orderFields } from './tableColumns';
 import { hiddenFieldNames, projectionHider, redactHidden, type FieldHider } from '../projection';
-import { RowTooltip } from './RowTooltip';
+import { RowTooltip } from '../../../components/RowTooltip';
 import { SelectToggle } from './SelectToggle';
 import { DocIdLabel } from './DocIdLabel';
 import { copyDocument, copyShortcutOf } from './copyShortcut';

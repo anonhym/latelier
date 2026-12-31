@@ -1,6 +1,6 @@
 import { ActionIcon } from '@mantine/core';
 import { IconCheck } from '@tabler/icons-react';
-import { RowTooltip } from './RowTooltip';
+import { RowTooltip } from '../../../components/RowTooltip';
 
 interface SelectToggleProps {
   selected: boolean;

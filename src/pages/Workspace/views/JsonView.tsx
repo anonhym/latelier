@@ -17,7 +17,7 @@ import { useRovingFocus } from '../../../hooks/useRovingFocus';
 import { useCollectionWorkspace } from '../context';
 import { useResultSelection } from '../resultSelection';
 import { getDocId } from './docId';
-import { RowTooltip } from './RowTooltip';
+import { RowTooltip } from '../../../components/RowTooltip';
 import { SelectToggle } from './SelectToggle';
 import { ContextMenu } from '../../../components/ContextMenu';
 import { docMenuItems } from './menuItems';

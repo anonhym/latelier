@@ -1,17 +1,20 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { MongoClient } from 'mongodb';
 import { baseConnInput, startMemoryServer, stopAllMemoryServers, withApp } from '../helpers/e2eApp';
 import { WorkspacePage } from './pages';
-import { seedActiveConnectionWithDocs } from './helpers/uiSeed';
+import { seedActiveConnection, seedActiveConnectionWithDocs } from './helpers/uiSeed';
 import { expectConsoleClean, expectStatusDot } from './helpers/uiAsserts';
 
 test.afterAll(stopAllMemoryServers);
 
+type View = 'Table' | 'Tree' | 'JSON';
+
 // The largest page size: long enough to mount rows for more than 50 frames in
 // a row, which is where React gives up on a chain of nested updates.
 const DOC_COUNT = 500;
-const PX_PER_FRAME = 120;
-
-type View = 'Table' | 'Tree' | 'JSON';
+// JSON cards are several times taller than rows, so they need a longer step for a scroll of similar length.
+const PX_PER_FRAME: Record<View, number> = { Table: 120, Tree: 120, JSON: 400 };
+const CPU_SLOWDOWN = 4;
 
 /** Opens `DOC_COUNT` documents on one page in `view`. `body` runs with the console watched. */
 async function withLongPage(view: View, body: (win: Page, list: Locator) => Promise<void>): Promise<void> {
@@ -49,25 +52,36 @@ async function withLongPage(view: View, body: (win: Page, list: Locator) => Prom
   });
 }
 
-/** Moves the list a fixed distance on every animation frame until it stops moving. */
-async function scrollToEndByFrames(list: Locator): Promise<number> {
-  return list.evaluate(
+/**
+ * Moves the list a fixed distance on every animation frame until it stops
+ * moving, and resolves with the number of frames.
+ *
+ * The chain only builds while each frame's work runs into the next, so a fast
+ * machine can scroll the whole list without it. The renderer is slowed down
+ * enough that the frames always overlap.
+ */
+async function scrollToEndByFrames(win: Page, list: Locator, pxPerFrame: number): Promise<number> {
+  const cdp = await win.context().newCDPSession(win);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU_SLOWDOWN });
+  const frames = await list.evaluate(
     (el, px) =>
       new Promise<number>((resolve) => {
-        let frames = 0;
+        let count = 0;
         let still = 0;
         const step = () => {
           const before = el.scrollTop;
           el.scrollTop = before + px;
-          frames++;
+          count++;
           still = el.scrollTop === before ? still + 1 : 0;
-          if (still > 5 || !el.isConnected) resolve(frames);
+          if (still > 5 || !el.isConnected) resolve(count);
           else requestAnimationFrame(step);
         };
         requestAnimationFrame(step);
       }),
-    PX_PER_FRAME,
+    pxPerFrame,
   );
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  return frames;
 }
 
 const ROW_ID: Record<View, string> = { Table: 'table-row-', Tree: 'tree-row-', JSON: 'json-row-' };
@@ -77,11 +91,11 @@ for (const view of ['Table', 'Tree', 'JSON'] as const) {
     await withLongPage(view, async (win, list) => {
       // Rows slide under a resting pointer, as they do under a real scroll.
       await list.hover();
-      const frames = await scrollToEndByFrames(list);
+      const frames = await scrollToEndByFrames(win, list, PX_PER_FRAME[view]);
 
+      await expect(win.getByRole('button', { name: 'Reload' })).toHaveCount(0);
       expect(frames).toBeGreaterThan(100);
       await expect(win.locator(`#${ROW_ID[view]}${DOC_COUNT - 1}`)).toBeInViewport();
-      await expect(win.getByRole('button', { name: 'Reload' })).toHaveCount(0);
 
       // The list still works where it landed: the keyboard goes back to the top.
       await list.focus();
@@ -116,5 +130,33 @@ test('Table row controls: the tooltip opens on hover, and the full value returns
     await expect(dialog).toBeHidden();
     await expect(trigger).toBeFocused();
     await expect(list).toBeVisible();
+  });
+});
+
+test('Navigator: a steady scroll through 300 databases reaches the last one', async () => {
+  const { host, port } = await startMemoryServer();
+  const client = await new MongoClient(`mongodb://${host}:${port}`).connect();
+  // Zero-padded, so the navigator's name order puts `db299` last of these.
+  const names = Array.from({ length: 300 }, (_, i) => `db${String(i).padStart(3, '0')}`);
+  for (let i = 0; i < names.length; i += 20) {
+    await Promise.all(names.slice(i, i + 20).map((n) => client.db(n).collection('c').insertOne({ a: 1 })));
+  }
+  await client.close();
+
+  await withApp(async (app) => {
+    const win = await app.firstWindow();
+    await win.waitForLoadState('domcontentloaded');
+    await expectConsoleClean(win, async () => {
+      await seedActiveConnection(win, { ...baseConnInput(host, port), name: 'Many Databases' });
+      await expect(win.getByText('db000', { exact: true })).toBeVisible();
+      // The scroller react-window renders inside the navigator's tree.
+      const list = win.locator('[role="tree"] > *').filter({ has: win.getByText('db000', { exact: true }) });
+      await list.hover();
+      const frames = await scrollToEndByFrames(win, list, 60);
+
+      await expect(win.getByRole('button', { name: 'Reload' })).toHaveCount(0);
+      expect(frames).toBeGreaterThan(100);
+      await expect(win.getByText('db299', { exact: true })).toBeInViewport();
+    });
   });
 });

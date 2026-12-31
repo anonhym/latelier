@@ -28,7 +28,7 @@ import { useResultSelection } from '../resultSelection';
 import { DocFieldTree, type FieldMenuOpenPayload } from './DocFieldTree';
 import { getDocId, getFullDocId, isInlineEditableKind, reviveTableValue } from './docId';
 import { kindOf, parseAs, textOf, type FieldKind } from '../documentFieldTypes';
-import { RowTooltip } from './RowTooltip';
+import { RowTooltip } from '../../../components/RowTooltip';
 import { SelectToggle } from './SelectToggle';
 import { FullValuePopover } from './FullValuePopover';
 import { docMenuItems, fieldMenuItems, headerMenuItems } from './menuItems';
