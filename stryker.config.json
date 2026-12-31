@@ -6,6 +6,9 @@
     "configFile": "vitest.stryker.config.ts"
   },
   "reporters": ["html", "clear-text", "progress"],
+  "clearTextReporter": {
+    "reportTests": false
+  },
   "ignorePatterns": ["release"],
   "coverageAnalysis": "perTest",
   "thresholds": {
