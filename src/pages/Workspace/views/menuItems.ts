@@ -4,7 +4,7 @@ import { withFieldPath, type CopySource } from '../../../utils/copyOrigin';
 import { formatDocsForCopy, type CopyFormat } from '../../../utils/copyFormat';
 import { isRecord, valueToClipboardText } from '../../../utils/displayValue';
 import { nodeFromDragged } from '../builder';
-import { DOTTED_HIDE_REASON, DOTTED_SORT_REASON } from '../literalField';
+import { pathRefusal } from '../literalField';
 import type { FilterNode } from '../filterTree';
 import { getDocIdCopyText } from './docId';
 
@@ -157,17 +157,19 @@ export function headerMenuItems({
     },
   ];
   if (onSort) {
-    const dotted = { disabled: segments !== undefined, disabledTitle: DOTTED_SORT_REASON };
+    const refused = pathRefusal('sort', fieldPath, segments);
+    const off = { disabled: refused !== undefined, disabledTitle: refused };
     items.push(
-      { kind: 'item', label: 'Sort ascending', ...dotted, onClick: () => onSort(1) },
-      { kind: 'item', label: 'Sort descending', ...dotted, onClick: () => onSort(-1) },
+      { kind: 'item', label: 'Sort ascending', ...off, onClick: () => onSort(1) },
+      { kind: 'item', label: 'Sort descending', ...off, onClick: () => onSort(-1) },
     );
   }
+  const hideRefused = pathRefusal('hide', fieldPath, segments);
   items.push({
     kind: 'item',
     label: 'Hide column',
-    disabled: segments !== undefined,
-    disabledTitle: DOTTED_HIDE_REASON,
+    disabled: hideRefused !== undefined,
+    disabledTitle: hideRefused,
     onClick: onHide,
   });
   if (!isReadOnly && hasSample) {

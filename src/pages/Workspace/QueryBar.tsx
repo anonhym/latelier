@@ -33,7 +33,7 @@ import { FieldAutocompleteInput } from '../../features/fieldSuggestions/FieldAut
 import { useTextareaAutocomplete } from '../../features/fieldSuggestions/useTextareaAutocomplete';
 import { useCollectionWorkspace } from './context';
 import { useCrossPaste } from './crossPaste';
-import { DOTTED_SORT_REASON } from './literalField';
+import { pathRefusal } from './literalField';
 import { notify } from '../../theme/notifications';
 import { PasteWarningStrip } from './PasteWarningStrip';
 import { ReferenceDiscoveryStrip } from './ReferenceDiscoveryStrip';
@@ -424,8 +424,9 @@ function QueryBarInner({
       return;
     }
     if (typeof dragged?.field !== 'string' || !dragged.field) return;
-    if (dragged.segments) {
-      notify.error(`Sort not changed. ${DOTTED_SORT_REASON}`);
+    const refused = pathRefusal('sort', dragged.field, dragged.segments);
+    if (refused) {
+      notify.error(`Sort not changed. ${refused}`);
       return;
     }
     handleSortChange(JSON.stringify({ [dragged.field]: 1 }));

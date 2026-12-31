@@ -148,6 +148,14 @@ describe('#323 — drop a field onto Sort', () => {
     expect(pill.textContent).toBe('Sort: name ↑');
   });
 
+  it('refuses a field whose name starts with $, and says why (#1116)', async () => {
+    mount();
+    const pill = await screen.findByTestId('option-pill-sort');
+    fireEvent.drop(screen.getByTestId('query-bar-sort-drop'), { dataTransfer: fieldDrag('$x') });
+    expect(await screen.findByText(/^Sort not changed\. .* a name that starts with \$\.$/)).toBeTruthy();
+    expect(pill.textContent).toBe('Sort: name ↑');
+  });
+
   it('still sorts by a nested path, which has no segments', async () => {
     mount();
     const pill = await screen.findByTestId('option-pill-sort');

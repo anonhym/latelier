@@ -238,6 +238,12 @@ describe('FieldsControl — one list, one projection (W14 §11)', () => {
       expect(r.box('a').disabled).toBe(false);
     });
 
+    it('is locked the same way for a name that starts with $ (#1116)', () => {
+      const r = dotted({ lastRun: { documents: [{ _id: 1, $date: 1 }], durationMs: 1, ranAt: '2026-01-01T00:00:00Z' } });
+      expect(r.box('$date').checked).toBe(true);
+      expect(r.box('$date').disabled).toBe(true);
+    });
+
     it('follows what the views draw, not the parent its name seems to have', () => {
       // An inclusion of `a` leaves the literal field out; an exclusion of `a` keeps it.
       expect(dotted({}, { projection: ['a'] }).box('a.b').checked).toBe(false);

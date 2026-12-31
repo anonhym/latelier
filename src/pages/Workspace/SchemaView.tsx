@@ -7,7 +7,7 @@ import type { SchemaSampleEntry, SchemaTabState } from '@shared/types';
 import { SCHEMA_SAMPLE_MAX } from '@shared/defaults';
 import { ContextMenu, type ContextMenuState } from '../../components/ContextMenu';
 import { summarizeSchema, fieldDisplay } from './schemaSummary';
-import { DOTTED_INDEX_REASON, onlyLiteral } from './literalField';
+import { onlyLiteral, pathRefusal } from './literalField';
 import { useConnectionFamily } from '../../features/connections/useConnectionFamily';
 import { NoteEditor } from '../../features/notes/NoteEditor';
 import { COLLECTION_NOTE_LABEL, NOTES_HEADING, NOT_SEEN_HEADING } from '../../features/notes/noteCopy';
@@ -62,11 +62,12 @@ export function SchemaView({
     }
     // An index on `_id` always exists.
     if (onCreateIndex && path !== '_id') {
+      const refused = pathRefusal('index', path, onlyLiteral(segmentations) ? segmentations?.[0] : undefined);
       items.push({
         kind: 'item',
         label: 'Create index on this field',
-        disabled: onlyLiteral(segmentations),
-        disabledTitle: DOTTED_INDEX_REASON,
+        disabled: refused !== undefined,
+        disabledTitle: refused,
         onClick: () => onCreateIndex(path),
       });
     }

@@ -18,14 +18,33 @@ export function operatorNames(path: string): string[] | undefined {
 }
 
 // A find sort, an index and a projection's exclusion have no `$getField`: their
-// keys are always paths, so there is nothing correct to send for such a field
-// and the actions are off.
-// Stryker disable next-line StringLiteral: display text, asserted word for word by the component specs
-export const DOTTED_SORT_REASON = "MongoDB can't sort by this field: it reads the dot in the name as nesting.";
-// Stryker disable next-line StringLiteral: display text, asserted word for word by the component specs
-export const DOTTED_INDEX_REASON = "MongoDB can't index this field: it reads the dot in the name as nesting.";
-// Stryker disable next-line StringLiteral: display text, asserted word for word by the component specs
-export const DOTTED_HIDE_REASON = "MongoDB can't leave out this field: it reads the dot in the name as nesting.";
+// keys are always paths, so there is nothing correct to send for a name a path
+// cannot hold, and the actions are off.
+export type PathUse = 'sort' | 'index' | 'hide';
+// Stryker disable StringLiteral: display text, asserted word for word by the unit and component specs
+const REFUSED: Record<PathUse, string> = {
+  sort: "MongoDB can't sort by this field",
+  index: "MongoDB can't index this field",
+  hide: "MongoDB can't leave out this field",
+};
+// Stryker restore StringLiteral
+
+/** The fields of a DBRef, the only names starting with `$` a path takes. */
+const DBREF_NAMES = new Set(['$id', '$ref', '$db']);
+
+/**
+ * Why `path` cannot be sorted by, indexed or left out, or undefined when it
+ * can. `segments` is set when one of its names holds a dot (`literalSegments`).
+ */
+export function pathRefusal(use: PathUse, path: string, segments?: readonly string[]): string | undefined {
+  if (segments) return `${REFUSED[use]}: it reads the dot in the name as nesting.`;
+  const names = path.split('.');
+  if (names.includes('')) return `${REFUSED[use]}: a path can't hold an empty name.`;
+  if (names.some((n) => n.startsWith('$') && !DBREF_NAMES.has(n))) {
+    return `${REFUSED[use]}: a path can't hold a name that starts with $.`;
+  }
+  return undefined;
+}
 
 /**
  * Whether a schema row stands only for fields a path cannot say. A row that

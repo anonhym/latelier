@@ -217,6 +217,26 @@ describe('the column header menu', () => {
     expect(patchWith).not.toHaveBeenCalled();
   });
 
+  it.each(['$date', ''])('disables sort and Hide column, with the reason, on a column named %j (#1116)', async (name) => {
+    const patch = vi.fn();
+    const patchWith = vi.fn();
+    renderTable([{ _id: 1, [name]: 1 }], { patch, patchWith }, vi.fn());
+
+    const header = screen.getByTestId(`table-header-${name}`);
+    expect(within(header).queryByRole('button')).toBeNull();
+    fireEvent.contextMenu(header);
+
+    const menu = await screen.findByRole('menu');
+    for (const label of ['Sort ascending', 'Sort descending', 'Hide column']) {
+      const item = within(menu).getByRole<HTMLButtonElement>('menuitem', { name: label });
+      expect(item.disabled).toBe(true);
+      expect(item.title).toContain("a path can't hold");
+      fireEvent.click(item);
+    }
+    expect(patch).not.toHaveBeenCalled();
+    expect(patchWith).not.toHaveBeenCalled();
+  });
+
   it('offers no sort where the table cannot sort', async () => {
     renderTable(DOCS);
 

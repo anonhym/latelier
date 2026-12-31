@@ -20,7 +20,7 @@ import { focusTargetAfterMove, type MoveDirection } from './columnReorderFocus';
 import { projectionProblem } from './builder';
 import { optionPills, PILL_LOOK, type PillStatus } from './optionPills';
 import { projectionHider, projectionMode } from './projection';
-import { DOTTED_HIDE_REASON } from './literalField';
+import { pathRefusal } from './literalField';
 import { projectionPatch, toggleProjectionField } from './projectionWriter';
 import {
   documentsHold,
@@ -448,7 +448,7 @@ export function FieldsControl({
               const literal = literalRows.has(field);
               const checked = !leftover && (literal ? !viewHides?.(field) : isFieldChecked(info, field));
               // A leftover name can still be shown again; nothing else can be written for it.
-              const noEntry = literal && !leftover;
+              const noEntry = leftover ? undefined : pathRefusal('hide', field, literal ? [field] : undefined);
               const lockedEntry = info.locked.includes(field)
                 ? info.entries.find(([k]) => k === field)
                 : undefined;
@@ -484,8 +484,8 @@ export function FieldsControl({
                   checked={checked}
                   // `_id` always comes back unless the projection says `_id: 0`;
                   // an operator is edited in the text only.
-                  disabled={listDisabled || lockedEntry !== undefined || noEntry || (field === '_id' && checked)}
-                  wrapperProps={noEntry ? { title: DOTTED_HIDE_REASON } : undefined}
+                  disabled={listDisabled || lockedEntry !== undefined || noEntry !== undefined || (field === '_id' && checked)}
+                  wrapperProps={noEntry ? { title: noEntry } : undefined}
                   onChange={(e) => toggleField(field, e.currentTarget.checked)}
                   style={{ flex: 1, minWidth: 0 }}
                 />

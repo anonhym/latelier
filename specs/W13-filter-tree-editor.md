@@ -625,6 +625,9 @@ literally named `a.b`. Only an aggregation expression names that field.
   on this column for it.
 - A projection's exclusion cannot name it either, so *Hide column* and its box
   in the Project list are off as well (W14 §11.5).
+- The same actions are off, with their own reason, for a path holding an empty
+  name or one that starts with `$`: MongoDB takes neither in a sort, an index or
+  a projection. `$id`, `$ref` and `$db`, the fields of a DBRef, it does take.
 
 ## 7. Single owner, single Run
 

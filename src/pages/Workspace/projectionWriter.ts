@@ -36,7 +36,7 @@ function write(builder: BuilderState, entries: Entry[]): BuilderState {
   const doc: Record<string, unknown> = {};
   for (const [k, v] of entries) ownSet(doc, k, v);
   const text = ejsonStringifyReadable(doc);
-  // Stryker disable next-line ConditionalExpression,BlockStatement: a guard that cannot fire. Keys are written as quoted JSON strings and values come from an already parsed projection or are 0/1, and a probe of fourteen awkward keys (spaces, quotes, `$`, `__proto__`, newlines, empty) all produced text the rule accepts
+  // Stryker disable next-line ConditionalExpression,BlockStatement: a guard no caller reaches: a name like `$date`, whose text would read as an EJSON value, is refused before it gets here (`pathRefusal`). Other keys are written as quoted JSON strings and values come from an already parsed projection or are 0/1, and a probe of fourteen awkward keys (spaces, quotes, `$`, `__proto__`, newlines, empty) all produced text the rule accepts
   if (!isRawProjection(text)) {
     // Stryker disable next-line StringLiteral,CallExpression: the throw of the same unreachable guard
     throw new Error(`Projection writer produced text the raw projection rule refuses: ${text}`);

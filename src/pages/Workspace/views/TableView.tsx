@@ -56,7 +56,7 @@ import {
   DEFAULT_COLUMN_WIDTH,
   type ResolvedColumn,
 } from './tableColumns';
-import { DOTTED_SORT_REASON, literalSegments } from '../literalField';
+import { literalSegments, pathRefusal } from '../literalField';
 import { projectedOutFields, projectionHider, projectionPathHider, redactHidden, type FieldHider } from '../projection';
 import { rememberedOrder, tabKnownFields } from '../fieldsList';
 import { projectionPatch, toggleProjectionField } from '../projectionWriter';
@@ -1852,7 +1852,8 @@ export function TableView({
         {columns.map((col) => {
           const w = ownGet(widths, col.field) ?? DEFAULT_COLUMN_WIDTH;
           const dotted = col.kind === 'field' && literalSegments([col.field]) !== undefined;
-          const sortable = !!onSortField && col.kind === 'field' && !dotted;
+          const sortRefusal = col.kind === 'field' ? pathRefusal('sort', col.field, literalSegments([col.field])) : undefined;
+          const sortable = !!onSortField && col.kind === 'field' && !sortRefusal;
           const dir = col.kind === 'field' && !dotted ? ownGet(sortMap, col.field) : undefined;
           const indicator = dir === 1 ? '↑' : dir === -1 ? '↓' : null;
           const label = col.kind === 'field' ? col.field : col.label ?? col.path;
@@ -1867,8 +1868,8 @@ export function TableView({
                 : '')
             : col.kind === 'computed'
               ? label
-              : onSortField && dotted
-                ? DOTTED_SORT_REASON
+              : onSortField
+                ? sortRefusal
                 : undefined;
           const noteText = col.kind === 'field' ? noteFor(notes, meta.dbName, meta.collection, col.field)?.text : undefined;
           const headerTitleWithNote = noteText

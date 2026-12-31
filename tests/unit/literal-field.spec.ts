@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { existsNode, literalEquals, literalSegments, onlyLiteral } from '../../src/pages/Workspace/literalField';
+import { existsNode, literalEquals, literalSegments, onlyLiteral, pathRefusal } from '../../src/pages/Workspace/literalField';
 import { condFromDragged, dropOnRow, nodeFromDragged } from '../../src/pages/Workspace/builder';
 import { andAtRoot, parseFilter, printFilter, type CondNode, type FilterNode } from '../../src/pages/Workspace/filterTree';
 
@@ -220,5 +220,21 @@ describe('a field whose name starts with $', () => {
     expect(only(existsNode('$x'))).toEqual({ $expr: { $ne: [{ $type: x }, 'missing'] } });
     expect(existsNode('$x.k')).toEqual(existsNode('$x.k', [['$x', 'k']]));
     expect(existsNode('a.$k')).toMatchObject({ kind: 'cond' });
+  });
+});
+
+// What the server answers for each name was read off a real one (#1116).
+describe('pathRefusal', () => {
+  it('refuses a name no path can hold, and says which kind it is', () => {
+    expect(pathRefusal('sort', '$x')).toBe("MongoDB can't sort by this field: a path can't hold a name that starts with $.");
+    expect(pathRefusal('index', 'a.$x')).toBe("MongoDB can't index this field: a path can't hold a name that starts with $.");
+    expect(pathRefusal('hide', '')).toBe("MongoDB can't leave out this field: a path can't hold an empty name.");
+    expect(pathRefusal('hide', 'a.')).toBe("MongoDB can't leave out this field: a path can't hold an empty name.");
+  });
+  it('refuses a name holding a dot, given its names', () => {
+    expect(pathRefusal('sort', 'a.b', ['a.b'])).toBe("MongoDB can't sort by this field: it reads the dot in the name as nesting.");
+  });
+  it.each(['a', 'a.b', ' ', 'a$', 'a.$id', 'a.$ref', 'a.$db'])('allows %j', (path) => {
+    expect(pathRefusal('sort', path)).toBeUndefined();
   });
 });
