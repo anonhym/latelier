@@ -168,3 +168,57 @@ test('aggregation: starter chip, run, run up to stage 1, export the result', asy
     });
   });
 });
+
+/**
+ * W10 §1 (Aggregation tab usage) — run a pipeline, change it, and load the
+ * first one back from History: the old stages return, nothing runs, and Undo
+ * puts the changed pipeline back.
+ */
+test('aggregation: History loads a past pipeline without running it', async () => {
+  const { host, port } = await startMemoryServer();
+
+  await withApp(async (app) => {
+    const win = await app.firstWindow();
+    await win.waitForLoadState('domcontentloaded');
+
+    await expectConsoleClean(win, async () => {
+      await seedActiveConnectionWithDocs(
+        win,
+        { ...baseConnInput(host, port), name: 'History Target' },
+        { dbName: 'shop', collection: 'orders', docs: [{ sku: 'apple-001' }, { sku: 'banana-002' }] },
+      );
+      await expectStatusDot(win, 'History Target', 'connected');
+
+      const ws = new WorkspacePage(win);
+      await ws.openCollectionFromNavigator('shop', 'orders');
+      await ws.tablist.getByRole('tab', { name: /Aggregation/ }).click();
+      const bar = win.getByTestId('pipeline-bar');
+      const stages = win.locator('[data-stage-summary]');
+      const recorded = () =>
+        win.evaluate(async () => (await window.atelier!.recent.list({ kind: 'aggregation' })).length);
+
+      await win.getByRole('button', { name: '$match', exact: true }).click();
+      await bar.getByRole('button', { name: 'Run', exact: true }).click();
+      await expect(win.getByText('apple-001').first()).toBeVisible({ timeout: 8000 });
+      await expect.poll(recorded).toBe(1);
+
+      // Change it: a second stage the recorded run did not have.
+      await win.getByRole('button', { name: /Add stage/ }).last().click();
+      await win.getByRole('textbox', { name: 'Search stages' }).fill('count');
+      await win.getByRole('option').filter({ hasText: '$count' }).first().click();
+      await expect(stages).toHaveCount(2);
+
+      await bar.getByRole('button', { name: 'History' }).click();
+      await win.getByRole('button', { name: /^Load \$match .* into the editor$/ }).click();
+      await expect(stages).toHaveCount(1);
+      await expect(win.getByRole('group', { name: 'Stage 1: $match' })).toBeVisible();
+      await expect(win.getByText('apple-001')).toHaveCount(0);
+      expect(await recorded()).toBe(1);
+
+      await win.getByRole('button', { name: 'Undo' }).click();
+      await expect(stages).toHaveCount(2);
+      await expect(win.getByRole('group', { name: 'Stage 2: $count' })).toBeVisible();
+      expect(await recorded()).toBe(1);
+    });
+  });
+});

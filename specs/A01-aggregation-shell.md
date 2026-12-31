@@ -134,7 +134,7 @@ Below the view header ([W01 §14.5](./W01-workspace-shell.md)):
 
 | Region | Size at 1440×900 | Holds |
 | --- | --- | --- |
-| Pipeline bar | full width × 44 | `[name ● unsaved]` `[Save ▾]` … `[Explain]` `[Copy ▾]` `[▶ Run ⌘↵]` |
+| Pipeline bar | full width × 44 | `[name ● unsaved]` `[Save ▾]` `[History ▾]` … `[Explain]` `[Copy ▾]` `[▶ Run ⌘↵]` |
 | Stages column | 480 wide, resizable | source chip, stage cards, add stage |
 | Preview column | the rest | the output of the selected stage, or the final output |
 
@@ -143,6 +143,7 @@ Below 1100px of window width, or by a toggle in the preview header, the two colu
 ### 9.2 Pipeline bar
 
 - `Save ▾` holds **Save** and **Save as…** (§4's two actions under one control).
+- `History ▾` lists this collection's past pipelines, the user's and the Agents'. Load puts one in place of the pipeline on screen and never runs it ([W10 §1](./W10-recent-preview.md), Aggregation tab usage). It is unavailable while a run is in flight, and its tooltip says why.
 - **Run** is the view's only filled button. Explain and `Copy ▾` (§4) are unchanged.
 - When Run or Explain is unavailable, its tooltip says why, and the preview column says it too (§9.5).
 
@@ -169,6 +170,7 @@ Below 1100px of window width, or by a toggle in the preview header, the two colu
 - A collapsed stage card is one 32px row.
 - Selecting a stage that has been run up to shows that output in the preview; selecting `Output` shows the full run; selecting never starts a run.
 - The pipeline bar has one Save control with Save and Save as…; the preview header has one `Export results ▾` with four items; the words "Save as" appear in one menu only.
+- `History ▾` sits right after `Save ▾`; loading from it never starts a run.
 - An empty pipeline shows the six starter chips and `All stages…`; a chip adds its stage.
 - With Run unavailable, both its tooltip and the preview column state the reason.
 - Below 1100px the columns stack.
@@ -178,4 +180,4 @@ Below 1100px of window width, or by a toggle in the preview header, the two colu
 
 - **Component** (`aggregation-tab`): the three regions; the Save menu; stage selection driving the preview without a run; the empty state's chips; the stated reason for a disabled Run; the stacked layout under 1100px.
 - **Component** (`output-panel`): `Export results ▾` and its four actions, each calling what Copy, Download, Save as… and Save as view… called.
-- **E2E** (`a01-aggregation-run`): build a pipeline from a starter chip, run it, run up to the first stage and read its preview, export the result.
+- **E2E** (`a01-aggregation-run`): build a pipeline from a starter chip, run it, run up to the first stage and read its preview, export the result; run a pipeline, change it, and load the first one back from History.

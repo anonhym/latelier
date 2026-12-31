@@ -97,7 +97,8 @@ export function useCollectionTabActions(deps: {
       const a = activeCollectionRef.current;
       if (!a) return;
       // The pipeline's first Run is the user's, so an Agent's pipeline is theirs from here on.
-      const firstRun = patch.lastRun !== undefined && a.state.aggregation?.agentSeeded === true;
+      // A patch with a mark of its own is an Undo putting a pipeline back with its last run, not a Run.
+      const firstRun = patch.lastRun !== undefined && !('agentSeeded' in patch) && a.state.aggregation?.agentSeeded === true;
       tabs.patchAggregationState(a.id, firstRun ? { ...patch, agentSeeded: undefined } : patch);
     },
     [activeCollectionRef, tabs.patchAggregationState],

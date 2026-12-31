@@ -254,6 +254,23 @@ describe('RecentQueryService', () => {
     expect(left[0]!.kind).toBe('aggregation');
   });
 
+  it('clear with kind aggregation leaves find history alone, even for a find row\'s own id', async () => {
+    await svc.recordFind(makeFindInput(), 10, 5);
+    await svc.recordAggregation(
+      { connectionId: CONNECTION_ID, dbName: DB_NAME, collection: COLLECTION, stages: [] },
+      15,
+      2,
+    );
+    const scope = { connectionId: CONNECTION_ID, dbName: DB_NAME, collection: COLLECTION, kind: 'aggregation' as const };
+    const find = svc.list({ ...scope, kind: 'find' });
+    expect(find).toHaveLength(1);
+    expect(svc.list(scope).map((r) => r.kind)).toEqual(['aggregation']);
+
+    expect(svc.clear({ id: find[0]!.id, ...scope }).deleted).toBe(0);
+    expect(svc.clear(scope).deleted).toBe(1);
+    expect(svc.list({ connectionId: CONNECTION_ID })).toEqual(find);
+  });
+
   // Same collection name, different database — the discriminating case. If
   // `deleteByFilter` ignored `dbName`, `collection = ?` would take both rows.
   it('clear scoped to a database spares the same collection elsewhere', async () => {

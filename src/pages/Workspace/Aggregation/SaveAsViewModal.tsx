@@ -3,6 +3,8 @@ import { Alert, Button, Group, Modal, Stack, Text, TextInput } from '@mantine/co
 import { api, getErrorMessage } from '../../../api/atelier';
 import { confirmDestructive } from '../../../utils/confirm';
 import { useDialogFocusReturn } from '../../../hooks/useDialogFocusReturn';
+import { useMountedRef } from '../../../hooks/useMountedRef';
+import { notify } from '../../../theme/notifications';
 import { SubmitButton } from '../../../components/SubmitButton';
 import type { Stage } from '@shared/types';
 import { isWriteStage, stagesToPipelineJson } from './pipeline';
@@ -48,6 +50,9 @@ export function SaveAsViewModal({
   }
   const [name, setName] = React.useState(initialName ?? '');
   const [submitting, setSubmitting] = React.useState(false);
+  // The pipeline can be replaced while the request is in flight, which closes
+  // the dialog: a failure then has nowhere to show but a toast.
+  const mountedRef = useMountedRef();
   const [error, setError] = React.useState<string | null>(null);
   const close = useDialogFocusReturn(onClose);
   const trimmed = name.trim();
@@ -94,9 +99,11 @@ export function SaveAsViewModal({
         options: { viewOn: collection, pipeline, ...(collation ? { collation } : {}) },
       });
       onCreated(trimmed);
-      onClose();
+      if (mountedRef.current) onClose();
     } catch (e) {
-      setError(getErrorMessage(e, 'Could not create the view'));
+      const message = getErrorMessage(e, 'Could not create the view');
+      if (mountedRef.current) setError(message);
+      else notify.error(message, { title: `Could not create “${trimmed}”` });
     } finally {
       setSubmitting(false);
     }

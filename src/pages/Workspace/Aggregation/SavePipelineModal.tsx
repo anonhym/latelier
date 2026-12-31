@@ -4,6 +4,8 @@ import { themeVars } from '../../../theme/themeVars';
 import { api, isIpcError } from '../../../api/atelier';
 import { confirmDestructive } from '../../../utils/confirm';
 import { useDialogFocusReturn } from '../../../hooks/useDialogFocusReturn';
+import { useMountedRef } from '../../../hooks/useMountedRef';
+import { notify } from '../../../theme/notifications';
 import { SubmitButton } from '../../../components/SubmitButton';
 import type { SavedQuery, Stage } from '@shared/types';
 
@@ -31,6 +33,9 @@ export function SavePipelineModal({
   const [description, setDescription] = React.useState('');
   const [err, setErr] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
+  // The pipeline can be replaced while the request is in flight, which closes
+  // the dialog: a failure then has nowhere to show but a toast.
+  const mountedRef = useMountedRef();
 
   // Dismiss paths only — a successful save keeps `onClose` raw.
   const close = useDialogFocusReturn(onClose);
@@ -72,17 +77,12 @@ export function SavePipelineModal({
         },
       });
       onSaved(saved);
-      onClose();
+      if (mountedRef.current) onClose();
     } catch (e) {
-      if (isIpcError(e)) {
-        if (e.code === 'CONFLICT') {
-          setErr(`A pipeline named "${name.trim()}" already exists.`);
-        } else {
-          setErr(e.message);
-        }
-      } else {
-        setErr(String(e));
-      }
+      let message = isIpcError(e) ? e.message : String(e);
+      if (isIpcError(e) && e.code === 'CONFLICT') message = `A pipeline named "${name.trim()}" already exists.`;
+      if (mountedRef.current) setErr(message);
+      else notify.error(message, { title: 'Save failed' });
     } finally {
       setSaving(false);
     }

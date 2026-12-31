@@ -7,6 +7,8 @@ import { invalidateSampleSchemaCache } from '../../../features/fieldSuggestions/
 import { forgetUndo } from '../undoStore';
 import { invalidateSchemaEnumCache } from '../../../features/fieldSuggestions/sources/schemaEnumSource';
 import { useDialogFocusReturn } from '../../../hooks/useDialogFocusReturn';
+import { useMountedRef } from '../../../hooks/useMountedRef';
+import { notify } from '../../../theme/notifications';
 import { SubmitButton } from '../../../components/SubmitButton';
 import type { AggMergeOptions, AggSaveMode, Stage } from '@shared/types';
 import type { SaveResultInfo } from './saveResultMessage';
@@ -38,6 +40,9 @@ export function SaveAsCollectionModal({
     React.useState<NonNullable<AggMergeOptions['whenNotMatched']>>('insert');
   const [confirmText, setConfirmText] = React.useState('');
   const [saving, setSaving] = React.useState(false);
+  // The pipeline can be replaced while the request is in flight, which closes
+  // the dialog: a failure then has nowhere to show but a toast.
+  const mountedRef = useMountedRef();
   const [err, setErr] = React.useState<string | null>(null);
 
   // Dismiss paths only — a successful write keeps `onClose` raw.
@@ -106,13 +111,11 @@ export function SaveAsCollectionModal({
         writtenCount: result.writtenCount,
         mergeCounts: result.mergeCounts,
       });
-      onClose();
+      if (mountedRef.current) onClose();
     } catch (e) {
-      if (isIpcError(e)) {
-        setErr(`${e.code}: ${e.message}`);
-      } else {
-        setErr(String(e));
-      }
+      const message = isIpcError(e) ? `${e.code}: ${e.message}` : String(e);
+      if (mountedRef.current) setErr(message);
+      else notify.error(message, { title: `Saving to ${targetDb.trim()}.${targetColl.trim()} failed` });
     } finally {
       // The target's documents were replaced or merged into, so a sample of it
       // taken earlier describes the old ones — also when a `$merge` failed
