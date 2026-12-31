@@ -31,6 +31,29 @@ describe('selectModules', () => {
     expect(select([{ path: 'tests/unit/x.spec.ts', removed: 0 }], { readSpec })).toEqual([]);
   });
 
+  it.each(['tests/unit/long-name.spec.ts', 'tests/unit/nested/y.spec.ts'])('recognizes %s as a unit spec', (path) => {
+    expect(select([{ path, removed: 1 }], { readSpec: () => "import { a } from '@/a';\n" })).toEqual(['src/a.ts']);
+  });
+
+  it.each(['old/tests/unit/x.spec.ts', 'tests/unit/x.spec.tsx', 'tests/unit/x.spec.ts.snap'])('does not take %s for a unit spec', (path) => {
+    expect(select([{ path, removed: 1 }], { readSpec: () => "import { a } from '@/a';\n" })).toEqual([]);
+  });
+
+  it('drops only a trailing extension when it matches an import to a module', () => {
+    const dotted = { ...config, mutate: ['src/a.tst.ts'] };
+    const readSpec = () => "import { a } from '@/a.tst.ts';\n";
+    expect(select([{ path: 'tests/unit/x.spec.ts', removed: 1 }], { config: dotted, baseConfig: dotted, readSpec })).toEqual(['src/a.tst.ts']);
+    expect([...(importedPaths('tests/unit/x.spec.ts', readSpec()) as Set<string>)]).toEqual(['src/a.tst']);
+  });
+
+  it('says why it chose what it chose', () => {
+    const reason = (changes: { path: string; removed: number }[], baseConfig: unknown = config) =>
+      selectModules({ config, baseConfig, changes, readSpec: () => '' }).reason as string;
+    expect(reason([])).toBe('modules this change touches');
+    expect(reason([], null)).toBe('stryker.config.json changed');
+    expect(reason([{ path: 'vitest.stryker.config.ts', removed: 0 }])).toBe('vitest.stryker.config.ts changed');
+  });
+
   it('skips component and integration specs, which Stryker does not run', () => {
     const readSpec = () => "import { a } from '@/a';\n";
     expect(select([{ path: 'tests/component/x.spec.tsx', removed: 5 }, { path: 'tests/integration/x.spec.ts', removed: 5 }], { readSpec })).toEqual([]);
@@ -80,6 +103,12 @@ describe('shardModules', () => {
     expect(shard(2, 2)).toEqual(['b', 'c']);
   });
 
+  it('gives the same split whatever order the modules are listed in', () => {
+    const reversed = [...modules].reverse();
+    expect(shardModules(reversed, 1, 2, (m: string) => sizes[m])).toEqual(['a', 'd', 'e']);
+    expect(shardModules(['c', 'a', 'b'], 1, 1, () => 7)).toEqual(['a', 'b', 'c']);
+  });
+
   it('leaves a shard empty when there are fewer modules than shards', () => {
     expect(shard(6, 6)).toEqual([]);
   });
@@ -89,7 +118,10 @@ describe('combinedScore', () => {
   const report = (...statuses: string[]) => ({ files: { f: { mutants: statuses.map((status) => ({ status })) } } });
 
   it('adds the reports up, counting timeouts as caught and uncovered mutants as missed', () => {
-    expect(combinedScore([report('Killed', 'Timeout', 'Survived'), report('Killed', 'NoCoverage')]).score).toBe(60);
+    expect(combinedScore([report('Killed', 'Timeout', 'Survived'), report('Killed', 'NoCoverage')])).toEqual({
+      counts: { Killed: 2, Timeout: 1, Survived: 1, NoCoverage: 1 },
+      score: 60,
+    });
   });
 
   it('leaves ignored and invalid mutants out of the score', () => {

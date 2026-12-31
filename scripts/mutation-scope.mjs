@@ -20,7 +20,7 @@ export function importedPaths(specPath, source) {
   return found;
 }
 
-const withoutMutate = (config) => JSON.stringify({ ...config, mutate: [] });
+const withoutMutate = (config) => JSON.stringify({ ...config, mutate: undefined });
 
 /**
  * The entries of `config.mutate` a change has to answer for:
