@@ -8,7 +8,7 @@ import type {
   DataImportProgressEvent,
   ImportReport,
 } from '@shared/types';
-import { api, getErrorMessage } from '../../api/atelier';
+import { api, getErrorMessage, mayHaveWritten } from '../../api/atelier';
 import { fixedModalStyles } from '../../components/fixedModal';
 import { themeVars } from '../../theme/themeVars';
 import { useDialogFocusReturn } from '../../hooks/useDialogFocusReturn';
@@ -135,12 +135,12 @@ export function ImportDialog({
       // refusal before any batch carries none and leaves the sample alone. A
       // lost connection may carry none either, yet the batch in flight may
       // have landed.
-      const { code, details } = err as { code?: unknown; details?: unknown };
+      const { details } = err as { details?: unknown };
       const insertedCount =
         details !== null && typeof details === 'object'
           ? (details as { insertedCount?: unknown }).insertedCount
           : undefined;
-      if (code === 'NETWORK' || (typeof insertedCount === 'number' && insertedCount > 0)) {
+      if (mayHaveWritten(err) || (typeof insertedCount === 'number' && insertedCount > 0)) {
         dropStaleSample();
         // What landed has nothing to undo it: the older undo may no longer be the last change.
         forgetUndo({ connectionId, dbName, collection });

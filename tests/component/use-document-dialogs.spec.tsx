@@ -600,6 +600,33 @@ describe('useDocumentDialogs', () => {
       expect(latestUndo(T1_TARGET)).toBeUndefined();
     });
 
+    // The connection dropped before the server answered: nothing says whether
+    // the write landed, so the dialog or draft stays for another try.
+    it('after a write that may have landed, re-running the written tab and closing nothing', () => {
+      const run = vi.fn(() => Promise.resolve());
+      const t1 = tab();
+      const t2 = tab({ id: 't2', collection: 'users' });
+      const { result } = mountDialogs(run, 't1', t1, [t1, t2]);
+      act(() => recordUndo(T1_TARGET, older));
+      act(() => {
+        result.current.openEdit(DOC);
+        result.current.setDeleteDoc(DOC);
+        result.current.openUpdateAllModal();
+      });
+      vi.mocked(invalidateSampleSchemaCache).mockClear();
+      const before = result.current.writeVersion;
+
+      act(() => result.current.handleMaybeWritten(T1_TARGET));
+
+      expect(latestUndo(T1_TARGET)).toBeUndefined();
+      expect(run).toHaveBeenCalledExactlyOnceWith(undefined, expect.objectContaining({ id: 't1' }));
+      expect(invalidateSampleSchemaCache).toHaveBeenCalledWith('c1', 'shop', 'orders');
+      expect(result.current.writeVersion).toBe(before + 1);
+      expect(result.current.editing).not.toBeNull();
+      expect(result.current.deleteDoc).toEqual(DOC);
+      expect(result.current.updateAllOpen).toBe(true);
+    });
+
     it('but leaves another collection’s alone', () => {
       const users = { ...T1_TARGET, collection: 'users' };
       const { result } = mountDialogs(() => Promise.resolve(), 't1', tab());

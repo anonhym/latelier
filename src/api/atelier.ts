@@ -31,6 +31,15 @@ export function isIpcError(e: unknown): e is IpcError {
   );
 }
 
+/**
+ * Whether a write that failed with `e` may have landed all the same: the
+ * connection dropped before the server's answer arrived. Any other code is an
+ * answer.
+ */
+export function mayHaveWritten(e: unknown): boolean {
+  return isIpcError(e) && e.code === 'NETWORK';
+}
+
 export function getErrorMessage(e: unknown, fallback: string): string {
   if (typeof e === 'object' && e !== null && 'message' in e) {
     const m = (e as { message?: unknown }).message;

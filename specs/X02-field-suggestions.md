@@ -423,6 +423,9 @@ break, since the caret is inside a quoted string.
   `details.insertedCount > 0` or is `NETWORK` (the batch in flight may
   have landed, even with none acknowledged). A refusal before any batch
   carries no count and leaves the sample alone.
+- A write of one document cannot fail part-way, but one that fails with
+  `NETWORK` may have landed whole, so it invalidates too: an insert, a
+  save in the Document Editor and a Quick Edit.
 - Not wired, on purpose: the Mongo shell (a fire-and-forget stream with
   no completion point to hook), and collection create / drop / rename and
   database drop. The 5-minute TTL bounds these; a collection dropped and

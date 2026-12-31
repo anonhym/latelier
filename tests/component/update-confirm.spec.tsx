@@ -408,6 +408,7 @@ describe('UpdateConfirm — field-suggestion sample', () => {
       doc: { confirmUpdateMany: vi.fn(async () => ({ count: 2, confirmToken: 'tok' })), updateMany: updateMany as never },
     });
     const onUpdated = vi.fn();
+    const onMaybeWritten = vi.fn();
     render(
       <UpdateConfirm
         connectionId="c1"
@@ -416,9 +417,10 @@ describe('UpdateConfirm — field-suggestion sample', () => {
         filter='{"status":"pending"}'
         onClose={() => undefined}
         onUpdated={onUpdated}
+        onMaybeWritten={onMaybeWritten}
       />,
     );
-    return { onUpdated };
+    return { onUpdated, onMaybeWritten };
   }
   const review = async () => {
     fireEvent.change(updateJsonInput(), { target: { value: '{"$set":{"status":"active"}}' } });
@@ -452,6 +454,25 @@ describe('UpdateConfirm — field-suggestion sample', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/non-numeric/);
     expect(onUpdated).not.toHaveBeenCalled();
     expect(invalidate).toHaveBeenCalledExactlyOnceWith('c1', 'app', 'orders');
+  });
+
+  // The server may have updated documents before the connection dropped, so
+  // the caller refreshes and drops the older undo; any other failure does not.
+  it.each([
+    ['NETWORK', 1],
+    ['UNAUTHORIZED', 0],
+  ])('an update failing with %s reports a possible write %i time(s)', async (code, times) => {
+    const { onUpdated, onMaybeWritten } = mount(
+      vi.fn(async () => {
+        throw { code, message: 'update failed' };
+      }),
+    );
+    await review();
+    fireEvent.click(updateBtn()!);
+
+    expect((await screen.findByRole('alert')).textContent).toMatch(/update failed/);
+    expect(onMaybeWritten).toHaveBeenCalledTimes(times);
+    expect(onUpdated).not.toHaveBeenCalled();
   });
 
   it('is kept while the update is only being reviewed', async () => {

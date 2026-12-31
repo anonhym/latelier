@@ -56,6 +56,9 @@ export function useDocumentDialogs(deps: {
   closeInsertDrawer: () => void;
   handleInserted: () => void;
   handlePartialInsert: () => void;
+  /** A write on `target` lost its connection and may have landed: refreshes and
+   * drops the older undo, as after a write, but closes nothing. */
+  handleMaybeWritten: (target: DocTarget) => void;
   closeEditor: () => void;
   handleDocSaved: (auditId?: string) => void;
   closeDeleteDialogs: () => void;
@@ -66,7 +69,7 @@ export function useDocumentDialogs(deps: {
   /** `target` is the collection the dialog wrote to, not the Focused Tab at completion.
    * Closes update-all only when focus is still on that tab. */
   handleUpdatedAll: (auditId: string | undefined, message: string, target: DocTarget) => void;
-  /** Bumps once per completed insert/edit/delete/delete-many, so a consumer
+  /** Bumps once per insert/edit/delete/delete-many that landed or may have, so a consumer
    * that only cares "did a write just land" (e.g. the header's stats fetch)
    * doesn't have to re-run on every read-only query re-run (sort, filter,
    * page). */
@@ -207,11 +210,13 @@ export function useDocumentDialogs(deps: {
     forgetUndo(target);
     refreshSource(target);
   }, [closeInsertDrawer, inserting, refreshSource]);
+  const handleMaybeWritten = React.useCallback((target: DocTarget) => {
+    forgetUndo(target);
+    refreshSource(target);
+  }, [refreshSource]);
   const handlePartialInsert = React.useCallback(() => {
-    if (!inserting) return;
-    forgetUndo(inserting.target);
-    refreshSource(inserting.target);
-  }, [inserting, refreshSource]);
+    if (inserting) handleMaybeWritten(inserting.target);
+  }, [handleMaybeWritten, inserting]);
 
   const closeEditor = React.useCallback(() => setEditing(null), []);
   const closeViewer = React.useCallback(() => setViewing(null), []);
@@ -305,6 +310,7 @@ export function useDocumentDialogs(deps: {
     closeInsertDrawer,
     handleInserted,
     handlePartialInsert,
+    handleMaybeWritten,
     closeEditor,
     handleDocSaved,
     closeDeleteDialogs,
