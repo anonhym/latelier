@@ -79,6 +79,16 @@ test('saved+recent: Save modal persists; Saved + Recent tabs reflect activity', 
       await win.getByRole('tab', { name: 'History' }).click();
       await expect(win.getByText('No recent queries yet.')).not.toBeVisible({ timeout: 5000 });
       await expect(win.getByRole('button', { name: /in this tab$/ }).first()).toBeVisible();
+
+      // The confirmation opens over the popover that stays up behind it, so its
+      // Delete button must take a mouse click (#1151). Only a real browser lays
+      // the two out; jsdom would click through whatever covers it.
+      await win.getByRole('tab', { name: 'Saved', exact: true }).click();
+      await win.getByRole('button', { name: 'Delete "Top Skus Query"' }).click();
+      const confirm = win.getByRole('dialog', { name: 'Delete "Top Skus Query"?' });
+      await confirm.getByRole('button', { name: 'Delete', exact: true }).click({ timeout: 5000 });
+      await expect(confirm).toHaveCount(0);
+      await expect(win.getByText('Top-selling SKUs this week')).toHaveCount(0);
     });
   });
 });

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { getDefaultZIndex } from '@mantine/core';
 import { modals } from '@mantine/modals';
 
 /**
@@ -46,6 +47,9 @@ export function confirmDestructive(opts: {
 }): Promise<boolean> {
   return new Promise((resolve) => {
     modals.openConfirmModal({
+      // Some are asked from a popover that stays open behind them, and a modal's
+      // default layer is under a popover's, which would cover the buttons.
+      zIndex: getDefaultZIndex('popover') + 1,
       title: opts.title,
       children: opts.body,
       labels: { confirm: opts.confirmLabel, cancel: opts.cancelLabel ?? 'Cancel' },
