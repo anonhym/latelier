@@ -325,5 +325,16 @@ test('All activity: Tab brings a scrolled-out active call back and enters its bu
     await win.mouse.wheel(0, 20_000);
     await expect(row).toHaveCount(0);
     await expect(grid).toBeFocused();
+
+    // #1137 — a session's Activity has no row buttons: one Tab leaves it, past its scrolling rows.
+    await win.keyboard.press('Tab');
+    await button.click();
+    const session = win.getByRole('grid', { name: 'Agent calls' });
+    await expect(session.getByRole('columnheader', { name: 'Agent' })).toHaveCount(0);
+    await session.focus();
+    await expect(session).toBeFocused();
+    await win.keyboard.press('Tab');
+    await expect(session).not.toBeFocused();
+    await expect(session.getByRole('rowgroup')).not.toBeFocused();
   });
 });

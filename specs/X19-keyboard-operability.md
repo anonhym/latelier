@@ -178,7 +178,8 @@ Per interactive control this spec touches:
 
 Per composite widget (grid, tree, tablist, listbox):
 
-- Exactly one tab stop for the whole widget, never one per child. A list whose
+- Exactly one tab stop for the whole widget, never one per child, nor a second
+  for a scrolling element inside it (`src/hooks/listScrollerProps.ts`). A list whose
   rows carry their own buttons keeps the active row's in the Tab order after it,
   so each pointer action has a keyboard path; no other row's are. If the active
   row was scrolled out and virtualization unmounted it, Tab from the list scrolls
