@@ -7,7 +7,6 @@ import { ownGet } from '../../utils/ownProperty';
 import type { CollectionView, CollectionTab, ConnectionSummary } from '@shared/types';
 import { ReferenceHoverPopover } from '../../features/references/ReferenceHoverPopover';
 import { ReferenceRulesEditor } from '../../features/references/ReferenceRulesEditor';
-import type { UseReferenceRulesResult } from '../../features/references/useReferenceRules';
 import { ConnectionFormModal } from '../../features/connections/ConnectionFormModal';
 import { ConnectionDeleteDialog } from '../../features/connections/ConnectionDeleteDialog';
 import { ConnectionDisconnectDialog } from '../../features/connections/ConnectionDisconnectDialog';
@@ -226,7 +225,6 @@ export interface DialogStackProps {
   focusedConnectionReadOnly: boolean;
   /** Opens the named collection in a tab, in the connection and database given (a view's source). */
   openCollectionTab: (target: { connectionId: string; dbName: string; collection: string }) => void;
-  referenceRules: UseReferenceRulesResult;
   refDrawer: Pick<
     ReferenceDrawerState,
     'refHover' | 'refEditorOpen' | 'setRefEditorOpen'
@@ -266,7 +264,6 @@ export function DialogStack({
   activeCollection,
   focusedConnectionReadOnly,
   openCollectionTab,
-  referenceRules,
   refDrawer,
   queryBarSaveOpen,
   setQueryBarSaveOpen,
@@ -350,7 +347,6 @@ export function DialogStack({
           collection={refEditorTab.collection}
           sampleDocs={refEditorTab.state.lastRun?.documents}
           onClose={() => setRefEditorOpen(false)}
-          onChanged={() => void referenceRules.reload()}
         />
       )}
 

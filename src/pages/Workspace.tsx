@@ -323,7 +323,8 @@ function WorkspaceInner() {
   const lastRunDocs = activeCollection?.state.lastRun?.documents;
   const refsConfigureWhen = React.useMemo(() => {
     if (!lastRunDocs || lastRunDocs.length === 0) return false;
-    if (referenceRules.rules.length > 0) return false;
+    // Until the rules are read, none in hand does not mean none configured.
+    if (!referenceRules.loaded || referenceRules.rules.length > 0) return false;
     return lastRunDocs.slice(0, 25).some(
       (doc) =>
         typeof doc === 'object' &&
@@ -331,7 +332,7 @@ function WorkspaceInner() {
         !Array.isArray(doc) &&
         Object.keys(doc as Record<string, unknown>).some(looksLikeForeignIdField),
     );
-  }, [lastRunDocs, referenceRules.rules.length]);
+  }, [lastRunDocs, referenceRules.loaded, referenceRules.rules.length]);
   const refsConfigureHint = useFeatureHint('refs.configure', refsConfigureWhen);
 
   // Saved vs Dormant isn't a `status` distinction — it's whether any tab is
@@ -2315,7 +2316,6 @@ function WorkspaceInner() {
         activeCollection={activeCollection}
         focusedConnectionReadOnly={focusedConnection?.readOnly ?? false}
         openCollectionTab={openCollectionTab}
-        referenceRules={referenceRules}
         refDrawer={{ refHover, refEditorOpen, setRefEditorOpen }}
         queryBarSaveOpen={queryBarSaveOpen}
         setQueryBarSaveOpen={setQueryBarSaveOpen}

@@ -170,9 +170,25 @@ field), `MONGO_ERROR` (target query failed).
 
 ### `useReferenceRules(connectionId, dbName, collection)`
 
-Loads rules once per (connection, db, collection); exposes `{rules,
-byField, loading, error, reload}`. Filters disabled rules out of
-`byField`.
+Exposes `{rules, byField, loaded, loading, error, reload}` for one
+(connection, db, collection), disabled rules left out.
+
+Every reader of the same three shares one copy (`referenceRulesStore.ts`),
+so the open tab and a drawer over the same Collection cost one `refs:list`
+between them, and show the same rules:
+
+- The first reader asks for the rules. A later one takes the copy, or joins
+  the read still in flight; only a failed read is tried again.
+- The copy lasts while something reads it. It has no time limit: reopening
+  the Collection after its last reader left asks again.
+- A saved, deleted or reset rule, an accepted Agent Proposal and a
+  Connection Family change re-read each copy in use, once. `reload` does the
+  same for one Collection. A re-read never joins a read already in flight,
+  which may predate the change, and only the newest answer is kept.
+- `loaded` is false until the first read settles. The "Configure references"
+  hint waits for it, since no rules yet does not mean none configured.
+
+`ReferenceRulesEditor` lists disabled rules too, and keeps its own read.
 
 ### `ReferenceChip`
 
@@ -265,7 +281,14 @@ current `lastRun.documents`.
   - autodetect rejects, never returns `[]`, when the pool, the sample
     or `listCollections` fails
 
+- `reference-rules-store.spec.ts` — one read shared by several readers, a
+  re-read per announced change, late answers ignored, a failed read retried.
+
 ### Component
+- `use-reference-rules-sharing.spec.tsx` — a drawer over the tab's own
+  Collection reads no rules of its own; `loaded` across a Collection change.
+- `workspace-reference-rules.spec.tsx` — a rule deleted in the editor is
+  re-read once for the tab; the hint waits for the rules.
 - `reference-chip.spec.tsx` — chip fires click with anchor rect,
   fires hover after the debounce; drawer renders the projected doc
   + display-template title + close button.
