@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
 import { _electron as electron } from 'playwright';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { startMemoryServer } from '../helpers/e2eApp';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -14,12 +14,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
  * round-trip end-to-end. No external `mongosh` required.
  */
 test('mshell REPL in a runner child pings the server through the existing pool', async () => {
-  const mongoServer = await MongoMemoryServer.create();
-  const uri = mongoServer.getUri();
-  const m = uri.match(/mongodb:\/\/([^:/]+):(\d+)/);
-  if (!m) throw new Error('cannot parse memory mongo uri');
-  const host = m[1]!;
-  const port = Number(m[2]!);
+  const { server: mongoServer, host, port } = await startMemoryServer();
 
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mongolab-e2e-'));
   const app = await electron.launch({

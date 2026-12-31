@@ -16,7 +16,7 @@ import {
   makeReader,
   makeCountingReader,
 } from '../helpers/mongo';
-import { startMongoMemoryServer } from '../helpers/startMongoMemoryServer';
+import { retryPortInUse, startMongoMemoryServer } from '../helpers/startMongoMemoryServer';
 
 const validConnectionInput: ConnectionInput = {
   name: 'Unreadable',
@@ -532,7 +532,7 @@ describe('MongoPool', () => {
       }, 60_000);
 
       it('reports ReplicaSet on connect, serverInfo and probe', async () => {
-        replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+        replSet = await retryPortInUse(() => MongoMemoryReplSet.create({ replSet: { count: 1 } }));
         const rsHp = uriToHostPort(replSet.getUri());
         tmp = createTempDb();
         vault = new SecretsVault(tmp.db, createSafeStorageMock());
