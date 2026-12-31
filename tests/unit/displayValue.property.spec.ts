@@ -31,19 +31,13 @@ const normalKey = fc
   .filter((s) => !(HOSTILE_KEYS as readonly string[]).includes(s));
 const keyArb = fc.oneof({ arbitrary: normalKey, weight: 4 }, { arbitrary: fc.constantFrom(...HOSTILE_KEYS), weight: 1 });
 
-// A date safely inside the range `new Date(...).toISOString()` can represent.
-// The `$date` object-shape branch skips validation and calls `toISOString()`
-// directly when the value is a number or `{ $numberLong }` — a value outside
-// this range throws a RangeError instead of returning a DisplayValue. That is
-// a real gap in the module, not a property-design choice; see the note at the
-// bottom of this file. Constraining the arbitrary to `fc.date`'s own valid
-// range is what keeps this file's totality claims honest about what they
-// actually cover.
-const safeDateMs = fc.date({ noInvalidDate: true }).map((d) => d.getTime());
+// Every millisecond count a BSON date can hold and more, NaN included: a date
+// past JavaScript's range has to come back as a DisplayValue too (#1098).
+const dateMs = fc.oneof(fc.date({ noInvalidDate: true }).map((d) => d.getTime()), fc.double());
 const dateSentinel = fc.oneof(
   fc.string({ maxLength: 24 }).map((s) => ({ $date: s })), // string form is never parsed/validated
-  safeDateMs.map((ms) => ({ $date: ms })),
-  safeDateMs.map((ms) => ({ $date: { $numberLong: String(ms) } })),
+  dateMs.map((ms) => ({ $date: ms })),
+  dateMs.map((ms) => ({ $date: { $numberLong: String(ms) } })),
 );
 
 const numberSentinel = fc
@@ -201,35 +195,3 @@ describe('valueToClipboardText property: array/object encoding is a faithful JSO
     );
   });
 });
-
-// ─── Reported, not fixed ──────────────────────────────────────────────────
-//
-// toDisplayValue({ $date: <number outside ±8.64e15, or NaN> }) and
-// toDisplayValue({ $date: { $numberLong: "<non-numeric or out-of-range>" } })
-// throw a RangeError ("Invalid time value") instead of returning a
-// DisplayValue — src/utils/displayValue.ts's `new Date(d).toISOString()` and
-// `new Date(Number(d.$numberLong)).toISOString()` calls are unguarded, unlike
-// the string-typed `$date` branch a few lines above them, which never parses
-// or validates its input at all.
-//
-// Reachability, traced end to end rather than assumed: BSON's Date type is
-// an unrestricted signed int64 of milliseconds, wider than what ECMAScript's
-// `Date` can represent (±8.64e15). A document holding such a value (or one
-// carrying an already-invalid Date, e.g. written by another driver/tool)
-// deserializes in the Node driver to a JS `Invalid Date` — bson's own
-// `EJSON.stringify` does not reject that, it serializes it losslessly as
-// `{"$date":{"$numberLong":"NaN"}}` in canonical mode (verified directly, not
-// assumed). `electron/mongo/ejson.ts` calls `EJSON.stringify` in canonical
-// mode to build `documentsJson`; `electron/preload.ts:26` then plain
-// `JSON.parse`s it into exactly the POJO shape this file's arbitrary
-// generates, which reaches `toDisplayValue` unchanged through every renderer
-// caller (TableView, JsonTree, DocFieldTree). No `ejsonRelaxed` flag or
-// malformed-input path is needed — a normal document with an out-of-range
-// date crashes every view that renders it. Confirmed with a direct call:
-//   toDisplayValue({ $date: NaN })                          → throws
-//   toDisplayValue({ $date: 8.64e15 + 1 })                   → throws
-//   toDisplayValue({ $date: { $numberLong: 'notanumber' } }) → throws
-//   toDisplayValue({ $date: { $numberLong: 'NaN' } })        → throws (the exact shape an Invalid Date serializes to)
-// This file's `safeDateMs` generator stays inside the valid range so its
-// totality claims are true of what they actually cover, rather than green by
-// accident. Not fixed here — reported to the task owner instead.

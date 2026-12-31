@@ -38,11 +38,25 @@ export function isExactSentinel(obj: Record<string, unknown>): boolean {
   return false;
 }
 
+/**
+ * MongoDB stores dates JavaScript cannot hold. bson reads one as an Invalid
+ * Date, writes that as `"NaN"`, and then refuses its own text, which would keep
+ * a document holding one from opening at all. Read back here it is written as
+ * the same text again, so an edit elsewhere in the document leaves it alone;
+ * main refuses to write it (`electron/mongo/ejson.ts`).
+ */
+function isOutOfRangeDate(obj: Record<string, unknown>): boolean {
+  return (obj.$date as { $numberLong?: unknown } | null | undefined)?.$numberLong === 'NaN';
+}
+
 function walkRevive(node: unknown): unknown {
   if (node === null || typeof node !== 'object') return node;
   if (Array.isArray(node)) return (node as unknown[]).map(walkRevive);
   const obj = node as Record<string, unknown>;
-  if (isExactSentinel(obj)) return EJSON.parse(JSON.stringify(obj), { relaxed: false });
+  if (isExactSentinel(obj)) {
+    if (isOutOfRangeDate(obj)) return new Date(Number.NaN);
+    return EJSON.parse(JSON.stringify(obj), { relaxed: false });
+  }
   // Object.create(null), not {} — a field literally named `__proto__` whose
   // value revives to a BSON object (ObjectId, Date, Int32, …) would otherwise
   // hit the `__proto__` accessor on a `{}` literal: `result[k] = v` silently

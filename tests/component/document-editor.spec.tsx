@@ -367,6 +367,18 @@ describe('DocumentEditor — Fields view', () => {
 });
 
 describe('DocumentEditor — saving', () => {
+  // The date's real value never reached the app, so it must neither stop the
+  // editor from opening nor be written back (#1098).
+  it('opens a document with a date out of the JavaScript range and saves only the other field', async () => {
+    const { updateOne } = setup({ doc: { ...DOC, at: { $date: { $numberLong: 'NaN' } } } });
+    const at = screen.getByTestId('document-editor-fields-body').querySelector<HTMLElement>('[data-field="at"]')!;
+    expect(within(at).getByRole('button', { name: 'Edit in JSON' })).toBeTruthy();
+    fireEvent.change(field('name'), { target: { value: 'gadget' } });
+    fireEvent.click(save());
+    await waitFor(() => expect(updateOne).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(lastCall(updateOne).updateJson)).toEqual({ $set: { name: 'gadget' } });
+  });
+
   it('saves each scalar with its type preserved, guarded by what it loaded', async () => {
     const { updateOne, onSaved } = setup();
     fireEvent.change(field('name'), { target: { value: 'gadget' } });

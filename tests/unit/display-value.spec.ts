@@ -402,6 +402,23 @@ describe('shownText', () => {
     expect(shownText(toDisplayValue({ $date: 'not a date' }), NY)).toBe('not a date');
   });
 
+  // A BSON date is 64-bit milliseconds. bson reads one JavaScript cannot hold as
+  // an Invalid Date and sends it as "NaN"; formatting it threw during render (#1098).
+  it.each([
+    ['as bson sends it', { $date: { $numberLong: 'NaN' } }],
+    ['past the last day', { $date: { $numberLong: '9000000000000000' } }],
+    ['before the first day', { $date: -9e15 }],
+  ])('says a date JavaScript cannot hold is out of range, %s', (_, v) => {
+    const dv = toDisplayValue(v);
+    expect(dv).toEqual({ type: 'date', display: 'Date out of range', raw: v });
+    expect(shownText(dv, NY)).toBe('Date out of range');
+    expect(valueToClipboardText(v)).toBe('Date out of range');
+  });
+
+  it.each([8.64e15, -8.64e15])('still writes %d, the last date it can hold', (ms) => {
+    expect(toDisplayValue({ $date: { $numberLong: String(ms) } }).display).toBe(new Date(ms).toISOString());
+  });
+
   it('leaves every other type alone, a string that looks like a date included', () => {
     for (const v of ['2026-11-18T03:01:24.000Z', 5, null, true, { $oid: '507f1f77bcf86cd799439011' }]) {
       const dv = toDisplayValue(v);
