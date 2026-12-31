@@ -5,6 +5,8 @@ import {
   buildScalarWire,
   coerceArrayElementWire,
   parseJsonArrayLenient,
+  printFilter,
+  rawPair,
   type CondNode,
   type FilterNode,
   type RawNode,
@@ -509,9 +511,25 @@ export interface DraggedField {
   segments?: string[];
 }
 
-/** The filter node for a dragged or menu-added field: a cond, or a raw `$expr` clause for a name holding a dot. */
+/**
+ * Whether the row built for `value` says it exactly. An object, binary or regex
+ * falls back to its JSON as text, a different value that matches nothing; `""`,
+ * NaN and a number JSON cannot hold print as a problem instead of a clause.
+ */
+function rowHolds(row: CondNode, value: unknown): boolean {
+  if (row.valType === 'string' && typeof value !== 'string') return false;
+  // A date the row refuses has no exact form to send either: its problem is the answer.
+  return row.valType === 'date' || printFilter({ kind: 'group', logic: '$and', children: [row] }).ok;
+}
+
+/**
+ * The filter node for a dragged or menu-added field: a cond, or a raw clause
+ * for a value a row cannot hold (W13 §2b) and for a name holding a dot (§6b).
+ */
 export function nodeFromDragged(dragged: DraggedField): CondNode | RawNode {
-  return dragged.segments ? literalEquals(dragged.segments, dragged.value) : condFromDragged(dragged);
+  if (dragged.segments) return literalEquals(dragged.segments, dragged.value);
+  const row = condFromDragged(dragged);
+  return rowHolds(row, dragged.value) ? row : rawPair(dragged.field, { $eq: dragged.value });
 }
 
 /** Builds a `$eq` CondNode from a dragged field/value, inferring ValType from the value's shape. */
@@ -665,11 +683,15 @@ export function mergeOrReplaceDragged(target: FilterNode, dragged: DraggedField)
 }
 
 /**
- * What a drop on an existing row leaves there. A name holding a dot always
- * replaces: a row on `a.b` means `a` → `b`, so there is nothing to merge into.
+ * What a drop on an existing row leaves there. A clause no row can hold always
+ * replaces: a row on `a.b` means `a` → `b`, and a list has no chip for an
+ * object, so there is nothing to merge into. A list does take `""`.
  */
 export function dropOnRow(target: FilterNode, dragged: DraggedField): CondNode | RawNode {
-  return dragged.segments ? nodeFromDragged(dragged) : mergeOrReplaceDragged(target, dragged);
+  const fresh = nodeFromDragged(dragged);
+  if (fresh.kind === 'raw' && (dragged.segments || dragged.value !== '')) return fresh;
+  const merged = mergeOrReplaceDragged(target, dragged);
+  return merged.valType === 'array' ? merged : fresh;
 }
 
 export function emptyBuilder(): BuilderState {

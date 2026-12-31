@@ -195,6 +195,12 @@ plain string/number/boolean/null, `{$oid}`, `{$date}`, `{$numberLong}`,
 that case is already raw per §2a), and homogeneous arrays of those for the
 array-value ops.
 
+The same rule holds for a value that arrives by "Add to filter" or a drag: one a
+row cannot hold exactly (an object, binary, a regex, `""`, `NaN`, a number JSON
+cannot carry) becomes the raw clause `{ field: { $eq: value } }`, never a row
+holding its JSON as text. Dropped on a row it replaces that row, except `""`,
+which a list takes.
+
 The value→(valType, text) inference is the inverse of `buildTypedValue`,
 adapted from the `guessValType` / `valueToString` helpers currently inside
 `parseMqlToBuilder` (`builder.ts` lines ~462–508) — those helpers move into

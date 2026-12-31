@@ -150,3 +150,40 @@ describe('a dragged field whose name holds a dot', () => {
     });
   });
 });
+
+const only = (node: FilterNode): unknown => {
+  const printed = printFilter(andAtRoot({ kind: 'group', logic: '$and', children: [] }, node));
+  if (!printed.ok) throw new Error(printed.problems.map((p) => p.message).join());
+  return JSON.parse(printed.json);
+};
+
+describe('a dragged value a row cannot hold (#1107)', () => {
+  it.each([
+    ['an object', { k: { $numberInt: '1' } }],
+    ['an empty object', {}],
+    ['binary', { $binary: { base64: 'YWJj', subType: '00' } }],
+    ['a timestamp', { $timestamp: { t: 5, i: 6 } }],
+    ['a regex', { $regularExpression: { pattern: '^a/b', options: 'i' } }],
+    ['an empty string', ''],
+    ['NaN', { $numberDouble: 'NaN' }],
+    ['a double past exact integers', { $numberDouble: '1e+300' }],
+  ])('keeps %s exactly, as a raw clause', (_name, value) => {
+    expect(only(nodeFromDragged({ field: 'f', value }))).toEqual({ f: { $eq: value } });
+  });
+
+  it('leaves a date no filter can carry to the row, which says so', () => {
+    const node = nodeFromDragged({ field: 'f', value: { $date: { $numberLong: 'NaN' } } });
+    expect(node).toMatchObject({ kind: 'cond', valType: 'date' });
+  });
+
+  const row: CondNode = { kind: 'cond', field: 'f', op: '$eq', valType: 'string', value: 'x' };
+  it('replaces a row it is dropped on, since a list has no chip for it', () => {
+    expect(only(dropOnRow(row, { field: 'f', value: { k: 1 } }))).toEqual({ f: { $eq: { k: 1 } } });
+  });
+  it('still adds an empty string to the list of the row it is dropped on', () => {
+    expect(only(dropOnRow(row, { field: 'f', value: '' }))).toEqual({ f: { $in: ['x', ''] } });
+  });
+  it('replaces a row on another field with a clause for the empty string', () => {
+    expect(only(dropOnRow({ ...row, field: 'other' }, { field: 'f', value: '' }))).toEqual({ f: { $eq: '' } });
+  });
+});

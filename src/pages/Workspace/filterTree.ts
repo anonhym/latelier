@@ -215,7 +215,8 @@ function condNode(field: string, op: string, guess: ValueGuess): CondNode {
   return { kind: 'cond', field, op, valType: guess.valType, value: guess.text };
 }
 
-function rawPair(field: string, value: unknown): RawNode {
+/** The clause `{ field: value }` as a raw node. */
+export function rawPair(field: string, value: unknown): RawNode {
   return { kind: 'raw', json: JSON.stringify({ [field]: value }) };
 }
 
