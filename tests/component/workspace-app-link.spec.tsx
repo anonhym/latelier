@@ -7,9 +7,10 @@ import { agentState, liveSession, mountAgentsWorkspace, token } from '../helpers
 import { backer, callRow, proposal } from '../helpers/agentProposalFixture';
 import { requestAgentsPage } from '../../src/features/agents/agentsNav';
 import { resetProposalStore } from '../../src/features/agents/proposalStore';
+import { rerunCollection } from '../../src/pages/Workspace/undoStore';
 import { notify } from '../../src/theme/notifications';
 import { NOWHERE_MESSAGE } from '../../src/features/appLinks/landAppLink';
-import type { AgentProposalsQuery, AgentSessionDetail, CollectionTab, CollectionTabState, ReceivedAppLink, ServerTab, WorkspaceTab } from '@shared/types';
+import type { AgentProposalsQuery, AgentSessionDetail, CollectionTab, CollectionTabState, ConnectionRuntime, ReceivedAppLink, ServerTab, WorkspaceTab } from '@shared/types';
 
 const OPEN_ID = '11111111-1111-4111-8111-111111111111';
 const CLOSED_ID = '22222222-2222-4222-8222-222222222222';
@@ -341,8 +342,9 @@ describe('a collection tab opened without a query', () => {
    * One launch over `tabs`, the rows main has stored. Updates merge into them
    * through JSON, as main writes `state_json`, so a cleared field is gone.
    */
-  function launch(tabs: CollectionTab[], link: ReceivedAppLink | null, find = vi.fn(async () => ({ documents: [], durationMs: 1, hasMore: false }))) {
+  function launch(tabs: CollectionTab[], link: ReceivedAppLink | null, find = vi.fn(async () => ({ documents: [], durationMs: 1, hasMore: false })), connectsLater = false) {
     let held = link;
+    const status = new Set<(e: ConnectionRuntime) => void>();
     const pings = new Set<() => void>();
     const activate = (id: string) => {
       for (const t of tabs) t.isActive = t.id === id;
@@ -357,7 +359,7 @@ describe('a collection tab opened without a query', () => {
       return tab;
     });
     const ws = mountAgentsWorkspace({
-      connections: [OPEN],
+      connections: [connectsLater ? { ...OPEN, status: 'disconnected' } : OPEN],
       tabs,
       state: agentState({ sessions: [liveSession()], tokens: [token('t1', 'laptop-claude')] }),
       overrides: {
@@ -373,6 +375,13 @@ describe('a collection tab opened without a query', () => {
           },
         } as never,
         query: { find } as never,
+        mongo: {
+          connect: async (id: string) => ({ id, status: connectsLater ? 'disconnected' : 'connected' }),
+          onStatus: (cb: (e: ConnectionRuntime) => void) => {
+            status.add(cb);
+            return () => status.delete(cb);
+          },
+        } as never,
         agentAccess: {
           listCalls: async (q: { before?: unknown }) =>
             q.before ? [] : [callRow({ connectionId: OPEN_ID, request: JSON.stringify({ connectionId: OPEN_ID, database: 'shop', collection: 'orders' }) })],
@@ -398,7 +407,11 @@ describe('a collection tab opened without a query', () => {
       });
     const foundIn = (collection: string) =>
       (find.mock.calls as unknown as Array<[{ collection: string }]>).filter(([input]) => input.collection === collection).length;
-    return { ...ws, send, openCollection, foundIn };
+    const connected = () =>
+      act(async () => {
+        for (const cb of status) cb({ id: OPEN_ID, status: 'connected' } as ConnectionRuntime);
+      });
+    return { ...ws, send, connected, openCollection, foundIn };
   }
   /** Quits: the pending state is flushed by the unmount, then the next launch starts clean. */
   const quit = async () => {
@@ -460,6 +473,55 @@ describe('a collection tab opened without a query', () => {
       await settle();
     }
     expect(app.foundIn('orders')).toBe(0);
+  });
+
+  // Leaving the Agents tab puts the stored tab in front at once, while main is still answering the open.
+  describe('when it is the stored tab behind the Agents tab, never run since launch', () => {
+    async function openSlowly(open: (tab: CollectionTab) => Promise<CollectionTab>) {
+      const tabs = [storedTab('t-orders', 'orders', { isActive: true })];
+      const app = launch(tabs, null, undefined, true);
+      await screen.findByRole('tab', { name: /orders/ });
+      act(() => requestAgentsPage({ kind: 'session', sessionId: 's1', tokenId: 't1' }));
+      await screen.findByTestId('activity-row');
+      await app.connected();
+      await settle();
+      expect(app.foundIn('orders')).toBe(0);
+      app.openCollection.mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return open(tabs[0]!);
+      });
+      await app.send(LINK);
+      await waitFor(() => expect(filterBox()).toBeTruthy());
+      return { app, tabs };
+    }
+
+    it('runs nothing while the open is on its way, and holds the tab', async () => {
+      const { app, tabs } = await openSlowly(async (tab) => tab);
+      await waitFor(() => expect(stateOf(tabs, 't-orders').heldUnrun).toBe(true), { timeout: 2000 });
+      expect(app.foundIn('orders')).toBe(0);
+    });
+
+    it('lets the tab in front run as usual when the open fails', async () => {
+      vi.spyOn(notify, 'error').mockImplementation(() => undefined as never);
+      const { app, tabs } = await openSlowly(() => Promise.reject(new Error('no such tab')));
+      await waitFor(() => expect(app.foundIn('orders')).toBe(1));
+      expect(stateOf(tabs, 't-orders').heldUnrun).toBeUndefined();
+    });
+  });
+
+  it.each(['heldUnrun', 'agentSeeded'] as const)('is not run by an Undo or an Import in its collection while it is marked %s', async (mark) => {
+    const orders = storedTab('t-orders', 'orders', { position: 1 });
+    orders.state = { ...orders.state, [mark]: true };
+    const tabs = [storedTab('t-users', 'users', { isActive: true }), orders];
+    const app = launch(tabs, null);
+    await waitFor(() => expect(app.foundIn('users')).toBe(1));
+    act(() => {
+      for (const collection of ['users', 'orders']) rerunCollection({ connectionId: OPEN_ID, dbName: 'shop', collection });
+    });
+    await waitFor(() => expect(app.foundIn('users')).toBe(2));
+    await settle(400);
+    expect(app.foundIn('orders')).toBe(0);
+    expect(stateOf(tabs, 't-orders')[mark]).toBe(true);
   });
 
   it('does not hold a tab that has already run, or whose run is under way, when a link lands on it', async () => {
