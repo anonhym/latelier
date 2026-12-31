@@ -52,6 +52,7 @@ import {
 import { emptyCache } from './navigatorTreeReducer';
 import { useLatest } from '../../commands/useLatest';
 import { enterRow, isPlainTab } from '../../hooks/enterRow';
+import { keepFocusOnRemoval } from '../../hooks/keepFocusOnRemoval';
 import { listScrollerProps } from '../../hooks/listScrollerProps';
 import { ownGet } from '../../utils/ownProperty';
 import { onCollectionChanged } from '../../state/collectionChanges';
@@ -1596,6 +1597,7 @@ export function DbCollectionNavigator({
         onPointerCancel={releasePointerRows}
         onClick={handleTreeClick}
         onFocus={(e) => {
+          keepFocusOnRemoval(e);
           // A dialog opened from the tree hands focus back to it, roots or not.
           if (noRoots && e.target === e.currentTarget) focusEmptyAction();
           else setTreeFocused(true);

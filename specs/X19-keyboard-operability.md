@@ -184,7 +184,9 @@ Per composite widget (grid, tree, tablist, listbox):
   so each pointer action has a keyboard path; no other row's are. If the active
   row was scrolled out and virtualization unmounted it, Tab from the list scrolls
   it back and focuses its first control (`src/hooks/enterRow.ts`). An active row
-  with no controls is not brought back.
+  with no controls is not brought back. A row control
+  that has focus when its row unmounts hands focus to the list
+  (`src/hooks/keepFocusOnRemoval.ts`).
 - Arrow keys move the active child; Home/End jump to first/last.
 - The active child is scrolled into view when it moves.
 - The active child is identified to assistive tech — `aria-activedescendant`

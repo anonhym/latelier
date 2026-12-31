@@ -240,6 +240,13 @@ async function expectTabReturnsToScrolledOutRow(win: Page, list: Locator, row: L
   await expect(button).toBeFocused();
   await expect(button).toBeInViewport({ ratio: 1 });
 
+  // #1134 — the wheel unmounts the row while its button has focus: the list keeps it.
+  await win.mouse.wheel(0, 20_000);
+  await expect(row).toHaveCount(0);
+  await expect(list).toBeFocused();
+  await win.keyboard.press('Tab');
+  await expect(button).toBeFocused();
+
   await win.keyboard.press('Shift+Tab');
   await expect(list).toBeFocused();
 }

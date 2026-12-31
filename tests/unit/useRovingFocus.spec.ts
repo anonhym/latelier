@@ -44,7 +44,8 @@ function keyEvent(
 /** A minimal stand-in for React.FocusEvent — only the fields onFocus/onBlur read. */
 function focusEvent(opts: { sameTarget?: boolean } = {}): React.FocusEvent {
   const sameTarget = opts.sameTarget ?? true;
-  const target = {};
+  // Contains nothing: the focused control of a row is `keepFocusOnRemoval.spec.ts`'s.
+  const target = { contains: () => false };
   return {
     target: sameTarget ? target : {},
     currentTarget: target,

@@ -1,5 +1,6 @@
 import React from 'react';
 import { enterRow, isPlainTab } from './enterRow';
+import { keepFocusOnRemoval } from './keepFocusOnRemoval';
 import { useRovingHighlight } from './useRovingHighlight';
 
 // #119 — cap for `scrollThenSettle`'s convergence loop below. Frames, not
@@ -311,6 +312,7 @@ export function useRovingFocus({
   const [focused, setFocused] = React.useState(false);
   // Stryker disable ArrayDeclaration: closes over only the stable setFocused setter, so any literal dep array is equivalent to []
   const handleFocus = React.useCallback((e: React.FocusEvent) => {
+    keepFocusOnRemoval(e);
     if (e.target !== e.currentTarget) return;
     setFocused(true);
   }, []);
