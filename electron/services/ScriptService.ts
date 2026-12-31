@@ -208,7 +208,7 @@ export class ScriptService {
       };
       const onAbort = (): void => settle(() => reject(stopError(run)));
 
-      // The timer covers the whole child: spawn, connect, run and encode.
+      // Armed once the run has connected, so it covers the child: spawn, run and encode.
       const timer = setTimeout(
         () =>
           settle(() =>

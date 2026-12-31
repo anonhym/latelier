@@ -122,7 +122,7 @@ Cancellation uses the Mongo driver's `signal` option (supported in v6). Aborting
 This spec supports **skip/limit** pagination. The UI (W07) requests `page * pageSize` skip and `pageSize` limit.
 
 - Performance note: skip is O(n) on large result sets. We expose skip because it's easy and the iteration 1 default page size (50) × realistic page counts should be acceptable. A future upgrade to cursor-based ("_id > last") is a follow-up.
-- `query:count` for the "X documents" label runs `countDocuments(filter)` with a 5-second timeout via `maxTimeMS: 5000`. If it errors (e.g., timeout on massive collections), UI shows "many" instead of a number.
+- `query:count` for the "X documents" label runs `countDocuments(filter)` with a 5-second timeout via `maxTimeMS: 5000`. A filter holding `$where`, `$near` or `$nearSphere`, which `countDocuments` refuses, is counted with the `count` command instead, under the same timeout. If it errors (e.g., timeout on massive collections), UI shows "many" instead of a number.
 
 ## 6. Validation
 

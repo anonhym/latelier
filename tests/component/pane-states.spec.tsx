@@ -166,7 +166,7 @@ describe('a query the server refused', () => {
     [
       'a socket that timed out',
       { code: 'NETWORK', message: 'connection 3 to db:27017 timed out' },
-      "Raise Socket timeout in the connection's Advanced tab.",
+      'The server stopped answering. Check the network, then run again.',
     ],
   ])('adds what to do about %s', (_what, error, hint) => {
     render(<Stateful initial={failing({ lastRun: lastRun({ error }) })} />);

@@ -255,7 +255,7 @@ The empty-collection state offers `Insert document` and `Import…`. It offered 
 Supersedes the wording of §5's query-error and failed states; their actions stand.
 
 - The message is shown without the internal code prefix (`VALIDATION:`, `MONGO_ERROR:`, `NETWORK:`). The code and the raw message are under a `Details` disclosure.
-- One hint line follows, chosen by what failed: an unknown operator suggests the nearest real one (`Did you mean $gt?`, within an edit distance of two over the operator catalog); a refused connection reads `The server is not reachable.`; a socket timeout reads `Raise Socket timeout in the connection's Advanced tab.`
+- One hint line follows, chosen by what failed: an unknown operator suggests the nearest real one (`Did you mean $gt?`, within an edit distance of two over the operator catalog); a refused connection reads `The server is not reachable.`; a socket timeout reads `The server stopped answering. Check the network, then run again.`
 
 ### 8.16 Acceptance criteria
 

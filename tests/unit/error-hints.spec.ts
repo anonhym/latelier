@@ -99,13 +99,13 @@ describe('errorHint', () => {
     );
   });
 
-  it('points at Socket timeout for a socket or connection that timed out', () => {
-    const hint = "Raise Socket timeout in the connection's Advanced tab.";
+  it('says the server stopped answering for a socket or connection that timed out', () => {
+    const hint = 'The server stopped answering. Check the network, then run again.';
     expect(errorHint({ code: 'NETWORK', message: 'connection 3 to db:27017 timed out' })).toBe(hint);
     expect(errorHint({ code: 'NETWORK', message: 'Socket Timed Out' })).toBe(hint);
   });
 
-  it('has no hint for a timeout that setting does not move', () => {
+  it('has no hint for any other timeout or a closed connection', () => {
     expect(errorHint({ code: 'TIMEOUT', message: 'connection 3 to db:27017 timed out' })).toBeNull();
     expect(errorHint({ code: 'NETWORK', message: 'operation timed out' })).toBeNull();
     expect(errorHint({ code: 'NETWORK', message: 'connection closed' })).toBeNull();

@@ -20,9 +20,11 @@ Neither is a rewrite. In both cases the logic is already correct and already dee
 what is missing is the seam that makes applying it the only path rather than a
 remembered step.
 
-This spec does not change any user-visible behaviour. Every acceptance criterion
-below is a statement about structure or about a test, with one exception —
-§5, a live defect found while gathering the evidence.
+Apart from three defects, this spec does not change any user-visible behaviour,
+and every acceptance criterion below is a statement about structure or about a
+test. The exceptions are §5, a live defect found while gathering the evidence,
+and §6.1 and §6.2, where a Connection's Socket timeout ended an operation the
+server went on to finish.
 
 ## Scope
 

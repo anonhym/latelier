@@ -464,7 +464,7 @@ hand-edits to escape the flag.
 - **filter-tree.spec.ts**: the §2b messages, through `printFilter`'s
   problems.
 - **helperLine.spec.ts**, **kindChange.spec.ts**, **fieldTypeSplit.spec.ts**, **mixedField.spec.ts**,
-  **listPaste.spec.ts**, **objectIdDate.spec.ts**: the helper line's order, `convertValue` and the
+  **listPaste.spec.ts**, **objectIdDate.spec.ts**, **date-time.spec.ts**: the helper line's order, `convertValue` and the
   field and operator plans, the split's sums and tie order, the mixed hints and *Match either*
   plan, the paste splitter, the ObjectId timestamp and the zone-argument formatter. The pure
   helpers also have property tests (no empty chip; shares sum to 100; a value converted to a kind

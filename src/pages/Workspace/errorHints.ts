@@ -39,9 +39,11 @@ export function errorHint(error: { code: string; message: string }): string | nu
   const lower = message.toLowerCase();
   if (lower.includes('econnrefused') || lower.includes('connection refused')) return 'The server is not reachable.';
   // The driver's socket timeout reads "connection 3 to host:27017 timed out".
-  // `TIMEOUT` is server selection or maxTimeMS, which that setting does not move.
+  // A find waits past its own time limit for an answer (X01 §4), so a socket that
+  // still times out means the server went silent. `TIMEOUT` is server selection
+  // or that limit, and its message says so.
   if (error.code !== 'TIMEOUT' && lower.includes('timed out') && (lower.includes('socket') || lower.includes('connection'))) {
-    return "Raise Socket timeout in the connection's Advanced tab.";
+    return 'The server stopped answering. Check the network, then run again.';
   }
   return null;
 }

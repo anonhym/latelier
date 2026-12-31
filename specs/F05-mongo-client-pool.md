@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Maintain at most one live `MongoClient` per saved connection for the lifetime of the app, hide the details of URI construction (including secrets) from callers, and expose simple connect/disconnect/ping semantics.
+Maintain at most one live pooled `MongoClient` per saved connection for the lifetime of the app, hide the details of URI construction (including secrets) from callers, and expose simple connect/disconnect/ping semantics.
 
 ## Scope
 
@@ -208,7 +208,7 @@ Classifier lives in `electron/mongo/errors.ts` and has unit tests with fixture e
 
 ## 9. Acceptance criteria
 
-- At most one `MongoClient` exists per connection id across the app lifetime.
+- At most one pooled `MongoClient` exists per connection id at a time. Clients opened beside it, each closed by whoever opened it: one that outlasts a short Socket timeout (X18 §6.1), one per script run or shell session (X18 §6.2), the control client that lists and kills operations (A04 §5), and the Agent client (X27 §6.2).
 - `getClient` called concurrently for the same id only opens one underlying client.
 - `disconnectAll` resolves within 5 seconds even if a client is unresponsive.
 - `probe` never leaves a lingering client on failure or success.
