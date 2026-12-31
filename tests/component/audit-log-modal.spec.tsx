@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent, act, waitFor, within } from '../helpers/render';
 import { MemoryRouter } from 'react-router-dom';
 import { CommandPaletteRoot, usePaletteApi, _resetPaletteStoreForTests } from '../../src/commands/CommandPalette';
@@ -8,7 +8,8 @@ import { SettingsProvider } from '../../src/pages/SettingsContext';
 import { commandRegistry } from '../../src/commands/registry';
 import { setFocusedConnectionId } from '../../src/state/focusedConnection';
 import { AuditLogModal } from '../../src/pages/AuditLogModal';
-import type { AuditEntry, AuditListInput, ConnectionSummary } from '../../shared/types';
+import { registerCollectionRerun, type UndoTarget } from '../../src/pages/Workspace/undoStore';
+import type { AuditEntry, AuditListInput, ConnectionSummary, UndoResult } from '../../shared/types';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { invalidateSampleSchemaCache } from '../../src/features/fieldSuggestions/sources/sampleSchemaSource';
 import { invalidateSchemaEnumCache } from '../../src/features/fieldSuggestions/sources/schemaEnumSource';
@@ -309,6 +310,60 @@ describe('AuditLogModal', () => {
 
       expect(invalidateSampleSchemaCache).not.toHaveBeenCalled();
       expect(invalidateSchemaEnumCache).not.toHaveBeenCalled();
+    });
+
+    // The modal has no tab list: the Workspace registers how to re-run the open tabs on a collection.
+    describe('re-runs the open tabs', () => {
+      const LOST = { code: 'NETWORK', message: 'connection closed' };
+      const rerun = vi.fn<(target: UndoTarget) => void>();
+      let unregister = () => {};
+      beforeEach(() => {
+        rerun.mockReset();
+        unregister = registerCollectionRerun(rerun);
+      });
+      afterEach(() => unregister());
+
+      async function revert(entry: AuditEntry, undo: () => Promise<UndoResult>) {
+        installAtelierMock({ conn: { list: async () => CONNECTIONS }, audit: { list: async () => [entry], undo } });
+        render(<AuditLogModal initialConnectionId="c1" onClose={() => {}} />);
+        const button = await screen.findByRole('button', { name: 'Revert' });
+        expect(rerun).not.toHaveBeenCalled();
+        fireEvent.click(button);
+        await waitFor(() => expect(invalidateSampleSchemaCache).toHaveBeenCalled());
+      }
+      const landed = async () => ({ restored: 1, skipped: 0 });
+
+      it('on the collection of the entry, on its own Connection, once the samples are dropped', async () => {
+        await revert({ ...REVERSIBLE, connectionId: 'c2' }, landed);
+
+        await waitFor(() => expect(rerun).toHaveBeenCalledExactlyOnceWith({ connectionId: 'c2', dbName: 'shop', collection: 'orders' }));
+        expect(vi.mocked(invalidateSampleSchemaCache).mock.invocationCallOrder[0]!).toBeLessThan(rerun.mock.invocationCallOrder[0]!);
+      });
+
+      it('when it lost its connection, so it may have landed, and still says so', async () => {
+        await revert(REVERSIBLE, () => Promise.reject(LOST));
+
+        expect((await screen.findByRole('alert')).textContent).toBe('connection closed');
+        expect(rerun).toHaveBeenCalledExactlyOnceWith({ connectionId: 'c1', dbName: 'shop', collection: 'orders' });
+      });
+
+      it('but none when it is refused', async () => {
+        await revert(REVERSIBLE, () => Promise.reject({ code: 'AUDIT_TARGET_CHANGED', message: 'AUDIT_TARGET_CHANGED' }));
+
+        await screen.findByRole('alert');
+        expect(rerun).not.toHaveBeenCalled();
+      });
+
+      // The entry is filed under the old name, while the tabs followed the rename to the new one.
+      it('under both names of a rename', async () => {
+        await revert(
+          { ...REVERSIBLE, op: 'collectionRename', summary: { op: 'collectionRename', fromName: 'orders', toName: 'orders_old' } },
+          landed,
+        );
+
+        await waitFor(() => expect(rerun).toHaveBeenCalledTimes(2));
+        expect(rerun.mock.calls.map(([t]) => t.collection)).toEqual(['orders', 'orders_old']);
+      });
     });
 
     it('explains a refused Revert in words', async () => {

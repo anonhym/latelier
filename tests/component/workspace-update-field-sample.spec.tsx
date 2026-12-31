@@ -295,6 +295,22 @@ describe('Quick Edit re-runs the tab it edited', () => {
     await waitFor(() => expect(collectionsQueried(find)).toEqual(['orders']));
   });
 
+  it('its Undo that loses its connection re-runs every tab on the collection, drops the sample and can be tried again', async () => {
+    const { find, undo, landWrite } = await startEditOnOrders(true);
+    await landWrite();
+    undo.mockRejectedValueOnce({ code: 'NETWORK', message: 'connection closed' });
+    vi.mocked(invalidateSampleSchemaCache).mockClear();
+    find.mockClear();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+
+    expect(await screen.findByText('connection closed')).toBeTruthy();
+    await waitFor(() => expect(collectionsQueried(find)).toEqual(['orders', 'orders']));
+    expect(invalidateSampleSchemaCache).toHaveBeenCalledExactlyOnceWith('c1', 'shop', 'orders');
+    expect(latestUndo({ connectionId: 'c1', dbName: 'shop', collection: 'orders' })?.auditId).toBe('a1');
+    act(() => clearUndoStore());
+  });
+
   // An import's Undo has no tab list at hand; the page registers how to re-run
   // every open tab on a collection, and only those.
   it('the page re-runs every open tab on a collection when an undo asks it to', async () => {
