@@ -397,7 +397,7 @@ export interface IpcApi {
     /**
      * Sharing runs main's privilege check and its dialog. `shared` is the
      * value now in force (a cancelled dialog, or a Connection that is not
-     * open, leaves it `false`); `privilege` is what the check concluded.
+     * open, leaves it as it was); `privilege` is what the check concluded.
      */
     setShared: (input: { connectionId: string; shared: boolean }) => Promise<{ shared: boolean; privilege?: PrivilegeResult }>;
     revokeToken: (input: { id: string }) => Promise<{ ok: true }>;
