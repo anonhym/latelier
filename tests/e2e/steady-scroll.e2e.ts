@@ -160,3 +160,18 @@ test('Navigator: a steady scroll through 300 databases reaches the last one', as
     });
   });
 });
+
+test('JSON card controls: tabbing to a button opens its tooltip', async () => {
+  await withLongPage('JSON', async (win, list) => {
+    await list.focus();
+    // By text: the tooltip being left is still fading out as the next one opens.
+    const tip = (text: string) => win.getByRole('tooltip').getByText(text, { exact: true });
+    await win.keyboard.press('Tab');
+    await expect(tip('Select document 0')).toBeVisible();
+    await win.keyboard.press('Tab');
+    await expect(win.getByRole('button', { name: 'Copy JSON for document 0', exact: true })).toBeFocused();
+    await expect(tip('Copy JSON')).toBeVisible();
+    await win.keyboard.press('Escape');
+    await expect(tip('Copy JSON')).toBeHidden();
+  });
+});
