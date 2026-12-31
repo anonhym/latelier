@@ -9,6 +9,9 @@ import {
   parseChipText,
   valueFromChips,
   condTypeWarning,
+  VAL_TYPES,
+  valTypePatch,
+  condValueKind,
 } from '../../src/pages/Workspace/condValue';
 import { summarizeSchema } from '../../src/pages/Workspace/schemaSummary';
 import { coerceArrayElementWire } from '../../src/pages/Workspace/filterTree';
@@ -297,5 +300,42 @@ describe('condTypeWarning', () => {
 
   it('looks the field up by its trimmed name', () => {
     expect(condTypeWarning(entries, cond(' status ', '$eq', 'number', '5'))?.field).toBe('status');
+  });
+});
+
+describe('the value type menu', () => {
+  it('lists every type in menu order', () => {
+    expect(VAL_TYPES).toEqual([
+      'string',
+      'number',
+      'long',
+      'decimal',
+      'boolean',
+      'date',
+      'null',
+      'regex',
+      'objectid',
+      'array',
+    ]);
+  });
+
+  it('keeps an operator the new type offers, else takes the new type\'s first', () => {
+    const node: CondNode = { kind: 'cond', field: 'a', op: '$gt', valType: 'string', value: '' };
+    expect(valTypePatch(node, 'number')).toEqual({ valType: 'number', op: '$gt' });
+    expect(valTypePatch(node, 'regex')).toEqual({ valType: 'regex', op: '$regex' });
+    expect(valTypePatch(node, 'array')).toEqual({ valType: 'array', op: '$in' });
+  });
+});
+
+describe('condValueKind', () => {
+  it.each([
+    ['$exists', 'string', 'exists'],
+    ['$exists', 'null', 'exists'],
+    ['$eq', 'null', 'none'],
+    ['$eq', 'boolean', 'boolean'],
+    ['$type', 'boolean', 'box'],
+    ['$eq', 'string', 'box'],
+  ] as const)('%s on a %s row is %s', (op, valType, kind) => {
+    expect(condValueKind({ op, valType })).toBe(kind);
   });
 });

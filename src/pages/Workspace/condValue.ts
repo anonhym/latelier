@@ -207,6 +207,8 @@ export const VAL_TYPES: ValType[] = [
  */
 export function valTypePatch(node: CondNode, valType: ValType): Partial<CondNode> {
   const nextOps = FIELD_OPS[valType] ?? FIELD_OPS.string;
+  // Stryker disable next-line StringLiteral: every FIELD_OPS list is non-empty,
+  // so `nextOps[0]` is always set and this `?? '$eq'` is unreachable.
   const op = (nextOps as readonly string[]).includes(node.op) ? node.op : (nextOps[0] ?? '$eq');
   return { valType, op };
 }

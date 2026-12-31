@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, beforeEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -87,7 +87,12 @@ describe.runIf(posix)('ensureOwnedPrivateDir', () => {
     fs.mkdirSync(dir);
     fs.chmodSync(dir, 0o755);
     const ops: OwnedDirOps = { ...fs, fchmodSync: () => undefined };
-    expect(() => ensureOwnedPrivateDir(dir, uid, ops)).toThrow(/mode could not be set/);
+    expect(() => ensureOwnedPrivateDir(dir, uid, ops)).toThrow(
+      expect.objectContaining({
+        message: expect.stringContaining('mode could not be set') as string,
+        details: { dir, mode: 0o755 },
+      }),
+    );
   });
 
   it('refuses when the path is swapped between the check and the open', () => {
@@ -125,7 +130,12 @@ describe.runIf(posix)('ensureOwnedPrivateDir', () => {
         throw Object.assign(new Error('boom'), { code: 'ELOOP' });
       },
     };
-    expect(() => ensureOwnedPrivateDir(dir, uid, ops)).toThrow(/could not be opened/);
+    expect(() => ensureOwnedPrivateDir(dir, uid, ops)).toThrow(
+      expect.objectContaining({
+        message: expect.stringContaining('could not be opened') as string,
+        details: { dir, errCode: 'ELOOP' },
+      }),
+    );
   });
 
   it('rethrows a mkdir failure other than "exists"', () => {
@@ -136,6 +146,49 @@ describe.runIf(posix)('ensureOwnedPrivateDir', () => {
       },
     };
     expect(() => ensureOwnedPrivateDir(path.join(root, 'x'), uid, ops)).toThrow(/denied/);
+  });
+
+  it('asks for mode 0700 when it creates, and does not chmod a directory already at 0700', () => {
+    const dir = path.join(root, 'spy');
+    const ops: OwnedDirOps = { ...fs, mkdirSync: vi.fn(fs.mkdirSync), fchmodSync: vi.fn(fs.fchmodSync) };
+    ensureOwnedPrivateDir(dir, uid, ops);
+    expect(ops.mkdirSync).toHaveBeenCalledWith(dir, { mode: 0o700 });
+    expect(ops.fchmodSync).not.toHaveBeenCalled();
+  });
+
+  // `lstatSync` answers for a real directory, then something else sits at the
+  // path by the time it is opened.
+  const swappedAfterLstat = (): OwnedDirOps => {
+    const before = path.join(root, 'before');
+    fs.mkdirSync(before, { mode: 0o700 });
+    return { ...fs, lstatSync: () => fs.lstatSync(before), mkdirSync: () => undefined };
+  };
+
+  it('does not follow a link swapped in between the check and the open', () => {
+    const target = path.join(root, 'target');
+    fs.mkdirSync(target, { mode: 0o700 });
+    const link = path.join(root, 'link');
+    fs.symlinkSync(target, link);
+    expect(() => ensureOwnedPrivateDir(link, uid, swappedAfterLstat())).toThrow(/could not be opened/);
+  });
+
+  it('does not open a file swapped in between the check and the open', () => {
+    const file = path.join(root, 'file');
+    fs.writeFileSync(file, '');
+    expect(() => ensureOwnedPrivateDir(file, uid, swappedAfterLstat())).toThrow(/could not be opened/);
+  });
+
+  it('refuses the same inode number on another device', () => {
+    const dir = path.join(root, 'dev');
+    fs.mkdirSync(dir, { mode: 0o700 });
+    const ops: OwnedDirOps = {
+      ...fs,
+      fstatSync: (fd) => {
+        const st = fs.fstatSync(fd);
+        return Object.assign(Object.create(Object.getPrototypeOf(st) as object), st, { dev: st.dev + 1 }) as fs.Stats;
+      },
+    };
+    expect(() => ensureOwnedPrivateDir(dir, uid, ops)).toThrow(/changed while it was checked/);
   });
 
   it('closes the descriptor on success and on refusal', () => {

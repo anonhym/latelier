@@ -7,6 +7,7 @@ describe('toggleRegexOption', () => {
     expect(toggleRegexOption('x', 'i')).toBe('ix');
     expect(toggleRegexOption('ims', 'm')).toBe('is');
     expect(toggleRegexOption('i', 'i')).toBe('');
+    expect(toggleRegexOption('imx', 'm')).toBe('ix');
   });
 });
 
@@ -15,6 +16,7 @@ describe('regexOptionsText', () => {
     expect(regexOptionsText('')).toBeNull();
     expect(regexOptionsText('i')).toBe('Ignore case');
     expect(regexOptionsText('im')).toBe('Ignore case, match each line');
+    expect(regexOptionsText('imsx')).toBe('Ignore case, match each line, dot matches newline, ignore whitespace');
   });
   it('says nothing about letters a row does not hold', () => {
     expect(regexOptionsText('u')).toBeNull();
