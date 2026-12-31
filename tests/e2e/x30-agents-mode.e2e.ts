@@ -320,5 +320,10 @@ test('All activity: Tab brings a scrolled-out active call back and enters its bu
     const button = row.getByRole('button', { name: /tabber/ });
     await expect(button).toBeFocused();
     await expect(button).toBeInViewport({ ratio: 1 });
+
+    // #1134 — scrolled out again from under its own button: the grid keeps focus.
+    await win.mouse.wheel(0, 20_000);
+    await expect(row).toHaveCount(0);
+    await expect(grid).toBeFocused();
   });
 });
