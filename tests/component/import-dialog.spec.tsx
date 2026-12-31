@@ -370,6 +370,21 @@ describe('ImportDialog — field-suggestion sample', () => {
     expect(invalidate).not.toHaveBeenCalled();
   });
 
+  // A lost connection with no acknowledged batch carries no count, yet the
+  // batch in flight may have landed.
+  it('treats a lost connection with no count as possibly partial', async () => {
+    const ns = { connectionId: 'c1', dbName: 'shop', collection: 'people' };
+    recordUndo(ns, { auditId: 'older', label: 'Undo: field updated', onUndone: () => {} });
+    mockApi({ fail: { code: 'NETWORK', message: 'connection closed' } });
+    const { onPartialImport } = renderDialog();
+    choose();
+    expect((await screen.findByRole('alert')).textContent).toMatch(/connection closed/);
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith('c1', 'shop', 'people');
+    expect(latestUndo(ns)).toBeUndefined();
+    expect(onPartialImport).toHaveBeenCalledTimes(1);
+    clearUndoStore();
+  });
+
   it('is kept when the picker is cancelled', async () => {
     const { pickFile } = mockApi({ path: null });
     renderDialog();

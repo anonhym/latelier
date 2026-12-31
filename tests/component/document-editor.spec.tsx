@@ -1372,6 +1372,39 @@ describe('DocumentEditor — insert mode — creating a document', () => {
     expect(onPartialInsert).toHaveBeenCalledTimes(1);
     expect(insertEditor()).toBeTruthy();
   });
+
+  const failWith = (code: string, message: string) => async () => {
+    throw Object.assign(new Error(message), { code });
+  };
+
+  // No count does not mean nothing landed: the batch in flight may have.
+  it('on a lost connection with no count, fires onPartialInsert and keeps the editor open', async () => {
+    const { onClose, onInserted, onPartialInsert } = setupInsert({
+      insertMany: vi.fn<IpcApi['doc']['insertMany']>(failWith('NETWORK', 'connection closed')),
+    });
+    fireEvent.click(insertViewSwitch('JSON'));
+    fireEvent.change(insertJsonBox(), { target: { value: '[{"a":1},{"b":2}]' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Insert 2 documents' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('connection closed');
+    expect(alert.textContent).not.toContain('documents inserted');
+    expect(onPartialInsert).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onInserted).not.toHaveBeenCalled();
+  });
+
+  it('on a refused array with no count, does not fire onPartialInsert', async () => {
+    const { onPartialInsert } = setupInsert({
+      insertMany: vi.fn<IpcApi['doc']['insertMany']>(failWith('VALIDATION', 'refused')),
+    });
+    fireEvent.click(insertViewSwitch('JSON'));
+    fireEvent.change(insertJsonBox(), { target: { value: '[{"a":1},{"b":2}]' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Insert 2 documents' }));
+
+    await screen.findByRole('alert');
+    expect(onPartialInsert).not.toHaveBeenCalled();
+  });
 });
 
 // W18 §8 — Quick Edit's "open the editor on that field": the editor scrolls
