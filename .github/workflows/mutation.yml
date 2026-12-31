@@ -1,0 +1,78 @@
+name: Mutation tests
+
+# The mutation gate (`npm run test:mutation`). A pull request answers for the
+# modules it touches, which is minutes; the whole list is about an hour on one
+# runner, so it runs weekly here instead, split four ways. The weekly run
+# catches what a scoped run cannot see: a dependency or shared-helper change
+# that weakens the tests of a module nobody edited.
+on:
+  # Same reasoning as ci.yml: only PRs into main, and no docs-only change.
+  pull_request:
+    branches: [main]
+    paths:
+      - '**'
+      - '!**.md'
+  schedule:
+    - cron: '23 6 * * 1'
+  # A full run on demand, for example before a release.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutation:
+    name: Mutation tests (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    # A quarter of the full list, with room for a slow runner.
+    timeout-minutes: 60
+    strategy:
+      # One shard's survivors say nothing about another's.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The selection needs the merge base with the target branch.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      # Prints the selection. `none=true` skips the install when this shard has
+      # nothing to do, which is most pull requests.
+      - name: Select modules
+        id: select
+        env:
+          SCOPE: ${{ github.event_name == 'pull_request' && '--base=origin/main' || '--all' }}
+        run: |
+          set -o pipefail
+          node scripts/run-mutation.mjs "$SCOPE" --shard=${{ matrix.shard }}/4 --list | tee selection.txt
+          echo "scope=$SCOPE" >> "$GITHUB_OUTPUT"
+          if grep -q 'takes 0$' selection.txt; then echo "none=true" >> "$GITHUB_OUTPUT"; fi
+          rm selection.txt
+
+      # See ci.yml for why this is `npm ci --ignore-scripts`.
+      - name: Install dependencies
+        if: steps.select.outputs.none != 'true'
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Run Stryker
+        if: steps.select.outputs.none != 'true'
+        run: npm run test:mutation -- ${{ steps.select.outputs.scope }} --shard=${{ matrix.shard }}/4
+
+      - name: Upload the reports
+        if: always() && steps.select.outputs.none != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.shard }}
+          path: reports/mutation/
+          if-no-files-found: ignore
+          retention-days: 7

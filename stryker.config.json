@@ -6,6 +6,9 @@
     "configFile": "vitest.stryker.config.ts"
   },
   "reporters": ["html", "clear-text", "progress"],
+  "clearTextReporter": {
+    "reportTests": false
+  },
   "ignorePatterns": ["release"],
   "coverageAnalysis": "perTest",
   "thresholds": {
@@ -14,6 +17,7 @@
     "break": 90
   },
   "mutate": [
+    "scripts/mutation-scope.mjs",
     "electron/db/migrationSafety.ts",
     "src/features/agents/agentsPage.ts",
     "src/features/agents/scrollRestore.ts",
