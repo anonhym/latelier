@@ -10,8 +10,13 @@ import { ImportService } from '../../electron/mongo/ImportService';
 import { IndexService } from '../../electron/mongo/IndexService';
 import { MongoPool } from '../../electron/mongo/MongoPool';
 import { QueryService } from '../../electron/mongo/QueryService';
+import { AuditRepo } from '../../electron/db/repositories/AuditRepo';
 import type { SecretsVault } from '../../electron/secrets/SecretsVault';
+import { AuditService } from '../../electron/services/AuditService';
 import type { RecentQueryService } from '../../electron/services/RecentQueryService';
+import { UndoStore } from '../../electron/services/UndoStore';
+import { IPC_CHANNELS } from '../../shared/ipc';
+import { createTempCipher, createTempDb, type TempDb } from '../helpers/db';
 import { makeConnection, makeReader, uriToHostPort } from '../helpers/mongo';
 import { startMongoMemoryServer } from '../helpers/startMongoMemoryServer';
 
@@ -168,5 +173,75 @@ describe('operations slower than the Socket timeout', () => {
     await seed(1);
     await holdBack('findAndModify');
     expect(await docs.deleteOne({ ...target, filterJson: '{"n":0}' })).toMatchObject({ deletedCount: 1 });
+  });
+
+  // An Undo reported as failed is not marked undone, so the user is offered it again.
+  describe('Undo', () => {
+    let tmp: TempDb;
+    let audit: AuditService;
+
+    beforeEach(() => {
+      tmp = createTempDb();
+      const now = new Date().toISOString();
+      tmp.db
+        .prepare(
+          `INSERT INTO connections (id, name, connection_type, host, port, auth_mech, created_at, updated_at)
+           VALUES (?, 'short', 'standard', 'localhost', 27017, 'none', ?, ?)`,
+        )
+        .run(target.connectionId, now, now);
+      audit = new AuditService(new AuditRepo(tmp.db, createTempCipher()), pool, new UndoStore());
+    });
+
+    afterEach(() => {
+      tmp.cleanup();
+    });
+
+    /** Records `result` as the router does, then undoes it with `command` held back. */
+    async function undoHoldingBack(command: string, channel: string, input: object, result: object) {
+      const entryId = audit.record(channel, input, { ok: true, data: result }, Date.now(), 1);
+      await holdBack(command);
+      const undone = await audit.undo({ entryId: entryId! });
+      expect(audit.list({ connectionId: target.connectionId })[0]!.undoneAt).toBeDefined();
+      return undone;
+    }
+
+    it('of deleteOne reports the document it put back', async () => {
+      await seed(1);
+      const input = { ...target, filterJson: '{"n":0}' };
+      const result = await docs.deleteOne(input);
+      expect(await undoHoldingBack('insert', IPC_CHANNELS.docDeleteOne, input, result)).toEqual({ restored: 1, skipped: 0 });
+      expect(await items().countDocuments({ n: 0 })).toBe(1);
+    });
+
+    it('of updateOne reports the document it restored', async () => {
+      await seed(1);
+      const input = { ...target, filterJson: '{"n":0}', updateJson: '{"$set":{"done":true}}' };
+      const result = await docs.updateOne(input);
+      expect(await undoHoldingBack('update', IPC_CHANNELS.docUpdateOne, input, result)).toEqual({ restored: 1, skipped: 0 });
+      expect(await items().countDocuments({ done: true })).toBe(0);
+    });
+
+    it('of insertMany reports the documents it removed', async () => {
+      const input = { ...target, docsJson: '[{"n":1},{"n":2}]' };
+      const result = await docs.insertMany(input);
+      expect(await undoHoldingBack('delete', IPC_CHANNELS.docInsertMany, input, result)).toEqual({ restored: 2, skipped: 0 });
+      expect(await items().countDocuments({})).toBe(0);
+    });
+
+    it('of deleteMany reports the documents it put back', async () => {
+      await seed(2);
+      const input = { ...target, filterJson: '{}' };
+      const { confirmToken } = await docs.confirmDeleteMany(input);
+      const result = await docs.deleteMany({ ...input, confirmToken });
+      expect(await undoHoldingBack('insert', IPC_CHANNELS.docDeleteMany, input, result)).toEqual({ restored: 2, skipped: 0 });
+      expect(await items().countDocuments({})).toBe(2);
+    });
+
+    it('of a collection rename reports that the old name is back', async () => {
+      const input = { ...target, newName: 'renamed' };
+      const result = await new CollectionAdminService(pool).rename(input);
+      expect(await undoHoldingBack('renameCollection', IPC_CHANNELS.collectionRename, input, result)).toEqual({ restored: 1, skipped: 0 });
+      expect(await admin.db(dbName).listCollections({ name: collection }).toArray()).toHaveLength(1);
+    });
   });
 });

@@ -533,8 +533,8 @@ limit plus 5 s, or the Connection's own value when that is longer. A Connection 
 of 0, which the driver reads as no timeout, stays 0. The Connection's setting itself is
 never changed, so it still decides for every call that does not pass these options.
 
-- **Writes.** Every `DocumentService` write, an import's inserts, an index build, and
-  dropping a collection or a database.
+- **Writes.** Every `DocumentService` write, every write Undo makes, an import's
+  inserts, an index build, and dropping a collection or a database.
 - **`query:export`.** It reads many batches, and the driver gives a per-call
   `socketTimeoutMS` to a cursor's first batch only. The export also sets it on the
   cursor's internal options, from which the driver builds each `getMore`. That relies on
