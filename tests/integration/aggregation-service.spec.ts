@@ -1379,7 +1379,7 @@ describe('AggregationService.runningCount', () => {
       if (outcome === 'reject') throw new Error('boom');
       return [];
     };
-    const coll = { aggregate: () => ({ toArray }) };
+    const coll = { aggregate: () => ({ toArray, cursorOptions: {} }) };
     const pool = {
       isReadOnly: () => false,
       readDb: async () => ({ client: { options: {} }, collection: () => coll }),

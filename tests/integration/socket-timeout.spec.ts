@@ -5,6 +5,7 @@ import path from 'node:path';
 import { inspect } from 'node:util';
 import { MongoClient } from 'mongodb';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
+import { AggregationService } from '../../electron/mongo/AggregationService';
 import { CollectionAdminService } from '../../electron/mongo/CollectionAdminService';
 import { DocumentService } from '../../electron/mongo/DocumentService';
 import { ImportService } from '../../electron/mongo/ImportService';
@@ -123,6 +124,67 @@ describe('operations slower than the Socket timeout', () => {
     );
     expect(result).toMatchObject({ written: 111, truncated: false });
     expect((await fs.readFile(file, 'utf8')).trimEnd().split('\n')).toHaveLength(111);
+  });
+
+  // A page is asked for in one batch, but the server never puts more than 16 MB in
+  // a reply: of seven 4 MB documents, those from `n: 4` on come by a getMore.
+  describe('a page too large for one batch', () => {
+    const recent = {
+      recordFind: async () => {},
+      recordAggregation: async () => {},
+    } as unknown as RecentQueryService;
+    /** Lets every document through, and sleeps `ms[n]` on the way. */
+    const slowAt = (ms: Record<number, number>): string =>
+      JSON.stringify({
+        $expr: {
+          $function: {
+            body: `function(n) { sleep(${JSON.stringify(ms)}[n] || 0); return true; }`,
+            args: ['$n'],
+            lang: 'js',
+          },
+        },
+      });
+    const find = (filter: string, limitMs: number) =>
+      new QueryService(pool, recent, undefined, undefined, { queryTimeoutMs: () => limitMs }).find({
+        ...target,
+        filter,
+        limit: 50,
+        skip: 0,
+      });
+    const aggregate = (body: string, limitMs: number) =>
+      new AggregationService(pool, recent, undefined, () => limitMs).run({
+        ...target,
+        stages: [{ id: 1, op: '$match', body, enabled: true }],
+      });
+
+    beforeEach(async () => {
+      const pad = 'x'.repeat(4 * 1024 * 1024);
+      await items().insertMany(Array.from({ length: 7 }, (_, n) => ({ n, pad })));
+    });
+
+    it('a find whose second batch is slow returns its whole page', async () => {
+      const { documentsJson } = await find(slowAt({ 4: BLOCK_MS }), 20_000);
+      expect(JSON.parse(documentsJson)).toHaveLength(7);
+    });
+
+    it('an aggregation whose second batch is slow returns every row and sample', async () => {
+      const res = await aggregate(slowAt({ 4: BLOCK_MS }), 20_000);
+      expect(JSON.parse(res.rowsJson)).toHaveLength(7);
+      // Five samples are too large for one batch as well.
+      expect(res.stageCounts).toEqual({ 1: 7 });
+      expect(res.stageSamples[1]).toHaveLength(5);
+    }, 40_000);
+
+    // 1.5 s in the first batch and 3 s in the second: each is inside the limit,
+    // and only the two together pass it.
+    it.each([
+      ['find', find],
+      ['aggregation', aggregate],
+    ])('the limit covers all the batches of a slow %s', async (_kind, read) => {
+      await expect(read(slowAt({ 0: 1_500, 4: 1_000, 5: 1_000, 6: 1_000 }), 3_500)).rejects.toMatchObject({
+        code: 'TIMEOUT',
+      });
+    }, 40_000);
   });
 
   it('createIndex reports the index it built', async () => {

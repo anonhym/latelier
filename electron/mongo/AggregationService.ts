@@ -17,6 +17,7 @@ import {
   SystemError,
   ValidationError,
 } from '../errors.ts';
+import { boundEveryBatch } from './cursorBounds.ts';
 import { assertExplainFinished, classifyMongoOpError } from './errors.ts';
 import type { MongoPool, WriteGrant } from './MongoPool.ts';
 import { logRecentWriteFailure, type RecentQueryService } from '../services/RecentQueryService.ts';
@@ -193,11 +194,12 @@ export class AggregationService {
           ...EXACT_BSON,
           allowDiskUse: true,
           ...bounds,
-          // One batch: the longer socket wait does not reach a second one. One more
+          // One round trip, unless the rows pass the server's 16 MB reply size. One more
           // than the rows asked for, because a batch that fills leaves the cursor open.
           batchSize: limit + 2,
           signal: controller.signal,
         });
+        boundEveryBatch(cursor, bounds);
         const [rawRows, instrumented] = await Promise.all([
           cursor.toArray(),
           this.instrument(coll, enabled, bounds, controller.signal),
@@ -657,14 +659,13 @@ export class AggregationService {
         stageCounts[stage.id] = 0;
       }
       try {
-        const sampleDocs = await coll
-          .aggregate([...cumulative, { $limit: SAMPLE_PER_STAGE }], {
-            ...EXACT_BSON,
-            allowDiskUse: true,
-            ...bounds,
-            signal,
-          })
-          .toArray();
+        const sampleCursor = coll.aggregate([...cumulative, { $limit: SAMPLE_PER_STAGE }], {
+          ...EXACT_BSON,
+          allowDiskUse: true,
+          ...bounds,
+          signal,
+        });
+        const sampleDocs = await boundEveryBatch(sampleCursor, bounds).toArray();
         stageSamples[stage.id] = ejsonEncodeArray(sampleDocs, false);
       } catch {
         stageSamples[stage.id] = [];

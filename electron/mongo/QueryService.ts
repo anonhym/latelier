@@ -183,24 +183,24 @@ export class QueryService {
     const t0 = Date.now();
 
     try {
-      const found = await coll
-        // Exact, because the Document Editor saves what this returns: a Long
-        // or a whole Double promoted to a JS number would read as an Int32, and
-        // writing an array back whole would store its untouched numbers as one.
-        .find(filter, {
-          ...EXACT_BSON,
-          ...options,
-          sort,
-          projection,
-          // One document past the page tells a full last page from a cut one.
-          limit: limit + 1,
-          skip: input.skip,
-          signal: ctrl.signal,
-          ...queryBounds(maxTimeMS, db.client.options.socketTimeoutMS),
-          // One batch: the longer socket wait does not reach a second one.
-          batchSize: limit + 1,
-        })
-        .toArray();
+      const bounds = queryBounds(maxTimeMS, db.client.options.socketTimeoutMS);
+      // Exact, because the Document Editor saves what this returns: a Long
+      // or a whole Double promoted to a JS number would read as an Int32, and
+      // writing an array back whole would store its untouched numbers as one.
+      const cursor = coll.find(filter, {
+        ...EXACT_BSON,
+        ...options,
+        sort,
+        projection,
+        // One document past the page tells a full last page from a cut one.
+        limit: limit + 1,
+        skip: input.skip,
+        signal: ctrl.signal,
+        ...bounds,
+        // One round trip, unless the page passes the server's 16 MB reply size.
+        batchSize: limit + 1,
+      });
+      const found = await boundEveryBatch(cursor, bounds).toArray();
       const durationMs = Date.now() - t0;
       const docs = found.slice(0, limit);
       const documentsJson = ejsonEncodeArrayJson(docs, {
