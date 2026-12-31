@@ -19,7 +19,7 @@ import { classifyMongoOpError } from '../mongo/errors.ts';
 import { ejsonEncode, parseEjsonField } from '../mongo/ejson.ts';
 import type { MongoPool } from '../mongo/MongoPool.ts';
 import { matchKey, pairInSourceOrder, valuesAtPath } from './referencePairing.ts';
-import { EXACT_BSON } from '../mongo/undo.ts';
+import { EXACT_BSON } from '../mongo/storedDocument.ts';
 import { PROBE_TIMEOUT_MS, QUERY_TIMEOUT_MS, STATS_TIMEOUT_MS } from '../mongo/timeouts.ts';
 import { ownSet } from '../ownProperty.ts';
 import type {

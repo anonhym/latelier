@@ -1,3 +1,5 @@
+import { captureSize, type UndoCapture } from '../mongo/undo.ts';
+
 /** Newest entries kept per Connection — the allowance the on-disk sweep used to enforce. */
 export const UNDO_ENTRIES_PER_CONNECTION = 200;
 /** Total Pre-image bytes held across every Connection. */
@@ -5,7 +7,7 @@ export const UNDO_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 
 interface Held {
   connectionId: string;
-  json: string;
+  capture: UndoCapture;
   bytes: number;
 }
 
@@ -26,10 +28,10 @@ export class UndoStore {
     this.maxBytes = limits.maxBytes ?? UNDO_MAX_TOTAL_BYTES;
   }
 
-  put(id: string, connectionId: string, json: string): void {
+  put(id: string, connectionId: string, capture: UndoCapture): void {
     this.delete(id);
-    const bytes = Buffer.byteLength(json, 'utf8');
-    this.entries.set(id, { connectionId, json, bytes });
+    const bytes = captureSize(capture);
+    this.entries.set(id, { connectionId, capture, bytes });
     this.totalBytes += bytes;
     let held = 0;
     for (const e of this.entries.values()) if (e.connectionId === connectionId) held++;
@@ -48,8 +50,8 @@ export class UndoStore {
     }
   }
 
-  get(id: string): string | undefined {
-    return this.entries.get(id)?.json;
+  get(id: string): UndoCapture | undefined {
+    return this.entries.get(id)?.capture;
   }
 
   has(id: string): boolean {

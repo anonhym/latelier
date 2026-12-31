@@ -392,7 +392,7 @@ describe('operations slower than the Socket timeout', () => {
       // Twice, because the driver retries a read once.
       await holdBack('find', { times: 2 });
       const result = await docs.updateOne({ ...manyInput, filterJson: '{"n":0}' });
-      expect(undoCaptureOf(result)).toMatchObject({ preImage: { _id: expect.anything() } });
+      expect(undoCaptureOf(result)).toMatchObject({ preImage: expect.any(Uint8Array), postImage: expect.any(Uint8Array) });
     });
 
     it("deleteMany's Pre-images", async () => {

@@ -32,7 +32,7 @@ import type { AgentProposalRepo, StoredProposal } from '../db/repositories/Agent
 import { ConflictError, NotFoundError, ValidationError } from '../errors.ts';
 import type { Logger } from '../log.ts';
 import { classifyMongoOpError } from '../mongo/errors.ts';
-import { EXACT_BSON } from '../mongo/undo.ts';
+import { EXACT_BSON } from '../mongo/storedDocument.ts';
 import { valuesAtPath } from './referencePairing.ts';
 import type { AppStateService } from './AppStateService.ts';
 

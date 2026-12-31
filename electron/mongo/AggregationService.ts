@@ -24,7 +24,7 @@ import { logRecentWriteFailure, type RecentQueryService } from '../services/Rece
 import type { Logger } from '../log.ts';
 import { isWriteStage } from './writeStages.ts';
 import { PROBE_TIMEOUT_MS, QUERY_TIMEOUT_MS, queryBounds } from './timeouts.ts';
-import { EXACT_BSON } from './undo.ts';
+import { EXACT_BSON } from './storedDocument.ts';
 
 const COLLECTION_NAME_RE = /^[^$\0][^\0]{0,119}$/;
 const SAMPLE_PER_STAGE = 5;

@@ -31,7 +31,7 @@ import type { MongoPool } from './MongoPool.ts';
 import type { Logger } from '../log.ts';
 import { logRecentWriteFailure, type RecentQueryService } from '../services/RecentQueryService.ts';
 import { ADMIN_LONG_TIMEOUT_MS, QUERY_TIMEOUT_MS, queryBounds } from './timeouts.ts';
-import { EXACT_BSON } from './undo.ts';
+import { EXACT_BSON } from './storedDocument.ts';
 // The main process has no `src/` precedent, but `exportFormat.ts` is a pure
 // module (no React/Mantine — verified: it imports only `bson`, `utils/ejson`
 // and `views/tableColumns`'s types/`getValueAtPath`), and duplicating its CSV

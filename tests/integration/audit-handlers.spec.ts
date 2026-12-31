@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from 'vitest';
 import type { IpcMainInvokeEvent } from 'electron';
+import { serialize } from 'bson';
 import { Binary, Collection, Decimal128, Double, Int32, Long, MongoClient, ObjectId, BSONRegExp } from 'mongodb';
 import { randomUUID } from 'node:crypto';
 import { createRouter } from '../../electron/ipc/router';
@@ -23,6 +24,7 @@ import { RecentQueryRepo } from '../../electron/db/repositories/RecentQueryRepo'
 import { AuditRepo } from '../../electron/db/repositories/AuditRepo';
 import { ConnectionRepo } from '../../electron/db/repositories/ConnectionRepo';
 import { AuditService } from '../../electron/services/AuditService';
+import { attachUndo } from '../../electron/mongo/undo';
 import { UndoStore } from '../../electron/services/UndoStore';
 import { SecretsVault } from '../../electron/secrets/SecretsVault';
 import type { Logger } from '../../electron/log';
@@ -424,7 +426,7 @@ describe('audit log via the router', () => {
       seed('d', { ranAt: '2026-01-01T00:00:04.000Z' });
       seed('other', { ranAt: '2026-01-01T00:00:05.000Z', connectionId: 'c2' });
       tmp.db.prepare('UPDATE audit_log SET reversible = 1').run();
-      for (const id of ['a', 'b', 'c', 'd', 'other']) undoStore.put(id, id === 'other' ? 'c2' : 'c1', '{"preImage":1}');
+      for (const id of ['a', 'b', 'c', 'd', 'other']) undoStore.put(id, id === 'other' ? 'c2' : 'c1', { fromName: 'x', toName: 'y' });
     });
 
     it('lists one Connection newest-first', async () => {
@@ -668,7 +670,7 @@ describe('audit log via the router', () => {
         reversible: 1,
         undone_at: null,
       });
-      undoStore.put('ro-entry', 'c-ro', '{"preImage":{"_id":1}}');
+      undoStore.put('ro-entry', 'c-ro', { preImage: serialize({ _id: 1 }) });
 
       expect(await undoError('ro-entry')).toBe('READ_ONLY');
       expect(await orders().countDocuments()).toBe(0);
@@ -747,18 +749,12 @@ describe('audit log via the router', () => {
       expect(logSpy.warn).toHaveBeenCalledWith('audit.capture', expect.any(String), { message: 'read refused' });
     });
 
-    it('offers no Undo for a document whose Pre-image would not read back, and still deletes it', async () => {
-      // A UUID-subtype Binary must be 16 bytes; the server stores a short one,
-      // but the EJSON reviver refuses it, so an Undo could only ever fail.
-      await orders().insertOne({ _id: 1, bad: new Binary(Buffer.from('xyz'), Binary.SUBTYPE_UUID) });
+    it('offers no Undo for a document that cannot be written back exactly', async () => {
+      // BSON's old `undefined` type (6), which the driver reads and writes as null.
+      const result = attachUndo({ deletedCount: 1 }, { preImage: Buffer.from('0800000006760000', 'hex') });
+      const id = new AuditService(auditRepo, pool, undoStore, logSpy.log).record(IPC_CHANNELS.docDeleteOne, { ...target('orders'), filterJson: '{}' }, { ok: true, data: result }, Date.now(), 1);
 
-      const res = await ok<{ deletedCount: number; auditId?: string }>(IPC_CHANNELS.docDeleteOne, {
-        ...target('orders'),
-        filterJson: '{"_id":1}',
-      });
-
-      expect(res).toEqual({ deletedCount: 1 });
-      expect(await orders().countDocuments()).toBe(0);
+      expect(id).toBeNull();
       expect((await list())[0]).toMatchObject({ outcome: 'ok', reversible: false });
       expect(logSpy.warn).toHaveBeenCalledWith('audit.capture', expect.any(String), expect.anything());
     });

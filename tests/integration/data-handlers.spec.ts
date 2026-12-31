@@ -10,6 +10,7 @@ import { registerDataChannels } from '../../electron/ipc/handlers/data';
 import { registerAuditChannels } from '../../electron/ipc/handlers/audit';
 import { MongoPool } from '../../electron/mongo/MongoPool';
 import { ImportService } from '../../electron/mongo/ImportService';
+import { asStored } from '../../electron/mongo/storedDocument';
 import { importDigest } from '../../electron/mongo/undo';
 import { AuditRepo } from '../../electron/db/repositories/AuditRepo';
 import { AuditService } from '../../electron/services/AuditService';
@@ -420,7 +421,7 @@ describe('data:import via the router', () => {
         reversible: 1,
         undone_at: null,
       });
-      undoStore.put('ro-import', 'c-ro', JSON.stringify({ importedIds: [1], digests: [importDigest(doc)] }));
+      undoStore.put('ro-import', 'c-ro', { importedIds: [1], digests: [importDigest(asStored(doc))] });
 
       expect(await invokeUndo('ro-import')).toMatchObject({ ok: false, error: { code: 'READ_ONLY' } });
       expect(await client.db(dbName).collection('people').countDocuments()).toBe(1);

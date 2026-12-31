@@ -1,19 +1,23 @@
 import { describe, it, expect } from 'vitest';
-import { Double } from 'bson';
+import { Double, serialize, Timestamp } from 'bson';
+import { asStored } from '../../electron/mongo/storedDocument';
 import {
+  assertRestorable,
   assertUndoable,
   attachUndo,
   boundedCapture,
-  importDigest,
+  captureSize,
+  importDigest as digestOfBytes,
+  matchesDigest,
   MAX_BULK_CAPTURE_DOCS,
   MAX_BULK_CAPTURE_BYTES,
   undoCaptureOf,
+  type UndoCapture,
 } from '../../electron/mongo/undo';
 import { AppError } from '../../electron/errors';
-import { ByteCapExceededError } from '../../electron/mongo/ejson';
 import { undoFailureMessage, undoneMessage } from '../../src/utils/auditUndo';
 
-function refusal(row: { reversible: number; undone_at: string | null; undo_json: string | null }): string | null {
+function refusal(row: { reversible: number; undone_at: string | null; capture: UndoCapture | undefined }): string | null {
   try {
     assertUndoable(row);
     return null;
@@ -24,26 +28,26 @@ function refusal(row: { reversible: number; undone_at: string | null; undo_json:
 }
 
 describe('assertUndoable — refuses before anything is written', () => {
-  const held = { reversible: 1, undone_at: null, undo_json: '{"preImage":{}}' };
+  const held = { reversible: 1, undone_at: null, capture: {} };
 
   it('lets a held, unused Pre-image through', () => {
     expect(refusal(held)).toBeNull();
   });
 
   it('refuses an entry that never kept a Pre-image', () => {
-    expect(refusal({ reversible: 0, undone_at: null, undo_json: null })).toBe('AUDIT_NOT_REVERSIBLE');
+    expect(refusal({ reversible: 0, undone_at: null, capture: undefined })).toBe('AUDIT_NOT_REVERSIBLE');
   });
 
   it('refuses an entry already undone, even though its Pre-image is gone too', () => {
-    expect(refusal({ ...held, undone_at: '2026-01-01T00:00:00.000Z', undo_json: null })).toBe('AUDIT_ALREADY_UNDONE');
+    expect(refusal({ ...held, undone_at: '2026-01-01T00:00:00.000Z', capture: undefined })).toBe('AUDIT_ALREADY_UNDONE');
   });
 
   it('refuses an entry whose Pre-image was swept', () => {
-    expect(refusal({ ...held, undo_json: null })).toBe('AUDIT_UNDO_EXPIRED');
+    expect(refusal({ ...held, capture: undefined })).toBe('AUDIT_UNDO_EXPIRED');
   });
 
   it('names what happened in the message, not only the code', () => {
-    expect(() => assertUndoable({ ...held, undo_json: null })).toThrow("kept only for recent changes, and only until L'Atelier restarts");
+    expect(() => assertUndoable({ ...held, capture: undefined })).toThrow("kept only for recent changes, and only until L'Atelier restarts");
     expect(() => assertUndoable({ ...held, reversible: 0 })).toThrow('Nothing was kept');
     expect(() => assertUndoable({ ...held, undone_at: 'x' })).toThrow('already been undone');
   });
@@ -52,7 +56,7 @@ describe('assertUndoable — refuses before anything is written', () => {
 describe('attachUndo / undoCaptureOf', () => {
   it('hands back the same result object, with the capture readable beside it', () => {
     const result = { deletedCount: 1 };
-    const capture = { preImage: { _id: 1 } };
+    const capture = { preImage: serialize({ _id: 1 }) };
 
     expect(attachUndo(result, capture)).toBe(result);
     expect(undoCaptureOf(result)).toBe(capture);
@@ -68,60 +72,92 @@ describe('attachUndo / undoCaptureOf', () => {
 });
 
 describe('boundedCapture — X13 §5\'s bulk Pre-image ceiling', () => {
-  it('keeps documents at or under both ceilings', () => {
-    const docs = [{ a: 1 }, { a: 2 }];
+  const many = (n: number) => Array.from({ length: n }, () => new Uint8Array(5));
+
+  it('keeps exactly MAX_BULK_CAPTURE_DOCS documents, and refuses one more', () => {
+    const docs = many(MAX_BULK_CAPTURE_DOCS);
     expect(boundedCapture(docs)).toBe(docs);
+    expect(boundedCapture(many(MAX_BULK_CAPTURE_DOCS + 1))).toBeNull();
   });
 
-  it('keeps exactly MAX_BULK_CAPTURE_DOCS documents', () => {
-    const docs = Array.from({ length: MAX_BULK_CAPTURE_DOCS }, (_, i) => ({ i }));
+  it('keeps documents that add up to the byte ceiling, and refuses one byte more', () => {
+    const docs = [new Uint8Array(MAX_BULK_CAPTURE_BYTES - 1), new Uint8Array(1)];
     expect(boundedCapture(docs)).toBe(docs);
-  });
-
-  it('refuses one document over the doc ceiling', () => {
-    const docs = Array.from({ length: MAX_BULK_CAPTURE_DOCS + 1 }, (_, i) => ({ i }));
-    expect(boundedCapture(docs)).toBeNull();
-  });
-
-  it('passes on a failure that is not the byte ceiling, rather than reading it as one', () => {
-    const circular: Record<string, unknown> = { a: 1 };
-    circular.self = circular;
-    expect(() => boundedCapture([circular])).toThrow();
-    expect(() => boundedCapture([circular])).not.toThrow(ByteCapExceededError);
-  });
-
-  it('refuses documents whose encoded size is over the byte ceiling', () => {
-    const docs = [{ blob: 'x'.repeat(MAX_BULK_CAPTURE_BYTES) }];
-    expect(boundedCapture(docs)).toBeNull();
-  });
-
-  it('keeps documents right at the byte ceiling', () => {
-    // ejsonEncodeArrayJson's own accounting (brackets/commas/quotes), not a
-    // guess: this is the largest single string field that keeps the
-    // encoded array at or under MAX_BULK_CAPTURE_BYTES.
-    const overhead = '[{"blob":""}]'.length;
-    const docs = [{ blob: 'x'.repeat(MAX_BULK_CAPTURE_BYTES - overhead) }];
-    expect(boundedCapture(docs)).toBe(docs);
+    expect(boundedCapture([...docs, new Uint8Array(1)])).toBeNull();
   });
 });
 
-describe('importDigest — the _id-first normalization import undo relies on', () => {
+describe('captureSize — what an entry counts for in the store', () => {
+  it('grows by exactly the length of every image it holds', () => {
+    const [a, b, c, d, e] = [10, 20, 30, 40, 50].map((n) => new Uint8Array(n));
+    const empty = captureSize({});
+    expect(empty).toBeLessThan(100);
+    expect(captureSize({ preImage: a, postImage: b, preImages: [c!], postImages: [d!], insertedDocs: [e!, a!] }) - empty).toBe(160);
+  });
+
+  it('counts the ids, digests and names', () => {
+    const empty = captureSize({});
+    expect(captureSize({ importedIds: ['x'.repeat(500)] }) - empty).toBeGreaterThanOrEqual(500);
+    expect(captureSize({ digests: ['x'.repeat(500)] }) - empty).toBeGreaterThanOrEqual(500);
+    expect(captureSize({ fromName: 'x'.repeat(500) }) - empty).toBe(500);
+    expect(captureSize({ toName: 'x'.repeat(500) }) - empty).toBe(500);
+  });
+});
+
+describe('assertRestorable', () => {
+  // BSON's old `undefined` type, which nothing the driver writes can produce.
+  const bad = Buffer.from('0800000006760000', 'hex');
+  const good = serialize({ _id: 1 });
+
+  it('lets a capture through when every image can be written back', () => {
+    expect(() => assertRestorable({ preImage: good, postImages: [good] })).not.toThrow();
+    expect(() => assertRestorable({ fromName: 'a', toName: 'b' })).not.toThrow();
+  });
+
+  it.each<UndoCapture>([
+    { preImage: bad },
+    { postImage: bad },
+    { preImages: [good, bad] },
+    { postImages: [bad] },
+    { insertedDocs: [bad] },
+  ])('refuses %j', (capture) => {
+    expect(() => assertRestorable(capture)).toThrow('cannot be written back exactly');
+  });
+});
+
+describe('importDigest — what import undo compares a landed document with', () => {
+  const importDigest = (doc: object) => digestOfBytes(asStored(doc));
+
   it('is the same whether _id is written first (server order) or last (driver-appended)', () => {
-    const idFirst = { _id: 1, name: 'alpha' };
-    const idLast = { name: 'alpha', _id: 1 };
-    expect(importDigest(idFirst)).toBe(importDigest(idLast));
+    expect(importDigest({ _id: 1, name: 'alpha' })).toBe(importDigest({ name: 'alpha', _id: 1 }));
   });
 
   it('changes when a field value changes', () => {
     expect(importDigest({ _id: 1, name: 'alpha' })).not.toBe(importDigest({ _id: 1, name: 'beta' }));
   });
 
-  it('is order-sensitive beyond _id — canonical EJSON, not a value-set compare', () => {
+  it('is order-sensitive beyond _id', () => {
     expect(importDigest({ _id: 1, a: 1, b: 2 })).not.toBe(importDigest({ _id: 1, b: 2, a: 1 }));
   });
 
   it('hashes the stored form: a parsed integer past int32 matches the double the server reads back', () => {
     expect(importDigest({ _id: 1, at: 1700000000000 })).toBe(importDigest({ _id: 1, at: new Double(1700000000000) }));
+  });
+
+  it('matches the same bytes and no others', () => {
+    const digest = importDigest({ _id: 1, a: 1 });
+    expect(matchesDigest(asStored({ _id: 1, a: 1 }), digest)).toBe(true);
+    expect(matchesDigest(asStored({ _id: 1, a: 2 }), digest)).toBe(false);
+  });
+
+  it('leaves out only a timestamp the server filled in', () => {
+    const at = (t: number) => new Timestamp({ t, i: 1 });
+    const empty = new Timestamp({ t: 0, i: 0 });
+    const digest = importDigest({ _id: 1, at: empty, n: 1 });
+    expect(matchesDigest(asStored({ _id: 1, at: at(5), n: 1 }), digest)).toBe(true);
+    expect(matchesDigest(asStored({ _id: 1, at: at(5), n: 2 }), digest)).toBe(false);
+    expect(matchesDigest(asStored({ _id: 1, at: 'edited', n: 1 }), digest)).toBe(false);
+    expect(matchesDigest(asStored({ _id: 1, at: at(6) }), importDigest({ _id: 1, at: at(5) }))).toBe(false);
   });
 });
 

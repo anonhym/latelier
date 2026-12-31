@@ -7,6 +7,7 @@ import { Collection, Decimal128, Long, MongoClient, MongoNetworkError, ObjectId 
 import { MongoPool } from '../../electron/mongo/MongoPool';
 import { createReadStream } from 'node:fs';
 import { ImportService, jsonlRecords } from '../../electron/mongo/ImportService';
+import { asStored } from '../../electron/mongo/storedDocument';
 import { importDigest, undoCaptureOf } from '../../electron/mongo/undo';
 import type { SecretsVault } from '../../electron/secrets/SecretsVault';
 import type { CsvColumnMapping, CsvColumnType } from '../../shared/types';
@@ -381,7 +382,7 @@ describe('ImportService.importFile', () => {
       const p = await file('undo.csv', `_id,when,ref,a.b\n1,2024-01-02,${new ObjectId().toHexString()},x\n`);
       const report = await runCsv(p, [col('_id', 'number'), col('when', 'date'), col('ref', 'objectId'), col('a.b')]);
       const [doc] = await stored();
-      expect(undoCaptureOf(report)?.digests).toEqual([importDigest(doc!)]);
+      expect(undoCaptureOf(report)?.digests).toEqual([importDigest(asStored(doc!))]);
     });
 
     describe('previewCsv', () => {
@@ -414,7 +415,7 @@ describe('ImportService.importFile', () => {
       const capture = undoCaptureOf(report);
       expect(capture?.importedIds).toEqual([1, 2]);
       expect(capture?.digests).toHaveLength(2);
-      expect(capture?.digests?.[0]).toBe(importDigest({ _id: 1, n: 'a' }));
+      expect(capture?.digests?.[0]).toBe(importDigest(asStored({ _id: 1, n: 'a' })));
       expect(capture?.digests?.[0]).not.toBe(capture?.digests?.[1]);
     });
 
