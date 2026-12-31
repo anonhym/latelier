@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import type { ElectronApplication } from 'playwright';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
@@ -66,6 +66,41 @@ async function stubMainDialogsAndClipboard(app: ElectronApplication): Promise<vo
       g.__x30.current = '';
     }) as typeof clipboard.clear;
   });
+}
+
+/** One Connection and one Agent, with Agent Access on: what a client needs to connect over the app's socket. */
+async function enableAgentAccess(
+  app: ElectronApplication,
+  win: Page,
+  mongo: { host: string; port: number },
+): Promise<{ token: string; socketPath: string }> {
+  await stubMainDialogsAndClipboard(app);
+
+  // The sidebar's mode switch needs one Connection; the reload lets the renderer list it.
+  await win.evaluate(
+    async ({ input }) => {
+      const api = (window as unknown as { atelier: { conn: { create: (i: unknown) => Promise<{ id: string }> } } }).atelier;
+      await api.conn.create(input);
+    },
+    { input: { ...baseConnInput(mongo.host, mongo.port), name: CONNECTION_NAME } },
+  );
+  await win.reload();
+
+  // Agent Access on, and one Agent: main's dialogs answered by the stub.
+  type Api = {
+    agentAccess: {
+      requestEnable: () => Promise<{ enabled: boolean }>;
+      connectClient: (i: { name: string; client: string }) => Promise<unknown>;
+      getState: () => Promise<{ socketPath: string }>;
+    };
+  };
+  expect(await win.evaluate(() => (window as unknown as { atelier: Api }).atelier.agentAccess.requestEnable())).toEqual({ enabled: true });
+  await win.evaluate((name) => (window as unknown as { atelier: Api }).atelier.agentAccess.connectClient({ name, client: 'claude-code' }), AGENT_NAME);
+  const clipboard = await app.evaluate(() => (globalThis as unknown as { __x30: Captured }).__x30.clipboard);
+  expect(clipboard).toHaveLength(1);
+  const token = (JSON.parse(clipboard[0]!) as Snippet).mcpServers.latelier.env.LATELIER_AGENT_TOKEN!;
+  const socketPath = await win.evaluate(() => (window as unknown as { atelier: Api }).atelier.agentAccess.getState().then((st) => st.socketPath));
+  return { token, socketPath };
 }
 
 test('Agents mode: turn on, share from Home, connect through the panel, and see the session', async () => {
@@ -175,32 +210,7 @@ test('Agent page: forty sessions, the empties hidden and counted, a new session 
   await withApp(async (app) => {
     const win = await app.firstWindow();
     await win.waitForLoadState('domcontentloaded');
-    await stubMainDialogsAndClipboard(app);
-
-    // The sidebar's mode switch needs one Connection; the reload lets the renderer list it.
-    await win.evaluate(
-      async ({ input }) => {
-        const api = (window as unknown as { atelier: { conn: { create: (i: unknown) => Promise<{ id: string }> } } }).atelier;
-        await api.conn.create(input);
-      },
-      { input: { ...baseConnInput(mongo.host, mongo.port), name: CONNECTION_NAME } },
-    );
-    await win.reload();
-
-    // Agent Access on, and one Agent: main's dialogs answered by the stub.
-    type Api = {
-      agentAccess: {
-        requestEnable: () => Promise<{ enabled: boolean }>;
-        connectClient: (i: { name: string; client: string }) => Promise<unknown>;
-        getState: () => Promise<{ socketPath: string }>;
-      };
-    };
-    expect(await win.evaluate(() => (window as unknown as { atelier: Api }).atelier.agentAccess.requestEnable())).toEqual({ enabled: true });
-    await win.evaluate((name) => (window as unknown as { atelier: Api }).atelier.agentAccess.connectClient({ name, client: 'claude-code' }), AGENT_NAME);
-    const clipboard = await app.evaluate(() => (globalThis as unknown as { __x30: Captured }).__x30.clipboard);
-    expect(clipboard).toHaveLength(1);
-    const token = (JSON.parse(clipboard[0]!) as Snippet).mcpServers.latelier.env.LATELIER_AGENT_TOKEN!;
-    const socketPath = await win.evaluate(() => (window as unknown as { atelier: Api }).atelier.agentAccess.getState().then((st) => st.socketPath));
+    const { token, socketPath } = await enableAgentAccess(app, win, mongo);
 
     // Forty sessions, recorded by the server as any client's would be: the
     // handshake and the MCP initialize, over the app's socket. Six make a call;
@@ -270,5 +280,61 @@ test('Agent page: forty sessions, the empties hidden and counted, a new session 
     } finally {
       await live.close();
     }
+  });
+});
+
+/**
+ * #727 — the Agent Read Log's Agent cell is a button, in the Tab order for the
+ * active row only. Scrolled out, that row is unmounted: Tab brings it back.
+ */
+test('All activity: Tab brings a scrolled-out active call back and enters its button', async () => {
+  test.setTimeout(120_000);
+  assertBridgeBuiltOnCi();
+  const mongo = await startMemoryServer();
+
+  await withApp(async (app) => {
+    const win = await app.firstWindow();
+    await win.waitForLoadState('domcontentloaded');
+    const { token, socketPath } = await enableAgentAccess(app, win, mongo);
+    const agent = await connectAgent(socketPath, token, { name: 'tabber', version: '1.0' });
+    try {
+      for (let i = 0; i < 60; i++) await agent.client.callTool({ name: 'list_connections', arguments: {} });
+    } finally {
+      await agent.close();
+      await agent.closed;
+    }
+
+    await win.getByRole('tablist', { name: 'Sidebar mode' }).getByRole('tab', { name: /Agents/ }).click();
+    await win.getByText('All activity').first().click();
+    const grid = win.getByRole('grid', { name: 'Agent calls' });
+    const row = win.locator('#activity-row-1');
+    await expect(row).toBeVisible();
+    await grid.focus();
+    await win.keyboard.press('ArrowDown');
+    await expect(grid).toHaveAttribute('aria-activedescendant', 'activity-row-1');
+    await grid.hover();
+    await win.mouse.wheel(0, 20_000);
+    await expect(row).toHaveCount(0);
+
+    await win.keyboard.press('Tab');
+    const button = row.getByRole('button', { name: /tabber/ });
+    await expect(button).toBeFocused();
+    await expect(button).toBeInViewport({ ratio: 1 });
+
+    // #1134 — scrolled out again from under its own button: the grid keeps focus.
+    await win.mouse.wheel(0, 20_000);
+    await expect(row).toHaveCount(0);
+    await expect(grid).toBeFocused();
+
+    // #1137 — a session's Activity has no row buttons: one Tab leaves it, past its scrolling rows.
+    await win.keyboard.press('Tab');
+    await button.click();
+    const session = win.getByRole('grid', { name: 'Agent calls' });
+    await expect(session.getByRole('columnheader', { name: 'Agent' })).toHaveCount(0);
+    await session.focus();
+    await expect(session).toBeFocused();
+    await win.keyboard.press('Tab');
+    await expect(session).not.toBeFocused();
+    await expect(session.getByRole('rowgroup')).not.toBeFocused();
   });
 });

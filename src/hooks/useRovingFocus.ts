@@ -1,4 +1,6 @@
 import React from 'react';
+import { enterRow, isPlainTab } from './enterRow';
+import { keepFocusOnRemoval } from './keepFocusOnRemoval';
 import { useRovingHighlight } from './useRovingHighlight';
 
 // #119 — cap for `scrollThenSettle`'s convergence loop below. Frames, not
@@ -104,6 +106,14 @@ export interface UseRovingFocusOptions {
    * check could never see those settle. Default `true`.
    */
   settle?: boolean;
+  /**
+   * For a virtualized list whose active row keeps its own controls in the Tab
+   * order: whether the row at this index has any. With the row scrolled out and
+   * unmounted, Tab then brings it back and enters its first control instead of
+   * leaving the list (see `enterRow`). Omit when rows hold no controls, or are
+   * never unmounted: Tab is then always the browser's.
+   */
+  rowHasControls?: (index: number) => boolean;
 }
 
 export interface RovingFocus {
@@ -141,7 +151,8 @@ export interface RovingFocus {
   };
   /**
    * Handles ArrowUp/ArrowDown/Home/End by moving the active row via
-   * `useRovingHighlight`'s own `move`/`setIndex` — never reimplemented here.
+   * `useRovingHighlight`'s own `move`/`setIndex` — never reimplemented here —
+   * and Tab when the active row is scrolled out (see `rowHasControls`).
    * Ignored when the key bubbled up from a nested control (`e.target !==
    * e.currentTarget`), so tabbing into a row's own button or an inline-edit
    * input keeps that control's native key behaviour. Leaves every other key,
@@ -159,6 +170,7 @@ export function useRovingFocus({
   resetKey,
   scrollToIndex,
   settle = true,
+  rowHasControls,
 }: UseRovingFocusOptions): RovingFocus {
   const { index, setIndex, move } = useRovingHighlight(count, resetKey);
   const rowId = React.useCallback((i: number) => `${idPrefix}${i}`, [idPrefix]);
@@ -300,6 +312,7 @@ export function useRovingFocus({
   const [focused, setFocused] = React.useState(false);
   // Stryker disable ArrayDeclaration: closes over only the stable setFocused setter, so any literal dep array is equivalent to []
   const handleFocus = React.useCallback((e: React.FocusEvent) => {
+    keepFocusOnRemoval(e);
     if (e.target !== e.currentTarget) return;
     setFocused(true);
   }, []);
@@ -313,6 +326,14 @@ export function useRovingFocus({
     (e: React.KeyboardEvent) => {
       if (count === 0) return;
       if (e.target !== e.currentTarget) return;
+
+      if (isPlainTab(e)) {
+        const id = rowId(index);
+        if (!scrollToIndex || !rowHasControls?.(index) || document.getElementById(id)) return;
+        e.preventDefault();
+        enterRow(e.currentTarget, id, () => scrollToIndex(index));
+        return;
+      }
 
       switch (e.key) {
         case 'ArrowDown':
@@ -352,7 +373,7 @@ export function useRovingFocus({
           return;
       }
     },
-    [count, move, setIndex, navigate],
+    [count, index, move, setIndex, navigate, rowId, scrollToIndex, rowHasControls],
   );
 
   return {

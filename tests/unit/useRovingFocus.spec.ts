@@ -44,7 +44,8 @@ function keyEvent(
 /** A minimal stand-in for React.FocusEvent — only the fields onFocus/onBlur read. */
 function focusEvent(opts: { sameTarget?: boolean } = {}): React.FocusEvent {
   const sameTarget = opts.sameTarget ?? true;
-  const target = {};
+  // Contains nothing: the focused control of a row is `keepFocusOnRemoval.spec.ts`'s.
+  const target = { contains: () => false };
   return {
     target: sameTarget ? target : {},
     currentTarget: target,
@@ -212,6 +213,25 @@ describe('useRovingFocus', () => {
     });
   });
 
+  it('takes focus back when a focused row control is removed (#1134)', async () => {
+    const list = document.createElement('div');
+    list.tabIndex = 0;
+    const button = document.createElement('button');
+    list.append(button);
+    document.body.append(list);
+    const { result } = renderHook(() => useRovingFocus({ count: 3, idPrefix: 'row-' }));
+    button.focus();
+    act(() => result.current.containerProps.onFocus({ target: button, currentTarget: list } as unknown as React.FocusEvent));
+
+    // Chromium's order on removal: `blur` while still attached, then gone.
+    button.blur();
+    button.remove();
+    await Promise.resolve();
+
+    expect(document.activeElement).toBe(list);
+    list.remove();
+  });
+
   it('rowId/activeId reflect the current idPrefix', () => {
     const { result, rerender } = renderHook(
       ({ idPrefix }) => useRovingFocus({ count: 3, idPrefix }),
@@ -339,6 +359,80 @@ describe('useRovingFocus', () => {
       stubRect(row, rowRect);
       stubRect(scroller, scrollerRect);
     }
+
+    describe('Tab with a virtualized list', () => {
+      function setup(opts: Partial<Parameters<typeof useRovingFocus>[0]> = {}) {
+        const scrollToIndex = vi.fn();
+        const { result } = renderHook(() =>
+          useRovingFocus({ count: 5, idPrefix: 'row-', scrollToIndex, rowHasControls: () => true, ...opts }),
+        );
+        act(() => result.current.setActiveIndex(2));
+        const list = document.createElement('div');
+        list.tabIndex = 0;
+        list.setAttribute('aria-activedescendant', 'row-2');
+        document.body.appendChild(list);
+        list.focus();
+        const preventDefault = vi.fn();
+        const press = (over: object = {}) =>
+          act(() =>
+            result.current.onKeyDown({
+              key: 'Tab',
+              shiftKey: false,
+              ctrlKey: false,
+              metaKey: false,
+              altKey: false,
+              target: list,
+              currentTarget: list,
+              preventDefault,
+              ...over,
+            } as unknown as React.KeyboardEvent),
+          );
+        return { scrollToIndex, list, preventDefault, press };
+      }
+
+      it('brings the unmounted active row back and focuses its first control', () => {
+        const { scrollToIndex, preventDefault, press } = setup();
+        press();
+        expect(preventDefault).toHaveBeenCalledTimes(1);
+        expect(scrollToIndex).toHaveBeenCalledWith(2);
+
+        mountRow('row-2', { top: 10, bottom: 30 }, { top: 0, bottom: 100 });
+        const button = document.getElementById('row-2')!.appendChild(document.createElement('button'));
+        act(() => queue.flush());
+        act(() => queue.flush());
+        expect(document.activeElement).toBe(button);
+      });
+
+      it('leaves Tab to the browser while the row is mounted', () => {
+        const { scrollToIndex, preventDefault, press } = setup();
+        mountRow('row-2', { top: 10, bottom: 30 }, { top: 0, bottom: 100 });
+        press();
+        expect(preventDefault).not.toHaveBeenCalled();
+        expect(scrollToIndex).not.toHaveBeenCalled();
+      });
+
+      it('asks about the active row, and leaves Tab alone when it has no controls', () => {
+        const rowHasControls = vi.fn(() => false);
+        const { scrollToIndex, preventDefault, press } = setup({ rowHasControls });
+        press();
+        expect(rowHasControls).toHaveBeenCalledWith(2);
+        expect(preventDefault).not.toHaveBeenCalled();
+        expect(scrollToIndex).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['no rowHasControls', { rowHasControls: undefined }, {}],
+        ['no scrollToIndex', { scrollToIndex: undefined }, {}],
+        ['an empty list', { count: 0 }, {}],
+        ['Shift+Tab', {}, { shiftKey: true }],
+        ['a key from a nested control', {}, { target: {} }],
+      ])('leaves Tab alone with %s', (_name, opts, over) => {
+        const { preventDefault, press } = setup(opts);
+        press(over);
+        expect(preventDefault).not.toHaveBeenCalled();
+        expect(queue.pending()).toBe(0);
+      });
+    });
 
     it('re-issues scrollToIndex once per frame while the row stays off-screen, then stops once it settles', () => {
       const scrollToIndex = vi.fn();

@@ -50,6 +50,10 @@ import {
   type NavigatorData,
 } from './useNavigatorData';
 import { emptyCache } from './navigatorTreeReducer';
+import { useLatest } from '../../commands/useLatest';
+import { enterRow, isPlainTab } from '../../hooks/enterRow';
+import { keepFocusOnRemoval } from '../../hooks/keepFocusOnRemoval';
+import { listScrollerProps } from '../../hooks/listScrollerProps';
 import { ownGet } from '../../utils/ownProperty';
 import { onCollectionChanged } from '../../state/collectionChanges';
 import { isContextMenuKey, anchorForRow } from '../../utils/contextMenuKey';
@@ -1044,6 +1048,7 @@ export function DbCollectionNavigator({
     openFromRow(row, { newTab, preview: !newTab && e.detail < 2 });
   }, [openFromRow]);
 
+  const latestRows = useLatest(displayedRows);
   const onKeyDown = (e: React.KeyboardEvent) => {
     // #66 — a key bubbling up from a nested real control (Retry, Cancel,
     // Create collection, Refresh…) is that control's own action, not the
@@ -1069,6 +1074,22 @@ export function DbCollectionNavigator({
       if (!anchor) return;
       if (!rowEl) listRef.current?.scrollToRow({ index: idx, align: 'auto' });
       openMenuFor(row, anchor);
+      return;
+    }
+
+    // A Connection or Database row shows its buttons while it is the active one.
+    // Scrolled out and unmounted, it has none for Tab to reach: bring it back
+    // first. A Collection row has no buttons, so Tab leaves the tree as usual.
+    if (isPlainTab(e)) {
+      if (!row || (row.kind !== 'connection' && row.kind !== 'db')) return;
+      const rowElementId = navigatorRowDomId(row.id);
+      if (document.getElementById(rowElementId)) return;
+      e.preventDefault();
+      enterRow(e.currentTarget, rowElementId, () => {
+        // Looked up on each call: rows can load or close while the row is on its way.
+        const at = latestRows.current.findIndex((r) => r.id === row.id);
+        if (at >= 0) listRef.current?.scrollToRow({ index: at, align: 'auto' });
+      });
       return;
     }
 
@@ -1576,6 +1597,7 @@ export function DbCollectionNavigator({
         onPointerCancel={releasePointerRows}
         onClick={handleTreeClick}
         onFocus={(e) => {
+          keepFocusOnRemoval(e);
           // A dialog opened from the tree hands focus back to it, roots or not.
           if (noRoots && e.target === e.currentTarget) focusEmptyAction();
           else setTreeFocused(true);
@@ -1603,6 +1625,7 @@ export function DbCollectionNavigator({
             rowHeight={rowHeight}
             overscanCount={8}
             rowProps={rowProps}
+            {...listScrollerProps}
             style={{
               flex: 1,
               minHeight: 0,
