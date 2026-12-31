@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { BSONRegExp } from 'bson';
+import type { Document } from 'mongodb';
 import type {
   EffectiveReferenceRule,
   ReferenceAutodetectCandidate,
@@ -71,6 +73,28 @@ function buildInsert(input: ReferenceRuleCreateInput): ReferenceRuleInsert {
     created_at: now,
     updated_at: now,
   };
+}
+
+/** A value MongoDB reads as a condition when it stands in a filter bare. */
+function readsAsCondition(value: unknown): boolean {
+  if (value instanceof RegExp || value instanceof BSONRegExp) return true;
+  return typeof value === 'object' && value !== null && (Object.keys(value)[0]?.startsWith('$') ?? false);
+}
+
+/**
+ * The filter for documents whose `field` holds `value`, or one of its elements
+ * when it is an array. Undefined when there is nothing to look for: a null
+ * refers to nothing, while MongoDB would match it to every document without the
+ * field. `$eq` takes any stored value as it is; `$in` takes a regex as a
+ * pattern and refuses an object whose name starts with `$`.
+ */
+function holding(field: string, value: unknown): Document | undefined {
+  if (!Array.isArray(value)) return value == null ? undefined : { [field]: { $eq: value } };
+  const values = value.filter((v) => v != null);
+  if (values.length === 0) return undefined;
+  const conditions = values.filter(readsAsCondition);
+  const any = { [field]: { $in: values.filter((v) => !readsAsCondition(v)) } };
+  return conditions.length === 0 ? any : { $or: [any, ...conditions.map((v) => ({ [field]: { $eq: v } }))] };
 }
 
 export class ReferenceRulesService {
@@ -223,11 +247,9 @@ export class ReferenceRulesService {
       // Array source value → match any element via $in, then order results to
       // follow the source array so the renderer can show "first ref". A match
       // that pairs with no source value is kept, after the ordered ones.
+      const filter = holding(rule.targetField, value);
+      if (!filter) return { ruleId: input.ruleId, found: false, documents: [], durationMs: Date.now() - t0 };
       if (Array.isArray(value)) {
-        if (value.length === 0) {
-          return { ruleId: input.ruleId, found: false, documents: [], durationMs: Date.now() - t0 };
-        }
-        const filter = { [rule.targetField]: { $in: value } } as Record<string, unknown>;
         const docs = (await coll.find(filter, { ...RAW_BSON, projection, ...bounds }).toArray()).map(documentToShow);
         // The pairing reads each document's targetField. When the user's
         // projection leaves it out, read it in a second query that only pairs
@@ -254,7 +276,7 @@ export class ReferenceRulesService {
         };
       }
       const doc = await coll.findOne(
-        { [rule.targetField]: value } as Record<string, unknown>,
+        filter,
         { ...RAW_BSON, projection, ...bounds },
       );
       return {

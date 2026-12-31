@@ -142,7 +142,10 @@ field), `MONGO_ERROR` (target query failed).
 2. `EJSON.parse(valueEjson, { relaxed: false })` — `VALIDATION` on failure.
 3. `pool.getDb(rule.connectionId, rule.targetDb)` — reuses the single
    active connection; no per-rule connection.
-4. `coll.findOne({ [rule.targetField]: value }, { projection })` with the
+4. `coll.findOne({ [rule.targetField]: { $eq: value } }, { projection })`,
+   so a stored regex or an object with a `$` name is compared as a value and
+   never run as a query. A null refers to nothing: it answers not found
+   without a lookup, and nulls in an array are skipped. With the
    projection fields coerced to `{ field: 1 }` (plus `_id: 1` always).
    Empty projection → `undefined` → full doc.
 5. EJSON-encode the result and return `{ found, document, durationMs }`.
@@ -232,7 +235,8 @@ current `lastRun.documents`.
   scope (v1).
 - An unpinned drawer's stack is kept with its tab, in
   `workspace_tabs.state_json`; pinning is an in-session flag and is not
-  persisted.
+  persisted. A document picked from a list is kept only when the rule's target
+  field is `_id`; otherwise the tab returns to the list.
 
 ## 8. Persistence
 
