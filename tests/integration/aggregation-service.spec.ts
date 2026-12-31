@@ -169,6 +169,30 @@ describe('AggregationService', () => {
     ).rejects.toMatchObject({ code: 'VALIDATION' });
   });
 
+  it.each([
+    ['exactly the row limit', 5, false],
+    ['one row more than the limit', 4, true],
+    ['fewer rows than the limit', 6, false],
+  ])('run reports hasMore from whether rows were cut: %s', async (_case, limit, hasMore) => {
+    const record = vi.spyOn(RecentQueryService.prototype, 'recordAggregation');
+    try {
+      // The seed holds five documents.
+      const res = await svc.run({
+        connectionId: connId,
+        dbName,
+        collection: collName,
+        stages: [{ id: 1, op: '$match', body: '{}', enabled: true }],
+        limit,
+      });
+      const shown = Math.min(limit, 5);
+      expect(res.hasMore).toBe(hasMore);
+      expect(JSON.parse(res.rowsJson)).toHaveLength(shown);
+      expect(record).toHaveBeenCalledWith(expect.anything(), expect.any(Number), shown);
+    } finally {
+      record.mockRestore();
+    }
+  });
+
   it('previewUpToStage returns a capped sample', async () => {
     const stages: Stage[] = [
       { id: 1, op: '$match', body: '{"posted":true}', enabled: true },

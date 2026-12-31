@@ -40,7 +40,7 @@ export interface AggResult {
   totalCount?: number;        // only when output stage is $count
   stageCounts: Record<number, number>;
   stageSamples: Record<number, unknown[]>;
-  hasMore: boolean;           // rows.length === limit
+  hasMore: boolean;           // the pipeline had more than `limit` rows
 }
 
 export interface PreviewInput {
@@ -76,9 +76,10 @@ async run(i: AggInput): Promise<AggResult> {
 
   const t0 = Date.now();
 
-  // Main result cursor
-  const cursor = coll.aggregate([...pipeline, { $limit: limit }], { signal: ctrl.signal });
-  const rows = ejsonEncodeArray(await cursor.toArray(), false);
+  // Main result cursor: one row past the limit tells whether more exist
+  const cursor = coll.aggregate([...pipeline, { $limit: limit + 1 }], { signal: ctrl.signal });
+  const raw = await cursor.toArray();
+  const rows = ejsonEncodeArray(raw.slice(0, limit), false);
 
   // Per-stage instrumentation (see §4)
   const { stageCounts, stageSamples } = await this.instrument(coll, enabled, ctrl.signal);
@@ -89,7 +90,7 @@ async run(i: AggInput): Promise<AggResult> {
     durationMs: Date.now() - t0,
     stageCounts,
     stageSamples,
-    hasMore: rows.length === limit,
+    hasMore: raw.length > limit,
   };
 }
 ```
@@ -165,6 +166,7 @@ Each stage body parsed as EJSON; unparseable → VALIDATION with `details.stageI
 - `$out`/`$merge` without `allowWrite: true` returns VALIDATION with structured details.
 - Fallback "separate" instrumentation runs when `$facet` is impossible.
 - Recent query row is inserted for each run.
+- A pipeline that yields exactly `limit` rows returns them all with `hasMore: false`; one that yields more returns `limit` rows with `hasMore: true`.
 
 ## 10. Test cases
 
@@ -176,6 +178,7 @@ Each stage body parsed as EJSON; unparseable → VALIDATION with `details.stageI
 - **cancel.spec.ts**: long `$lookup` → cancel token → agg:run rejects with internal "cancelled"; subsequent runs unaffected.
 - **cancel-write**: slow `$out` → cancel → rejects "cancelled" `{ writeStageOp: '$out', partialWrite: false }`, target unchanged, no `tmp.agg_out.*` left, gone from `currentOp`. Slow `$merge` over large documents, cancelled after its first batch is written → `partialWrite: true`, with a target count between 0 and the source count. The same `$out` on a connection with `maxPoolSize: 1` is still killed. `killOp` or `currentOp` refused (code 13) → the run resolves, the target is fully written and the refusal is logged.
 - **facet-fallback.spec.ts**: seed a pipeline whose `$facet` variant fails → service falls back to separate runs; stageCounts still populated.
+- **run-limit**: exactly `limit`, `limit + 1` and fewer than `limit` rows → `hasMore` false, true, false.
 - **preview-up-to-stage.spec.ts**: request preview after stage 2 → sample length ≤ 5.
 - **recent-capture.spec.ts**: after run, `recent_queries` has an aggregation entry for this connection.
 
