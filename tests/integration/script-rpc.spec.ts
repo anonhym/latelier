@@ -1,3 +1,4 @@
+import net from 'node:net';
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { MongoClient } from 'mongodb';
 import { Binary, Long } from 'bson';
@@ -34,9 +35,8 @@ let svc: ScriptService | undefined;
 let conns: Connection[];
 let direct: MongoClient | undefined;
 
-// A dedicated server, not the shared one: the cursor tests count open cursors
-// through `serverStatus`, which is server-wide, so another file's cursors on a
-// shared mongod would shift the count.
+// A dedicated server, not the shared one: a hostile script runs against it, and
+// a cursor it leaves behind must not reach another file's tests.
 beforeAll(async () => {
   server = await startMongoMemoryServer();
   hp = uriToHostPort(server.getUri());
@@ -64,10 +64,11 @@ afterEach(async () => {
   expect(leaked, 'runner children still alive after the test').toBe(0);
 });
 
-function setup(): ScriptService {
+function setup(extra: Connection[] = []): ScriptService {
   tmp = createTempDb();
   const vault = new SecretsVault(tmp.db, createSafeStorageMock());
   conns = ['rw', 'ro'].map((id) => makeConnection(id, hp, { defaultDb: DB, readOnly: id === 'ro' }));
+  conns.push(...extra);
   pool = new MongoPool({ repo: makeReader(conns), vault });
   spawner = createTestSpawner();
   svc = new ScriptService({ pool, spawner });
@@ -86,6 +87,75 @@ async function until(cond: () => Promise<boolean>, what: string, ms = 10_000): P
     await new Promise((r) => setTimeout(r, 25));
   }
   throw new Error(`timed out waiting for ${what}`);
+}
+
+/** Counts the cursors held open on one collection, and nothing else on the server. */
+const openCursorsPipeline = (coll: string): Array<Record<string, unknown>> => [
+  { $currentOp: { allUsers: true, idleCursors: true } },
+  { $match: { type: 'idleCursor', ns: `${DB}.${coll}` } },
+  { $count: 'n' },
+];
+
+async function openCursors(coll: string): Promise<number> {
+  const [row] = await direct!.db('admin').aggregate(openCursorsPipeline(coll)).toArray();
+  return Number(row?.n ?? 0);
+}
+
+/** The same count taken from inside a script: a function named `open`. */
+const scriptOpenCursors = (coll: string): string => `
+  const open = async () => {
+    const reply = await db.getSiblingDB('admin').runCommand({
+      aggregate: 1, pipeline: ${JSON.stringify(openCursorsPipeline(coll))}, cursor: {},
+    });
+    return Number(reply.cursor.firstBatch[0]?.n ?? 0);
+  };`;
+
+/** A TCP relay to the test server that can hold back everything the server answers. */
+async function startReplyGate(): Promise<{
+  hp: { host: string; port: number };
+  hold(): void;
+  release(): void;
+  stop(): Promise<void>;
+}> {
+  let holding = false;
+  let held: Array<() => void> = [];
+  const sockets = new Set<net.Socket>();
+  const relay = net.createServer((client) => {
+    const upstream = net.connect(hp.port, hp.host);
+    for (const [socket, other] of [[client, upstream], [upstream, client]] as const) {
+      sockets.add(socket);
+      socket.on('close', () => {
+        sockets.delete(socket);
+        other.destroy();
+      });
+      // Either side may reset when a run is aborted; 'close' follows and tidies up.
+      socket.on('error', () => other.destroy());
+    }
+    client.on('data', (bytes) => upstream.write(bytes));
+    upstream.on('data', (bytes) => {
+      const pass = (): void => {
+        if (!client.destroyed) client.write(bytes);
+      };
+      if (holding) held.push(pass);
+      else pass();
+    });
+  });
+  await new Promise<void>((resolve) => relay.listen(0, '127.0.0.1', resolve));
+  return {
+    hp: { host: '127.0.0.1', port: (relay.address() as net.AddressInfo).port },
+    hold: () => {
+      holding = true;
+    },
+    release: () => {
+      holding = false;
+      for (const pass of held) pass();
+      held = [];
+    },
+    stop: async () => {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => relay.close(resolve));
+    },
+  };
 }
 
 /** What the script's own try/catch saw: the error name and message, or 'completed'. */
@@ -838,17 +908,12 @@ describe('cursors', () => {
   it('a script that ends with a cursor half read leaves no cursor open on the server', async () => {
     const s = setup();
     await seed(s, 'rpc_cur_open', 50);
-    const open = async (): Promise<number> => {
-      const status = await direct!.db('admin').command({ serverStatus: 1 });
-      return (status.metrics as { cursor: { open: { total: number } } }).cursor.open.total;
-    };
-    const before = await open();
     await s.run({
       connectionId: 'rw',
       source: 'globalThis.keep = db.rpc_cur_open.find().batchSize(2); keep.next(); 1',
     });
-    await until(async () => (await open()) <= before, 'the cursor to be closed');
-    expect(await open()).toBeLessThanOrEqual(before);
+    await until(async () => (await openCursors('rpc_cur_open')) === 0, 'the cursor to be closed');
+    expect(await openCursors('rpc_cur_open')).toBe(0);
   });
 
   it('a regular cursor read to the end with tryNext gives its slot back, so a live tailable cursor is never evicted', async () => {
@@ -892,8 +957,7 @@ describe('cursors', () => {
       source: `(async () => {
         await db.createCollection('rpc_tail', { capped: true, size: 65536 });
         await db.rpc_tail.insertOne({ n: 1 });
-        const open = async () => Number((await db.getSiblingDB('admin').runCommand({ serverStatus: 1 })).metrics.cursor.open.total);
-        const before = await open();
+        ${scriptOpenCursors('rpc_tail')}
         const c = db.rpc_tail.find({}, {}, { tailable: true });
         const first = await c.tryNext();
         const empty = await c.tryNext();
@@ -901,7 +965,7 @@ describe('cursors', () => {
         const second = await c.tryNext();
         const held = await open();
         await c.close();
-        return JSON.stringify({ first: first.n, empty, second: second.n, held: held - before, left: (await open()) - before });
+        return JSON.stringify({ first: first.n, empty, second: second.n, held, left: await open() });
       })()`,
       maxTimeMs: 20_000,
     });
@@ -911,43 +975,70 @@ describe('cursors', () => {
   it('a run that is killed leaves no cursor open either', async () => {
     const s = setup();
     await seed(s, 'rpc_cur_kill', 50);
-    const open = async (): Promise<number> => {
-      const status = await direct!.db('admin').command({ serverStatus: 1 });
-      return (status.metrics as { cursor: { open: { total: number } } }).cursor.open.total;
-    };
-    const before = await open();
-    await expect(
-      s.run({
-        connectionId: 'rw',
-        source: 'const c = db.rpc_cur_kill.find().batchSize(2); c.next(); new Promise(() => {})',
-        maxTimeMs: 600,
-      }),
-    ).rejects.toMatchObject({ code: 'TIMEOUT' });
-    await until(async () => (await open()) <= before, 'the cursor to be closed after the kill');
-    expect(await open()).toBeLessThanOrEqual(before);
+    // A cursor on another collection stays open throughout: it is not this run's to close.
+    await seed(s, 'rpc_cur_other', 5);
+    const other = direct!.db(DB).collection('rpc_cur_other').find().batchSize(1);
+    await other.next();
+
+    const running = s.run({
+      connectionId: 'rw',
+      source: 'const c = db.rpc_cur_kill.find().batchSize(2); c.next(); new Promise(() => {})',
+      maxTimeMs: 20_000,
+      cancelToken: 'kill-idle',
+    });
+    const settled = running.then(() => 'resolved', (e: unknown) => e);
+    await until(async () => (await openCursors('rpc_cur_kill')) === 1, 'the cursor to open');
+    s.cancel('kill-idle');
+    expect(await settled).toMatchObject({ code: 'TIMEOUT' });
+    await until(async () => (await openCursors('rpc_cur_kill')) === 0, 'the cursor to be closed after the kill');
+    expect(await openCursors('rpc_cur_other')).toBe(1);
+    await other.close();
+  });
+
+  it('a run killed while its first read is on the way back leaves no cursor open (#1059)', async () => {
+    const gate = await startReplyGate();
+    try {
+      const s = setup([makeConnection('gated', gate.hp, { defaultDb: DB })]);
+      await seed(s, 'rpc_cur_flight', 50);
+      // Connected before the gate shuts, so only the script's own read waits behind it.
+      await s.run({ connectionId: 'gated', source: 'db.rpc_cur_flight.countDocuments({})' });
+      gate.hold();
+      const running = s.run({
+        connectionId: 'gated',
+        source: 'db.rpc_cur_flight.find().batchSize(2).next(); 1',
+        maxTimeMs: 20_000,
+        cancelToken: 'kill-in-flight',
+      });
+      const settled = running.then(() => 'resolved', (e: unknown) => e);
+      // Open on the server, while the driver has not heard its id.
+      await until(async () => (await openCursors('rpc_cur_flight')) === 1, 'the cursor to open');
+      s.cancel('kill-in-flight');
+      expect(await settled).toMatchObject({ code: 'TIMEOUT' });
+      gate.release();
+      await until(async () => (await openCursors('rpc_cur_flight')) === 0, 'the cursor to be closed after the kill');
+      expect(await openCursors('rpc_cur_flight')).toBe(0);
+    } finally {
+      await gate.stop();
+    }
   });
 
   it('a script that opens more cursors than the cap has its oldest ones closed, not refused', async () => {
     const s = setup();
     await seed(s, 'rpc_cur_cap', 5);
-    const open = async (): Promise<number> => {
-      const status = await direct!.db('admin').command({ serverStatus: 1 });
-      return (status.metrics as { cursor: { open: { total: number } } }).cursor.open.total;
-    };
-    const before = await open();
     // batchSize(1) over 5 documents keeps every cursor open on the server
     // after its first read, so the open count would reach 300 without eviction.
     const r = await s.run({
       connectionId: 'rw',
       source: `(async () => {
         for (let i = 0; i < 300; i++) { await db.rpc_cur_cap.find().batchSize(1).hasNext(); }
-        const st = await db.getSiblingDB('admin').runCommand({ serverStatus: 1 });
-        return Number(st.metrics.cursor.open.total);
+        ${scriptOpenCursors('rpc_cur_cap')}
+        return open();
       })()`,
       maxTimeMs: 20_000,
     });
-    expect(Number(JSON.parse(r.valueJson!))).toBeLessThanOrEqual(before + 256);
-    await until(async () => (await open()) <= before, 'the remaining cursors to be closed');
+    expect(Number(JSON.parse(r.valueJson!))).toBe(256);
+    await until(async () => (await openCursors('rpc_cur_cap')) === 0, 'the remaining cursors to be closed');
+    expect(await openCursors('rpc_cur_cap')).toBe(0);
   });
 });
 

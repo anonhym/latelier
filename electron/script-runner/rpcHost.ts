@@ -49,6 +49,15 @@ import {
  */
 const MAX_OPEN_CURSORS = 256;
 
+/**
+ * How long closing a cursor waits for its first read to answer. Until then the
+ * driver has no server cursor id: a close sends no killCursors, and the cursor
+ * the server is opening stays there until it times out on its own, ten minutes
+ * by default. Bounded because a read still running after this is stopped by
+ * the run's abort, which comes only once every cursor is closed.
+ */
+const FIRST_READ_GRACE_MS = 500;
+
 type Callable = (...args: unknown[]) => unknown;
 type Bag = Record<string, unknown>;
 
@@ -79,6 +88,8 @@ export function createRpcHost(opts: RpcHostOpts): RpcHost {
    * the cursor table.
    */
   const exhausted = new Set<string>();
+  /** Settles once every read sent before the cursor had a server id has answered. Never rejects. */
+  const firstReads = new WeakMap<Bag, Promise<unknown>>();
   let closed = false;
   let inFlight = 0;
 
@@ -90,8 +101,25 @@ export function createRpcHost(opts: RpcHostOpts): RpcHost {
       isReadOnly: opts.isReadOnly,
     }) as Bag;
 
+  /**
+   * Wait until the driver can close `cursor` on the server. This has to come
+   * before the close, not after: closing ends the cursor's session, and the
+   * driver then sends no killCursors even once the id arrives.
+   */
+  async function awaitFirstRead(cursor: Bag): Promise<void> {
+    const reads = firstReads.get(cursor);
+    if (reads === undefined || cursor.id !== undefined) return;
+    let timer: NodeJS.Timeout | undefined;
+    const grace = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, FIRST_READ_GRACE_MS);
+    });
+    await Promise.race([reads, grace]);
+    clearTimeout(timer);
+  }
+
   async function closeCursor(cursor: Bag): Promise<void> {
     try {
+      await awaitFirstRead(cursor);
       await member(cursor, 'close')();
     } catch (err) {
       opts.onCloseError?.(err);
@@ -164,8 +192,12 @@ export function createRpcHost(opts: RpcHostOpts): RpcHost {
           throw new ValidationError('rpc: unknown cursor');
         }
         const args = parseArgs(frame.argsEjson);
+        if (method === 'close') await awaitFirstRead(cursor);
         const out = member(cursor, method)(...args);
         if (shaping) return ok(id, undefined);
+        if (method !== 'close' && cursor.id === undefined) {
+          firstReads.set(cursor, Promise.allSettled([firstReads.get(cursor), out]));
+        }
         const value = await out;
         // Finished cursors give their slot back: toArray exhausts one, close
         // ends one, and a read that finds nothing left means the same. The
