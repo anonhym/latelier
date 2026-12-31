@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { act, renderHook, emptyWorkspaceActions } from '../helpers/render';
 import { useAddToFilter } from '../../src/pages/Workspace/views/useAddToFilter';
+import { condFromDragged } from '../../src/pages/Workspace/builder';
+import { existsNode } from '../../src/pages/Workspace/literalField';
 import type { CollectionTabState } from '@shared/types';
 
 // The Run gate accepts a filter padded with Unicode spaces (NBSP, BOM) that
@@ -20,7 +22,7 @@ describe('useAddToFilter — a filter padded with Unicode spaces', () => {
     const { result } = renderHook(() => useAddToFilter({ state, actions }));
 
     await act(async () => {
-      await result.current('name', 'ada');
+      await result.current(condFromDragged({ field: 'name', value: 'ada' }));
     });
 
     expect(actions.patch).toHaveBeenCalledTimes(1);
@@ -44,7 +46,7 @@ describe('useAddToFilter — $exists', () => {
     const actions = emptyWorkspaceActions();
     const { result } = renderHook(() => useAddToFilter({ state: baseState(queryRaw), actions }));
     await act(async () => {
-      await result.current(path, true, '$exists');
+      await result.current(existsNode(path));
     });
     expect(actions.patch).toHaveBeenCalledTimes(1);
     return (actions.patch as unknown as { mock: { calls: [Partial<CollectionTabState>][] } }).mock.calls[0]![0]

@@ -16,8 +16,8 @@ import { notify } from '../../theme/notifications';
 import {
   emptyBuilder,
   DRAGGED_FIELD_MIME,
-  condFromDragged,
-  mergeOrReplaceDragged,
+  dropOnRow,
+  nodeFromDragged,
   valTypeFromDisplayType,
   type DraggedField,
 } from './builder';
@@ -510,7 +510,7 @@ interface RowMoveProps {
 
 /**
  * Row-level drop handlers, shared by `CondRow` and `RawRow`. A drop landing
- * exactly on a row merges/replaces that row (`mergeOrReplaceDragged`)
+ * exactly on a row merges/replaces that row (`dropOnRow`)
  * instead of bubbling up to the parent `GroupView`'s handler, which would
  * insert a fresh sibling. `stopPropagation()` is what wins that race — same
  * bubbling-intercepts-parent shape the group level uses between nested
@@ -601,7 +601,7 @@ function useRowDropHandlers(
         if (!claim(e)) return;
         setActiveDropPath(null);
         const dragged = readDragged(e);
-        if (dragged) applyEdit(groupWithAt(root, path, condFromDragged(dragged)));
+        if (dragged) applyEdit(groupWithAt(root, path, nodeFromDragged(dragged)));
       },
     },
     onDragOver: over(key),
@@ -623,11 +623,11 @@ function useRowDropHandlers(
           body: 'Dropping a field here replaces this hand-typed clause with a new condition. Undo puts it back.',
           confirmLabel: 'Replace',
         }).then((proceed) => {
-          if (proceed) applyEdit(updateAt(root, path, sameRow(node, carryDisabled(node, mergeOrReplaceDragged(node, dragged)))));
+          if (proceed) applyEdit(updateAt(root, path, sameRow(node, carryDisabled(node, dropOnRow(node, dragged)))));
         });
         return;
       }
-      applyEdit(updateAt(root, path, sameRow(node, carryDisabled(node, mergeOrReplaceDragged(node, dragged)))));
+      applyEdit(updateAt(root, path, sameRow(node, carryDisabled(node, dropOnRow(node, dragged)))));
     },
   };
 }
@@ -1490,7 +1490,7 @@ function GroupView({
     e.stopPropagation();
     setActiveDropPath(null);
     const dragged = readDragged(e);
-    if (dragged) applyEdit(insertAt(root, path, condFromDragged(dragged)));
+    if (dragged) applyEdit(insertAt(root, path, nodeFromDragged(dragged)));
   };
 
   // `insertAt` appends, so whatever is added next lands at this index.

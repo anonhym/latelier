@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import fc from 'fast-check';
-import { childKey, pathCoversSubtree, rootKey } from '../../src/pages/Workspace/views/fieldPathKey';
+import { childKey, keySegments, pathCoversSubtree, rootKey } from '../../src/pages/Workspace/views/fieldPathKey';
 
 // #86 — proves the escaping scheme in `fieldPathKey.ts` is collision-free in
 // general, not just for the one hand-picked repro in `fieldPathKey.spec.ts`.
@@ -89,6 +89,14 @@ describe('fieldPathKey — property (#86)', () => {
     fc.assert(
       fc.property(segmentArb, nonEmptySegmentsArb, (docId, segments) => {
         expect(decodeKey(keyFor(docId, segments))).toEqual({ docId, segments });
+      }),
+    );
+  });
+
+  it('keySegments(keyFor(docId, segments)) recovers the field names, whatever they and the docId hold', () => {
+    fc.assert(
+      fc.property(segmentArb, nonEmptySegmentsArb, (docId, segments) => {
+        expect(keySegments(keyFor(docId, segments))).toEqual(segments);
       }),
     );
   });

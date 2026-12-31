@@ -55,6 +55,7 @@ import {
   DEFAULT_COLUMN_WIDTH,
   type ResolvedColumn,
 } from './tableColumns';
+import { literalSegments } from '../literalField';
 import { projectedOutFields, projectionHider, projectionPathHider, redactHidden, type FieldHider } from '../projection';
 import { rememberedOrder, tabKnownFields } from '../fieldsList';
 import { projectionPatch, toggleProjectionField } from '../projectionWriter';
@@ -99,6 +100,8 @@ const EMPTY_EXPANDED_ROWS: Record<string, boolean> = {};
  */
 interface CellMenuExtra {
   field: string | null;
+  /** `DraggedField.segments`: set when the column's own name holds a dot. */
+  segments?: string[];
   value: unknown;
   hasValue: boolean;
 }
@@ -172,7 +175,7 @@ interface TableCellProps {
   onCopyCell: (text: string, cellKey: string, fieldPath?: string) => void;
   onContextMenu: (
     e: React.MouseEvent,
-    payload: { field: string | null; value: unknown; hasValue: boolean },
+    payload: { field: string | null; segments?: string[]; value: unknown; hasValue: boolean },
   ) => void;
   onRefHover?: (rule: ReferenceRule, value: unknown, rect: DOMRect) => void;
   onRefHoverLeave?: () => void;
@@ -249,6 +252,8 @@ function TableCell({
   // `fieldPath` is a display label (or dotted path), never a real document
   // field, so it must never reach `$set`.
   const editable = isFieldColumn && isInlineEditableKind(kind, fieldPath);
+  // A field column is one top-level name, so a dot in it is its own; a computed column's dots are nesting.
+  const segments = isFieldColumn ? literalSegments([fieldPath]) : undefined;
   const isNumericKind = kind === 'int32' || kind === 'long' || kind === 'double' || kind === 'decimal';
 
   // Index-virtualization rebinds this same TableCell instance to a different
@@ -371,7 +376,7 @@ function TableCell({
   }, [editing]);
 
   const handleDragStart = (e: React.DragEvent<HTMLDivElement>) => {
-    const payload: DraggedField = { field: fieldPath, value };
+    const payload: DraggedField = { field: fieldPath, value, segments };
     e.dataTransfer.setData(DRAGGED_FIELD_MIME, JSON.stringify(payload));
     e.dataTransfer.setData(
       'text/plain',
@@ -399,7 +404,7 @@ function TableCell({
         if (editing) return;
         e.preventDefault();
         e.stopPropagation();
-        onContextMenu(e, { field: fieldPath, value, hasValue: draggable });
+        onContextMenu(e, { field: fieldPath, segments, value, hasValue: draggable });
       }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
@@ -1184,14 +1189,15 @@ export function TableView({
     x: number;
     y: number;
     fieldPath: string;
+    segments?: string[];
     value: unknown;
     // #68/#69 — `DocFieldTree` injects `returnFocusTo` on both the mouse and
     // keyboard open paths.
     returnFocusTo?: HTMLElement | null;
   } | null>(null);
   const handleOpenFieldMenu = React.useCallback(
-    ({ anchor, fieldPath, value, returnFocusTo }: FieldMenuOpenPayload) => {
-      setFieldContextMenu({ ...anchor, fieldPath, value, returnFocusTo });
+    ({ anchor, fieldPath, segments, value, returnFocusTo }: FieldMenuOpenPayload) => {
+      setFieldContextMenu({ ...anchor, fieldPath, segments, value, returnFocusTo });
     },
     [],
   );
@@ -2101,6 +2107,7 @@ export function TableView({
                 ? [
                     ...fieldMenuItems({
                       fieldPath: contextMenu.field,
+                      segments: contextMenu.segments,
                       value: contextMenu.value,
                       hasValue: contextMenu.hasValue ?? false,
                       isReadOnly: meta.isReadOnly,
@@ -2140,6 +2147,7 @@ export function TableView({
               returnFocusTo: headerMenu.returnFocusTo,
               items: headerMenuItems({
                 fieldPath: headerMenu.field,
+                segments: literalSegments([headerMenu.field]),
                 sampleValue: sample,
                 hasSample: sample !== undefined,
                 isReadOnly: meta.isReadOnly,
@@ -2165,6 +2173,7 @@ export function TableView({
             returnFocusTo: fieldContextMenu.returnFocusTo,
             items: fieldMenuItems({
               fieldPath: fieldContextMenu.fieldPath,
+              segments: fieldContextMenu.segments,
               value: fieldContextMenu.value,
               hasValue: fieldContextMenu.value !== undefined,
               isReadOnly: meta.isReadOnly,

@@ -22,7 +22,7 @@ interface Props {
   /** An index was created or dropped: the collection header's index count is stale. */
   onChanged?: () => void;
   /** Schema row menu: adds the field to the Documents filter. Omitted: no such item. */
-  onFilterField?: (path: string) => void;
+  onFilterField?: (path: string, segmentations?: string[][]) => void;
   /** A Read-Only Connection: the schema row menu offers no index creation. */
   readOnly?: boolean;
 }

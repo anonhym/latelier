@@ -1,5 +1,6 @@
 import type { SchemaSampleEntry } from '@shared/types';
 import { isExactSentinel } from '../../utils/ejson';
+import { literalSegments } from './literalField';
 
 /**
  * Walk a sample of EJSON-shaped documents and aggregate field paths and their
@@ -25,7 +26,7 @@ export function summarizeSchema(docs: unknown[]): SchemaSampleEntry[] {
     // Per-document de-dupe guards: a path is counted at most once per doc,
     // and a (path, type) pair is also counted at most once per doc — so
     // `items.qty` doesn't get +5 from a 5-element array of objects.
-    walk('', doc, counts, new Set(), new Set());
+    walk([], doc, counts, new Set(), new Set());
   }
   const total = docs.length || 1;
   const out: SchemaSampleEntry[] = [];
@@ -35,6 +36,8 @@ export function summarizeSchema(docs: unknown[]): SchemaSampleEntry[] {
       frequency: info.total / total,
       types: Object.fromEntries(info.types.entries()),
     };
+    const segmentations = [...info.segmentations.values()];
+    if (segmentations.some(literalSegments)) entry.segmentations = segmentations;
     if (info.values.size > 0) entry.distinct = info.values.size;
     // A sum that overflows makes the average Infinity, which JSON persists as
     // null; a null `avg` would crash the row on restore, so there is no range.
@@ -55,6 +58,8 @@ export function summarizeSchema(docs: unknown[]): SchemaSampleEntry[] {
 
 interface PathInfo {
   types: Map<string, number>;
+  /** Keyed by the names joined with NUL, which no BSON field name can hold. */
+  segmentations: Map<string, string[]>;
   total: number;
   /** `JSON.stringify` of each distinct scalar occurrence, so `1` and `"1"` differ. */
   values: Set<string>;
@@ -81,7 +86,7 @@ function numericValue(v: unknown): number | undefined {
 }
 
 function walk(
-  prefix: string,
+  parents: string[],
   value: unknown,
   acc: Map<string, PathInfo>,
   seenPaths: Set<string>,
@@ -94,12 +99,14 @@ function walk(
   // against the full test suite.
   if (!isObject(value)) return;
   for (const [key, v] of Object.entries(value)) {
-    const path = prefix ? `${prefix}.${key}` : key;
+    const names = [...parents, key];
+    const path = names.join('.');
     const t = inferType(v);
     let info = acc.get(path);
     if (!info) {
       info = {
         types: new Map(),
+        segmentations: new Map(),
         total: 0,
         values: new Set(),
         numCount: 0,
@@ -109,6 +116,7 @@ function walk(
       };
       acc.set(path, info);
     }
+    info.segmentations.set(names.join('\0'), names);
     if (!seenPaths.has(path)) {
       info.total += 1;
       seenPaths.add(path);
@@ -133,7 +141,7 @@ function walk(
     // Recurse into plain objects — but skip EJSON wrappers (they are not
     // user-meaningful sub-documents).
     if (isObject(v) && !isEjsonWrapper(v)) {
-      walk(path, v, acc, seenPaths, seenPathTypes);
+      walk(names, v, acc, seenPaths, seenPathTypes);
     } else if (
       Array.isArray(v) &&
       // Stryker disable next-line ConditionalExpression,EqualityOperator:
@@ -151,7 +159,7 @@ function walk(
       // contributes at most one bump per nested field path.
       for (const item of v) {
         if (isObject(item) && !isEjsonWrapper(item)) {
-          walk(path, item, acc, seenPaths, seenPathTypes);
+          walk(names, item, acc, seenPaths, seenPathTypes);
         }
       }
     }

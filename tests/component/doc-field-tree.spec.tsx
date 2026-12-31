@@ -339,6 +339,20 @@ describe('DocFieldTree — field menu open payload (#68/#69)', () => {
     });
   });
 
+  it('a name holding a dot reaches the menu as segments, from the keyboard and the mouse', () => {
+    const onOpenMenu = vi.fn();
+    const { container } = renderFieldTree({ 'a.b': 1 }, { onOpenMenu });
+    const tree = container.querySelector('[role="tree"]')! as HTMLElement;
+
+    fireEvent.keyDown(tree, { key: 'F10', shiftKey: true });
+    fireEvent.contextMenu(container.querySelector('[role="treeitem"]')!);
+
+    expect(onOpenMenu).toHaveBeenCalledTimes(2);
+    for (const [payload] of onOpenMenu.mock.calls) {
+      expect(payload).toMatchObject({ fieldPath: 'a.b', segments: ['a.b'], value: 1 });
+    }
+  });
+
   it('the ContextMenu key opens the same menu, for whichever row is active', () => {
     const onOpenMenu = vi.fn();
     const { container } = renderFieldTree({ a: 1, b: 'two' }, { onOpenMenu });

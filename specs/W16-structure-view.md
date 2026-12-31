@@ -1054,6 +1054,7 @@ The table is unchanged. `+ New index` is a default (outline) button: this is a r
 - **Frequency** is an 80px bar with the percentage beside it. It was a bare `100%` text column.
 - Distinct and Range are unchanged.
 - A row has a menu: `Filter by this field` (adds it to the Documents filter, running nothing) and `Create index on this field` (opens the create drawer prefilled). The create-index item is hidden on a view and on a Read-Only Connection, as the create drawer is.
+- A row merges a field literally named `a.b` with a nested `a` → `b`, since both read `a.b`. When the sample held the literal name, the entry records each spelling (`segmentations`), and `Filter by this field` matches any of them ([W13](./W13-filter-tree-editor.md) §6b), so it finds the documents the row's frequency counts.
 - The Schema section shows Notes ([X31](./X31-catalog.md) §7): the Collection's Note above the sample, a **Note** column in the table, and the field Notes the sample did not contain under "Not seen in this sample". A row's menu gains **Edit note** or **Add note**; the row's Actions button and a right-click open that menu on every Connection, a view and a Read-Only Connection included, where it holds only that item. Saving a Note runs no sample.
 
 ### 16.7 Validation
@@ -1070,11 +1071,12 @@ With no rules, the section is one line: `No validation rules` and an `Add rules`
 - `+ New index` is not a filled button.
 - Nested fields are indented; Frequency shows a bar and a percentage.
 - A schema row's menu adds the field to the filter, or opens the create-index drawer on it.
+- `Filter by this field` on a field literally named `a.b` finds the documents that hold it.
 - A collection without validation rules shows the one-line state.
 
 ### 16.9 Test cases
 
-- **Unit** (`schemaSummary`): the nesting depth and display name of each entry.
+- **Unit** (`schemaSummary`): the nesting depth and display name of each entry; the spellings recorded for a name that holds a dot.
 - **Component** (`structure-view`): one Refresh and what it reloads; `Sample` / `Resample`; the tiles, including a missing figure and a capped collection; pills, order and the marked pill; the frequency bar's width for 0, 50 and 100%; the row menu's two actions and their absence on a view; the one-line validation state.
 - **Component** (`collection-subtabs`, palette specs): the renamed tab and `Go to …` landing on the sections.
 - **E2E** (`w16-collscan-create-index`, `w02-views-validation`): updated to the new name; create an index from a schema row.
