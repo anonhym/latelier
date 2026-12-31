@@ -110,14 +110,16 @@ const scriptOpenCursors = (coll: string): string => `
     return Number(reply.cursor.firstBatch[0]?.n ?? 0);
   };`;
 
-/** A TCP relay to the test server that can hold back everything the server answers. */
+/** A TCP relay to the test server that can hold back everything the server answers, from a chosen request on. */
 async function startReplyGate(): Promise<{
   hp: { host: string; port: number };
-  hold(): void;
+  /** Hold every answer from the first request that contains `text`, so connecting still gets through. */
+  holdFrom(text: string): void;
   release(): void;
   stop(): Promise<void>;
 }> {
   let holding = false;
+  let trigger: string | undefined;
   let held: Array<() => void> = [];
   const sockets = new Set<net.Socket>();
   const relay = net.createServer((client) => {
@@ -131,7 +133,10 @@ async function startReplyGate(): Promise<{
       // Either side may reset when a run is aborted; 'close' follows and tidies up.
       socket.on('error', () => other.destroy());
     }
-    client.on('data', (bytes) => upstream.write(bytes));
+    client.on('data', (bytes) => {
+      if (trigger !== undefined && bytes.includes(trigger)) holding = true;
+      upstream.write(bytes);
+    });
     upstream.on('data', (bytes) => {
       const pass = (): void => {
         if (!client.destroyed) client.write(bytes);
@@ -143,10 +148,11 @@ async function startReplyGate(): Promise<{
   await new Promise<void>((resolve) => relay.listen(0, '127.0.0.1', resolve));
   return {
     hp: { host: '127.0.0.1', port: (relay.address() as net.AddressInfo).port },
-    hold: () => {
-      holding = true;
+    holdFrom: (text) => {
+      trigger = text;
     },
     release: () => {
+      trigger = undefined;
       holding = false;
       for (const pass of held) pass();
       held = [];
@@ -1001,9 +1007,8 @@ describe('cursors', () => {
     try {
       const s = setup([makeConnection('gated', gate.hp, { defaultDb: DB })]);
       await seed(s, 'rpc_cur_flight', 50);
-      // Connected before the gate shuts, so only the script's own read waits behind it.
-      await s.run({ connectionId: 'gated', source: 'db.rpc_cur_flight.countDocuments({})' });
-      gate.hold();
+      // The run connects a client of its own, so the gate shuts at its read and not before.
+      gate.holdFrom('rpc_cur_flight');
       const running = s.run({
         connectionId: 'gated',
         source: 'db.rpc_cur_flight.find().batchSize(2).next(); 1',
