@@ -438,3 +438,35 @@ describe('Aggregation history: tabs and runs', () => {
     expect(run).toHaveBeenCalledTimes(1);
   });
 });
+
+// #1140: the one AggregationTab patches whichever tab is active, so a removed
+// stage's Undo has to go with the tab it was removed from.
+describe('Undo of a removed stage across tabs', () => {
+  const removeFirst = async () => {
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for stage 1' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    return screen.findByRole('button', { name: 'Undo' });
+  };
+
+  it('puts the stage back in its own tab', async () => {
+    const m = mount({ a: { stages: [stage(1, '$match')] } });
+    fireEvent.click(await removeFirst());
+    await waitFor(() => expect(m.ops()).toEqual(['$match']));
+  });
+
+  it('a tab switch takes the toast away', async () => {
+    const m = mount({ a: { stages: [stage(1, '$match')] } });
+    await removeFirst();
+    act(() => m.live.go('b'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull());
+  });
+
+  it('clicked as the tab changes, it never writes to the other tab', async () => {
+    const m = mount({ a: { stages: [stage(1, '$match')] } });
+    const button = await removeFirst();
+    act(() => m.live.go('b'));
+    fireEvent.click(button);
+    expect(m.live.tabs.b.stages.map((s) => s.op)).toEqual(['$count']);
+    expect(m.ops()).toEqual([]);
+  });
+});

@@ -217,23 +217,20 @@ export function AggregationTab({
   // instead of stacking a second one.
   const undoToastIdRef = React.useRef<string | null>(null);
 
-  React.useEffect(() => {
-    return () => {
-      if (undoToastIdRef.current) notifications.hide(undoToastIdRef.current);
-    };
-  }, []);
+  const hideToast = (ref: React.RefObject<string | null>) => {
+    if (ref.current) notifications.hide(ref.current);
+    ref.current = null;
+  };
+  // `onPatch` writes to the active tab, so an Undo goes with the tab it was
+  // for: on a tab change as on unmount.
+  React.useEffect(() => () => hideToast(undoToastIdRef), [tabKey]);
 
   // ── History ──────────────────────────────────────────────────────────
 
   const closeHistory = () => setHistoryOpen(false);
 
-  // The Undo of the last Load. `onPatch` writes to the active tab, so it goes
-  // with the tab it was for: on a tab change as on unmount.
+  // The Undo of the last Load; it goes with its tab, as a removed stage's does.
   const loadToastIdRef = React.useRef<string | null>(null);
-  const hideToast = (ref: React.RefObject<string | null>) => {
-    if (ref.current) notifications.hide(ref.current);
-    ref.current = null;
-  };
   React.useEffect(() => () => hideToast(loadToastIdRef), [tabKey]);
 
   /** Puts another pipeline in the tab, and drops everything still tied to the one it held. */
@@ -295,11 +292,13 @@ export function AggregationTab({
     onPatch({ stages: next.stages, activeStageId: next.activeStageId, ...closeRemoved(state, id) });
     markDirty();
     if (!removedStage) return;
-    undoToastIdRef.current = notify.info(`Removed stage ${index + 1} (${removedStage.op})`, {
+    const toastId = notify.info(`Removed stage ${index + 1} (${removedStage.op})`, {
       id: undoToastIdRef.current ?? undefined,
       action: {
         label: 'Undo',
         onClick: () => {
+          // A toast retired by a tab change can still be clicked on its way out.
+          if (undoToastIdRef.current !== toastId) return;
           const restored = restoreStage(
             { stages: stagesRef.current, activeStageId: null },
             removedStage,
@@ -315,6 +314,7 @@ export function AggregationTab({
         },
       },
     });
+    undoToastIdRef.current = toastId;
   };
 
   const onDuplicateStage = (id: number) => {
