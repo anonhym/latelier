@@ -664,4 +664,31 @@ describe('buildPlanTree', () => {
     expect(scan).toMatchObject({ collscan: true, usesIndex: false });
     expect(scan?.indexName).toBeUndefined();
   });
+
+  it.each(['EXPRESS_IXSCAN', 'DISTINCT_SCAN', 'COUNT_SCAN'])('(14) %s is an index read, like IXSCAN', (stage) => {
+    const plan = { queryPlanner: { winningPlan: { stage: 'LIMIT', inputStage: { stage, indexName: 'a_1', keyPattern: { a: 1 } } } } };
+    expect(summarizeExplain(plan)).toMatchObject({ usesIndex: true, indexName: 'a_1', keyPattern: { a: 1 } });
+  });
+
+  // These plans name no index: the stage alone says that it is the `_id` one.
+  it.each(['IDHACK', 'CLUSTERED_IXSCAN', 'EXPRESS_CLUSTERED_IXSCAN'])('(15) %s reads by _id', (stage) => {
+    const summary = summarizeExplain({ queryPlanner: { winningPlan: { stage } } });
+    expect(summary).toMatchObject({ usesIndex: true, indexName: '_id_' });
+  });
+
+  it('(16) a pipeline that opens with $geoNear has its plan under $geoNearCursor', () => {
+    const plan = {
+      stages: [
+        {
+          $geoNearCursor: {
+            queryPlanner: { winningPlan: { stage: 'GEO_NEAR_2D', inputStages: [{ stage: 'IXSCAN', indexName: 'loc_2d' }] } },
+            executionStats: { nReturned: 3 },
+          },
+        },
+        { $limit: 1, nReturned: 1 },
+      ],
+    };
+    expect(summarizeExplain(plan)).toMatchObject({ stages: ['GEO_NEAR_2D', 'IXSCAN'], indexName: 'loc_2d', nReturned: 3 });
+    expect(buildPlanTree(plan)?.children.map((n) => n.stage)).toEqual(['GEO_NEAR_2D', '$limit']);
+  });
 });

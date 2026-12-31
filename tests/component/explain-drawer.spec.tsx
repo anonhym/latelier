@@ -424,4 +424,42 @@ describe('ExplainDrawer — initialPlan', () => {
       source: 'component',
     });
   });
+
+  // The plan arrives as Extended JSON. Encoding it a second time turned
+  // `{ $minKey: 1 }` into `{ $minKey: { $numberInt: '1' } }`, which nothing reads.
+  it('saves the plan exactly as it arrived', async () => {
+    const saveFile = vi.fn<IpcApi['app']['saveFile']>(async () => ({ path: '/tmp/explain.json' }));
+    installAtelierMock({ app: { saveFile } });
+    const plan = {
+      queryPlanner: {
+        parsedQuery: { a: { $gt: { $minKey: 1 } }, at: { $lt: { $timestamp: { t: 4_000_000_000, i: 2 } } } },
+        winningPlan: { stage: 'COLLSCAN' },
+      },
+    };
+    render(<ExplainDrawer onClose={() => {}} runExplain={async () => ({ plan })} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+
+    await waitFor(() => expect(saveFile).toHaveBeenCalled());
+    expect(JSON.parse(saveFile.mock.calls[0][0].content)).toEqual(plan);
+  });
+
+  it('offers no plan to copy or save while another verbosity loads or after it failed', async () => {
+    let fail: (e: unknown) => void = () => {};
+    const runExplain = vi
+      .fn()
+      .mockResolvedValueOnce({ plan: { queryPlanner: { winningPlan: { stage: 'COLLSCAN' } } } })
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = reject)));
+    render(<ExplainDrawer onClose={() => {}} runExplain={runExplain} />);
+    const disabled = () => ['Copy', 'Download'].map((name) => screen.getByRole<HTMLButtonElement>('button', { name }).disabled);
+    await screen.findByTestId('explain-summary-strip');
+    expect(disabled()).toEqual([false, false]);
+
+    await userEvent.selectOptions(screen.getByLabelText('Verbosity'), 'executionStats');
+    expect(screen.getByText('Running explain…')).toBeTruthy();
+    expect(disabled()).toEqual([true, true]);
+
+    fail({ code: 'TIMEOUT', message: 'too slow' });
+    expect(await within(screen.getByRole('dialog')).findByText('too slow')).toBeTruthy();
+    expect(disabled()).toEqual([true, true]);
+  });
 });
