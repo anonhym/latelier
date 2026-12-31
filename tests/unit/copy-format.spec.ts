@@ -295,3 +295,15 @@ describe('toShownMongosh', () => {
     expect(toShownMongosh({ at }, 'UTC')).toBe('{\n  at: ISODate("2026-11-18T13:01:24.120Z")\n}');
   });
 });
+
+// bson reads `NumberLong("NaN")` as 0, so a paste would store a wrong value (#1113).
+describe('a date JavaScript cannot hold', () => {
+  const far = { at: { $date: { $numberLong: 'NaN' } } };
+  it('is copied as mongosh text that fails when run', () => {
+    expect(toMongoshLiteral(far, 'inline')).toBe('{ at: ISODate("out of range") }');
+    expect(toShownMongosh(far, 'UTC')).toContain('ISODate("out of range")');
+  });
+  it('leaves other EJSON dates alone', () => {
+    expect(toMongoshLiteral({ at: { $date: 'soon' } }, 'inline')).toBe('{ at: { $date: "soon" } }');
+  });
+});

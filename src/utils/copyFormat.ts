@@ -1,5 +1,5 @@
 import { formatIsoWithOffset, type TimeZone } from './dateTime';
-import { ejsonStringify, ejsonStringifyReadable } from './ejson';
+import { ejsonStringify, ejsonStringifyReadable, isOutOfRangeDate } from './ejson';
 
 /**
  * The three spellings a copied document can take (W06 §8.6). bson's own
@@ -120,6 +120,9 @@ function printConstructor(obj: Record<string, unknown>, dateText: DateText): str
     case '$numberDecimal':
       return typeof v === 'string' ? `NumberDecimal(${JSON.stringify(v)})` : null;
     case '$date':
+      // The value was lost when the driver read it. mongosh refuses this text;
+      // it takes `NumberLong("NaN")` as 0.
+      if (isOutOfRangeDate(obj)) return 'ISODate("out of range")';
       return typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? `ISODate(${JSON.stringify(dateText(v))})` : null;
     case '$regularExpression':
       return printRegex(v);

@@ -34,7 +34,7 @@ test('a date outside the JavaScript range shows as such in every view and opens 
       await results.getByRole('button', { name: /^Expand document/ }).click();
       await expect(results.getByText('Date out of range').first()).toBeVisible();
       await ws.viewJsonButton.click();
-      await expect(results.getByText(/\$numberLong|NumberLong/).first()).toBeVisible();
+      await expect(results.getByText(/ISODate\("out of range"\)|\$numberLong/).first()).toBeVisible();
       await ws.viewTableButton.click();
       await expect(results.getByText('Date out of range').first()).toBeVisible();
 
