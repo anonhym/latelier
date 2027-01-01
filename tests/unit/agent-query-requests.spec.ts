@@ -236,6 +236,21 @@ describe('QueryRequests', () => {
     expect(requests.plan(AUTHOR, input()).add).toBeTypeOf('function');
   });
 
+  it('holds on to no opened query once its memory lapsed, whether planning or opening next', () => {
+    const { requests, tick } = setup();
+    const held = () => (requests as unknown as { opened: Map<string, unknown> }).opened.size;
+    requests.open(file(requests, AUTHOR, nth(1)));
+    tick(1);
+    requests.open(file(requests, AUTHOR, nth(2)));
+    tick(OPENED_QUERY_MEMORY_MS - 1);
+    requests.plan(AUTHOR, input(nth(3)));
+    expect(held()).toBe(1);
+    const next = file(requests, AUTHOR, nth(4));
+    tick(1);
+    requests.open(next);
+    expect(held()).toBe(1);
+  });
+
   it('remembers nothing of a request only read with keep', () => {
     const { requests } = setup();
     const id = file(requests, AUTHOR);

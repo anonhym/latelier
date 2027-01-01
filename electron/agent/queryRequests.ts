@@ -160,8 +160,9 @@ export class QueryRequests {
       inSession += 1;
     }
     const now = this.now();
+    this.forgetLapsed(now);
     const opened = this.opened.get(memo);
-    if (opened && now - opened.at < OPENED_QUERY_MEMORY_MS) return { id: opened.id, opened: true };
+    if (opened) return { id: opened.id, opened: true };
     if (inSession >= MAX_OPEN_QUERY_REQUESTS) throw new AgentToolError('QUERY_LIMIT');
     if (ofAgent >= MAX_OPEN_QUERY_REQUESTS_PER_AGENT) throw new AgentToolError('QUERY_LIMIT', AGENT_QUERY_LIMIT_MESSAGE);
     const lastHour = (this.filed.get(tokenId) ?? []).filter((at) => now - at < 60 * 60 * 1000);
@@ -196,7 +197,9 @@ export class QueryRequests {
     if (!entry) return null;
     if (!keep) {
       this.entries.delete(id);
-      this.opened.set(memoKey(entry.tokenId, entry.key), { id, at: this.now() });
+      const now = this.now();
+      this.forgetLapsed(now);
+      this.opened.set(memoKey(entry.tokenId, entry.key), { id, at: now });
     }
     const { kind, connectionId, database, collection } = entry.request;
     return { kind, connectionId, database, collection, request: entry.partsJson };
@@ -242,6 +245,13 @@ export class QueryRequests {
   /** Oldest first, the order they were filed in. Copies: a caller cannot change what is held here. */
   list(): AgentQueryRequest[] {
     return [...this.entries.values()].map((e) => ({ ...e.request }));
+  }
+
+  /** Each key holds a whole query, so a lapsed one is dropped, not only ignored. */
+  private forgetLapsed(now: number): void {
+    for (const [memo, { at }] of this.opened) {
+      if (now - at >= OPENED_QUERY_MEMORY_MS) this.opened.delete(memo);
+    }
   }
 
   private removeWhere(test: (r: AgentQueryRequest) => boolean): boolean {
