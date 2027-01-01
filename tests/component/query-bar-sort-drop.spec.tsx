@@ -5,7 +5,7 @@ import Workspace from '../../src/pages/Workspace';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import type { CollectionTabState, WorkspaceTab } from '@shared/types';
 import type { IpcApi } from '@shared/ipc';
-import { DRAGGED_FIELD_MIME } from '../../src/pages/Workspace/builder';
+import { DRAGGED_FIELD_MIME, DRAGGED_FIELDS_MIME } from '../../src/pages/Workspace/builder';
 
 /**
  * #323 / ADR 0007 item 4 — a field dragged from the results onto Sort sorts by
@@ -131,6 +131,17 @@ describe('#323 — drop a field onto Sort', () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(pill.textContent).toBe('Sort: age ↑');
+  });
+
+  it('does not take several fields dragged together (#158)', async () => {
+    mount();
+    const pill = await screen.findByTestId('option-pill-sort');
+    const target = screen.getByTestId('query-bar-sort-drop');
+    const dataTransfer = transfer([DRAGGED_FIELDS_MIME], '');
+    fireEvent.dragOver(target, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+    expect(dataTransfer.dropEffect).toBe('none');
+    expect(pill.textContent).toBe('Sort: name ↑');
   });
 
   it('refuses a field whose own name holds a dot, and says why (#1055)', async () => {

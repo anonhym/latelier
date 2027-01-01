@@ -34,7 +34,7 @@ Two other facts shaped scope:
 
 ## Decision
 
-**Build items 1–3 of §8.2 plus the discoverability fix in this pass. Defer items 4 and 5.**
+**Build items 1–3 of §8.2 plus the discoverability fix in this pass. Defer items 4 and 5** (both shipped since).
 
 - **Drop-target resolution moves from the pane to each group.** `BuilderPane`'s single
   `handleDragOver`/`handleDrop` pair is replaced by handlers on each recursive `GroupView`,
@@ -69,7 +69,11 @@ Two other facts shaped scope:
   `DocFieldTree`, one drag gesture serializes the whole selection into one `dataTransfer`
   payload, and the drop wraps them in an OR group. Prerequisite, not yet built: multi-select
   state in `DocFieldTree` (open question left for that ticket: ctrl/cmd-click toggle, and
-  whether shift-click range-select is in scope).
+  whether shift-click range-select is in scope). **Answered (shipped, #158):** both are in, with
+  Shift+Space, Shift+arrows and a field-menu item as the keyboard's way to the same filter
+  (W06 §8.18). A drop on an OR group adds the fields to that group rather than nesting a second
+  OR in it. The payload has its own MIME type, `DRAGGED_FIELDS_MIME`, so single-field targets
+  such as Sort stay out of it.
 
 ## Considered Options
 
@@ -142,5 +146,5 @@ group strips beneath it down and let them spring back as the pointer left, mispl
 aimed at them. A drop on it wraps
 the row and the new condition in a new group (`groupWithAt`) whose logic is the opposite of
 its parent's (OR under AND, AND under OR or NOR). The row's own drop keeps the field-name
-rule. This is not item 5: it pairs one dropped field with one existing row, and item 5's
-multi-select drag stays deferred as decided.
+rule. This is not item 5: it pairs one dropped field with one existing row; item 5's
+multi-select drag shipped separately (#158).

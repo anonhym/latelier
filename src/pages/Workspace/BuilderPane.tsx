@@ -19,6 +19,8 @@ import { rankByPicks } from '../../features/fieldSuggestions/operatorGroups';
 import {
   emptyBuilder,
   DRAGGED_FIELD_MIME,
+  DRAGGED_FIELDS_MIME,
+  parseDragged,
   dropOnRow,
   nodeFromDragged,
   valTypeFromDisplayType,
@@ -34,6 +36,8 @@ import {
   moveAt,
   wrapInGroup,
   groupWithAt,
+  replaceWithAnyOf,
+  insertAnyOf,
   pairLogic,
   unwrapGroup,
   toRawNode,
@@ -537,27 +541,14 @@ interface RowMoveProps {
  * With one shared value, this row's own `onDragOver` claiming it is what
  * un-highlights the group; nothing else has to know.
  */
-/**
- * The dropped field, or `null` for a payload no drop target should act on:
- * one that is missing, not JSON, or not a field with a value. `null` and bare
- * scalars parse too; the field check refuses them. An empty name is a real one. A dragged field
- * can legitimately hold `undefined` (BSON's Undefined type) — `DocFieldTree`'s
- * drag source guards against starting such a drag at all, but this is
- * defense in depth for any other payload source, since `condFromDragged`
- * crashes downstream on one.
- */
-function readDragged(e: React.DragEvent): DraggedField | null {
-  const raw = e.dataTransfer.getData(DRAGGED_FIELD_MIME);
-  if (!raw) return null;
-  let dragged: DraggedField | null;
-  try {
-    dragged = JSON.parse(raw) as DraggedField;
-  } catch {
-    return null;
-  }
-  if (typeof dragged?.field !== 'string' || dragged.value === undefined) return null;
-  return dragged;
+/** Whether a drag carries fields: one, or several selected together in a field tree. */
+function carriesFields(e: React.DragEvent): boolean {
+  const { types } = e.dataTransfer;
+  return types.includes(DRAGGED_FIELD_MIME) || types.includes(DRAGGED_FIELDS_MIME);
 }
+
+const readDragged = (e: React.DragEvent): DraggedField[] =>
+  parseDragged((mime) => e.dataTransfer.getData(mime));
 
 interface DropTarget {
   onDragOver: (e: React.DragEvent) => void;
@@ -589,7 +580,7 @@ function useRowDropHandlers(
   // Its own key, so the row and its strip never light up together.
   const groupKey = `${key}+group`;
   const canAcceptDrop = (e: React.DragEvent): boolean =>
-    !readOnly && e.dataTransfer.types.includes(DRAGGED_FIELD_MIME);
+    !readOnly && carriesFields(e);
   const claim = (e: React.DragEvent): boolean => {
     if (!canAcceptDrop(e)) return false;
     e.preventDefault();
@@ -613,7 +604,7 @@ function useRowDropHandlers(
         if (!claim(e)) return;
         setActiveDropPath(null);
         const dragged = readDragged(e);
-        if (dragged) applyEdit(groupWithAt(root, path, nodeFromDragged(dragged)));
+        if (dragged.length > 0) applyEdit(groupWithAt(root, path, ...dragged.map(nodeFromDragged)));
       },
     },
     onDragOver: over(key),
@@ -621,7 +612,13 @@ function useRowDropHandlers(
       if (!claim(e)) return;
       setActiveDropPath(null);
       const dragged = readDragged(e);
-      if (!dragged) return;
+      if (dragged.length === 0) return;
+      // Several fields have no one row to merge into: their OR group takes the
+      // row's place, as a different field's condition does.
+      const dropped = (): GroupNode =>
+        dragged.length === 1
+          ? updateAt(root, path, sameRow(node, carryDisabled(node, dropOnRow(node, dragged[0]))))
+          : replaceWithAnyOf(root, path, dragged.map(nodeFromDragged));
       // A raw row can hold a hand-typed clause a dropped field would
       // silently overwrite (`mergeOrReplaceDragged` only merges onto an
       // existing `cond`, so a `raw` target always falls to replace). An
@@ -632,14 +629,14 @@ function useRowDropHandlers(
       if (node.kind === 'raw' && node.json.trim()) {
         void confirmDestructive({
           title: 'Replace this raw clause?',
-          body: 'Dropping a field here replaces this hand-typed clause with a new condition. Undo puts it back.',
+          body: `Dropping here replaces this hand-typed clause with ${dragged.length === 1 ? 'a new condition' : 'a new OR group'}. Undo puts it back.`,
           confirmLabel: 'Replace',
         }).then((proceed) => {
-          if (proceed) applyEdit(updateAt(root, path, sameRow(node, carryDisabled(node, dropOnRow(node, dragged)))));
+          if (proceed) applyEdit(dropped());
         });
         return;
       }
-      applyEdit(updateAt(root, path, sameRow(node, carryDisabled(node, dropOnRow(node, dragged)))));
+      applyEdit(dropped());
     },
   };
 }
@@ -1500,7 +1497,7 @@ function GroupView({
   const key = pathKey(path);
   const isActive = activeDropPath === key;
   const canAcceptDrop = (e: React.DragEvent): boolean =>
-    !readOnly && e.dataTransfer.types.includes(DRAGGED_FIELD_MIME);
+    !readOnly && carriesFields(e);
   const handleDragOver = (e: React.DragEvent) => {
     if (!canAcceptDrop(e)) return;
     e.preventDefault();
@@ -1514,7 +1511,7 @@ function GroupView({
     e.stopPropagation();
     setActiveDropPath(null);
     const dragged = readDragged(e);
-    if (dragged) applyEdit(insertAt(root, path, nodeFromDragged(dragged)));
+    if (dragged.length > 0) applyEdit(insertAnyOf(root, path, dragged.map(nodeFromDragged)));
   };
 
   // `insertAt` appends, so whatever is added next lands at this index.

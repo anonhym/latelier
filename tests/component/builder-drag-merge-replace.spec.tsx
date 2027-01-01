@@ -24,7 +24,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '../helpers/render';
 import { MemoryRouter } from 'react-router-dom';
 import Workspace from '../../src/pages/Workspace';
-import { DRAGGED_FIELD_MIME } from '../../src/pages/Workspace/builder';
+import { DRAGGED_FIELD_MIME, DRAGGED_FIELDS_MIME } from '../../src/pages/Workspace/builder';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import type { CollectionTabState, WorkspaceTab } from '@shared/types';
 import type { IpcApi } from '@shared/ipc';
@@ -559,5 +559,70 @@ describe('group-with strip under a row', () => {
     fireEvent.dragOver(rowFieldInput('0'), { dataTransfer: dataTransferFor('city', 'Paris') });
     await new Promise((r) => setTimeout(r, 0));
     expect(groupWithStrip('0')).toBeNull();
+  });
+});
+
+// #158 — several fields selected in a field tree and dragged as one.
+describe('a drop of several fields', () => {
+  const FIELDS = [{ field: 'city', value: 'Paris' }, { field: 'age', value: 3 }];
+  const OR = [{ city: { $eq: 'Paris' } }, { age: { $eq: 3 } }];
+  const several = () => ({
+    types: [DRAGGED_FIELDS_MIME],
+    getData: (type: string) => (type === DRAGGED_FIELDS_MIME ? JSON.stringify(FIELDS) : ''),
+  });
+  const written = (updateSpy: ReturnType<typeof vi.fn>, expected: unknown) =>
+    waitFor(() => expect(JSON.parse(lastWrittenQueryRaw(updateSpy) ?? 'null')).toEqual(expected));
+  const groupEl = (path: string) => document.querySelector<HTMLElement>(`[data-group-path="${path}"]`)!;
+
+  it('on a group adds one OR group holding every field, beside what is there', async () => {
+    const { updateSpy } = mountWith(makeState({ queryRaw: '{"status":{"$eq":"active"}}' }));
+    await screen.findAllByPlaceholderText('field');
+    fireEvent.dragOver(groupEl('root'), { dataTransfer: several() });
+    fireEvent.drop(groupEl('root'), { dataTransfer: several() });
+    await written(updateSpy, { $and: [{ status: { $eq: 'active' } }, { $or: OR }] });
+  });
+
+  it('on an OR group joins it, instead of nesting an OR in an OR', async () => {
+    const { updateSpy } = mountWith(
+      makeState({ queryRaw: '{"$or":[{"status":{"$eq":"active"}},{"status":{"$eq":"new"}}]}' }),
+    );
+    await screen.findAllByPlaceholderText('field');
+    fireEvent.drop(groupEl('root'), { dataTransfer: several() });
+    await written(updateSpy, { $or: [{ status: { $eq: 'active' } }, { status: { $eq: 'new' } }, ...OR] });
+  });
+
+  it('on a row puts the OR group in its place', async () => {
+    const { updateSpy } = mountWith(makeState({ queryRaw: '{"status":{"$eq":"active"},"n":{"$eq":1}}' }));
+    await screen.findAllByPlaceholderText('field');
+    fireEvent.drop(rowFieldInput('0'), { dataTransfer: several() });
+    await written(updateSpy, { $and: [{ $or: OR }, { n: { $eq: 1 } }] });
+  });
+
+  it('on a row\'s group-with strip makes one OR group of the row and every field', async () => {
+    const { updateSpy } = mountWith(makeState({ queryRaw: '{"status":{"$eq":"active"}}' }));
+    await screen.findAllByPlaceholderText('field');
+    fireEvent.dragOver(rowFieldInput('0'), { dataTransfer: several() });
+    await waitFor(() => expect(groupWithStrip('0')).not.toBeNull());
+    fireEvent.drop(groupWithStrip('0')!, { dataTransfer: several() });
+    await written(updateSpy, { $or: [{ status: { $eq: 'active' } }, ...OR] });
+  });
+
+  it('on a raw clause asks first, naming what replaces it', async () => {
+    const { updateSpy } = mountWith(makeState({ queryRaw: '{"tags":{"$elemMatch":{"a":1}}}' }));
+    await screen.findAllByDisplayValue(/elemMatch/);
+    fireEvent.drop(rowRawTextarea('0'), { dataTransfer: several() });
+    expect(await screen.findByText(/replaces this hand-typed clause with a new OR group/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    await written(updateSpy, { $or: OR });
+  });
+
+  it('a payload that is not a list of fields changes nothing', async () => {
+    const { updateSpy } = mountWith(makeState({ queryRaw: '{"status":{"$eq":"active"}}' }));
+    await screen.findAllByPlaceholderText('field');
+    const bad = { types: [DRAGGED_FIELDS_MIME], getData: () => '[{"field":"a"}]' };
+    fireEvent.drop(groupEl('root'), { dataTransfer: bad });
+    fireEvent.drop(rowFieldInput('0'), { dataTransfer: bad });
+    expect(lastWrittenQueryRaw(updateSpy)).toBeUndefined();
+    expect(rowEl('0')).toBeTruthy();
   });
 });

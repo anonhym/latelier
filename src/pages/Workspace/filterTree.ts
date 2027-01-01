@@ -1062,18 +1062,50 @@ export function pairLogic(parent: GroupNode['logic']): '$and' | '$or' {
 }
 
 /**
- * Puts `node` beside the node at `path` in a new group that takes that
- * node's place (`pairLogic` of its parent), so the two combine with each
- * other before their siblings. Returns `root` itself for the root or a path
+ * Puts `nodes` beside the node at `path` in a new group that takes that
+ * node's place (`pairLogic` of its parent), so they combine with each
+ * other before their siblings. Several nodes are alternatives (`anyOf`), so an
+ * AND pair takes them as one OR group. Returns `root` itself for the root or a path
  * that doesn't resolve.
  */
-export function groupWithAt(root: GroupNode, path: NodePath, node: FilterNode): GroupNode {
+export function groupWithAt(root: GroupNode, path: NodePath, ...nodes: FilterNode[]): GroupNode {
   const parent = nodeAt(root, path.slice(0, -1));
   if (parent?.kind !== 'group') return root;
   // The root's own path is empty: no last index, so no target either.
   const target = parent.children[path.at(-1) ?? -1];
   if (!target) return root;
-  return updateAt(root, path, { kind: 'group', logic: pairLogic(parent.logic), children: [target, node] });
+  const logic = pairLogic(parent.logic);
+  const added = logic === '$or' ? nodes : [anyOf(nodes)];
+  return updateAt(root, path, { kind: 'group', logic, children: [target, ...added] });
+}
+
+/** What several fields dropped or added together mean: any one of them. A single node stands for itself. */
+export function anyOf(nodes: readonly FilterNode[]): FilterNode {
+  return nodes.length === 1 ? nodes[0] : { kind: 'group', logic: '$or', children: [...nodes] };
+}
+
+/**
+ * Puts `nodes` in the place of the row at `path`, as alternatives: one OR
+ * group, or side by side when the row is already in one. They stay switched
+ * off if the row was.
+ */
+export function replaceWithAnyOf(root: GroupNode, path: NodePath, nodes: readonly FilterNode[]): GroupNode {
+  const row = nodeAt(root, path);
+  if (!row) return root;
+  const parentPath = path.slice(0, -1);
+  const parent = nodeAt(root, parentPath);
+  // Stryker disable next-line ConditionalExpression,OptionalChaining: a path that resolves has a group above it (the root's own path slices to the root), so the kind check only narrows the type
+  if (parent?.kind !== 'group' || parent.logic !== '$or') return updateAt(root, path, carryDisabled(row, anyOf(nodes)));
+  const children = parent.children.flatMap((c, i) => (i === path.at(-1) ? nodes.map((n) => carryDisabled(row, n)) : [c]));
+  return updateAt(root, parentPath, { ...parent, children });
+}
+
+/** Adds `nodes` to a group as alternatives: an OR group takes them as its own children, any other as one OR group. */
+export function insertAnyOf(root: GroupNode, parent: NodePath, nodes: readonly FilterNode[]): GroupNode {
+  const target = nodeAt(root, parent);
+  // Stryker disable next-line ConditionalExpression: only a group has a `logic`, so the kind check narrows the type and decides nothing
+  const added = target?.kind === 'group' && target.logic === '$or' ? nodes : [anyOf(nodes)];
+  return added.reduce<GroupNode>((next, node) => insertAt(next, parent, node), root);
 }
 
 /**

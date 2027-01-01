@@ -531,6 +531,35 @@ export interface DraggedField {
   segments?: string[];
 }
 
+/** Several fields in one drag: a JSON array of `DraggedField`. */
+export const DRAGGED_FIELDS_MIME = 'application/x-atelier-fields';
+
+function isDraggedField(v: unknown): v is DraggedField {
+  const dragged = v as DraggedField | null;
+  return typeof dragged?.field === 'string' && dragged.value !== undefined;
+}
+
+/**
+ * The dropped fields: one, several, or none for a payload no drop target
+ * should act on, which is one that is missing, not JSON, or not made of fields
+ * with a value. `null` and bare scalars parse too; the field check refuses
+ * them. An empty name is a real one. A field can legitimately hold `undefined`
+ * (BSON's Undefined type): the drag sources refuse to start such a drag, and
+ * this covers any other payload, since `condFromDragged` crashes on one.
+ */
+export function parseDragged(getData: (mime: string) => string): DraggedField[] {
+  const several = getData(DRAGGED_FIELDS_MIME);
+  let parsed: unknown;
+  try {
+    parsed = several ? JSON.parse(several) : [JSON.parse(getData(DRAGGED_FIELD_MIME))];
+  }
+  // Stryker disable next-line BlockStatement: an emptied catch leaves `parsed` undefined, which the array check below turns into the same []
+  catch {
+    return [];
+  }
+  return Array.isArray(parsed) && parsed.every(isDraggedField) ? parsed : [];
+}
+
 /**
  * Whether the row built for `value` says it exactly. An object, binary or regex
  * falls back to its JSON as text, a different value that matches nothing; `""`,
