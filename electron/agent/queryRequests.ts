@@ -66,7 +66,7 @@ function byKey(doc: Record<string, unknown>, map: (key: string, value: unknown) 
 function canonicalFilter(filter: unknown): unknown {
   if (!isObject(filter)) return filter;
   // A `$comment` changes nothing a query matches.
-  const { $comment: _, ...matching } = filter;
+  const matching = Object.fromEntries(Object.entries(filter).filter(([key]) => key !== '$comment'));
   return byKey(matching, (key, value) => {
     if (LOGICAL_OPERATORS.has(key) && Array.isArray(value)) return value.map(canonicalFilter);
     return canonicalCondition(value);
