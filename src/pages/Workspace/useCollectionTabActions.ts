@@ -93,10 +93,10 @@ export function useCollectionTabActions(deps: {
     [activeCollectionRef, tabs.patchAggregationState],
   );
   const patchSchema = React.useCallback(
-    (patch: Partial<SchemaTabState>) => {
-      const a = activeCollectionRef.current;
-      if (!a) return;
-      tabs.patchCollectionStateWith(a.id, (prev) => schemaPatch(prev, patch));
+    (patch: Partial<SchemaTabState>, tabId?: string) => {
+      const id = tabId ?? activeCollectionRef.current?.id;
+      if (!id) return;
+      tabs.patchCollectionStateWith(id, (prev) => schemaPatch(prev, patch));
     },
     [activeCollectionRef, tabs.patchCollectionStateWith],
   );

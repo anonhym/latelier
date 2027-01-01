@@ -55,6 +55,7 @@ import { useRegisterObjects } from '../commands/useRegisterObjects';
 import type { PaletteObject } from '../commands/types';
 import { collectionObject } from './Workspace/collectionObject';
 import { databaseObject, savedObject, tabObject } from './Workspace/paletteObjects';
+import { retainSchemaValues } from './Workspace/schemaValueStore';
 import { activateTab, closeTabGuarded, tabLabel } from './Workspace/tabActions';
 import {
   confirmDeleteSaved,
@@ -1696,6 +1697,11 @@ function WorkspaceInner() {
       openConnection(focusedConnection.id);
     }
   }, [tabs.loading, connectionsLoading, focusedConnection, openConnection]);
+
+  // A closed tab takes its sampled values with it (W16 §17).
+  React.useEffect(() => {
+    if (!tabs.loading) retainSchemaValues(tabs.tabs.map((t) => t.id));
+  }, [tabs.tabs, tabs.loading]);
 
   // Closes one Connection's tabs, surfacing a title on failure rather than
   // swallowing it. Shared by disconnect and delete confirmation flows.

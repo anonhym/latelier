@@ -3,10 +3,14 @@ import { themeVars } from '../../theme/themeVars';
 import { I } from '../../icons';
 import { ActionIcon, Button, Loader, Tooltip } from '@mantine/core';
 import { api, getErrorMessage, isIpcError } from '../../api/atelier';
-import type { SchemaSampleEntry, SchemaTabState } from '@shared/types';
+import type { FilterNode, SchemaSampleEntry, SchemaTabState } from '@shared/types';
 import { SCHEMA_SAMPLE_MAX } from '@shared/defaults';
 import { ContextMenu, type ContextMenuState } from '../../components/ContextMenu';
 import { summarizeSchema, fieldDisplay } from './schemaSummary';
+import { sampleValues } from './schemaValues';
+import { dropSchemaValues, startSchemaSample, useSchemaValues } from './schemaValueStore';
+import { SchemaValuesPanel } from './SchemaValuesPanel';
+import { isSecretFieldPath } from '../../utils/secretFieldPath';
 import { onlyLiteral, pathRefusal } from './literalField';
 import { useConnectionFamily } from '../../features/connections/useConnectionFamily';
 import { NoteEditor } from '../../features/notes/NoteEditor';
@@ -15,13 +19,18 @@ import { fieldNotes, noteFor, normalizeSamplePath, notesNotSeen } from '../../fe
 import { useConnectionNotes } from '../../features/notes/notesStore';
 
 interface Props {
+  /** Keys the sampled values held in memory. */
+  tabId: string;
   connectionId: string;
   dbName: string;
   collection: string;
   state: SchemaTabState;
-  onPatch: (patch: Partial<SchemaTabState>) => void;
+  /** `tabId` names the tab patched: a sample can answer after another took the screen. */
+  onPatch: (patch: Partial<SchemaTabState>, tabId?: string) => void;
   /** Adds the field to the Documents filter, running nothing. Omitted: no such menu item. */
   onFilterField?: (path: string, segmentations?: string[][]) => void;
+  /** Adds one sampled value to the Documents filter, running nothing. Omitted: no such button. */
+  onFilterValue?: (node: FilterNode) => void;
   /** Opens the create-index drawer on the field. Omitted (a view, a Read-Only Connection): no such menu item. */
   onCreateIndex?: (path: string) => void;
 }
@@ -31,12 +40,14 @@ interface Props {
 const SAMPLE_SIZE_OPTIONS = [50, 100, SCHEMA_SAMPLE_MAX];
 
 export function SchemaView({
+  tabId,
   connectionId,
   dbName,
   collection,
   state,
   onPatch,
   onFilterField,
+  onFilterValue,
   onCreateIndex,
 }: Props) {
   const T = themeVars;
@@ -74,6 +85,16 @@ export function SchemaView({
     setMenu({ x, y, items, returnFocusTo });
   };
   const [sampling, setSampling] = React.useState(false);
+  const values = useSchemaValues(tabId, state.ranAt);
+  // Which rows are open: every row starts closed, and none of this is saved.
+  const [openRows, setOpenRows] = React.useState<ReadonlySet<string>>(() => new Set());
+  const toggleRow = (path: string) =>
+    setOpenRows((prev) => {
+      const next = new Set(prev);
+      const key = `${tabId}\0${path}`;
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
   // A tab persisted before the bound came down can carry 250/500/1000.
   const sampleSize = Math.min(state.sampleSize, SCHEMA_SAMPLE_MAX);
 
@@ -81,6 +102,7 @@ export function SchemaView({
     if (!connectionId || !dbName || !collection) return;
     setSampling(true);
     const startedAt = performance.now();
+    const sample = startSchemaSample(tabId, connectionId);
     try {
       const { docs } = await api.meta.sampleSchema({
         connectionId,
@@ -88,17 +110,23 @@ export function SchemaView({
         collection,
         size: sampleSize,
       });
+      // Leaving the view and coming back asks again; only the newest answer counts.
+      if (!sample.isNewest()) return;
       const entries = summarizeSchema(docs);
+      const ranAt = new Date().toISOString();
+      sample.keep(ranAt, sampleValues(docs));
       onPatch({
         entries,
         sampledCount: docs.length,
         sampledOf: sampleSize,
-        ranAt: new Date().toISOString(),
+        ranAt,
         durationMs: Math.round(performance.now() - startedAt),
         errorMessage: undefined,
-      });
+      }, tabId);
     } catch (e) {
+      if (!sample.isNewest()) return;
       const message = isIpcError(e) ? e.message : getErrorMessage(e, String(e));
+      dropSchemaValues(tabId);
       onPatch({
         entries: [],
         sampledCount: 0,
@@ -106,11 +134,11 @@ export function SchemaView({
         ranAt: new Date().toISOString(),
         durationMs: Math.round(performance.now() - startedAt),
         errorMessage: message,
-      });
+      }, tabId);
     } finally {
       setSampling(false);
     }
-  }, [connectionId, dbName, collection, sampleSize, onPatch]);
+  }, [tabId, connectionId, dbName, collection, sampleSize, onPatch]);
 
   // Auto-sample on first open. We intentionally do not re-sample on tab
   // switches: the user explicitly hits Resample to update, since each sample
@@ -305,6 +333,17 @@ export function SchemaView({
                 <SchemaRow
                   key={e.path}
                   entry={e}
+                  open={openRows.has(`${tabId}\0${e.path}`)}
+                  onToggle={opensValues(e, entries, values) ? toggleRow : undefined}
+                  panel={
+                    <SchemaValuesPanel
+                      path={e.path}
+                      values={values}
+                      sampling={sampling}
+                      onResample={() => void runSample()}
+                      onFilterValue={onFilterValue}
+                    />
+                  }
                   onMenu={openMenu}
                   note={
                     notesReady ? (
@@ -357,12 +396,41 @@ export function SchemaView({
   );
 }
 
+/**
+ * Whether a row has values of its own to open: an object, or a list of
+ * objects, shows them on its fields' rows instead. A secret-named field opens
+ * to say they are hidden.
+ */
+function opensValues(
+  entry: SchemaSampleEntry,
+  entries: readonly SchemaSampleEntry[],
+  values: ReadonlyMap<string, unknown> | undefined,
+): boolean {
+  const types = Object.keys(entry.types);
+  if (types.some((t) => t !== 'object' && t !== 'array')) return true;
+  if (!types.includes('array')) return false;
+  // A list can hold scalars beside the documents whose fields have rows of their own.
+  return (
+    isSecretFieldPath(entry.path) ||
+    values?.has(entry.path) === true ||
+    !entries.some((e) => e.path.startsWith(`${entry.path}.`))
+  );
+}
+
 function SchemaRow({
   entry,
+  open,
+  onToggle,
+  panel,
   onMenu,
   note,
 }: {
   entry: SchemaSampleEntry;
+  open: boolean;
+  /** Absent: the row has no values to open. */
+  onToggle?: (path: string) => void;
+  /** Shown under the row while it is open. */
+  panel: React.ReactNode;
   /** The row's Note editor. */
   note: React.ReactNode;
   onMenu: (path: string, x: number, y: number, returnFocusTo: HTMLElement | null) => void;
@@ -373,6 +441,7 @@ function SchemaRow({
   const totalCount = Object.values(entry.types).reduce((a, b) => a + b, 0);
   const sortedTypes = Object.entries(entry.types).sort((a, b) => b[1] - a[1]);
   return (
+    <>
     <tr
       style={{ borderBottom: `1px solid ${T.border}` }}
       onContextMenu={(e) => {
@@ -384,9 +453,39 @@ function SchemaRow({
       }}
     >
       <td style={{ ...cellBody(T), paddingLeft: 12 + depth * 16 }}>
-        <code title={entry.path} style={{ fontFamily: 'ui-monospace, SFMono-Regular, monospace' }}>
-          {name}
-        </code>
+        {onToggle ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label={`Values of ${entry.path}`}
+            onClick={() => onToggle(entry.path)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: T.gapXs,
+              padding: 0,
+              border: 'none',
+              background: 'none',
+              color: 'inherit',
+              font: 'inherit',
+              cursor: 'pointer',
+            }}
+          >
+            <span aria-hidden style={{ width: 12, display: 'inline-flex' }}>
+              {open ? I.chevD : I.chevR}
+            </span>
+            <code title={entry.path} style={{ fontFamily: 'ui-monospace, SFMono-Regular, monospace' }}>
+              {name}
+            </code>
+          </button>
+        ) : (
+          <code
+            title={entry.path}
+            style={{ fontFamily: 'ui-monospace, SFMono-Regular, monospace', paddingLeft: `calc(12px + ${T.gapXs})` }}
+          >
+            {name}
+          </code>
+        )}
       </td>
       <td style={cellBody(T)}>{note}</td>
       <td style={cellBody(T)}>
@@ -450,6 +549,14 @@ function SchemaRow({
         </Tooltip>
       </td>
     </tr>
+    {open && onToggle && (
+      <tr>
+        <td colSpan={7} style={{ ...cellBody(T), paddingLeft: 30 + depth * 16, borderBottom: `1px solid ${T.border}` }}>
+          {panel}
+        </td>
+      </tr>
+    )}
+    </>
   );
 }
 
