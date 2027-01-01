@@ -43,8 +43,10 @@ export function toLiveChange(event: ChangeStreamDocument, seq: number, now: Date
   return sizeOf(full) > MAX_CHANGE_CHARS ? { ...base, tooLarge: true } : full;
 }
 
+/** Everything whose length the data decides, field names included: an update can remove thousands of them. */
 function sizeOf(c: LiveChange): number {
-  return (c.documentJson?.length ?? 0) + (c.setJson?.length ?? 0) + c.idJson.length;
+  const names = [...(c.removed ?? []), ...(c.truncated ?? []).map((t) => t.field)];
+  return names.reduce((sum, name) => sum + name.length, c.idJson.length + (c.documentJson?.length ?? 0) + (c.setJson?.length ?? 0));
 }
 
 /**

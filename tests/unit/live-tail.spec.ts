@@ -149,6 +149,18 @@ describe('a change as the feed shows it (W21 §1.2)', () => {
     expect(at({ half }, {}).tooLarge).toBeUndefined();
     expect(at({ half }, { half })).toEqual({ seq: 1, op: 'update', at: wallTime.toISOString(), idJson: '"a"', tooLarge: true });
   });
+
+  it('counts the names of the fields an update removed or shortened, up to the limit exactly', () => {
+    const name = 'n'.repeat(MAX_CHANGE_CHARS / 2);
+    const at = (updateDescription: object, _id = 'a') =>
+      toLiveChange(event({ operationType: 'update', wallTime, documentKey: { _id }, updateDescription }), 1, now)!;
+    expect(at({ removedFields: [name, name] })).toEqual({ seq: 1, op: 'update', at: wallTime.toISOString(), idJson: '"a"', tooLarge: true });
+    expect(at({ removedFields: [name], truncatedArrays: [{ field: name, newSize: 1 }] }).tooLarge).toBe(true);
+    // `{}` for the fields set and `"a"` for the _id make up the last five.
+    const exact = [name, name.slice(5)];
+    expect(at({ removedFields: exact }).removed).toEqual(exact);
+    expect(at({ removedFields: exact }, 'ab').tooLarge).toBe(true);
+  });
 });
 
 describe('batches (W21 §1.2)', () => {
