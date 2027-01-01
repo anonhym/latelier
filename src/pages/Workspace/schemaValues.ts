@@ -20,12 +20,11 @@ export interface SampledValue {
   count: number;
   /** Every way the sample spelled the field names down to this value. */
   spellings: string[][];
-  /** Some occurrence was an element of a list. */
-  element: boolean;
-  /** Some occurrence sat in or under a list. */
-  inList: boolean;
-  /** Every occurrence was an element of a list. */
-  onlyElement: boolean;
+  /**
+   * Every arrangement of lists around it, as how many field names come before
+   * each list: `[]` for none, `[1, 2]` for an element of `b` in `{ a: [{ b: [1] }] }`.
+   */
+  lists: number[][];
   /** Documents holding it, the first few only: enough to pick samples from different ones. */
   docs: number[];
 }
@@ -55,7 +54,7 @@ function holdsSecretName(v: unknown): boolean {
 export function sampleValues(docs: readonly unknown[]): Map<string, FieldValues> {
   const out = new Map<string, FieldValues>();
 
-  const add = (path: string, names: string[], value: unknown, doc: number, element: boolean, underList: boolean) => {
+  const add = (path: string, names: string[], value: unknown, doc: number, lists: number[], element: boolean) => {
     const nested = Array.isArray(value);
     // An object is not a value: its fields have their own rows. A value that
     // reads as one (Code with a scope, a sub-document spelled like a sentinel)
@@ -70,16 +69,13 @@ export function sampleValues(docs: readonly unknown[]): Map<string, FieldValues>
     let seen = field.values.get(key);
     if (!seen) {
       // A nested list is not kept: it may hold objects with secret names.
-      seen = { ...(nested ? {} : { value }), count: 0, spellings: [], element: false, inList: false, onlyElement: true, docs: [] };
+      seen = { ...(nested ? {} : { value }), count: 0, spellings: [], lists: [], docs: [] };
       field.values.set(key, seen);
     }
     field.total += 1;
     seen.count += 1;
-    if (element) {
-      seen.element = true;
-      field.list = true;
-    } else seen.onlyElement = false;
-    if (element || underList) seen.inList = true;
+    if (element) field.list = true;
+    if (!seen.lists.some((l) => l.join() === lists.join())) seen.lists.push(lists);
     if (!seen.spellings.some((s) => s.join('\0') === names.join('\0'))) seen.spellings.push(names);
     // At most SAMPLES - 1 documents are taken before a value is considered, so
     // SAMPLES of its own always leave it one.
@@ -87,27 +83,28 @@ export function sampleValues(docs: readonly unknown[]): Map<string, FieldValues>
     if (seen.docs.length < SAMPLES && seen.docs[seen.docs.length - 1] !== doc) seen.docs.push(doc);
   };
 
-  const walk = (parents: string[], node: Record<string, unknown>, doc: number, underList: boolean) => {
+  const walk = (parents: string[], node: Record<string, unknown>, doc: number, lists: number[]) => {
     for (const [key, v] of Object.entries(node)) {
       const names = [...parents, key];
       const path = names.join('.');
       if (isSecretFieldPath(path)) continue;
       if (Array.isArray(v)) {
-        for (const item of v) add(path, names, item, doc, true, underList);
+        const inside = [...lists, names.length];
+        for (const item of v) add(path, names, item, doc, inside, true);
         if (isObject(v[0])) {
           for (const item of v) {
-            if (isObject(item) && !isEjsonWrapper(item)) walk(names, item, doc, true);
+            if (isObject(item) && !isEjsonWrapper(item)) walk(names, item, doc, inside);
           }
         }
         continue;
       }
-      add(path, names, v, doc, false, underList);
-      if (isObject(v) && !isEjsonWrapper(v)) walk(names, v, doc, underList);
+      add(path, names, v, doc, lists, false);
+      if (isObject(v) && !isEjsonWrapper(v)) walk(names, v, doc, lists);
     }
   };
 
   docs.forEach((d, i) => {
-    if (isObject(d)) walk([], d, i, false);
+    if (isObject(d)) walk([], d, i, []);
   });
   return out;
 }
@@ -198,17 +195,45 @@ function either(nodes: FilterNode[]): FilterNode {
   return nodes.length === 1 ? nodes[0]! : { kind: 'group', logic: '$or', children: nodes };
 }
 
+const NOT_A_LIST = { $not: { $type: 'array' } };
+
+/**
+ * The query for a number below `names[from]`, one `$elemMatch` per list on the
+ * way: `$eq` and `$type` on a dotted path can each be met by a different
+ * element. `listDepths` holds every depth the sample saw a list at; one this
+ * arrangement does not have is ruled out, or its elements could mix the same way.
+ */
+function numberQuery(
+  names: string[],
+  typed: Record<string, unknown>,
+  lists: number[],
+  listDepths: ReadonlySet<number>,
+  from = 0,
+): Record<string, unknown> {
+  const next = lists.find((depth) => depth > from);
+  const end = next ?? names.length;
+  const query: Record<string, unknown> = {};
+  for (let depth = from + 1; depth < end; depth++) {
+    if (listDepths.has(depth)) query[names.slice(from, depth).join('.')] = NOT_A_LIST;
+  }
+  let clause: Record<string, unknown> = { ...typed, ...NOT_A_LIST };
+  if (next === names.length) clause = { $elemMatch: typed };
+  else if (next !== undefined) clause = { $elemMatch: numberQuery(names, typed, lists, listDepths, next) };
+  query[names.slice(from, end).join('.')] = clause;
+  return query;
+}
+
 function exactNode(path: string, v: SampledValue): FilterNode {
   const { value } = v;
   const type = numberType(value);
   if (type) {
-    // On a list, `$eq` and `$type` can each be met by a different element, so a
-    // number held alone and one held in a list are asked for apart.
+    // Only a plain spelling gets here, so the path splits into its field names.
+    const names = path.split('.');
+    const depths = new Set(v.lists.flat());
     const typed = { $eq: value, $type: type };
-    const nodes: FilterNode[] = [];
-    if (!v.onlyElement) nodes.push(rawClause(path, { ...typed, $not: { $type: 'array' } }));
-    if (v.element) nodes.push(rawClause(path, { $elemMatch: typed }));
-    return either(nodes);
+    return either(
+      v.lists.map((lists) => ({ kind: 'raw', json: JSON.stringify(numberQuery(names, typed, lists, depths)) })),
+    );
   }
   // `{ f: null }` would also match the documents without `f`.
   if (value === null) return rawClause(path, { $type: 'null' });
@@ -229,7 +254,7 @@ export function valueFilterNode(path: string, v: SampledValue): FilterNode | und
   for (const names of v.spellings) {
     if (literalSegments(names) || operatorNames(path)) {
       // `$getField` does not cross a list.
-      if (v.inList) return undefined;
+      if (v.lists.some((l) => l.length > 0)) return undefined;
       nodes.push(literalEquals(names, v.value, numberType(v.value)));
     } else if (!plain) {
       plain = true;

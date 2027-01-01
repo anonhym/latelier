@@ -107,5 +107,31 @@ describe('schema value filters against a server', () => {
     const found = await coll.find(safeEjsonParse(printed.json)).toArray();
     expect(found.map((d) => d.name).sort((a, b) => a.localeCompare(b))).toEqual(['alone', 'listed']);
   });
+
+  it('matches a number in a list of documents by one element, not by two that mix types (#533)', async () => {
+    const coll = client.db('schema_value_filter').collection<Document>('items');
+    await coll.deleteMany({});
+    const [one, two, long] = [new Int32(1), new Int32(2), Long.fromNumber(1)];
+    await coll.insertMany([
+      { name: 'object', o: { items: { n: one } } },
+      { name: 'list', o: { items: [{ n: two }, { n: one }] } },
+      { name: 'inner list', o: { items: [{ n: [two, one] }] } },
+      { name: 'mixed list', o: { items: [{ n: long }, { n: two }] } },
+      { name: 'mixed inner list', o: { items: [{ n: [long, two] }] } },
+    ]);
+    const stored = await coll.find({}).toArray();
+    const held = ['inner list', 'list', 'object'];
+    for (const names of [...held.map((n) => [n]), held]) {
+      const sample = ejsonEncodeArray(stored.filter((d) => names.includes(String(d.name))));
+      const value = [...sampleValues(sample).get('o.items.n')!.values.values()].find((v) => JSON.stringify(v.value).includes('"1"'))!;
+      const parsed = parseFilter('{}');
+      if (!parsed.ok) throw new Error(parsed.reason);
+      const printed = printFilter(andAtRoot(parsed.root, valueFilterNode('o.items.n', value)!));
+      if (!printed.ok) throw new Error('not printable');
+      const found = (await coll.find(safeEjsonParse(printed.json)).toArray()).map((d) => String(d.name));
+      for (const name of names) expect(found, printed.json).toContain(name);
+      expect(found.filter((n) => n.startsWith('mixed')), printed.json).toEqual([]);
+    }
+  });
 });
 

@@ -48,8 +48,8 @@ describe('sampleValues', () => {
     const f = field([{ a: ['x', ['secret'], ['other']] }, { a: ['x'] }]);
     expect(f.list).toBe(true);
     expect([...f.values.values()]).toEqual([
-      { value: 'x', count: 2, spellings: [['a']], element: true, inList: true, onlyElement: true, docs: [0, 1] },
-      { count: 2, spellings: [['a']], element: true, inList: true, onlyElement: true, docs: [0] },
+      { value: 'x', count: 2, spellings: [['a']], lists: [[1]], docs: [0, 1] },
+      { count: 2, spellings: [['a']], lists: [[1]], docs: [0] },
     ]);
     expect(texts([...f.values.values()])).toEqual(['"x"', '[…]']);
   });
@@ -231,7 +231,7 @@ describe('valueFilterNode', () => {
   });
 
   it('writes the plain clause once for two plain spellings', () => {
-    const v = { value: 'x', count: 2, element: false, inList: false, onlyElement: false, docs: [0], spellings: [['a'], ['a']] };
+    const v = { value: 'x', count: 2, lists: [[]], docs: [0], spellings: [['a'], ['a']] };
     expect(json(v)).toEqual({ a: 'x' });
   });
 
@@ -265,6 +265,24 @@ describe('valueFilterNode — lists and refusals', () => {
         { kind: 'raw', json: JSON.stringify({ a: { $elemMatch: { $eq: int(1), $type: 'int' } } }) },
       ],
     });
+  });
+
+  // `$eq` and `$type` on `items.n` could each be met by a different element (#533).
+  it.each([
+    ['in a list of documents', [{ a: [{ n: int(1) }] }], 'a.n', { a: { $elemMatch: { n: { $eq: int(1), $type: 'int', $not: { $type: 'array' } } } } }],
+    ['in a list in a list of documents', [{ a: [{ n: [int(1)] }] }], 'a.n', { a: { $elemMatch: { n: { $elemMatch: { $eq: int(1), $type: 'int' } } } } }],
+    ['below an object in a list', [{ o: { a: [{ p: { n: int(1) } }] } }], 'o.a.p.n', { 'o.a': { $elemMatch: { 'p.n': { $eq: int(1), $type: 'int', $not: { $type: 'array' } } } } }],
+  ])('asks one element for a number %s', (_, docs, path, want) => {
+    expect(json(first(docs, path), path)).toEqual(want);
+  });
+
+  it('rules a list out where the number was also seen without one', () => {
+    const typed = { $eq: int(1), $type: 'int', $not: { $type: 'array' } };
+    const node = valueFilterNode('a.n', first([{ a: { n: int(1) } }, { a: [{ n: int(1) }, { n: int(1) }] }], 'a.n'));
+    expect(node?.kind === 'group' && node.children.map((c) => c.kind === 'raw' && JSON.parse(c.json))).toEqual([
+      { a: { $not: { $type: 'array' } }, 'a.n': typed },
+      { a: { $elemMatch: { n: typed } } },
+    ]);
   });
 
   it('names the type of a number under a literal dotted name', () => {
