@@ -5,6 +5,7 @@ import { I } from '../../icons';
 import { themeVars as T } from '../../theme/themeVars';
 import { formatShortcut } from '../../commands/shortcutLabel';
 import { isMacRenderer } from '../../utils/platform';
+import { focusNavigator } from '../../pages/Workspace/focusNavigator';
 import { useFirstSteps } from './FirstStepsContext';
 import { FIRST_STEPS } from './steps';
 
@@ -43,7 +44,17 @@ export function FirstStepsSection({ onStep }: FirstStepsSectionProps) {
             {done} of {FIRST_STEPS.length}
           </span>
         </UnstyledButton>
-        <ActionIcon variant="subtle" color="gray" size={24} aria-label="Hide first steps" onClick={hide}>
+        <ActionIcon
+          variant="subtle"
+          color="gray"
+          size={24}
+          aria-label="Hide first steps"
+          onClick={() => {
+            hide();
+            // The button goes with the list; the keyboard stays in the sidebar.
+            focusNavigator();
+          }}
+        >
           {I.close}
         </ActionIcon>
       </div>

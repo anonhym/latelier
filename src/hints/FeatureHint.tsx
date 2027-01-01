@@ -9,12 +9,14 @@ import {
   Stack,
   Text,
   VisuallyHidden,
+  getDefaultZIndex,
 } from '@mantine/core';
 import { I } from '../icons';
 import { HINT_REGISTRY } from './registry';
 import type { FeatureHintId } from '@shared/types';
 
 const POPOVER_WIDTH = 280;
+const ANCHOR_RETRY_MS = 100;
 
 interface FeatureHintProps {
   id: FeatureHintId;
@@ -54,9 +56,15 @@ export function FeatureHint({
 
   React.useEffect(() => {
     if (!visible) return;
+    let retry: number | undefined;
     const update = () => {
+      window.clearTimeout(retry);
       const el = document.querySelector(selector) as HTMLElement | null;
-      if (!el) return;
+      if (!el) {
+        // A hint asked for while its view is still loading: the anchor is on its way.
+        retry = window.setTimeout(update, ANCHOR_RETRY_MS);
+        return;
+      }
       const r = el.getBoundingClientRect();
       const left = Math.max(
         8,
@@ -72,6 +80,7 @@ export function FeatureHint({
     window.addEventListener('scroll', update, true);
     return () => {
       cancelAnimationFrame(raf);
+      window.clearTimeout(retry);
       // A hint that hides and comes back must not flash at the old spot.
       setPos(null);
       window.removeEventListener('resize', update);
@@ -168,7 +177,8 @@ function HintPopover({
           position: 'fixed',
           ...pos,
           width: POPOVER_WIDTH,
-          zIndex: 1200,
+          // Over the page, under every dialog: a hint must not cover the Settings row it is about.
+          zIndex: getDefaultZIndex('modal') - 1,
           padding: '12px 14px',
         }}
       >

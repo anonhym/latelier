@@ -20,7 +20,7 @@ import { CODE_LANGS } from '../utils/driverCode';
 import { copyQueryAsCode } from './Workspace/copyQueryCode';
 import { BUILDER_DEFAULT_PX } from './Workspace/panelSizes';
 import { ONE_PANEL_BUILDER_PX } from './Workspace/sidePanels';
-import type { CollectionView, SavedQuerySummary, ServerSection, WorkspaceTab } from '@shared/types';
+import type { CollectionView, FirstStepId, SavedQuerySummary, ServerSection, WorkspaceTab } from '@shared/types';
 import { DEFAULT_AGGREGATION_TAB_STATE, DEFAULT_SCHEMA_TAB_STATE } from '@shared/defaults';
 import { useReferenceRules } from '../features/references/useReferenceRules';
 import { useReferenceDrawer } from './Workspace/useReferenceDrawer';
@@ -77,6 +77,9 @@ import { useLatest } from '../commands/useLatest';
 import { usePaletteApi } from '../commands/CommandPalette';
 import { HINTS_SUPPRESSED, useFeatureHint } from '../hints/useFeatureHint';
 import { useHints } from '../hints/HintsContext';
+import { focusNavigator } from './Workspace/focusNavigator';
+import { useFirstSteps } from '../features/firstSteps/FirstStepsContext';
+import { FIRST_STEPS } from '../features/firstSteps/steps';
 import { FeatureHint } from '../hints/FeatureHint';
 import { useAgentAccessRead } from '../features/agentAccess/useAgentAccessState';
 import { useSidebarMode, type SidebarMode } from '../features/agents/useSidebarMode';
@@ -326,6 +329,7 @@ function WorkspaceInner() {
   );
 
   const hints = useHints();
+  const { complete: completeFirstStep } = useFirstSteps();
 
   const lastRunDocs = activeCollection?.state.lastRun?.documents;
   const refsConfigureWhen = React.useMemo(() => {
@@ -340,7 +344,11 @@ function WorkspaceInner() {
         Object.keys(doc as Record<string, unknown>).some(looksLikeForeignIdField),
     );
   }, [lastRunDocs, referenceRules.loaded, referenceRules.error, referenceRules.rules.length]);
-  const refsConfigureHint = useFeatureHint('refs.configure', refsConfigureWhen);
+  // Where a hint asked for from First steps has its anchor: an open collection on screen, on its own view.
+  const collectionOnScreen = activeCollection !== null && !isKnownNotConnected(focusedConnection);
+  const documentsOnScreen = collectionOnScreen && activeView === 'documents';
+  const refsConfigureHint = useFeatureHint('refs.configure', refsConfigureWhen, documentsOnScreen);
+  const aggregationPreviewHint = useFeatureHint('aggregation.preview', false, collectionOnScreen);
 
   // Saved vs Dormant isn't a `status` distinction — it's whether any tab is
   // still open on the Connection, which only this component tracks.
@@ -498,6 +506,7 @@ function WorkspaceInner() {
       !queryRunner.isLoading &&
       findProblem(activeCollection.state) === null &&
       savedCreateCount === 0,
+    documentsOnScreen,
   );
 
   // Auto-runs the base query on a fresh/restored tab landing on Documents
@@ -724,11 +733,13 @@ function WorkspaceInner() {
   // so an unrelated re-render doesn't cascade through every child.
   // `useQueryRunner` returns a fresh object each render; depend on `run` alone.
   const { run, cancel: cancelRun, isRunning } = queryRunner;
+  const onUserRun = React.useCallback(() => completeFirstStep('run-query'), [completeFirstStep]);
   const collectionTabActions = useCollectionTabActions({
     activeCollectionRef,
     tabs,
     run,
     cancel: cancelRun,
+    onUserRun,
   });
   const {
     patchActiveCollection,
@@ -1173,7 +1184,7 @@ function WorkspaceInner() {
         shortcut: '⌘↵',
         keywords: ['execute', 'find'],
         when: () => activeCollectionRef.current !== null,
-        perform: () => { void queryRunner.run(); },
+        perform: () => { void queryRunner.run(undefined, undefined, onUserRun); },
       },
       {
         // Registered here, not in BuilderPane, which is unmounted while collapsed.
@@ -2204,6 +2215,24 @@ function WorkspaceInner() {
     onAdd: openAddConnectionModal,
   };
 
+  // A click on a First step (X06 §9) shows the way; only doing it ticks it.
+  const onFirstStep = (id: FirstStepId): string | null => {
+    const step = FIRST_STEPS.find((s) => s.id === id)!;
+    if (id === 'open-collection' || (step.needsCollection && !collectionOnScreen)) {
+      focusNavigator();
+      return id === 'open-collection'
+        ? 'Choose a collection in the navigator.'
+        : `${step.label} needs an open collection. Choose one in the navigator.`;
+    }
+    if (id === 'find-action') {
+      palette.open();
+      return null;
+    }
+    if (id !== 'preview-stage') selectActiveView('documents');
+    hints.request(step.hint!);
+    return null;
+  };
+
   const welcome = !connectionsLoading && connections.length === 0;
 
   const timeZone = useTimeZone();
@@ -2302,6 +2331,7 @@ function WorkspaceInner() {
         navigatorData={navigatorData}
         onOpenReferences={() => setRefEditorOpen(true)}
         navigatorDialogRequest={navigatorDialogRequest}
+        onFirstStep={onFirstStep}
         onNavigatorDialogHandled={clearNavigatorDialog}
         navigatorRevealRequest={navigatorRevealRequest}
         setNavigatorRevealRequest={setNavigatorRevealRequest}
@@ -2425,6 +2455,8 @@ function WorkspaceInner() {
         setQueryBarSaveOpen={setQueryBarSaveOpen}
         setSavedRefreshKey={setSavedRefreshKey}
         refsConfigureHint={refsConfigureHint}
+        aggregationPreviewHint={aggregationPreviewHint}
+        onOpenAggregation={() => selectActiveView('aggregation')}
         tabsPinHint={tabsPinHint}
         savedCreateHint={savedCreateHint}
         runExecuteHint={runExecuteHint}

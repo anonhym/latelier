@@ -262,6 +262,7 @@
     "electron/links/appLinkInbox.ts",
     "src/features/appLinks/landAppLink.ts",
     "src/features/appLinks/linkNamespace.ts",
+    "src/features/firstSteps/steps.ts",
     "src/features/sampleData/addSampleData.ts"
   ]
 }

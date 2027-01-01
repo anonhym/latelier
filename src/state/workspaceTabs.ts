@@ -26,6 +26,7 @@ import { forgetScroll } from '../pages/Workspace/views/scrollMemory';
 import { forgetPasteWarning } from './pasteWarning';
 import { forgetDiscovery } from './referenceDiscovery';
 import { closedTabOf, pushClosed, liveClosed, withoutClosed, type ClosedTab } from './closedTabs';
+import { useFirstSteps } from '../features/firstSteps/FirstStepsContext';
 
 /**
  * Global sticky-default prefs key (T0.5 / W07 §1). Stores the last page size
@@ -425,6 +426,7 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
     [refresh],
   );
 
+  const { complete: completeFirstStep } = useFirstSteps();
   const openCollection: WorkspaceTabsState['openCollection'] = useCallback(
     ({ preview, ...input }) => {
       const run = async (): Promise<CollectionTab> => {
@@ -448,13 +450,16 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
         }
         return tab;
       };
-      const result = openChain.current.then(run, run);
+      const result = openChain.current.then(run, run).then((tab) => {
+        completeFirstStep('open-collection');
+        return tab;
+      });
       // The caller still gets the rejection through `result`; only the next
       // link must not inherit it.
       openChain.current = result.catch(() => undefined);
       return result;
     },
-    [openCollectionTab, keepTab, setPreview, refresh, closeInMain],
+    [openCollectionTab, keepTab, setPreview, refresh, closeInMain, completeFirstStep],
   );
 
   const openAggregation: WorkspaceTabsState['openAggregation'] = useCallback(
@@ -493,9 +498,10 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
       // Main switched the view without a patch; a view change keeps the tab.
       keepTab(tab.id);
       await refresh();
+      completeFirstStep('open-collection');
       return tab;
     },
-    [refresh, keepTab],
+    [refresh, keepTab, completeFirstStep],
   );
 
   // Every open tab as of now: the rendered ones (renames included), plus any

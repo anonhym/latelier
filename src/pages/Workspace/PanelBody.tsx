@@ -111,6 +111,7 @@ function SubTabStrip({ active }: { active: CollectionView }) {
           <Tooltip key={t.key} label={`${t.label} ${formatShortcut(t.shortcut, isMacRenderer())}`} withArrow openDelay={400}>
           <Tabs.Tab
             value={t.key}
+            data-hint-anchor={t.key === 'aggregation' ? 'aggregation.preview' : undefined}
             leftSection={
               <span aria-hidden="true" style={{ display: 'inline-flex', opacity: 0.7 }}>
                 {t.icon}

@@ -230,10 +230,11 @@ export function ConnectedCanvas({
           connectionId={id}
           dbName={importTarget.dbName}
           collection={importTarget.collection}
-          onClose={() => setImportTarget(null)}
-          onImported={() => onDatabaseChanged(importTarget.dbName)}
-          onPartialImport={() => onDatabaseChanged(importTarget.dbName)}
-          onUndone={() => onDatabaseChanged(importTarget.dbName)}
+          onClose={() => {
+            setImportTarget(null);
+            // The database's size and counts on this canvas follow what was imported.
+            onDatabaseChanged(importTarget.dbName);
+          }}
         />
       )}
     </div>

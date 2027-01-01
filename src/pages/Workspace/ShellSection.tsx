@@ -4,7 +4,7 @@ import { themeVars } from '../../theme/themeVars';
 import { confirmDestructive } from '../../utils/confirm';
 import { getErrorMessage } from '../../api/atelier';
 import { notify } from '../../theme/notifications';
-import type { WorkspaceTab, ConnectionSummary } from '@shared/types';
+import type { WorkspaceTab, ConnectionSummary, FirstStepId } from '@shared/types';
 import type { WorkspaceTabsState } from '../../state/workspaceTabs';
 import { ConnectionSwitcher, type ConnectionSwitcherProps } from '../../features/connections/ConnectionSwitcher';
 import { TitleBar } from './TitleBar';
@@ -24,6 +24,7 @@ import {
 } from './DbCollectionNavigator';
 import { useSettings } from '../SettingsContext';
 import { usePaletteApi } from '../../commands/CommandPalette';
+import { FirstStepsSection } from '../../features/firstSteps/FirstStepsSection';
 import { useHints } from '../../hints/HintsContext';
 import { useWorkspacePanelPrefs } from './useWorkspacePanelPrefs';
 import { useConnectionDialogs } from './useConnectionDialogs';
@@ -65,6 +66,8 @@ export interface ShellSectionProps {
    */
   navigatorRevealRequest: NavigatorRevealInput | null;
   setNavigatorRevealRequest: (request: NavigatorRevealInput | null) => void;
+  /** Shows how to do a First step; see `FirstStepsSection`. */
+  onFirstStep: (id: FirstStepId) => string | null;
   /** The strip's Inspector toggle, the right-hand twin of the sidebar toggle. */
   builderToggle: { open: boolean; available: boolean; onToggle: () => void };
   /** Agents mode (X30 §2–§4): the switch, the Agents sidebar and the Agents tab. */
@@ -104,6 +107,7 @@ export function ShellSection({
   onNavigatorDialogHandled,
   navigatorRevealRequest,
   setNavigatorRevealRequest,
+  onFirstStep,
   builderToggle,
   agents,
 }: ShellSectionProps) {
@@ -275,6 +279,7 @@ export function ShellSection({
                 openCollections={openCollections}
                 onOpenServer={switcherProps.onManage}
                 onAddConnection={switcherProps.onAdd}
+                footer={<FirstStepsSection onStep={onFirstStep} />}
                 onCollectionDropped={(connectionId, dbName, collection) => {
                   void tabs.closeForNamespace({ connectionId, dbName, collection });
                 }}

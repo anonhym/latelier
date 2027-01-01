@@ -27,10 +27,12 @@ export interface CollectionTabActions {
 export function useCollectionTabActions(deps: {
   activeCollectionRef: React.RefObject<CollectionTab | null>;
   tabs: WorkspaceTabsState;
-  run: (override?: Partial<CollectionTabState>) => Promise<void>;
+  run: (override?: Partial<CollectionTabState>, target?: undefined, onFound?: () => void) => Promise<void>;
   cancel: () => void;
+  /** A query the user ran themselves returned: not an automatic run, nor a page change. */
+  onUserRun?: () => void;
 }): CollectionTabActions {
-  const { activeCollectionRef, tabs, run, cancel } = deps;
+  const { activeCollectionRef, tabs, run, cancel, onUserRun } = deps;
 
   const patchActiveCollection = React.useCallback(
     (patch: Partial<CollectionTabState>) => {
@@ -109,9 +111,11 @@ export function useCollectionTabActions(deps: {
   );
   const runActiveCollection = React.useCallback(
     (override?: Partial<CollectionTabState>) => {
-      void run(override);
+      const keys = Object.keys(override ?? {});
+      const paging = keys.length > 0 && keys.every((k) => k === 'page' || k === 'pageSize');
+      void run(override, undefined, paging ? undefined : onUserRun);
     },
-    [run],
+    [run, onUserRun],
   );
   const cancelActiveCollection = React.useCallback(() => {
     cancel();

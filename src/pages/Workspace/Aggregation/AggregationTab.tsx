@@ -65,6 +65,7 @@ import { aggregateCode, CODE_LANGS, type CodeLang } from '../../../utils/driverC
 import { copyToClipboard } from '../../../utils/clipboard';
 import { latestPaste } from '../../../state/pasteClock';
 import { settlePasteWarning } from '../../../state/pasteWarning';
+import { useFirstSteps } from '../../../features/firstSteps/FirstStepsContext';
 import { consumeTabRequest, subscribeTabRequests, tabRequested } from '../tabRequest';
 
 /** The stages column beside the preview (A01 §9.1): its width at 1440 and its limits. */
@@ -131,6 +132,7 @@ export function AggregationTab({
   // Per-stage preview race guard (N0.4): a dedicated monotonic token per
   // stageId, separate from the main Run path's runTokenRef/running above —
   // reusing those would let the two paths clobber each other.
+  const { complete: completeFirstStep } = useFirstSteps();
   const previewTokenRef = React.useRef(new Map<number, number>());
   const [previewLoading, setPreviewLoading] = React.useState<Set<number>>(
     () => new Set(),
@@ -471,6 +473,8 @@ export function AggregationTab({
             pipelineSig: runSigs.pipeline,
           };
           onPatch({ lastRun });
+          // A full run samples every stage, so each card shows its preview.
+          if (Object.keys(result.stageSamples).length > 0) completeFirstStep('preview-stage');
           // A Cross-Connection Paste warning ends with the Run it was waiting for.
           if (tabId !== undefined) settlePasteWarning(tabId, result.rows.length, pasteAtStart);
           previewGenRef.current += 1;
@@ -570,7 +574,7 @@ export function AggregationTab({
         }
       }
     },
-    [connectionId, dbName, collection, repairStageBodies, formatStagesOnRun, validation.ok, onPatch, pipelineCheck, lastRunRef, tabId],
+    [connectionId, dbName, collection, repairStageBodies, formatStagesOnRun, validation.ok, onPatch, pipelineCheck, lastRunRef, tabId, completeFirstStep],
   );
 
   // Every way of asking for a run that cannot start — the fake-disabled
@@ -637,6 +641,7 @@ export function AggregationTab({
       // first, or by a tab change: drop it rather than clobber the newer result.
       if (!latest() || previewGenRef.current !== gen) return;
       setPreviews((prev) => ({ ...prev, [stageId]: { sample: preview.sample, count: preview.count, sig } }));
+      completeFirstStep('preview-stage');
     } catch (e) {
       // Same guard: a superseded failed preview must not toast over a
       // newer success (or a newer failure already surfaced).

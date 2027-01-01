@@ -31,6 +31,9 @@ export function initialFirstSteps(savedConnections: number): FirstStepsState {
   return { done: [], collapsed: false, hidden: savedConnections > 0 };
 }
 
+/** Said by both ways back, since the sidebar may be collapsed or showing Agents. */
+export const FIRST_STEPS_BACK = 'First steps is back, at the bottom of the sidebar.';
+
 /** Every step unticked and the list open: what "Show first steps" stores. */
 export const RESTARTED: FirstStepsState = { done: [], collapsed: false, hidden: false };
 

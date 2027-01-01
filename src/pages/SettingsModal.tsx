@@ -2,6 +2,8 @@ import React from 'react';
 import { Button, Group, Modal, SegmentedControl, Select, Stack, Switch, Tabs, Text, VisuallyHidden } from '@mantine/core';
 import { fixedModalStyles } from '../components/fixedModal';
 import { useHints } from '../hints/HintsContext';
+import { useFirstSteps } from '../features/firstSteps/FirstStepsContext';
+import { FIRST_STEPS_BACK } from '../features/firstSteps/steps';
 import { api, getErrorMessage } from '../api/atelier';
 import { invalidateRecentValuesCache } from '../features/fieldSuggestions/sources';
 import { notify } from '../theme/notifications';
@@ -166,6 +168,7 @@ interface SettingsModalProps {
 
 export function SettingsModal({ initialSection = 'appearance', onClose }: SettingsModalProps) {
   const { reset } = useHints();
+  const { restart: showFirstSteps } = useFirstSteps();
   const close = useDialogFocusReturn(onClose);
   const updateReady = useUpdateState().status === 'ready';
   const [section, setSection] = React.useState<string>(initialSection);
@@ -692,6 +695,27 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
           </Section>
 
           <Section value="maintenance">
+            <Group justify="space-between" align="flex-start" wrap="nowrap">
+              <Stack gap="var(--atelier-gap-xs)" style={{ flex: 1 }}>
+                <Text size="sm" fw={600}>
+                  First steps
+                </Text>
+                <Text size="xs" c="dimmed">
+                  A short list of things to try, in the sidebar.
+                </Text>
+              </Stack>
+              <Button
+                variant="default"
+                size="compact-xs"
+                onClick={() => {
+                  showFirstSteps();
+                  notify.success(FIRST_STEPS_BACK);
+                }}
+              >
+                Show first steps
+              </Button>
+            </Group>
+
             <Group justify="space-between" align="flex-start" wrap="nowrap">
               <Stack gap="var(--atelier-gap-xs)" style={{ flex: 1 }}>
                 <Text size="sm" fw={600}>

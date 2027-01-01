@@ -47,10 +47,12 @@ export interface UseQueryRunnerResult {
    * dispatched a patch this tick. `target` runs against a tab other than
    * the Focused Tab — resolved fresh at completion time, not snapshotted at
    * open time, so a pinned drawer refreshes the right tab with its current filter/sort/page.
+   * `onFound` is called once the find succeeded, never for a failed, refused or superseded one.
    */
   run: (
     override?: Partial<CollectionTabState>,
     target?: RunnerTarget,
+    onFound?: () => void,
   ) => Promise<void>;
   /** True once the loading delay elapses for a find still in flight against `active`. */
   isLoading: boolean;
@@ -163,6 +165,7 @@ export function useQueryRunner({
       override: Partial<CollectionTabState> | undefined,
       explicitTarget: RunnerTarget | undefined,
       pasteAtStart: number,
+      onFound?: () => void,
     ) => {
       const target = explicitTarget ?? activeRef.current;
       if (!target) return;
@@ -423,6 +426,7 @@ export function useQueryRunner({
             // the run, but it is reported rather than dropped.
             .catch((err: unknown) => logFailure('recording field values', err));
         }
+        onFound?.();
         recordEvent?.(
           'queryRun',
           queryRunKey({
@@ -501,7 +505,7 @@ export function useQueryRunner({
     runRef.current = runAfterPaste;
   }, [runAfterPaste]);
   const run = useCallback<UseQueryRunnerResult['run']>(
-    (override, target) => runAfterPaste(override, target, latestPaste()),
+    (override, target, onFound) => runAfterPaste(override, target, latestPaste(), onFound),
     [runAfterPaste],
   );
 

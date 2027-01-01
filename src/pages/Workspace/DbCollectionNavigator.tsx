@@ -117,6 +117,8 @@ export interface DbCollectionNavigatorProps {
   onOpenServer?: (connectionId: string) => void;
   /** Opens the connection form, from the footer's `+ Add connection`. */
   onAddConnection?: () => void;
+  /** Drawn at the foot of the tree, above `+ Add connection`: the First steps list. */
+  footer?: React.ReactNode;
   /** Fired after a collection/view drop, so the caller can close any tab still pointing at it. */
   onCollectionDropped?: (connectionId: string, dbName: string, collection: string) => void;
   /** Fired after a database drop; every open tab on it should close. */
@@ -318,6 +320,7 @@ export function DbCollectionNavigator({
   openCollections,
   onOpenServer,
   onAddConnection,
+  footer,
   onCollectionDropped,
   onDatabaseDropped,
   onCollectionRenamed,
@@ -1650,6 +1653,8 @@ export function DbCollectionNavigator({
           {emptyAction}
         </div>
       )}
+
+      {footer}
 
       {onAddConnection && (
         <div

@@ -8,6 +8,7 @@ import ConnectionManager from './pages/ConnectionManager';
 import NewConnection from './pages/NewConnection';
 import Workspace from './pages/Workspace';
 import { HintsProvider } from './hints/HintsProvider';
+import { FirstStepsProvider } from './features/firstSteps/FirstStepsProvider';
 import { Splash } from './components/Splash';
 import {
   applyEditorFontSize,
@@ -112,8 +113,10 @@ export default function App() {
             width as well as at 1280. */}
         <Notifications position="bottom-left" />
         <HintsProvider>
-          {splashVisible && <Splash />}
-          <RouterProvider router={router} />
+          <FirstStepsProvider>
+            {splashVisible && <Splash />}
+            <RouterProvider router={router} />
+          </FirstStepsProvider>
         </HintsProvider>
       </ModalsProvider>
     </MantineProvider>
