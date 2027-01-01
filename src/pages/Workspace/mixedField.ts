@@ -7,17 +7,6 @@ import { VAL_TYPES, parseChipText, valueFromChips, type Chip } from './condValue
 import { convertValue } from './kindChange';
 import type { TypeShare } from './fieldTypeSplit';
 
-/**
- * How the "Match either" shortcut behaves. One object, so a setting can drive
- * it later: `offered` shows the button under the hint and the chip menu's
- * "either" entry.
- */
-export interface MatchEitherOptions {
-  offered: boolean;
-}
-
-export const MATCH_EITHER_OPTIONS: Readonly<MatchEitherOptions> = { offered: true };
-
 /** A field counts as mixed while no sampled type holds this share of it (the 90% `checkFieldType` calls dominant). */
 export const MIXED_BELOW_PERCENT = 90;
 

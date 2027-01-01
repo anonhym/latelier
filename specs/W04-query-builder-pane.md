@@ -86,10 +86,9 @@ Algorithm:
 4. **Limit**: parse as integer; empty or invalid ⇒ `null` (runner
    supplies default 50).
 5. **`invalidCondIds`**: IDs of conditions whose op the compiler can't
-   encode (`!isCompilableOp(op)`), whose op doesn't apply to the
-   valType (op not in `FIELD_OPS[valType]`), or which have an
-   op-specific value problem (`$mod` with a malformed or divisor-0
-   value). See §2b.
+   encode (`!isCompilableOp(op)`) or which have a value problem (`$mod`
+   with a malformed or divisor-0 value). See §2b. An op that doesn't
+   apply to the valType is advice only (§2c) and is not listed here.
 
 All string outputs are EJSON canonical strings (F04 wire form).
 
@@ -145,14 +144,25 @@ it finds, in order:
 The precision message is `'Contains a number too large to represent exactly
 — use {"$numberLong": "..."} or {"$numberDecimal": "..."} instead'`.
 
-Applicability is not checked: an op outside `FIELD_OPS[valType]` prints and
-runs, and no advisory for it is shown. `isCompilableOp(op)` enumerates the
+Applicability is not a problem: see §2c. `isCompilableOp(op)` enumerates the
 shape buckets above.
 
 A problem blocks the print: the drawer keeps `queryRaw` at its last good
 value, pauses the live count, shows `⚠ N not applied: …` above the tree, and
 puts the message on the row — under the value input when the op is
 encodable, on the row otherwise.
+
+### 2c. Type-applicability advisory
+
+A row whose operator doesn't apply to its valType shows
+`<op> doesn't apply to <valType>` under it. It is advice: the row is not marked
+invalid, and it prints and runs. A row with a §2b problem about its operator
+shows that instead.
+
+"Applies" is `opAppliesTo(op, valType)`: the `FIELD_OPS` table below, plus the
+combinations that mean what they say although the type picker doesn't offer
+them: `$in`/`$nin` on any type, `$size` with a number, `$eq`/`$ne`/`$mod`/
+`$bits*` on an array value, and ranges on an `objectid`.
 
 ## 3. Parse — MQL → builder (best-effort)
 
@@ -345,8 +355,7 @@ For a mixed field, on a single-value row:
 
 Used when a row's valType changes: the row keeps its op if the new type's
 set holds it, and otherwise switches to that set's first op. Ops outside
-this set still appear in the popover (the catalog is the source); the
-§2b check does not flag them.
+this set can still be typed or picked; the row then shows the §2c advisory.
 
 | valType   | Ops                              |
 | --------- | -------------------------------- |
@@ -418,8 +427,8 @@ hand-edits to escape the flag.
 - Parse fails gracefully on free-form filters; the pane renders the "cannot sync" state.
 - *(X03)* Op input offers the full operator catalog via autocomplete.
 - *(X03)* Typing `eq` (no `$`) accepts `$eq`.
-- *(X03)* Ops outside `FIELD_OPS[valType]` flag the row; Run is
-  disabled with a tooltip.
+- *(X03)* An op that doesn't apply to the valType (§2c) shows an advisory on
+  the row; Run stays enabled.
 - *(X03)* Object-shape ops (`$elemMatch`, `$text`, `$expr`, `$geo*`,
   `$jsonSchema`) flag the row as "needs raw JSON"; Run is disabled.
 - *(X03)* Malformed `$mod` values (empty, single-element,
@@ -482,3 +491,22 @@ hand-edits to escape the flag.
   kind in a table test; the list's caps and footer; the object raw clause cap; kind changes and the
   mixed-field cases, through a stateful wrapper so each patch round-trips into props.
 - **saved-section.spec.tsx**: mock returns one saved query for collection → row visible; "Run here" hydrates state and triggers run.
+
+## 11. Settings
+
+Settings → Query Builder. Each is a preference, on when unset, and applies to
+open rows at once. Neither changes what an existing filter holds or how it
+reparses.
+
+| Setting | Preference | Off |
+| --- | --- | --- |
+| Convert values when a field changes | `ui.builder.autoConvert` | A value that reads as the new field's sampled type stays as typed, with a "Use <type>" link. A blank box still takes the sampled type. |
+| Offer Match either on mixed fields | `ui.builder.matchEither` | No "Match either" action or "either" menu entry; the hint stays. |
+| Rank operators by use | `ui.builder.rankOperators` | The operator list keeps its fixed order and picks are not counted. |
+
+**Ranking.** A pick from the operator list is counted per operator
+(`ui.builder.operatorPicks`), across every collection. The list orders each
+class by that count and keeps the class grouping; operators picked equally
+often keep the catalog order, so before any pick nothing moves. A typed token
+still ranks by match first. An operator typed out and committed with Enter or
+Tab away is not a pick.

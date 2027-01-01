@@ -8,7 +8,14 @@ import { SettingsProvider } from '../../src/pages/SettingsContext';
 import { commandRegistry } from '../../src/commands/registry';
 import { setFocusedConnectionId } from '../../src/state/focusedConnection';
 import { AuditLogModal } from '../../src/pages/AuditLogModal';
-import { registerCollectionRerun, type UndoTarget } from '../../src/pages/Workspace/undoStore';
+import {
+  clearUndoStore,
+  latestUndo,
+  recordUndo,
+  registerCollectionRerun,
+  type UndoTarget,
+} from '../../src/pages/Workspace/undoStore';
+import { onCollectionChanged } from '../../src/state/collectionChanges';
 import type { AuditEntry, AuditListInput, ConnectionSummary, UndoResult } from '../../shared/types';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { invalidateSampleSchemaCache } from '../../src/features/fieldSuggestions/sources/sampleSchemaSource';
@@ -353,16 +360,117 @@ describe('AuditLogModal', () => {
         await screen.findByRole('alert');
         expect(rerun).not.toHaveBeenCalled();
       });
+    });
 
-      // The entry is filed under the old name, while the tabs followed the rename to the new one.
-      it('under both names of a rename', async () => {
-        await revert(
-          { ...REVERSIBLE, op: 'collectionRename', summary: { op: 'collectionRename', fromName: 'orders', toName: 'orders_old' } },
-          landed,
+    // `Undo last change` must not go on offering what the Revert undid (#1091).
+    describe('the renderer’s own newest undo', () => {
+      const NS = { connectionId: 'c1', dbName: 'shop', collection: 'orders' };
+      const held = { auditId: 'r1', label: 'Undo: document deleted', onUndone: () => {} };
+      afterEach(() => act(() => clearUndoStore()));
+
+      async function revert(undo: () => Promise<UndoResult>) {
+        recordUndo(NS, held);
+        installAtelierMock({ conn: { list: async () => CONNECTIONS }, audit: { list: async () => [REVERSIBLE], undo } });
+        render(<AuditLogModal initialConnectionId="c1" onClose={() => {}} />);
+        fireEvent.click(await screen.findByRole('button', { name: 'Revert' }));
+        await waitFor(() => expect(invalidateSampleSchemaCache).toHaveBeenCalled());
+      }
+
+      it('is dropped once the Revert lands', async () => {
+        await revert(async () => ({ restored: 1, skipped: 0 }));
+        expect(latestUndo(NS)).toBeUndefined();
+      });
+
+      it('is dropped when the Revert is refused for good', async () => {
+        await revert(() => Promise.reject({ code: 'AUDIT_ALREADY_UNDONE', message: 'done' }));
+        expect(latestUndo(NS)).toBeUndefined();
+      });
+
+      // A unique index can stop a bulk undo part-way; the rest can still be restored.
+      it('is kept when a bulk Revert hits a conflict part-way', async () => {
+        await revert(() => Promise.reject({ code: 'CONFLICT', message: 'duplicate', details: { mayHaveWritten: true } }));
+        expect(latestUndo(NS)).toBe(held);
+      });
+
+      it('is kept after a failure worth another try', async () => {
+        await revert(() => Promise.reject({ code: 'NETWORK', message: 'connection closed' }));
+        expect(latestUndo(NS)).toBe(held);
+      });
+    });
+
+    describe('brings the rest of the screen up to date', () => {
+      const RENAME: AuditEntry = {
+        ...REVERSIBLE,
+        op: 'collectionRename',
+        summary: { op: 'collectionRename', fromName: 'orders', toName: 'orders_new' },
+      };
+      const changed = vi.fn();
+      const collectionRenamed = vi.fn(async () => ({}));
+      const rerun = vi.fn<(target: UndoTarget) => void>();
+      let off: Array<() => void> = [];
+      beforeEach(() => {
+        changed.mockReset();
+        collectionRenamed.mockClear();
+        rerun.mockReset();
+        off = [onCollectionChanged(changed), registerCollectionRerun(rerun)];
+      });
+      afterEach(() => off.forEach((f) => f()));
+
+      async function revert(entry: AuditEntry, undo: () => Promise<UndoResult>) {
+        installAtelierMock({
+          conn: { list: async () => CONNECTIONS },
+          audit: { list: async () => [entry], undo },
+          tabs: { collectionRenamed: collectionRenamed as never },
+        });
+        render(<AuditLogModal initialConnectionId="c1" onClose={() => {}} />);
+        fireEvent.click(await screen.findByRole('button', { name: 'Revert' }));
+        await waitFor(() => expect(invalidateSampleSchemaCache).toHaveBeenCalled());
+      }
+      const names = () => changed.mock.calls.map(([c]) => (c as { collection: string }).collection);
+
+      it('says the collection of a document entry changed', async () => {
+        await revert(REVERSIBLE, async () => ({ restored: 1, skipped: 0 }));
+        await waitFor(() => expect(changed).toHaveBeenCalledExactlyOnceWith({ connectionId: 'c1', dbName: 'shop', collection: 'orders' }));
+        expect(collectionRenamed).not.toHaveBeenCalled();
+      });
+
+      // With no Workspace mounted, the stored tabs are what it opens from.
+      it('moves the stored tabs back after a rename, and re-runs the old name only', async () => {
+        await revert(RENAME, async () => ({ restored: 1, skipped: 0 }));
+        await waitFor(() =>
+          expect(rerun).toHaveBeenCalledExactlyOnceWith({ connectionId: 'c1', dbName: 'shop', collection: 'orders' }),
         );
+        expect(collectionRenamed).toHaveBeenCalledExactlyOnceWith({
+          connectionId: 'c1',
+          dbName: 'shop',
+          oldCollection: 'orders_new',
+          newCollection: 'orders',
+        });
+        expect(names()).toEqual(['orders', 'orders_new']);
+      });
 
+      it('still finishes when moving the tabs fails', async () => {
+        collectionRenamed.mockRejectedValueOnce({ code: 'DB_ERROR', message: 'locked' });
+        await revert(RENAME, async () => ({ restored: 1, skipped: 0 }));
+        await waitFor(() => expect(rerun).toHaveBeenCalledOnce());
+        expect((screen.getByRole('button', { name: 'Revert' }) as HTMLButtonElement).disabled).toBe(false);
+      });
+
+      // Which name the collection has is unknown, so no tab moves.
+      it('reads both names again, and moves no tab, when a rename’s Revert loses its connection', async () => {
+        await revert(RENAME, () => Promise.reject({ code: 'NETWORK', message: 'connection closed' }));
         await waitFor(() => expect(rerun).toHaveBeenCalledTimes(2));
-        expect(rerun.mock.calls.map(([t]) => t.collection)).toEqual(['orders', 'orders_old']);
+        expect(names()).toEqual(['orders', 'orders_new']);
+        expect(collectionRenamed).not.toHaveBeenCalled();
+      });
+
+      // A bulk undo can stop part-way on any code; main says so (#1092).
+      it('re-runs after a failure that main says may have restored documents', async () => {
+        await revert(REVERSIBLE, () =>
+          Promise.reject({ code: 'VALIDATION', message: 'rejected', details: { mayHaveWritten: true } }),
+        );
+        await waitFor(() => expect(rerun).toHaveBeenCalledOnce());
+        expect(names()).toEqual(['orders']);
       });
     });
 

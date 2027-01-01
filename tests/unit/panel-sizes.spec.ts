@@ -4,7 +4,7 @@ import {
   BUILDER_COLLAPSED_PX,
   BUILDER_DEFAULT_PX,
   BUILDER_MAX_PX,
-  BUILDER_MIN_PCT,
+  BUILDER_STORED_MIN_PCT,
   BUILDER_MIN_PX,
   isUserChosenBuilderSplit,
 } from '../../src/pages/Workspace/panelSizes';
@@ -34,13 +34,17 @@ describe('isUserChosenBuilderSplit', () => {
   it('rejects anything below the draggable minimum', () => {
     expect(isUserChosenBuilderSplit(0)).toBe(false);
     expect(isUserChosenBuilderSplit(1)).toBe(false);
-    expect(isUserChosenBuilderSplit(BUILDER_MIN_PCT - 0.01)).toBe(false);
+    expect(isUserChosenBuilderSplit(BUILDER_STORED_MIN_PCT - 0.01)).toBe(false);
   });
 
   it('accepts the minimum and anything above it', () => {
-    expect(isUserChosenBuilderSplit(BUILDER_MIN_PCT)).toBe(true);
+    expect(isUserChosenBuilderSplit(BUILDER_STORED_MIN_PCT)).toBe(true);
     expect(isUserChosenBuilderSplit(26)).toBe(true);
     expect(isUserChosenBuilderSplit(70)).toBe(true);
+  });
+
+  it('keeps the minimum drag on a wide window, which is a small share of it', () => {
+    expect(isUserChosenBuilderSplit((BUILDER_MIN_PX / 3440) * 100)).toBe(true);
   });
 
   it('rejects a missing or non-finite size', () => {
@@ -52,7 +56,7 @@ describe('isUserChosenBuilderSplit', () => {
   // The rail must stay below the minimum, or the guard cannot tell a collapse
   // from a drag and the bug comes straight back. Even in a 600 px group.
   it('keeps the rail below the draggable minimum', () => {
-    expect((BUILDER_COLLAPSED_PX / 600) * 100).toBeLessThan(BUILDER_MIN_PCT);
+    expect((BUILDER_COLLAPSED_PX / 600) * 100).toBeLessThan(BUILDER_STORED_MIN_PCT);
   });
 });
 
@@ -60,7 +64,7 @@ describe('isUserChosenBuilderSplit', () => {
 // a Panel as a number lets the drawer be dragged down to 15 px.
 describe('asPercent', () => {
   it('turns a percent into the string a Panel reads as percent', () => {
-    expect(asPercent(BUILDER_MIN_PCT)).toBe('15%');
+    expect(asPercent(15)).toBe('15%');
     expect(typeof asPercent(26)).toBe('string');
   });
 });

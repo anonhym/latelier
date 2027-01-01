@@ -82,7 +82,7 @@ function Body({
   onRefOpen,
   onQueryReplaced,
 }: BodyProps) {
-  const { state, meta, actions } = useCollectionWorkspace();
+  const { state, meta } = useCollectionWorkspace();
   // Owned here, not by `EmptyState`: the import's own refresh fills
   // `documents`, which unmounts `EmptyState`, and the dialog has to outlive
   // that to keep showing its report.
@@ -175,8 +175,6 @@ function Body({
           dbName={meta.dbName}
           collection={meta.collection}
           onClose={() => setImportOpen(false)}
-          onImported={() => actions.run()}
-          onPartialImport={() => actions.run()}
         />
       )}
     </div>

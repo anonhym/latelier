@@ -1,6 +1,6 @@
 # A04 — Aggregation runner service
 
-> **Status: Implemented.** The `agg.instrumentation` setting in §3 is not wired: the runner always tries `$facet` first.
+> **Status: Implemented.**
 
 ## Purpose
 
@@ -114,7 +114,7 @@ db.coll.aggregate([
 
 Tradeoffs:
 - Works on most deployments; `$facet` has memory caps (100 MB by default). For iteration 1 we document the cap.
-- If `$facet` fails (memory-limit, disallowed stage inside facet like `$out`/`$merge`/`$lookup` with unsupported pipeline), fall back to **separate per-stage runs** (N round-trips). A setting `instrumentation: 'facet' | 'separate' | 'off'` defaults to `'facet'` and can be flipped via `app_state['agg.instrumentation']`.
+- If `$facet` fails (memory-limit, disallowed stage inside facet like `$out`/`$merge`/`$lookup` with unsupported pipeline), fall back to **separate per-stage runs** (N round-trips).
 
 `$out` / `$merge` cannot appear in a `$facet` branch; when `allowWrite` is true we run the main pipeline separately and skip instrumentation for the final write stage (its "count" is `undefined`).
 

@@ -516,16 +516,16 @@ export class WorkspaceStateService {
   }): { retargeted: boolean; closed: boolean } {
     const { connectionId, dbName, oldCollection, newCollection } = input;
     if (oldCollection === newCollection) return { retargeted: false, closed: false };
-    const stale = this.repo.findMatching(connectionId, 'collection', dbName, oldCollection);
-    if (!stale) return { retargeted: false, closed: false };
+    const stale = this.repo.findAllMatching(connectionId, dbName, oldCollection);
+    if (stale.length === 0) return { retargeted: false, closed: false };
     const conflict = this.repo.findMatching(connectionId, 'collection', dbName, newCollection);
     if (conflict) {
-      const staleWasActive = stale.is_active === 1;
-      this.close(stale.id);
+      const staleWasActive = stale.some((t) => t.is_active === 1);
+      for (const t of stale) this.close(t.id);
       if (staleWasActive) this.setActive(conflict.id);
       return { retargeted: false, closed: true };
     }
-    this.repo.retargetCollection(stale.id, newCollection);
+    for (const t of stale) this.repo.retargetCollection(t.id, newCollection);
     return { retargeted: true, closed: false };
   }
 }

@@ -88,7 +88,7 @@ interface ApplyResult {
 }
 ```
 
-`apply` refuses with `VALIDATION` unless every conflict in the plan has a resolution. If the target changed after `planApply` and a new conflict appears, it refuses with `CONFLICT` and the renderer plans again. It runs in one transaction. The token is dropped after `apply` or after 10 minutes.
+`apply` refuses with `VALIDATION` unless every conflict in the plan has a resolution. If the target changed after `planApply` and a new conflict appears, it refuses with `CONFLICT` and the renderer plans again. A new Family's name that another Family took since it was proposed is refused with `CONFLICT` and `details.field: 'name'`; the renderer goes back to Target and says the name is taken, without planning again. It runs in one transaction. The token is dropped after `apply` or after 10 minutes.
 
 ## 3. Behaviour
 
@@ -103,7 +103,7 @@ interface ApplyResult {
 1. **Open**: pick the file. A refused file shows its reason, and nothing changes.
 2. **Target**: pick any existing Family, or **New family from this file**, which proposes the file's `familyName`, made unique (`Client deployments (2)`) if it's taken. The name in the file never picks an existing Family by itself.
 3. **Conflicts**: shown only if the plan has any. Each one shows the current and incoming setting side by side, with **Keep current** / **Take the file's**, and an **Apply this choice to all remaining** control.
-4. **Summary**: counts for added, replaced, kept and unchanged. If any member has an Override that hides something just added or replaced, it lists those members with a link to each one's Reference Rules editor, so the user can **Reset to shared** if they want.
+4. **Summary**: counts for added, replaced, kept and unchanged. If any member has an Override that hides something just added or replaced, it lists those members with a link to each one's Reference Rules editor, or Row Summary picker, so the user can **Reset to shared** if they want.
 
 A Note is applied as a rule is: added when the target has none, asked about when it has a different one (the conflict shows both texts as plain text), never deleted. An applied Note is `reviewed` and authored by the user, because the user chose the file. The value scan does not refuse it; the summary counts the Notes it flagged and says "{n} applied notes look like they contain a value such as an email or id. Review them in Structure." A target Note whose text cannot be read counts as occupied and is asked about as a conflict ("current note cannot be read"). An Unreviewed Note with the file's own text is written again, which marks it reviewed. Members whose own Note has the same target are listed with the other Overrides.
 

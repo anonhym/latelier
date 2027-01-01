@@ -25,8 +25,8 @@ Move theme preference and window geometry from renderer-only `localStorage` (cur
 | `window.bounds`       | `{ x, y, width, height }`                                 |
 | `window.maximized`    | `boolean`                                                 |
 | `ui.showSystemDbs`    | `boolean`                                                 |
-| `agg.instrumentation` | `'facet' \| 'separate' \| 'off'` (A04)                   |
 | `ui.timeZone`         | `'local'` or an IANA zone name (§9)                      |
+| `logging.verbose`     | `boolean`, off when unset (F06 §8)                        |
 
 ## 2. Service
 
@@ -87,6 +87,7 @@ Settings also holds these preferences, each an allow-listed `prefs` key (`electr
 | `ui.workspace.defaultPageSize` | one of 10, 25, 50, 100, 250, 500 | seeds a new collection tab's page size                           |
 | `query.timeLimitSeconds`       | one of 10, 30, 60, 120          | how long the server may work on a query before it is stopped; 30 when unset |
 | `ui.workspace.defaultView`     | `'Table' \| 'Tree' \| 'JSON'`   | seeds a new collection tab's result view                         |
+| `ui.aggregation.formatOnRun`   | boolean                         | Format stages on run (A03 §3.1); off when unset |
 | `ui.editor.fontSize`           | integer 10–20                   | read at boot and set live as `--atelier-editor-font-size` (px)   |
 
 #### Query time limit

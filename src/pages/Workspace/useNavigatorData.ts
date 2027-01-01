@@ -4,6 +4,7 @@ import { api, isIpcError } from '../../api/atelier';
 import { useNavigatorTree } from './useNavigatorTree';
 import type { NavigatorTreeAction } from './navigatorTreeReducer';
 import { ownGet } from '../../utils/ownProperty';
+import { onCollectionChanged } from '../../state/collectionChanges';
 
 /** Fallback when a failed connect's status event and backfill both miss the message. */
 export const GENERIC_CONNECT_ERROR = 'The connection attempt failed.';
@@ -202,4 +203,12 @@ export function useNavigatorStatusSync(
     });
     return off;
   }, [loadColls, dispatch]);
+
+  // A write made outside the tree (Save as view, Import, a Revert) lists its
+  // database again. Here rather than in the navigator, which unmounts with the
+  // sidebar while the tree it draws lives on.
+  React.useEffect(() => {
+    if (!loadColls) return;
+    return onCollectionChanged((c) => void loadColls(c.connectionId, c.dbName, { force: true }));
+  }, [loadColls]);
 }

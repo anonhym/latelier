@@ -29,6 +29,9 @@ const UNDO_ID_CHUNK = 1000;
 
 const DEFAULT_LIST_LIMIT = 100;
 
+/** The ops whose Undo writes several documents, so a failed one may have restored some. */
+const SEVERAL_DOCUMENT_UNDOS: ReadonlySet<string> = new Set(['insertMany', 'updateMany', 'deleteMany', 'import']);
+
 /** What every Undo read and write runs under, so a slow one that lands is not reported as failed and left to be undone twice. */
 type UndoBounds = ReturnType<typeof queryBounds>;
 
@@ -177,7 +180,8 @@ export class AuditService {
       }
     } catch (err) {
       if (err instanceof AppError) throw err;
-      throw classifyMongoOpError(err);
+      // The renderer re-reads what it shows on this flag, whatever the code.
+      throw classifyMongoOpError(err, SEVERAL_DOCUMENT_UNDOS.has(row.op) ? { mayHaveWritten: true } : undefined);
     }
     this.repo.markUndone(input.entryId, new Date().toISOString());
     this.store.delete(input.entryId);

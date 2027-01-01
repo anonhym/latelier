@@ -84,6 +84,32 @@ export function rerunCollection(target: UndoTarget): void {
   rerunTabsOn(target);
 }
 
+let moveTabs = async (from: UndoTarget, newCollection: string): Promise<void> => {
+  await api.tabs.collectionRenamed({
+    connectionId: from.connectionId,
+    dbName: from.dbName,
+    oldCollection: from.collection,
+    newCollection,
+  });
+};
+
+/**
+ * The same seam for a Revert of a rename: the Workspace registers how to move
+ * its open tabs to the restored name. Without one the stored tabs are moved,
+ * which is what the Workspace reads when it opens. Returns the unregister.
+ */
+export function registerTabRetarget(retarget: typeof moveTabs): () => void {
+  const stored = moveTabs;
+  moveTabs = retarget;
+  return () => {
+    if (moveTabs === retarget) moveTabs = stored;
+  };
+}
+
+export function retargetTabs(from: UndoTarget, newCollection: string): Promise<void> {
+  return moveTabs(from, newCollection);
+}
+
 /** Drops `auditId` wherever it is still the newest entry: it has run, or it was refused. */
 function forget(auditId: string) {
   for (const [key, entry] of newest) {
@@ -96,11 +122,23 @@ function forget(auditId: string) {
 const FINAL_REFUSALS = new Set(['AUDIT_TARGET_CHANGED', 'AUDIT_ALREADY_UNDONE', 'AUDIT_UNDO_EXPIRED', 'AUDIT_NOT_REVERSIBLE', 'CONFLICT']);
 
 /**
+ * Drops `auditId` once X13 refused its undo for good; any other failure keeps
+ * it. A CONFLICT part-way through a bulk undo is not a refusal: the documents
+ * still missing can be restored on another try.
+ */
+export function forgetIfRefused(auditId: string, e: unknown): void {
+  if (isIpcError(e) && FINAL_REFUSALS.has(e.code) && !mayHaveWritten(e)) forget(auditId);
+}
+
+/** An undo of `auditId` that landed from somewhere else (the audit log's Revert). */
+export const forgetReverted: (auditId: string) => void = forget;
+
+/**
  * Runs one undo the way the toast's button does. An entry that ran is
  * forgotten, since it cannot run twice, and so is one X13 refused, since it
  * never will. Any other failure (a dropped Connection, a server error) says
- * nothing about the change, so the entry stays for another try. One that lost
- * its connection may have landed all the same, so it re-runs like one that did.
+ * nothing about the change, so the entry stays for another try. One that may
+ * have written all the same (see `mayHaveWritten`) re-runs like one that did.
  */
 export function runUndo(entry: UndoEntry): Promise<void> {
   return api.audit.undo({ entryId: entry.auditId }).then(
@@ -110,7 +148,7 @@ export function runUndo(entry: UndoEntry): Promise<void> {
       entry.onUndone();
     },
     (e: unknown) => {
-      if (isIpcError(e) && FINAL_REFUSALS.has(e.code)) forget(entry.auditId);
+      forgetIfRefused(entry.auditId, e);
       notify.error(undoFailureMessage(e), { title: 'Undo failed' });
       if (mayHaveWritten(e)) entry.onUndone();
     },
