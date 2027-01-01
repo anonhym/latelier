@@ -114,6 +114,12 @@ export function AddToFamilyDialog({ connections, families, onCancel, onDone }: {
             label={`Keep the old family's settings on ${moving.length === 1 ? 'this connection' : `these ${moving.length} connections`}`}
           />
         )}
+        {moving.length > 0 && !keepAsLocal && (
+          <Text size="xs" c="dimmed" lh={1.5} role="status">
+            The old family's reference rules, row summaries and notes will stop applying to{' '}
+            {moving.length === 1 ? 'this connection' : 'these connections'}.
+          </Text>
+        )}
         {error && (
           <Text size="xs" c="red" role="alert">
             {error}
