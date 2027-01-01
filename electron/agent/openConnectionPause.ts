@@ -42,6 +42,11 @@ export function envelopeClientInfo(envelope: unknown): ClientInfo {
   return clientInfoOf(isRecord(envelope) ? envelope[CLIENT_INFO_META_KEY] : undefined);
 }
 
+/** The client capabilities a 2026-07-28 request carries in its envelope. */
+export function envelopeCapabilities(envelope: unknown): unknown {
+  return isRecord(envelope) ? envelope[CLIENT_CAPABILITIES_META_KEY] : undefined;
+}
+
 /**
  * Whether the request's declared capabilities cover a form-mode elicitation.
  * The SDK's own rule, which it does not export: `elicitation.form`, or a bare

@@ -227,6 +227,7 @@
     "electron/services/import/detect.ts",
     "electron/services/import/review.ts",
     "electron/services/import/latelierSource.ts",
+    "electron/agent/agentCard.ts",
     "electron/agent/token.ts",
     "electron/agent/gate.ts",
     "electron/agent/envelope.ts",

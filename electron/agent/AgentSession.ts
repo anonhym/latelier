@@ -1,5 +1,7 @@
 import type { Socket } from 'node:net';
 import {
+  ProtocolError,
+  ProtocolErrorCode,
   Server,
   inputRequired,
   isJSONRPCRequest,
@@ -12,6 +14,7 @@ import type { AgentSessionEndReason } from '@shared/types';
 import type { AgentSessionRepo } from '../db/repositories/AgentSessionRepo.ts';
 import type { Logger } from '../log.ts';
 import type { AgentSessionIdentity } from './AgentGate.ts';
+import { CARD_URI, acceptsCards, cardContents } from './agentCard.ts';
 import type { AgentAskState, AgentToolRunner } from './AgentToolRunner.ts';
 import { sessionRecordFailedLine } from './handshake.ts';
 import {
@@ -19,6 +22,7 @@ import {
   acceptsFormElicitation,
   acceptsUrlElicitation,
   clientInfoOf,
+  envelopeCapabilities,
   envelopeClientInfo,
   openConnectionAnswer,
   type ClientInfo,
@@ -253,14 +257,25 @@ export class AgentSession {
   /** One instance per era the connection tries: a probe that falls back to `initialize` builds a second one. */
   private buildServer(era: ProtocolEra): Server {
     const server = new Server({ name: 'latelier', version: this.deps.appVersion }, {
-      capabilities: { tools: {} },
+      capabilities: { tools: {}, resources: {} },
       instructions: SERVER_INSTRUCTIONS,
       // On a 2025 connection the SDK would turn a pause into a held server-to-client request; the app never pauses there, and this makes sure.
       inputRequired: { legacyShim: false },
     });
     server.onerror = (err) => this.warn(err);
     const entries = toolListEntries(this.deps.tools);
-    server.setRequestHandler('tools/list', () => ({ tools: entries }));
+    const entriesWithCards = toolListEntries(this.deps.tools, true);
+    server.setRequestHandler('tools/list', (_request, ctx) => {
+      const capabilities = era === 'modern' ? envelopeCapabilities(ctx.mcpReq.envelope) : server.getClientCapabilities();
+      return { tools: acceptsCards(capabilities) ? entriesWithCards : entries };
+    });
+    // The card is the app's own static page: no gate applies and nothing is logged. It is left out of
+    // the list, as MCP Apps allows, so a host never offers it to the user or the model as content.
+    server.setRequestHandler('resources/list', () => ({ resources: [] }));
+    server.setRequestHandler('resources/read', (request) => {
+      if (request.params.uri !== CARD_URI) throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Unknown resource');
+      return { contents: [cardContents()] };
+    });
     server.setRequestHandler('tools/call', async (request, ctx) => {
       const modern = era === 'modern';
       const { envelope, inputResponses, droppedInputResponseKeys } = ctx.mcpReq;

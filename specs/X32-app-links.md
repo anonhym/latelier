@@ -120,6 +120,15 @@ Only links that hold ids alone go into a tool result, and they go outside the un
 
 The server instructions ([X27](./X27-agent-access.md) §9) tell the Agent to show a link to the user with a label that says where it goes and never to open it itself: an Agent that opens it moves the user's window without a click. The wording is guidance only; the app cannot tell who opened a link, so the threat model above does not rely on it.
 
+### 7.1 The card
+
+Some hosts draw an MCP App card (`io.modelcontextprotocol/ui`) beside a tool's text result. To a client that declares it, with the `text/html;profile=mcp-app` type, `tools/list` gives `propose_reference_rule` and `show_query` a `_meta.ui.resourceUri` of `ui://latelier/open-card.html`. Any other client gets the list as it was. The text result is the same for everyone and stands alone: the card adds to [X27](./X27-agent-access.md) §8's text-only rule and replaces nothing, so there is still no `structuredContent`.
+
+- **What it shows.** What the call named (`orders.customerId → customers._id`, or `Query on shop.orders`), one line on where it stands, and an **Open in L'Atelier** button. A refused call shows no button.
+- **What it does.** One thing, on the user's click: it asks the host to open the link already in the text result. The host may ask the user first. When the host will not open a `latelier://` link, the card shows the link to copy; when the user says no, it shows nothing.
+- **What it cannot do.** It calls no tool (`visibility` is `model`, so a host refuses one from it), loads nothing (the host's default policy allows no network), and sets every name as text, because the names are the Agent's arguments. It takes the link only from the result, only when it is a Proposal or session link with a UUID.
+- **Serving it.** The server declares `resources`. `resources/list` is always empty, as MCP Apps allows for a resource that is only a card, and `resources/read` answers that one address. It is a static page of the app's own, so it passes no gate and writes no Agent Read Log row. The Agent Bridge declares the same while the app is away, or a client started first would never read the card.
+
 ## 8. URL-mode elicitation
 
 When a modern-era request declares `elicitation.url`, the open-Connection question ([X29](./X29-agent-access-mcp-2026.md) §4.2) is a URL-mode elicitation instead of a form: `mode: "url"`, the same message, and `url: latelier://connection/<connectionId>`. SDK 2.4.0 builds it with `inputRequired.elicitUrl({ message, url })`, and its outbound check requires exactly `elicitation: { url: {} }` for it. A request that declares both modes gets the URL. One that declares only form gets the form, as before. The message words it for following the link: `The Connection "<name>" is closed. Follow the link to see it in L'Atelier, open it there, then accept to continue.` Accepting a URL-mode question means the user agreed to follow the link; the retry then reads the Connection's real state, as X29 §4.3 says. The link itself still only shows the Connection, so the user opens it with their own click.
@@ -142,6 +151,8 @@ When a modern-era request declares `elicitation.url`, the open-Connection questi
 - `electron/links/appLink.ts` is in Stryker's `mutate` list at 90% or more.
 - A dev build and an e2e run never register the scheme.
 - `propose_reference_rule`, the `NOT_OPEN` "asked the user" text and `show_query` carry their links; no tool result carries a collection link.
+- A client that declares MCP App cards gets the card on those two tools, in both protocol eras; one that does not gets the same `tools/list` as before, and both get the same text result.
+- The card opens its link only on a click, draws the Agent's names as text, and offers the link to copy when the host will not open it.
 - A modern request that declares `elicitation.url` gets a URL-mode open-Connection question pointing at the Connection's link.
 - Human checklist, on a packaged build of each OS, each with the app closed (cold start) and with it running:
   - macOS: `open 'latelier://…'` from Terminal.

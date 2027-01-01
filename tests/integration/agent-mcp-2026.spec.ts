@@ -111,6 +111,27 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
 
   const findOn = (connectionId: string) => ({ name: 'find', arguments: { connectionId, database: 'd', collection: 'c' } });
 
+  // X32 §7.1 — the card goes only to a client that says it draws one.
+  it.each([false, true])('gives the card to a client that draws cards, and nobody else (modern: %s)', async (modern) => {
+    const { socketPath, token } = await start();
+    const extensions = { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } };
+    const withCards = await agentFor(socketPath, token, { modern, capabilities: { extensions } });
+    const without = await agentFor(socketPath, token, { modern });
+
+    const carded = (await withCards.client.listTools()).tools;
+    const plain = (await without.client.listTools()).tools;
+    expect(carded.filter((t) => t._meta?.ui).map((t) => t.name).sort((x, y) => x.localeCompare(y))).toEqual(['propose_reference_rule', 'show_query']);
+    expect(plain.some((t) => t._meta?.ui)).toBe(false);
+    expect(carded.map((t) => ({ ...t, _meta: undefined }))).toEqual(plain.map((t) => ({ ...t, _meta: undefined })));
+
+    expect((await withCards.client.listResources()).resources).toEqual([]);
+    const { contents } = await withCards.client.readResource({ uri: 'ui://latelier/open-card.html' });
+    expect(contents).toHaveLength(1);
+    expect(contents[0]).toMatchObject({ mimeType: 'text/html;profile=mcp-app' });
+    await expect(withCards.client.readResource({ uri: 'ui://latelier/other.html' })).rejects.toThrow('Unknown resource');
+    expect(rows()).toEqual([]);
+  });
+
   describe('era negotiation', () => {
     it('answers server/discover with the instructions and the 2026-07-28 revision', async () => {
       const { socketPath, token } = await start();

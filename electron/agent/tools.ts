@@ -1,3 +1,4 @@
+import { cardMeta } from './agentCard.ts';
 import { z } from 'zod';
 import type {
   AgentNoteLineStatus,
@@ -574,16 +575,18 @@ export interface ToolListEntry {
   description: string;
   inputSchema: { type: 'object'; [key: string]: unknown };
   annotations: ToolAnnotations;
+  _meta?: { ui: { resourceUri: string; visibility: string[] } };
 }
 
-/** The `tools/list` entries (no `outputSchema`: see `metaLine`): hand-built so a refused call still reaches the runner and its log. */
-export function toolListEntries(tools: readonly AgentTool[]): ToolListEntry[] {
+/** The `tools/list` entries (no `outputSchema`: see `metaLine`): hand-built so a refused call still reaches the runner and its log. `cards` adds the card of a tool that has one (X32 §7.1). */
+export function toolListEntries(tools: readonly AgentTool[], cards = false): ToolListEntry[] {
   return tools.map((tool) => ({
     name: tool.name,
     title: tool.title,
     description: tool.description,
     inputSchema: z.toJSONSchema(tool.inputSchema, { target: 'draft-7', io: 'input', unrepresentable: 'any' }) as ToolListEntry['inputSchema'],
     annotations: { ...tool.annotations },
+    ...(cards ? cardMeta(tool.name) : undefined),
   }));
 }
 
