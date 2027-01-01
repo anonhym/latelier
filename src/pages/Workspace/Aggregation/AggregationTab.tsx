@@ -30,7 +30,9 @@ import {
   validatePipeline,
   isWriteStage,
   runBlockedReason,
+  formatBody,
 } from './pipeline';
+import { formatOnRun, loadFormatOnRun } from '../../../state/formatOnRun';
 import { isUnordered } from './resultScope';
 import { closeRemoved, openAdded, openSet, setMultiOpen, toggleOpenStage } from './stageOpen';
 import { StageAccordion } from './StageAccordion';
@@ -413,11 +415,33 @@ export function AggregationTab({
     return next;
   }, [stages, onPatch]);
 
+  React.useEffect(() => loadFormatOnRun(), []);
+
+  // A03 §3.1: only a Run formats. Run up to stage and Explain leave the text as
+  // typed, so neither marks the last result stale over whitespace.
+  const formatStagesOnRun = React.useCallback(
+    (repaired: Stage[]): Stage[] => {
+      if (!formatOnRun()) return repaired;
+      let changed = false;
+      const next = repaired.map((s) => {
+        const body = s.enabled ? formatBody(s.body) : s.body;
+        if (body === s.body) return s;
+        changed = true;
+        return { ...s, body };
+      });
+      if (!changed) return repaired;
+      onPatch({ stages: next });
+      markDirty();
+      return next;
+    },
+    [onPatch, markDirty],
+  );
+
   const executeRun = React.useCallback(
     async (allowWrite: boolean) => {
       if (!validation.ok) return;
       const pasteAtStart = latestPaste();
-      const runStages = repairStageBodies();
+      const runStages = formatStagesOnRun(repairStageBodies());
       const runSigs = pipelineSigs(runStages);
       const isCurrent = pipelineCheck();
       setHistoryOpen(false);
@@ -548,7 +572,7 @@ export function AggregationTab({
         }
       }
     },
-    [connectionId, dbName, collection, repairStageBodies, validation.ok, onPatch, pipelineCheck, lastRunRef, tabId],
+    [connectionId, dbName, collection, repairStageBodies, formatStagesOnRun, validation.ok, onPatch, pipelineCheck, lastRunRef, tabId],
   );
 
   // Every way of asking for a run that cannot start — the fake-disabled

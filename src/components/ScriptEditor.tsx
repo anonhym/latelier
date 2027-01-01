@@ -303,6 +303,9 @@ export function ScriptEditor({
     if (current === value) return;
     view.dispatch({
       changes: { from: 0, to: current.length, insert: value },
+      // Replacing the whole text would put the cursor at 0; Format on run does
+      // this under a focused editor, so keep it about where it was.
+      selection: { anchor: Math.min(view.state.selection.main.head, value.length) },
     });
   }, [value]);
 

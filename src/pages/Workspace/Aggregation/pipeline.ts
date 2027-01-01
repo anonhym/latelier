@@ -1,5 +1,4 @@
 import type { PipelineState, Stage, StageOp } from '@shared/types';
-import { prettyPrintJsonKeepingBigInts } from '../../../utils/bigIntJson';
 import { ejsonParse, ejsonStringify, isValidEjson } from '../../../utils/ejson';
 import { refusalMessage, repairToCanonicalEjson } from '../../../utils/shellSyntax';
 import { stageOperatorSummary } from '../../../features/fieldSuggestions/operators';
@@ -379,13 +378,39 @@ export function stageSummary(stage: Stage): string {
   return firstLine.length > 40 ? firstLine.slice(0, 40) + '…' : firstLine;
 }
 
+/**
+ * Re-indents a strict JSON body and changes nothing else; any other text comes
+ * back untouched. Only the whitespace between tokens is rewritten: a
+ * `JSON.parse` / `JSON.stringify` round trip would round big integers, drop a
+ * repeated key and move number-like keys, and Format on run (A03 §3.1) applies
+ * this without being asked.
+ */
 export function formatBody(body: string): string {
   try {
-    // Not `JSON.stringify(JSON.parse(body))`: that rounds an integer beyond 2^53.
-    return prettyPrintJsonKeepingBigInts(body, 2);
+    JSON.parse(body);
   } catch {
     return body;
   }
+  // A string, a punctuator, or a number/true/false/null: valid JSON has no other token.
+  const tokens = body.match(/"(?:[^"\\]|\\.)*"|[{}[\]:,]|[^\s{}[\]:,"]+/g)!;
+  let out = '';
+  let depth = 0;
+  const newline = () => `\n${'  '.repeat(depth)}`;
+  tokens.forEach((token, i) => {
+    const previous = tokens[i - 1];
+    const opensEmpty = (previous === '{' && token === '}') || (previous === '[' && token === ']');
+    if (token === '}' || token === ']') {
+      depth--;
+      if (!opensEmpty) out += newline();
+    } else if (previous === '{' || previous === '[') {
+      out += newline();
+    }
+    out += token;
+    if (token === '{' || token === '[') depth++;
+    else if (token === ',') out += newline();
+    else if (token === ':') out += ' ';
+  });
+  return out;
 }
 
 /**

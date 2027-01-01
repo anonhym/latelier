@@ -62,7 +62,7 @@ When the stage list is narrower than 640 px, the editor sits above a full-width 
 ### Editor
 - Monospace textarea. Grows with content, height clamped (min 140, max 500 px; user-resizable via resize handle).
 - Inline validation: EJSON parse on blur (or after 400ms idle). Error → red bar under editor with message.
-- `Format` button pretty-prints via `EJSON.stringify(parsed, { relaxed: false })` with 2-space indent; if parse fails, no-op + toast.
+- `Format` button re-indents the body with 2 spaces (§3.1); a body that does not parse is left as it is.
 - `Copy` copies the current body to clipboard.
 - `Shift+⌘↵` runs only up to this stage (calls `agg:previewUpToStage`, A04 §4).
 - **Autocomplete** (X02 + X03): field-name and MQL-operator
@@ -88,6 +88,12 @@ When the stage list is narrower than 640 px, the editor sits above a full-width 
 - `activeStageId` in pipeline state is the selected stage, the one the preview shows; in the default accordion it is also the expanded one.
 - A per-tab switch, "Several stages open", lifts the one-at-a-time rule. It is persisted in the tab state as `multiOpen`, with the expanded cards in `openStageIds`; both are optional, so older state loads as the default accordion. In that mode a click on a closed card opens it and selects it, a click on an open card that is not selected selects it, and a click on the selected open card closes it and clears the selection. Added, duplicated and restored stages open. Turning the switch off collapses to the selected card alone.
 - Escape in the editor unfocuses.
+
+### 3.1 Formatting and Format on run
+
+Formatting rewrites only the whitespace between JSON tokens. Number spelling, string escapes, key order and repeated keys stay as typed. Comments never reach it: a body with comments is refused by validation, so it is neither formatted nor run.
+
+**Format stages on run** (Settings → Editor and startup, `ui.aggregation.formatOnRun`, off by default) formats every enabled stage when a Run starts, after the Shell Syntax repair, and marks the pipeline as changed when any text differs. Disabled stages, `Run up to stage` and Explain leave the text as it is.
 
 ## 4. Add-stage pill + `StageOpPicker` (T2.1)
 
