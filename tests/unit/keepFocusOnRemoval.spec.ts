@@ -89,4 +89,45 @@ describe('keepFocusOnRemoval', () => {
     await remove(control);
     expect(focus).not.toHaveBeenCalled();
   });
+
+  function row(control: string, role = 'row') {
+    const s = setup();
+    s.list.innerHTML = `<div role="${role}">${control}</div>`;
+    return { ...s, row: s.list.firstElementChild as HTMLElement, field: s.list.firstElementChild!.firstElementChild as HTMLElement };
+  }
+
+  it.each([
+    ['<input>', 'row'],
+    ['<input type="text">', 'treeitem'],
+    ['<textarea></textarea>', 'row'],
+  ])('does not turn what is typed into %s into list keys when its %s leaves (#1158)', async (html, role) => {
+    const { row: el, field, focus, enter } = row(html, role);
+    enter(field);
+    await remove(field, el);
+    expect(focus).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('takes focus back from an editor that closes while its row stays', async () => {
+    const { list, field, enter } = row('<input>');
+    enter(field);
+    await remove(field);
+    expect(document.activeElement).toBe(list);
+  });
+
+  it.each(['<input type="checkbox">', '<button>b</button>'])('takes focus back when the row of %s leaves', async (html) => {
+    const { list, row: el, field, enter } = row(html);
+    enter(field);
+    await remove(field, el);
+    expect(document.activeElement).toBe(list);
+  });
+
+  it('takes focus back from a text field that is in no row', async () => {
+    const { list, enter } = setup();
+    list.innerHTML = '<input>';
+    const field = list.firstElementChild as HTMLElement;
+    enter(field);
+    await remove(field);
+    expect(document.activeElement).toBe(list);
+  });
 });

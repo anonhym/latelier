@@ -143,9 +143,17 @@ test('Table cell edit is saved when the wheel scrolls its row out, and a refused
 
     await edit('name', 'typed-then-scrolled');
     await scrollAway();
-    await expect(grid).toBeFocused();
+    // #1158 — the rest of the word must not become the grid's keys: `d` deletes.
+    await expect(grid).not.toBeFocused();
+    await win.keyboard.press('d');
+    await expect(win.getByRole('dialog')).toHaveCount(0);
     await win.mouse.wheel(0, -20_000);
     await expect(row).toContainText('typed-then-scrolled');
+
+    // Closed by Enter with its row still there, the editor hands focus to the grid.
+    await edit('name', 'typed-then-scrolled');
+    await win.keyboard.press('Enter');
+    await expect(grid).toBeFocused();
 
     // A number that cannot be parsed is not written, and the loss is announced.
     await edit('qty', 'twelve');

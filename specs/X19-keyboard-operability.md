@@ -186,7 +186,8 @@ Per composite widget (grid, tree, tablist, listbox):
   it back and focuses its first control (`src/hooks/enterRow.ts`). An active row
   with no controls is not brought back. A row control
   that has focus when its row unmounts hands focus to the list
-  (`src/hooks/keepFocusOnRemoval.ts`).
+  (`src/hooks/keepFocusOnRemoval.ts`). A text field that leaves with its row
+  does not, so that the rest of what is typed is not read as list keys.
 - Arrow keys move the active child; Home/End jump to first/last.
 - The active child is scrolled into view when it moves.
 - The active child is identified to assistive tech — `aria-activedescendant`

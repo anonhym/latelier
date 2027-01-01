@@ -247,6 +247,17 @@ async function expectTabReturnsToScrolledOutRow(win: Page, list: Locator, row: L
   await win.keyboard.press('Tab');
   await expect(button).toBeFocused();
 
+  // The list's own keys work again once it has taken the focus.
+  await win.mouse.wheel(0, 20_000);
+  await expect(row).toHaveCount(0);
+  await expect(list).toBeFocused();
+  const active = (await list.getAttribute('aria-activedescendant'))!;
+  await win.keyboard.press('ArrowDown');
+  await expect(list).not.toHaveAttribute('aria-activedescendant', active);
+  await win.keyboard.press('ArrowUp');
+  await win.keyboard.press('Tab');
+  await expect(button).toBeFocused();
+
   await win.keyboard.press('Shift+Tab');
   await expect(list).toBeFocused();
 }
@@ -336,9 +347,31 @@ test('navigator: Tab brings a scrolled-out database row back; a collection row, 
     await expect(coll).toHaveCount(0);
 
     // Out of the Tab order it can still be clicked, and hands the focus to the tree.
-    const scroller = nav.getByRole('list');
-    await scroller.focus();
+    const box = (await nav.getByRole('list').boundingBox())!;
+    await win.mouse.click(box.x + 2, box.y + box.height / 2);
     await expect(nav).toBeFocused();
+  }));
+
+test('tree: a focused field list that scrolls out with its document leaves focus on the tree', async () =>
+  withRovingFocusTable('Field Tree Out', async ({ win }) => {
+    const ws = new WorkspacePage(win);
+    await ws.viewTreeButton.click();
+    const list = win.getByRole('tree', { name: 'Documents' });
+    const row = win.locator('#tree-row-1');
+    await expect(row).toBeVisible({ timeout: 8000 });
+    await list.focus();
+    await win.keyboard.press('ArrowDown');
+    await win.keyboard.press('ArrowRight');
+    const fields = win.locator('[data-expanded-doc-section="true"]');
+    await expect(fields).toBeVisible();
+    await win.keyboard.press('ArrowRight');
+    await expect(fields).toBeFocused();
+    await list.hover();
+    await win.mouse.wheel(0, 20_000);
+    await expect(row).toHaveCount(0);
+    await expect(list).toBeFocused();
+    await win.keyboard.press('ArrowDown');
+    await expect(list).toHaveAttribute('aria-activedescendant', 'tree-row-2');
   }));
 
 test('table roving focus: a long ArrowDown run lands fully in the viewport, not just mounted', async () =>
