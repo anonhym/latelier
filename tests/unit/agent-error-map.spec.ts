@@ -415,7 +415,7 @@ describe('the default messages', () => {
   });
 
   it("words show_query's two refusals as X27 §17.2 gives them", () => {
-    expect(defaultAgentMessage('QUERY_DECLINED')).toBe('The user declined to look at this query. Do not show it again unless asked.');
+    expect(defaultAgentMessage('QUERY_DECLINED')).toBe('The user declined to look at this query, and it stays declined until L\'Atelier restarts. Do not show it again.');
     expect(defaultAgentMessage('QUERY_LIMIT')).toBe('This session already has 5 queries waiting for the user. Wait until the user opens or declines some of them.');
   });
 });

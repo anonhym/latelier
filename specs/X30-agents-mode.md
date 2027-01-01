@@ -508,7 +508,7 @@ An Agent that wants the user to look at a query could only paste it in its chat.
 
 ### 20.5 Lifetime
 
-A Query request lives in main's memory only, per session: at most 5 open at once. It goes when the user opens or declines it, when its session ends, and when its Connection is unshared, edited to point elsewhere or deleted. A restart forgets it.
+A Query request lives in main's memory only: at most 5 open at once per session, 10 per Agent, and 20 new ones per Agent in an hour ([X28](./X28-agent-proposals.md) §4.4). It goes when the user opens or declines it, when its session ends, and when its Connection is unshared, edited to point elsewhere or deleted. A restart forgets it.
 
 ### 20.6 IPC
 
@@ -524,14 +524,14 @@ No channel takes a secret.
 
 - `show_query` reads no documents and runs nothing: it never takes a gate slot or opens a client, on an open or a closed Connection.
 - Each refusal of X28 §4.4 returns its code; a closed shared Connection is not refused and makes no Connection request.
-- The same query in one session returns the same request id; a sixth open request is refused `QUERY_LIMIT`; a declined query is refused `QUERY_DECLINED` in that session only.
+- The same query (X28 §4.4) in one session returns the same request id; a request past a limit is refused `QUERY_LIMIT`; a declined query is refused `QUERY_DECLINED` in every session of that Agent until the app restarts; a query opened in the last 10 minutes files nothing.
 - The call writes one Agent Read Log row with `doc_count` 0, and the request appears in `AgentAccessState.queryRequests`.
 - Open fills the tab and does not run it; Decline removes the request; Not now on a toast hides only the toast.
 - The in-app badge and the app icon's badge count the same requests.
 
 ### 20.8 Test cases
 
-- `agent-query-requests.spec.ts` (unit): the key, dedupe, the limit after the dedupe, decline blocking a refile in its session only, open not blocking one, session end and Connection end clearing.
+- `agent-query-requests.spec.ts` (unit): the normalized key, dedupe, each limit after the dedupe, decline blocking a refile for its Agent past a session's end, the memory of an opened query, session end and Connection end clearing.
 - `agent-show-query.spec.ts` (integration): no gate acquisition, the row, the state, decline then refile returning `QUERY_DECLINED`, the limit, each refusal, open and decline through the handlers.
 - `needs-you.spec.ts`, `agent-toasts.spec.ts` (unit, extend): the item, the count, the session filter, the toast and its fold.
 - `needs-you-list.spec.tsx`, `agent-toasts.spec.tsx`, `agents-open-as-query.spec.tsx` (component): the sentence and the quoted reason, Open filling an unrun tab, Decline, Not now hiding the toast only.

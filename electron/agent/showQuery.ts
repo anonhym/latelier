@@ -98,6 +98,8 @@ export function filedNote(kind: AgentQueryKind): string {
   return `Filed: the user sees a request to look at this ${KIND_WORD[kind]} on the collection below in L'Atelier. Nothing ran.`;
 }
 
+export const OPENED_NOTE = 'The user opened this query a few minutes ago. Nothing new was filed, and nothing ran.';
+
 /**
  * `show_query`, checks in X28 §4.4's order. It reads no documents and runs
  * nothing: the gate is asked for a verdict only, never a client or a slot, and
@@ -132,7 +134,8 @@ export function runShowQuery(input: ShowQueryInput, ctx: ToolContext): ToolOutco
   const body = JSON.stringify({ requestId: plan.id, kind: input.kind, database: cutName(input.database), collection: cutName(input.collection) });
   // The session page lists the request; its link holds the app's own id only, so it sits outside the envelope (X32 §7).
   const link = buildAppLink({ kind: 'session', sessionId: ctx.session.sessionId });
-  const note = link === null ? filedNote(input.kind) : `${filedNote(input.kind)}\nOpen the session in L'Atelier: ${link}`;
+  const said = plan.opened ? OPENED_NOTE : filedNote(input.kind);
+  const note = link === null ? said : `${said}\nOpen the session in L'Atelier: ${link}`;
   // Reads nothing, so the Read Log counts no document; the answer is one item, the request.
   return { text: wrap(body, { truncationNote: note }), count: 0, returned: 1, afterCommit: plan.add };
 }
