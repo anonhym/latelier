@@ -38,6 +38,7 @@ function renderStructure(state = DEFAULT_SCHEMA_TAB_STATE, onPatch = vi.fn(), on
     onChanged,
     ...render(
       <StructureView
+        tabId="t1"
         connectionId="c1"
         dbName="shop"
         collection="orders"
@@ -364,6 +365,7 @@ describe('StructureView — statistics section', () => {
     });
     const view = (collection: string) => (
       <StructureView
+        tabId="t1"
         connectionId="c1"
         dbName="shop"
         collection={collection}
@@ -397,6 +399,7 @@ describe('StructureView — statistics section', () => {
     });
     const view = (collection: string) => (
       <StructureView
+        tabId="t1"
         connectionId="c1"
         dbName="shop"
         collection={collection}
@@ -452,6 +455,7 @@ describe('StructureView — statistics section', () => {
 
     rerender(
       <StructureView
+        tabId="t1"
         connectionId="c1"
         dbName="shop"
         collection="orders"
@@ -647,6 +651,7 @@ describe('StructureView — schema rows', () => {
     const onFilterField = vi.fn();
     render(
       <StructureView
+        tabId="t1"
         connectionId="c1"
         dbName="shop"
         collection="orders"
@@ -684,7 +689,7 @@ describe('StructureView — schema rows', () => {
   it('offers no index creation on a view or a Read-Only Connection, only the note item', async () => {
     mock('view');
     const { unmount } = render(
-      <StructureView connectionId="c1" dbName="shop" collection="orders" state={state} onPatch={vi.fn()} />,
+      <StructureView tabId="t1" connectionId="c1" dbName="shop" collection="orders" state={state} onPatch={vi.fn()} />,
     );
     await screen.findByText('qty');
     await userEvent.click(screen.getByRole('button', { name: 'Actions for items.qty' }));
@@ -694,7 +699,7 @@ describe('StructureView — schema rows', () => {
 
     mock();
     render(
-      <StructureView connectionId="c1" dbName="shop" collection="orders" state={state} onPatch={vi.fn()} readOnly />,
+      <StructureView tabId="t1" connectionId="c1" dbName="shop" collection="orders" state={state} onPatch={vi.fn()} readOnly />,
     );
     await screen.findByText('qty');
     await userEvent.click(screen.getByRole('button', { name: 'Actions for items.qty' }));
@@ -979,6 +984,7 @@ describe('StructureView — validation rules', () => {
     });
     const view = (collection: string) => (
       <StructureView
+        tabId="t1"
         connectionId="c1"
         dbName="shop"
         collection={collection}
@@ -1336,7 +1342,7 @@ describe('StructureView — review fixes', () => {
     expect(await within(nav).findByRole('button', { name: 'Schema 1 field' })).toBeTruthy();
 
     rerender(
-      <StructureView connectionId="c1" dbName="shop" collection="orders" state={state([], { errorMessage: 'boom' })} onPatch={vi.fn()} />,
+      <StructureView tabId="t1" connectionId="c1" dbName="shop" collection="orders" state={state([], { errorMessage: 'boom' })} onPatch={vi.fn()} />,
     );
     expect(await within(nav).findByRole('button', { name: 'Schema' })).toBeTruthy();
   });
@@ -1345,6 +1351,7 @@ describe('StructureView — review fixes', () => {
     base();
     render(
       <StructureView
+        tabId="t1"
         connectionId="c1"
         dbName="shop"
         collection="orders"
@@ -1378,6 +1385,7 @@ describe('StructureView — review fixes', () => {
     const onConsumed = vi.fn();
     render(
       <StructureView
+        tabId="t1"
         connectionId="c1"
         dbName="shop"
         collection="orders"
@@ -1404,6 +1412,7 @@ describe('StructureView — review fixes', () => {
         meta={emptyWorkspaceMeta()}
       >
         <StructureViewConnected
+          tabId="t1"
           connectionId="c1"
           dbName="shop"
           collection="orders"
@@ -1428,6 +1437,7 @@ describe('StructureView — review fixes', () => {
         meta={emptyWorkspaceMeta()}
       >
         <StructureViewConnected
+          tabId="t1"
           connectionId="c1"
           dbName="shop"
           collection="orders"
@@ -1454,6 +1464,7 @@ describe('StructureView — review fixes', () => {
         meta={emptyWorkspaceMeta()}
       >
         <StructureViewConnected
+          tabId="t1"
           connectionId="c1"
           dbName="shop"
           collection="orders"

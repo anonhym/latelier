@@ -171,6 +171,7 @@ function Stateful({
   );
   return (
     <SchemaView
+      tabId="t1"
       connectionId={CONN}
       dbName="shop"
       collection="orders"
@@ -299,7 +300,7 @@ describe('Structure — adding, editing and deleting a Note', () => {
     makeBackend({ family: false });
     installDetails();
     render(
-      <StructureView connectionId={CONN} dbName="shop" collection="orders" state={SAMPLED} onPatch={vi.fn()} readOnly />,
+      <StructureView tabId="t1" connectionId={CONN} dbName="shop" collection="orders" state={SAMPLED} onPatch={vi.fn()} readOnly />,
     );
     expect(await screen.findByRole('button', { name: 'Add a note: shop.orders' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Add note: amount' })).toBeTruthy();

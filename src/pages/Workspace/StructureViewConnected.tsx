@@ -1,14 +1,15 @@
 import React from 'react';
+import type { FilterNode } from '@shared/types';
 import { StructureView } from './StructureView';
 import { useCollectionWorkspace } from './context';
 import { existsNode } from './literalField';
 import { useAddToFilter } from './views/useAddToFilter';
 
-type Props = Omit<React.ComponentProps<typeof StructureView>, 'onFilterField'>;
+type Props = Omit<React.ComponentProps<typeof StructureView>, 'onFilterField' | 'onFilterValue'>;
 
 /**
  * `StructureView` inside the collection workspace: wires the schema row menu's
- * "Filter by this field" to the same add-to-filter path the result views use.
+ * "Filter by this field" and an opened row's "Filter by this value" to the same add-to-filter path the result views use.
  * Kept apart so `StructureView` stays renderable without the provider.
  */
 export function StructureViewConnected(props: Props) {
@@ -25,5 +26,12 @@ export function StructureViewConnected(props: Props) {
     },
     [addToFilter, openDocuments],
   );
-  return <StructureView {...props} onFilterField={onFilterField} />;
+  const onFilterValue = React.useCallback(
+    (node: FilterNode) => {
+      openDocuments?.();
+      void addToFilter(node);
+    },
+    [addToFilter, openDocuments],
+  );
+  return <StructureView {...props} onFilterField={onFilterField} onFilterValue={onFilterValue} />;
 }

@@ -108,11 +108,15 @@ function exprNode(expr: Expr): RawNode {
   return { kind: 'raw', json: JSON.stringify({ $expr: expr }) };
 }
 
-/** The field at `names`, a position in one document, equals `value`. */
-export function literalEquals(names: readonly string[], value: unknown): RawNode {
+/**
+ * The field at `names`, a position in one document, equals `value`. `type`
+ * narrows it to one BSON type, for a value the server would compare across them.
+ */
+export function literalEquals(names: readonly string[], value: unknown, type?: string): RawNode {
   const [first, ...rest] = names;
   const field = rest.reduce<Expr>((input, name) => step(input, name), getField(first));
-  return exprNode({ $eq: [field, operand(value)] });
+  const equals = { $eq: [field, operand(value)] };
+  return exprNode(type === undefined ? equals : { $and: [equals, { $eq: [{ $type: field }, type] }] });
 }
 
 /** Whether `field` holds a value at `rest`, the names below it. */

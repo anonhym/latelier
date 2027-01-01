@@ -707,6 +707,7 @@ export function PanelBody({
                   </Tabs.Panel>
                   <Tabs.Panel value="structure" style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
                     <StructureViewConnected
+                      tabId={collection.tab.id}
                       connectionId={collection.tab.connectionId}
                       dbName={collection.tab.dbName}
                       collection={collection.tab.collection}

@@ -22,6 +22,7 @@ function Stateful() {
   );
   return (
     <SchemaView
+      tabId="t1"
       connectionId="c1"
       dbName="shop"
       collection="orders"
@@ -126,6 +127,7 @@ describe('SchemaView — the sampled line describes the sample on screen', () =>
     installAtelierMock({ meta: { sampleSchema: async () => ({ docs: [] }) } });
     render(
       <SchemaView
+        tabId="t1"
         connectionId="c1"
         dbName="shop"
         collection="orders"
@@ -166,7 +168,7 @@ describe('SchemaView — the header names the size the sample ran with', () => {
         [],
       );
       return (
-        <SchemaView connectionId="c1" dbName="shop" collection="orders" state={state} onPatch={onPatch} />
+        <SchemaView tabId="t1" connectionId="c1" dbName="shop" collection="orders" state={state} onPatch={onPatch} />
       );
     }
     render(<Harness />);

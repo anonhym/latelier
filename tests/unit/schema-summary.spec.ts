@@ -437,3 +437,12 @@ describe('fieldDisplay', () => {
     expect(fieldDisplay(path)).toEqual({ depth, name });
   });
 });
+
+describe('summarizeSchema — secret-named numbers', () => {
+  it('gives a secret-named path no range, since min and max are values', () => {
+    const entries = summarizeSchema([{ pwd: { $numberInt: '1234' }, n: { $numberInt: '5' } }]);
+    expect(entries.find((e) => e.path === 'pwd')).toEqual({ path: 'pwd', frequency: 1, types: { number: 1 }, distinct: 1 });
+    expect(entries.find((e) => e.path === 'n')?.numeric).toEqual({ min: 5, max: 5, avg: 5 });
+  });
+});
+
