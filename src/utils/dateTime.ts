@@ -118,6 +118,11 @@ export function formatDay(date: Date, timeZone: TimeZone): string {
   return isReadable(date) ? wallTime(date, timeZone).day : date.toISOString().split('T')[0]!;
 }
 
+/** `08:01:24.050`: the clock time to the millisecond, always three digits, so a column of them lines up. */
+export function formatLiveTime(date: Date, timeZone: TimeZone): string {
+  return `${wallTime(date, timeZone).second}.${String(date.getUTCMilliseconds()).padStart(3, '0')}`;
+}
+
 /** `08:01`: the 24-hour clock time in `timeZone`. */
 export function formatClock(date: Date, timeZone: TimeZone): string {
   return isReadable(date) ? wallTime(date, timeZone).minute : date.toISOString().split('T')[1]!.slice(0, 5);

@@ -1,5 +1,5 @@
 import React from 'react';
-import { AppShell, Button, Tabs, Tooltip } from '@mantine/core';
+import { AppShell, Button, Tabs, Tooltip, VisuallyHidden } from '@mantine/core';
 import { formatShortcut } from '../../commands/shortcutLabel';
 import { isMacRenderer } from '../../utils/platform';
 import { ACTIVE_TAB_SHADOW } from './activeTabStyle';
@@ -69,6 +69,8 @@ import { WelcomeCanvas } from './WelcomeCanvas';
 import { mostRecentlyConnected } from './locationModel';
 import type { ConnectErrorInfo } from './navigatorTreeReducer';
 import { latestFailedConnection } from './resultPaneState';
+import { LiveView } from './Live/LiveView';
+import { useLiveFeed } from './Live/liveFeedStore';
 import { useCollectionTabActions } from './useCollectionTabActions';
 import { useDocumentDialogs } from './useDocumentDialogs';
 import type { ReferenceDrawerState } from './useReferenceDrawer';
@@ -83,17 +85,19 @@ const SUB_TABS: ReadonlyArray<{
   { key: 'documents', label: 'Documents', icon: I.doc, shortcut: '⌥1' },
   { key: 'aggregation', label: 'Aggregation', icon: I.sum, shortcut: '⌥2' },
   { key: 'structure', label: 'Schema & indexes', icon: I.schema, shortcut: '⌥3' },
+  { key: 'live', label: 'Live', icon: I.live, shortcut: '⌥4' },
 ];
 
 /**
- * The Documents / Aggregation / Schema & indexes strip (W01 §14.5). Mantine's `Tabs` gives it the
+ * The Documents / Aggregation / Schema & indexes / Live strip (W01 §14.5). Mantine's `Tabs` gives it the
  * tablist pattern (arrow keys, Home/End, a single tab stop, aria-controls). It
  * must sit inside the same `<Tabs>` root as the `Tabs.Panel`s: Mantine only
  * sets a tab's `aria-controls` once its panel is mounted. It shares its row with
  * the collection header, as a sibling: a tablist holds only tabs.
  */
-function SubTabStrip({ active }: { active: CollectionView }) {
+function SubTabStrip({ active, tabId }: { active: CollectionView; tabId: string }) {
   const T = themeVars;
+  const live = useLiveFeed(tabId).status !== 'idle';
   return (
     <Tabs.List
       aria-label="Collection view"
@@ -131,6 +135,24 @@ function SubTabStrip({ active }: { active: CollectionView }) {
             }}
           >
             {t.label}
+            {t.key === 'live' && live && (
+              <>
+                <span
+                  aria-hidden="true"
+                  data-testid="live-on-dot"
+                  style={{
+                    display: 'inline-block',
+                    width: 6,
+                    height: 6,
+                    marginLeft: 6,
+                    borderRadius: '50%',
+                    background: T.greenDot,
+                    verticalAlign: 'middle',
+                  }}
+                />
+                <VisuallyHidden>on</VisuallyHidden>
+              </>
+            )}
           </Tabs.Tab>
           </Tooltip>
         );
@@ -263,6 +285,8 @@ export interface PanelBodyProps {
   /** See `IndexCreateRequest` — scoped to `collection`'s own tab by the caller (`Workspace.tsx`) before it reaches here. */
   structureInitialCreate?: IndexCreateRequest | null;
   onStructureInitialCreateConsumed?: () => void;
+  /** Puts a filter in the Documents view, shows it and runs (Live's Open in Documents, W21 §2.2). */
+  onShowDocument: (filter: string) => void;
   connectErrors: Record<string, ConnectErrorInfo>;
   /** Loads that replace the query from outside (the palette's saved Open/Run), counted with this pane's own. */
   externalLoadGen?: number;
@@ -299,6 +323,7 @@ export function PanelBody({
   toggleBuilder,
   structureInitialCreate,
   onStructureInitialCreateConsumed,
+  onShowDocument,
   connectErrors,
   agentsView = null,
 }: PanelBodyProps) {
@@ -377,6 +402,7 @@ export function PanelBody({
     handleSortField,
     patchAggregation,
     patchSchema,
+    patchLive,
   } = collectionTabActions;
   const { setDeleteSelected } = documentDialogs;
   // The builder only acts on Documents. Elsewhere its panel shuts to the rail
@@ -596,7 +622,7 @@ export function PanelBody({
                   minWidth: 0,
                 }}
               >
-                <SubTabStrip active={collection.view} />
+                <SubTabStrip active={collection.view} tabId={collection.tab.id} />
                 <CollectionHeader
                   connectionId={collection.tab.connectionId}
                   dbName={collection.tab.dbName}
@@ -718,6 +744,10 @@ export function PanelBody({
                       onChanged={bumpStructureChanges}
                       readOnly={focusedConnection?.readOnly ?? false}
                     />
+                  </Tabs.Panel>
+                  <Tabs.Panel value="live" style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}>
+                    {/* Keyed: two tabs share nothing here but the store. */}
+                    <LiveView key={collection.tab.id} tab={collection.tab} onPatch={patchLive} onShowDocument={onShowDocument} />
                   </Tabs.Panel>
                 </Panel>
                 <PanelResizeHandle

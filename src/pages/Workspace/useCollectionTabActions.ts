@@ -4,10 +4,11 @@ import type {
   CollectionTab,
   CollectionTabState,
   CollectionView,
+  LiveTabState,
   SchemaTabState,
 } from '@shared/types';
 import { sortFieldPatch } from './builder';
-import { CLEAR_FILTER_PATCH, columnResizePatch, rowExpandPatch, schemaPatch } from './collectionPatches';
+import { CLEAR_FILTER_PATCH, columnResizePatch, livePatch, rowExpandPatch, schemaPatch } from './collectionPatches';
 import type { WorkspaceTabsState } from '../../state/workspaceTabs';
 
 export interface CollectionTabActions {
@@ -20,6 +21,7 @@ export interface CollectionTabActions {
   handleSortField: (field: string) => void;
   patchAggregation: (patch: Partial<AggregationTabState>) => void;
   patchSchema: (patch: Partial<SchemaTabState>) => void;
+  patchLive: (patch: Partial<LiveTabState>) => void;
   runActiveCollection: (override?: Partial<CollectionTabState>) => void;
   cancelActiveCollection: () => void;
 }
@@ -102,6 +104,13 @@ export function useCollectionTabActions(deps: {
     },
     [activeCollectionRef, tabs.patchCollectionStateWith],
   );
+  const patchLive = React.useCallback(
+    (patch: Partial<LiveTabState>) => {
+      const a = activeCollectionRef.current;
+      if (a) tabs.patchCollectionStateWith(a.id, (prev) => livePatch(prev, patch));
+    },
+    [activeCollectionRef, tabs.patchCollectionStateWith],
+  );
   const patchActiveCollectionWith = React.useCallback(
     (fn: (s: CollectionTabState) => Partial<CollectionTabState>) => {
       const a = activeCollectionRef.current;
@@ -131,6 +140,7 @@ export function useCollectionTabActions(deps: {
     handleSortField,
     patchAggregation,
     patchSchema,
+    patchLive,
     runActiveCollection,
     cancelActiveCollection,
   };

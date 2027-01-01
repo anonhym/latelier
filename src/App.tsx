@@ -18,6 +18,8 @@ import {
 } from './ThemeContext';
 import { api, getErrorMessage } from './api/atelier';
 import { loadQueryTimeLimit } from './state/queryTimeLimit';
+import { loadLiveCap } from './pages/Workspace/Live/liveFeedStore';
+import { logFailure } from './utils/rendererLog';
 import { loadFormatOnRun } from './state/formatOnRun';
 import { loadVerboseLogging } from './state/verboseLogging';
 import { notify } from './theme/notifications';
@@ -89,6 +91,10 @@ export default function App() {
         id: 'query-time-limit-read-failed',
       });
     });
+  }, []);
+  // Before any Live feed fills; Settings applies changes live.
+  React.useEffect(() => {
+    loadLiveCap().catch((err: unknown) => logFailure('reading the live changes setting', err));
   }, []);
   // Read at boot, so the first Run already knows it; Settings applies changes live.
   React.useEffect(() => loadFormatOnRun(), []);

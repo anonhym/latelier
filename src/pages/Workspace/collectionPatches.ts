@@ -1,6 +1,6 @@
 // `prev` stays an argument (not read from a ref): patchCollectionStateWith merges against the latest pending patch, so same-tick patches don't clobber each other.
-import type { CollectionTabState, SchemaTabState } from '@shared/types';
-import { DEFAULT_SCHEMA_TAB_STATE } from '@shared/defaults';
+import type { CollectionTabState, LiveTabState, SchemaTabState } from '@shared/types';
+import { DEFAULT_LIVE_TAB_STATE, DEFAULT_SCHEMA_TAB_STATE } from '@shared/defaults';
 import { ownSet } from '../../utils/ownProperty';
 
 export function columnResizePatch(
@@ -30,6 +30,13 @@ export function schemaPatch(
   patch: Partial<SchemaTabState>,
 ): Partial<CollectionTabState> {
   return { schema: { ...(prev.schema ?? DEFAULT_SCHEMA_TAB_STATE), ...patch } };
+}
+
+export function livePatch(
+  prev: CollectionTabState,
+  patch: Partial<LiveTabState>,
+): Partial<CollectionTabState> {
+  return { live: { ...(prev.live ?? DEFAULT_LIVE_TAB_STATE), ...patch } };
 }
 
 // `filterDraft: undefined` deletes the drawer's persisted tree on merge, so the

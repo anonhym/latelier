@@ -59,6 +59,7 @@ import { useRegisterObjects } from '../commands/useRegisterObjects';
 import type { PaletteObject } from '../commands/types';
 import { collectionObject } from './Workspace/collectionObject';
 import { databaseObject, savedObject, tabObject } from './Workspace/paletteObjects';
+import { retainLiveFeeds } from './Workspace/Live/liveFeedStore';
 import { retainSchemaValues } from './Workspace/schemaValueStore';
 import { activateTab, closeTabGuarded, tabLabel } from './Workspace/tabActions';
 import {
@@ -1182,13 +1183,15 @@ function WorkspaceInner() {
           ['documents', 'Go to documents', '⌥1'],
           ['aggregation', 'Go to aggregation', '⌥2'],
           ['structure', 'Go to schema & indexes', '⌥3'],
+          ['live', 'Go to live changes', '⌥4'],
         ] as const
       ).map(([view, title, shortcut]) => ({
         id: `view.${view}`,
         title,
         group: 'view' as const,
         shortcut,
-        keywords: view === 'structure' ? ['structure', 'fields', 'index'] : [view],
+        keywords:
+          view === 'structure' ? ['structure', 'fields', 'index'] : view === 'live' ? ['live', 'tail', 'watch', 'change stream'] : [view],
         // eslint-disable-next-line react-hooks/refs
         when: () => activeCollectionRef.current !== null,
         perform: () => {
@@ -1569,6 +1572,28 @@ function WorkspaceInner() {
     [requestNavigatorDialog, openCreateIndex, queryRunner.isRunning, activeIsView],
   );
 
+  // Replaces the filter of the tab in front, shows its documents and runs.
+  const showDocumentsFor = React.useCallback(
+    (text: string) => {
+      const now = activeCollectionRef.current;
+      if (!now) return;
+      // One undo step in the drawer's own history, whether or not it is open.
+      recordFilterStep(now.id, {
+        to: text,
+        from: { queryRaw: now.state.queryRaw, filterDraft: now.state.filterDraft },
+      });
+      // The result shows on Documents only; the switch must not auto-run as well.
+      if ((now.state.activeView ?? 'documents') !== 'documents') {
+        skipAutoRunRef.current = now.id;
+        tabsRef.current.setActiveView(now.id, 'documents');
+      }
+      const patch = { queryRaw: text, filterDraft: undefined };
+      tabsRef.current.patchCollectionState(now.id, patch);
+      void run(patch, undefined, onUserRun);
+    },
+    [activeCollectionRef, tabsRef, run, onUserRun],
+  );
+
   // `⌘K`, paste a document's `_id`: filter the tab in front to it. The row
   // exists only for that query, and only with a collection tab in front.
   useRegisterCommands(
@@ -1587,29 +1612,12 @@ function WorkspaceInner() {
             title: `Find _id ${value} in ${a.dbName}.${a.collection}`,
             subtitle: 'Replaces the filter and runs it · Undo puts the old filter back',
             emphasis: value,
-            perform: () => {
-              const now = activeCollectionRef.current;
-              if (!now) return;
-              const text = JSON.stringify({ _id: { $oid: value } });
-              // One undo step in the drawer's own history, whether or not it is open.
-              recordFilterStep(now.id, {
-                to: text,
-                from: { queryRaw: now.state.queryRaw, filterDraft: now.state.filterDraft },
-              });
-              // The result shows on Documents only; the switch must not auto-run as well.
-              if ((now.state.activeView ?? 'documents') !== 'documents') {
-                skipAutoRunRef.current = now.id;
-                tabsRef.current.setActiveView(now.id, 'documents');
-              }
-              const patch = { queryRaw: text, filterDraft: undefined };
-              tabsRef.current.patchCollectionState(now.id, patch);
-              void run(patch, undefined, onUserRun);
-            },
+            perform: () => showDocumentsFor(JSON.stringify({ _id: { $oid: value } })),
           };
         },
       },
     ],
-    [run, onUserRun],
+    [showDocumentsFor],
   );
 
   // Keyboard shortcuts
@@ -1617,16 +1625,16 @@ function WorkspaceInner() {
     const handler = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
       const origin = e.target instanceof HTMLElement ? e.target : null;
-      // ⌥1–⌥3 (W01 §14.11): the code, since Option-digit types a character on
+      // ⌥1–⌥4 (W01 §14.11): the code, since Option-digit types a character on
       // a Mac. Left alone in a text field, where that character is the point.
       // The Agents tab in front hides the stored one: its view keys are not this page's.
       const agentsFront = agentsTabRef.current.open && agentsTabRef.current.focused;
-      if (e.altKey && !mod && !e.shiftKey && /^Digit[123]$/.test(e.code)) {
+      if (e.altKey && !mod && !e.shiftKey && /^Digit[1234]$/.test(e.code)) {
         if (agentsFront) return;
         const a = activeCollectionRef.current;
         if (!a || origin?.closest('[role="dialog"], [role="alertdialog"], input, textarea, select, [contenteditable="true"]')) return;
         e.preventDefault();
-        tabs.setActiveView(a.id, (['documents', 'aggregation', 'structure'] as const)[Number(e.code.slice(5)) - 1]!);
+        tabs.setActiveView(a.id, (['documents', 'aggregation', 'structure', 'live'] as const)[Number(e.code.slice(5)) - 1]!);
         return;
       }
       if (!mod) return;
@@ -1784,9 +1792,12 @@ function WorkspaceInner() {
     }
   }, [tabs.loading, connectionsLoading, prefsReady, connectOnLaunch, focusedConnection, openConnection]);
 
-  // A closed tab takes its sampled values with it (W16 §17).
+  // A closed tab takes its sampled values (W16 §17) and its live tail (W21 §1) with it.
   React.useEffect(() => {
-    if (!tabs.loading) retainSchemaValues(tabs.tabs.map((t) => t.id));
+    if (tabs.loading) return;
+    const ids = tabs.tabs.map((t) => t.id);
+    retainSchemaValues(ids);
+    retainLiveFeeds(ids);
   }, [tabs.tabs, tabs.loading]);
 
   // Closes one Connection's tabs, surfacing a title on failure rather than
@@ -2409,7 +2420,8 @@ function WorkspaceInner() {
         structureInitialCreate={
           createIndexRequest?.tabId === activeCollection?.id ? createIndexRequest : null
         }
-        onStructureInitialCreateConsumed={onCreateIndexConsumed}
+        onShowDocument={showDocumentsFor}
+            onStructureInitialCreateConsumed={onCreateIndexConsumed}
         connectErrors={navigatorTree.connectErrors}
         agentsView={agentsView}
       />

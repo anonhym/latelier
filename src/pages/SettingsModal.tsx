@@ -40,6 +40,8 @@ import {
 } from '../state/queryTimeLimit';
 import { loadVerboseLogging, setVerboseLogging, useVerboseLogging } from '../state/verboseLogging';
 import { QUERY_TIME_LIMIT_OPTIONS } from './Workspace/queryCaps';
+import { LIVE_CAP_OPTIONS } from './Workspace/Live/liveFeed';
+import { applyLiveCap, LIVE_CAP_PREF_KEY, useLiveCap } from './Workspace/Live/liveFeedStore';
 import { loadBuilderPrefs, setBuilderPref, useBuilderPrefs, type BuilderPrefs } from '../state/builderPrefs';
 
 const RESTORE_TABS_KEY = 'ui.workspace.restoreTabs';
@@ -58,6 +60,7 @@ const TIME_ZONE_OPTIONS = [
 ];
 
 const TIME_LIMIT_SELECT_DATA = QUERY_TIME_LIMIT_OPTIONS.map((s) => ({ value: String(s), label: `${s} s` }));
+const LIVE_CAP_SELECT_DATA = LIVE_CAP_OPTIONS.map((n) => ({ value: String(n), label: n.toLocaleString('en-US') }));
 const PAGE_SIZE_SELECT_DATA = PAGE_SIZE_OPTIONS.map(String);
 const FONT_SIZE_SELECT_DATA = Array.from(
   { length: EDITOR_FONT_SIZE_MAX - EDITOR_FONT_SIZE_MIN + 1 },
@@ -388,6 +391,7 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
   };
 
   const timeLimit = useQueryTimeLimit();
+  const liveCap = useLiveCap();
 
   React.useEffect(() => {
     loadQueryTimeLimit().catch((err) =>
@@ -401,6 +405,14 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
     const prev = timeLimit;
     applyQueryTimeLimit(next);
     void savePref(QUERY_TIME_LIMIT_PREF_KEY, next, prev, applyQueryTimeLimit, 'query time limit');
+  };
+
+  const handleLiveCap = (value: string | null) => {
+    const next = Number.parseInt(value ?? '', 10);
+    if (!LIVE_CAP_OPTIONS.includes(next)) return;
+    const prev = liveCap;
+    applyLiveCap(next);
+    void savePref(LIVE_CAP_PREF_KEY, next, prev, applyLiveCap, 'number of live changes kept');
   };
 
   const handleView = (value: string) => {
@@ -607,6 +619,26 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
                 data={[...RESULT_VIEW_OPTIONS]}
                 value={view}
                 onChange={handleView}
+              />
+            </Group>
+
+            <Group justify="space-between" align="flex-start" wrap="nowrap">
+              <Stack gap="var(--atelier-gap-xs)" style={{ flex: 1 }}>
+                <Text size="sm" fw={600}>
+                  Live changes kept
+                </Text>
+                <Text size="xs" c="dimmed">
+                  How many of the newest changes a collection&apos;s Live view keeps. Older ones fall off.
+                </Text>
+              </Stack>
+              <Select
+                size="xs"
+                w={90}
+                aria-label="Live changes kept"
+                allowDeselect={false}
+                data={LIVE_CAP_SELECT_DATA}
+                value={String(liveCap)}
+                onChange={handleLiveCap}
               />
             </Group>
           </Section>

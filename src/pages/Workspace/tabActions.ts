@@ -47,6 +47,7 @@ const PREVIEW_KEEPING_KEYS: ReadonlySet<string> = new Set([
   'page',
   'pageSize',
   'aggregation',
+  'live',
 ]);
 
 /** Whether a collection-state patch keeps the preview tab (W01 §14.9). */

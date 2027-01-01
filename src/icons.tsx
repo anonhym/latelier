@@ -5,6 +5,7 @@
 // custom glyph used, so layouts don't shift. Icons inherit color via
 // `currentColor` (Tabler's default), preserving existing theme styling.
 import {
+  IconActivity,
   IconArrowBackUp,
   IconArrowForwardUp,
   IconArrowRight,
@@ -95,6 +96,7 @@ export const I = {
   db: <IconDatabase size={13} stroke={s} />,
   lock: <IconLock size={11} stroke={s} />,
   coll: <IconList size={13} stroke={s} />,
+  live: <IconActivity size={13} stroke={s} />,
   view: <IconEye size={14} stroke={s} />,
   timeseries: <IconChartLine size={14} stroke={s} />,
   openTab: <IconExternalLink size={12} stroke={s} />,
