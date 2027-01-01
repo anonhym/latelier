@@ -19,7 +19,7 @@ const cache = (over: Partial<ConnectionCache> = {}): ConnectionCache => ({
 
 const mount = (c: ConnectionCache) => {
   const loadColls = vi.fn();
-  const props = { connection: connectionFixture({ id: 'c1' }), loadDbs: vi.fn(), loadColls, onOpen: vi.fn(), onSearch: vi.fn() };
+  const props = { connection: connectionFixture({ id: 'c1' }), loadDbs: vi.fn(), loadColls, onOpen: vi.fn(), onSearch: vi.fn(), onAddSampleData: vi.fn(), onDatabaseChanged: vi.fn() };
   const view = render(<ConnectedCanvas {...props} cache={c} />);
   return { loadColls, rerender: (next: ConnectionCache) => view.rerender(<ConnectedCanvas {...props} cache={next} />) };
 };

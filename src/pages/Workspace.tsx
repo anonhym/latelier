@@ -38,6 +38,9 @@ import { forgetUndo, registerCollectionRerun, type UndoTarget } from './Workspac
 import { useWorkspacePanelPrefs } from './Workspace/useWorkspacePanelPrefs';
 import { useNavigatorData, useNavigatorStatusSync } from './Workspace/useNavigatorData';
 import { ownGet } from '../utils/ownProperty';
+import { AddSampleDataDialog } from '../features/sampleData/AddSampleDataDialog';
+import { SAMPLE_DB } from '../features/sampleData/sampleDataset';
+import { mostRecentlyConnected } from './Workspace/locationModel';
 import type { DbInfo } from '@shared/ipc';
 import { useConnectionDialogs } from './Workspace/useConnectionDialogs';
 import { useDocumentDialogs } from './Workspace/useDocumentDialogs';
@@ -1345,6 +1348,55 @@ function WorkspaceInner() {
     [panelPrefsRef, navigatorDispatch, setNavigatorRevealRequest],
   );
 
+  // A database this page just created or filled: list it, and open its branch.
+  const showDatabase = React.useCallback(
+    async (connectionId: string, dbName: string) => {
+      await loadDbs(connectionId, { force: true });
+      navigatorDispatch({ type: 'expandedConnSet', id: connectionId });
+      navigatorDispatch({ type: 'dbExpandedSet', connectionId, dbName, value: true });
+      await loadColls(connectionId, dbName, { force: true });
+    },
+    [loadDbs, loadColls, navigatorDispatch],
+  );
+
+  // Sample data (W01 §14.7.1), for the Connection in front: the Focused Tab's,
+  // or with no tab the one the canvas names.
+  const [sampleDataFor, setSampleDataFor] = React.useState<string | null>(null);
+  const sampleDataConnection = connections.find((c) => c.id === sampleDataFor);
+  const onSampleDataWritten = React.useCallback(
+    (connectionId: string, collections: string[]) => {
+      for (const collection of collections) {
+        // A dropped sample database leaves these behind for the same names.
+        forgetUndo({ connectionId, dbName: SAMPLE_DB, collection });
+        invalidateSampleSchemaCache(connectionId, SAMPLE_DB, collection);
+      }
+      void showDatabase(connectionId, SAMPLE_DB);
+    },
+    [showDatabase],
+  );
+  const inFront = active ? focusedConnection : mostRecentlyConnected(connections);
+  const inFrontCache = inFront ? ownGet(navigatorTree.caches, inFront.id) : undefined;
+  const sampleDataOffer =
+    inFront?.status === 'connected' && !inFront.readOnly && inFrontCache?.dbs && !inFrontCache.err
+      ? { id: inFront.id, exists: inFrontCache.dbs.some((d) => d.name === SAMPLE_DB) }
+      : null;
+  const sampleDataOfferId = sampleDataOffer?.id ?? null;
+  const sampleDataExists = sampleDataOffer?.exists ?? false;
+  useRegisterCommands(
+    [
+      {
+        id: 'connection.add-sample-data',
+        title: 'Add sample data…',
+        group: 'connection',
+        keywords: ['example', 'demo', 'try'],
+        when: (ctx) => ctx.pathname === '/workspace' && sampleDataOfferId !== null,
+        disabledReason: () => (sampleDataExists ? `${SAMPLE_DB} already exists on this server` : null),
+        perform: () => setSampleDataFor(sampleDataOfferId),
+      },
+    ],
+    [sampleDataOfferId, sampleDataExists],
+  );
+
   // One Collection object per collection, and one Database object per
   // database, of every connected Connection (X07 §13.5), from what the
   // navigator has already listed: the sweep above lists the focused one, and
@@ -2274,6 +2326,8 @@ function WorkspaceInner() {
         switcherProps={switcherProps}
         navigatorData={navigatorData}
         onSearchCollections={palette.openCollections}
+        onAddSampleData={setSampleDataFor}
+        onDatabaseChanged={(id, dbName) => void showDatabase(id, dbName)}
         active={active}
         openConnection={openConnection}
         onWelcomeSaved={(id) => void connectionDialogs.handleConnectionSaved(id, { connect: true })}
@@ -2365,6 +2419,13 @@ function WorkspaceInner() {
         savedCreateHint={savedCreateHint}
         runExecuteHint={runExecuteHint}
       />
+      {sampleDataConnection && (
+        <AddSampleDataDialog
+          connection={sampleDataConnection}
+          onClose={() => setSampleDataFor(null)}
+          onWritten={onSampleDataWritten}
+        />
+      )}
       <SavedPaletteObjects
         connectionId={focusedConnectionId}
         connectionName={focusedConnection?.name}

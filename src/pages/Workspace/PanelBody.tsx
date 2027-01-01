@@ -245,6 +245,10 @@ export interface PanelBodyProps {
   navigatorData: Pick<NavigatorData, 'tree' | 'loadDbs' | 'loadColls'>;
   /** The palette on its Collections scope. */
   onSearchCollections: () => void;
+  /** Opens the sample data confirmation (W01 §14.7.1). */
+  onAddSampleData: (connectionId: string) => void;
+  /** The no-tab canvas created or filled a collection in this database. */
+  onDatabaseChanged: (connectionId: string, dbName: string) => void;
   active: WorkspaceTab | null;
   openConnection: (id: string) => void;
   /** The welcome canvas saved a Connection: list it, then connect it. */
@@ -281,6 +285,8 @@ export function PanelBody({
   switcherProps,
   navigatorData,
   onSearchCollections,
+  onAddSampleData,
+  onDatabaseChanged,
   active,
   openConnection,
   onWelcomeSaved,
@@ -523,6 +529,8 @@ export function PanelBody({
             loadColls={(id, db, opts) => void navigatorData.loadColls(id, db, opts)}
             onOpen={(input) => void tabs.openCollection({ ...input, reuseExisting: true })}
             onSearch={onSearchCollections}
+            onAddSampleData={() => onAddSampleData(recentConnection.id)}
+            onDatabaseChanged={(dbName) => onDatabaseChanged(recentConnection.id, dbName)}
           />
         ) : tabs.tabs.length === 0 ? (
           <CenteredPane>

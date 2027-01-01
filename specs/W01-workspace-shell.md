@@ -328,6 +328,46 @@ The last run's count, the plan badge and the pager are not here. They sit on the
 
 The canvas shows a 560px column: `{connection} is connected`, up to eight of its collections by name (with document counts when the navigator already knows them) as rows that open a tab, and `Search collections ⌘P`. The old state told the user to "select a collection from the sidebar" above a button reading "Open a collection" that opened a modal: two instructions for one step.
 
+#### 14.7.1 A server with no database yet
+
+> **Implemented** (#38).
+
+When the Connection's server has no database other than `admin`, `config` and `local`, the canvas has nothing to list. It reads `There are no databases on this server yet.` and offers three ways to have one, in place of the search button:
+
+- **Try it with sample data**, `Add sample data…`.
+- **Create a collection**: the New collection drawer with its database field ([X15](./X15-dialog-consolidation.md)).
+- **Import a file**: a file is imported into a collection, so the same drawer comes first and says so, then the import dialog opens on the new collection.
+
+**When it is offered.** Not on a Read-Only Connection. Not when the database list failed, and not when the server answers with no database at all: every server has system databases, so an answer without them is a user who may not list them. "Could not read" is not "empty". The navigator's listing leaves the system databases out, so an empty one is checked with one whole listing (`meta:listDatabases` with `includeSystem`).
+
+**Sample data.**
+
+- A confirmation comes first. It names the Connection and the host, and says what is created: the database `latelier_sample` with `customers` (50), `products` (30) and `orders` (500). `orders.customerId` and `orders.productId` hold ids of the other two, so references ([X05](./X05-document-references.md)) can be tried.
+- The documents ship with the app and are built from a fixed seed: the same ones, with the same `_id`s, every time.
+- They are written in that order through `doc:insertMany`, so the audit log records the three inserts ([X13](./X13-operation-audit-log.md)). No new channel.
+- The databases are listed again just before the write. If `latelier_sample` exists, or the list cannot be read, nothing is written.
+- If an insert fails, the writing stops. The dialog shows the error and names what was written, including a collection left in doubt by a dropped connection. Nothing is dropped automatically, and the dialog offers no second try until the database is gone.
+- Once written, the database is open in the navigator and its collections are listed on the canvas, with focus on the first.
+- Removing it is the ordinary Drop database.
+- The palette has `Add sample data…` for the Focused Tab's Connection, or with no tab the one the canvas names, on the same conditions except that other databases may exist. It is greyed, with the reason, while `latelier_sample` exists.
+
+There is no hosted sample Connection: it would need a public server, its running cost, and a credential in a public repository.
+
+Acceptance criteria:
+
+- A server with only system databases shows the offer. A failed list, a list with no database at all, a Read-Only Connection and a server with a user database do not.
+- Nothing is written before the confirmation, and the confirmation names the Connection and the host.
+- Nothing is written when `latelier_sample` exists.
+- A failure part-way names what was written.
+- Every control is reachable from the keyboard.
+
+Test cases:
+
+- **Unit** (`sample-data`): the "server is empty" rule; the documents' ids resolve; the writer's order, refusals and failures; what the dialog says.
+- **Integration** (`sample-data`): written once and audited; refused when the database exists, and on a Read-Only Connection.
+- **Component** (`sample-data`): the offer and its absences; the confirmation; success, failure and retry; Create a collection; Import a file; the palette command.
+- **E2E** (`w01-first-run`): first run on an empty server, add sample data, open `orders`.
+
 ### 14.8 Reopen closed tab
 
 - The renderer keeps the last ten closed tabs of the session: kind, Connection, namespace and state.
