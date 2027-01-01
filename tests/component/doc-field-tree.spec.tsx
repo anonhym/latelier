@@ -910,6 +910,15 @@ describe('DocFieldTree — selecting several fields (#158)', () => {
     expect(tree.getAttribute('aria-activedescendant')).toBe('field-row-d::e');
   });
 
+  it('moving off the end of a range and back starts a new one, keeping the first', () => {
+    const { tree, selected } = mount();
+    fireEvent.keyDown(tree, { key: 'ArrowDown', shiftKey: true });
+    fireEvent.keyDown(tree, { key: 'ArrowDown' });
+    fireEvent.keyDown(tree, { key: 'ArrowUp' });
+    fireEvent.keyDown(tree, { key: 'ArrowUp', shiftKey: true });
+    expect(selected()).toEqual(['a', 'b']);
+  });
+
   it('Shift+Space picks fields apart from each other, and plain arrows keep them', () => {
     const { tree, selected, onToggle } = mount();
     fireEvent.keyDown(tree, { key: ' ', shiftKey: true });

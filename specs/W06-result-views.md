@@ -299,7 +299,7 @@ In an expanded document (Tree, or a Table row's panel) several fields can be sel
 | Use them | drag any selected field | `⇧F10` on a selected field, `Add {n} fields to filter as OR group` |
 
 - A selecting click never expands the field or copies its value. The chevron and `→` / `←` expand without touching the selection, so a field inside an object can join it.
-- A range adds to what was already selected, and drawing it again from the same start shrinks or grows it. Once the active field has moved some other way, the next range starts there.
+- A range adds to what was already selected, and drawing it again from the same start shrinks or grows it. Once the active field has moved some other way, the next range starts there, even if it has come back to where the last one ended.
 - Dragging a selected field drags them all, in document order, with a count under the pointer. The drag carries no plain text, so a text box takes nothing from it. Dragging a field that is not selected, or the only one selected, drags that field alone, as before.
 - Selection belongs to one document and is not saved. It survives a re-run that leaves the document in the same row, and is lost when another document takes that row, the document is collapsed or scrolled far out of view, or the view or tab changes.
 - A selected field hidden inside a collapsed one is left out of a drag and of the count, and is selected again when shown. `Escape` clears it too.

@@ -676,6 +676,11 @@ export function DocFieldTree({
     setSelectionDocId(docId);
     setSelection(NO_PICKS);
   }
+  // The active row left the range's end by a plain key or a collapse: that range
+  // is over, so coming back to the same row must start a new one, not redraw it.
+  if (selection.head !== null && activeRow?.path !== selection.head) {
+    setSelection((s) => ({ ...s, head: null }));
+  }
   const picks = React.useMemo(
     () => visiblePicks(flatRows, selection.picked),
     [flatRows, selection.picked],

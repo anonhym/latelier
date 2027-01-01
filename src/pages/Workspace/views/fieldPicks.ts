@@ -10,7 +10,10 @@ export interface FieldPicks {
   picked: ReadonlySet<string>;
   /** What was picked before the range being drawn: a range adds to it. */
   base: ReadonlySet<string>;
-  /** Where the range being drawn starts, and the row it has reached. */
+  /**
+   * Where the range being drawn starts, and the row it has reached. The tree
+   * sets `head` to null once the active row leaves it: that range is over.
+   */
   anchor: string | null;
   head: string | null;
 }
