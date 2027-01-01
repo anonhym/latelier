@@ -236,3 +236,21 @@ With **no saved Connection**, the Data View shows a welcome canvas instead of an
 - **Component**: the welcome canvas for zero Connections and its absence with one; the Connect sequence against the mocked bridge (parse, test, create, connect), including a parse failure, a test failure and a name clash; the field emptied after success; no call to `prefs.set` or `tabs.update` carrying the URI; an error that omits the password; the three links.
 - **Component** (`connection-form`): the string field visible on open; paste fills tabs and type; a hand edit empties it; the default type; the merged tabs and the dot; the footer's three actions; ⌘↵, ⌘S, ⌘⇧↵; opening on Authentication.
 - **E2E**: first run → paste a URI → Enter → connected canvas → open a collection.
+
+### 13.5 No MongoDB yet?
+
+> **Implemented** (#38). §13.1 connects a new user who has a URI. This is for the one who has no server.
+
+- On its own line under the three links of §13.1, a fourth, `No MongoDB yet?`, opens and closes a panel in place (`aria-expanded`). It is closed each time the canvas mounts.
+- **Run one on this computer**: `docker run -d -p 127.0.0.1:27017:27017 mongo:8` with **Copy**. The port is bound to `127.0.0.1` because Docker otherwise publishes it on every network interface, and this server has no password. Under it, `Fill in mongodb://localhost:27017` puts that URI in the field and moves focus there. It does not connect: the user presses Enter once the server is up.
+- **Use a free cloud cluster**: **Open Atlas** opens MongoDB's sign-up page in the system browser (`app:openExternal`).
+- The app starts no server and probes no port. No new IPC channel.
+- The canvas scrolls from its top when the open panel makes it taller than the window.
+
+Acceptance criteria:
+
+- The panel opens and closes from the keyboard.
+- Filling the URI sends no request to main and replaces an error left by an earlier attempt.
+- Open Atlas opens the sign-up page; a refusal is shown.
+
+Test cases, **component** (`welcome-canvas`): the panel opens and closes by keyboard; Copy; the fill, with no `conn:*` call; Open Atlas and its failure.

@@ -7,6 +7,9 @@ import { AuditLogModal } from '../pages/AuditLogModal';
 import { ActivityLogModal } from '../pages/ActivityLogModal';
 import { ShortcutsModal } from './ShortcutsModal';
 import { useRegisterCommands } from './useRegisterCommands';
+import { useFirstSteps } from '../features/firstSteps/FirstStepsContext';
+import { FIRST_STEPS_BACK } from '../features/firstSteps/steps';
+import { notify } from '../theme/notifications';
 import type { PaletteContext } from './types';
 
 /**
@@ -22,6 +25,7 @@ export function GlobalCommands() {
   const [isDark, toggleTheme] = useTheme();
   const settings = useSettings();
   const transfer = useConnectionTransfer();
+  const { restart: showFirstSteps } = useFirstSteps();
   const [audit, setAudit] = useState<{ connectionId: string | null } | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
@@ -80,6 +84,16 @@ export function GlobalCommands() {
         group: 'general',
         keywords: ['notifications', 'errors', 'warnings', 'history'],
         perform: () => setActivityOpen(true),
+      },
+      {
+        id: 'help.first-steps',
+        title: 'Show first steps',
+        group: 'general',
+        keywords: ['help', 'start', 'learn', 'onboarding'],
+        perform: () => {
+          showFirstSteps();
+          notify.info(FIRST_STEPS_BACK);
+        },
       },
       {
         id: 'help.shortcuts',

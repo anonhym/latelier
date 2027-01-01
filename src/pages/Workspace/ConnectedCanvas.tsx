@@ -4,11 +4,17 @@ import { themeVars } from '../../theme/themeVars';
 import { formatShortcut } from '../../commands/shortcutLabel';
 import { isMacRenderer } from '../../utils/platform';
 import { ownGet } from '../../utils/ownProperty';
+import type { DbInfo } from '@shared/ipc';
 import type { ConnectionSummary } from '@shared/types';
+import { api } from '../../api/atelier';
+import { isEmptyServer, SYSTEM_DBS } from '../../features/sampleData/addSampleData';
+import { SAMPLE_DB } from '../../features/sampleData/sampleDataset';
+import { logFailure } from '../../utils/rendererLog';
+import { CreateCollectionDrawer } from './CreateCollectionDrawer';
+import { ImportDialog } from './ImportDialog';
 import type { ConnectionCache } from './navigatorTreeReducer';
 
 const MAX_ROWS = 8;
-const SYSTEM_DBS = new Set(['admin', 'config', 'local']);
 
 interface ConnectedCanvasProps {
   connection: ConnectionSummary;
@@ -18,14 +24,57 @@ interface ConnectedCanvasProps {
   loadColls: (connectionId: string, dbName: string, opts?: { stats?: boolean }) => unknown;
   onOpen: (input: { connectionId: string; dbName: string; collection: string }) => void;
   onSearch: () => void;
+  /** Opens the sample data confirmation for `connection`. */
+  onAddSampleData: () => void;
+  /** A collection was created here, or filled: list its database again. */
+  onDatabaseChanged: (dbName: string) => void;
+}
+
+/**
+ * Whether the server is known to hold no database of the user's. The cached
+ * listing leaves the system databases out, so an empty one reads the same on a
+ * new server and for a user who may not list its databases: one whole listing
+ * tells them apart. An answer belongs to the listing it was asked about.
+ */
+function useEmptyServer(connectionId: string, cache: ConnectionCache | undefined, skip: boolean): boolean {
+  const [emptyListing, setEmptyListing] = React.useState<DbInfo[] | null>(null);
+  const dbs = cache?.dbs ?? null;
+  const ask = !skip && !cache?.err && dbs?.length === 0;
+  React.useEffect(() => {
+    if (!ask) return;
+    let live = true;
+    api.meta.listDatabases({ connectionId, includeSystem: true }).then(
+      (all) => {
+        if (live && isEmptyServer(all.map((d) => d.name))) setEmptyListing(dbs);
+      },
+      (err: unknown) => logFailure('checking for an empty server', err),
+    );
+    return () => {
+      live = false;
+    };
+  }, [ask, connectionId, dbs]);
+  return ask && emptyListing === dbs;
 }
 
 /**
  * A Connection open and no tab in front (W01 §14.7): a few of its collections
  * to open in one click, and the palette for the rest.
  */
-export function ConnectedCanvas({ connection, cache, loadDbs, loadColls, onOpen, onSearch }: ConnectedCanvasProps) {
+export function ConnectedCanvas({
+  connection,
+  cache,
+  loadDbs,
+  loadColls,
+  onOpen,
+  onSearch,
+  onAddSampleData,
+  onDatabaseChanged,
+}: ConnectedCanvasProps) {
   const T = themeVars;
+  // A file is imported into a collection, so on an empty server one is created first.
+  const [creating, setCreating] = React.useState<'collection' | 'import' | null>(null);
+  const [importTarget, setImportTarget] = React.useState<{ dbName: string; collection: string } | null>(null);
+  const empty = useEmptyServer(connection.id, cache, connection.readOnly);
   // User databases first: admin/config/local are rarely where the work is.
   const dbs = React.useMemo(
     () => [...(cache?.dbs ?? [])].sort((a, b) => Number(SYSTEM_DBS.has(a.name)) - Number(SYSTEM_DBS.has(b.name))),
@@ -68,13 +117,61 @@ export function ConnectedCanvas({ connection, cache, loadDbs, loadColls, onOpen,
     }
   });
 
+  // The offer goes away once the server holds something, and takes the focused
+  // button with it: the first collection is the next thing to act on.
+  const listRef = React.useRef<HTMLUListElement>(null);
+  const wasEmpty = React.useRef(false);
+  const hasRows = rows.length > 0;
+  React.useEffect(() => {
+    if (empty) wasEmpty.current = true;
+    if (!hasRows || !wasEmpty.current || creating || importTarget) return;
+    wasEmpty.current = false;
+    if (document.activeElement === document.body) listRef.current?.querySelector('button')?.focus();
+  }, [empty, hasRows, creating, importTarget]);
+
   return (
     <div style={{ width: '100%', maxWidth: 560, margin: '0 auto', padding: '48px 16px' }}>
-      <div style={{ fontSize: T.fsMd, fontWeight: 600, color: T.text, marginBottom: 12 }}>
+      <div style={{ fontSize: T.fsMd, fontWeight: 600, color: T.text, marginBottom: empty ? 4 : 12 }}>
         {connection.name} is connected
       </div>
+      {empty && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: T.gapLg, fontSize: T.fsSm, color: T.textMuted }}>
+          <div>There are no databases on this server yet.</div>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: T.gapXl,
+              padding: 16,
+              background: T.surface,
+              border: `1px solid ${T.border}`,
+              borderRadius: T.r,
+            }}
+          >
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: T.fsMd, fontWeight: 600, color: T.text }}>Try it with sample data</div>
+              <div style={{ marginTop: 4, lineHeight: 1.5 }}>
+                A small shop with 500 orders, 50 customers and 30 products, in a new database called{' '}
+                <code style={{ fontFamily: 'var(--atelier-font-mono, "JetBrains Mono", monospace)' }}>{SAMPLE_DB}</code>.
+                Drop it whenever you like.
+              </div>
+            </div>
+            <Button variant="default" size="xs" onClick={onAddSampleData}>
+              Add sample data…
+            </Button>
+          </div>
+          <div style={{ display: 'flex', gap: T.gapSm }}>
+            <Button variant="default" size="xs" onClick={() => setCreating('collection')}>
+              Create a collection
+            </Button>
+            <Button variant="default" size="xs" onClick={() => setCreating('import')}>
+              Import a file
+            </Button>
+          </div>
+        </div>
+      )}
       {rows.length > 0 && (
-        <ul aria-label="Collections" style={{ listStyle: 'none', margin: '0 0 16px', padding: 0 }}>
+        <ul ref={listRef} aria-label="Collections" style={{ listStyle: 'none', margin: '0 0 16px', padding: 0 }}>
           {rows.map((r) => (
             <li key={`${r.dbName}\u0000${r.name}`}>
               <UnstyledButton
@@ -107,9 +204,39 @@ export function ConnectedCanvas({ connection, cache, loadDbs, loadColls, onOpen,
           ))}
         </ul>
       )}
-      <Button variant="default" size="xs" onClick={onSearch}>
-        Search collections {formatShortcut('⌘P', isMacRenderer())}
-      </Button>
+      {!empty && (
+        <Button variant="default" size="xs" onClick={onSearch}>
+          Search collections {formatShortcut('⌘P', isMacRenderer())}
+        </Button>
+      )}
+      {creating && (
+        <CreateCollectionDrawer
+          connectionId={id}
+          note={
+            creating === 'import'
+              ? 'A file is imported into a collection. Name a new one for it, then choose the file.'
+              : undefined
+          }
+          onCancel={() => setCreating(null)}
+          onCreated={({ dbName, name }) => {
+            if (creating === 'import') setImportTarget({ dbName, collection: name });
+            setCreating(null);
+            onDatabaseChanged(dbName);
+          }}
+        />
+      )}
+      {importTarget && (
+        <ImportDialog
+          connectionId={id}
+          dbName={importTarget.dbName}
+          collection={importTarget.collection}
+          onClose={() => {
+            setImportTarget(null);
+            // The database's size and counts on this canvas follow what was imported.
+            onDatabaseChanged(importTarget.dbName);
+          }}
+        />
+      )}
     </div>
   );
 }

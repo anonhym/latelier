@@ -606,6 +606,8 @@ Each action calls the handler the same control calls elsewhere in the app; none 
 | connection  | `monitor.open`       | Open monitor             |
 | connection  | `users.open`         | Open users               |
 | connection  | `roles.open`         | Open roles               |
+| connection  | `connection.add-sample-data` | Add sample data… ([W01 §14.7.1](./W01-workspace-shell.md)) |
+| general     | `help.first-steps`      | Show first steps ([X06 §9](./X06-feature-hints.md)) |
 
 Each is gated by `when` or `disabledReason` exactly as the control it mirrors is shown or disabled.
 

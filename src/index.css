@@ -356,3 +356,6 @@ a { text-decoration: none; }
 @media (prefers-reduced-motion: reduce) {
   [data-structure-section][data-flash] { animation: none; }
 }
+
+/* A step of the First steps list (X06 §9). */
+.atelier-first-step:hover { background: var(--atelier-accent-soft); }

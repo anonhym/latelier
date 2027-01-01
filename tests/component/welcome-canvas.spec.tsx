@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
+import { notifications } from '@mantine/notifications';
 import { MemoryRouter } from 'react-router-dom';
 import { render, screen, welcomeBar, waitFor, within } from '../helpers/render';
 import Workspace from '../../src/pages/Workspace';
@@ -46,7 +47,7 @@ function recordBridge(api: IpcApi): { channel: string; args: string }[] {
   return calls;
 }
 
-function mount(opts: { rows?: ConnectionSummary[]; conn?: Overrides['conn']; secrets?: Overrides['secrets'] } = {}) {
+function mount(opts: { rows?: ConnectionSummary[]; conn?: Overrides['conn']; secrets?: Overrides['secrets']; app?: Overrides['app'] } = {}) {
   // Mutated in place: `conn.list` closes over this array, as the saved list does in main.
   const rows = opts.rows ?? [];
   const parseUri = vi.fn<(uri: string) => Promise<ParsedUri>>(async () => PARSED);
@@ -61,6 +62,7 @@ function mount(opts: { rows?: ConnectionSummary[]; conn?: Overrides['conn']; sec
     conn: { list: async () => [...rows], parseUri, test, create, touchUsed: async (id: string) => ({ id }), ...opts.conn },
     mongo: { connect },
     secrets: opts.secrets,
+    app: opts.app,
   });
   const calls = recordBridge(api);
   render(
@@ -82,6 +84,8 @@ async function submit(uri = URI) {
 }
 
 afterEach(() => {
+  // Toasts live in a module store: one left over is a second alert in the next test.
+  notifications.clean();
   uninstallAtelierMock();
   vi.restoreAllMocks();
 });
@@ -315,5 +319,65 @@ describe('Welcome canvas (C03 §13.1)', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Enter details manually' }));
     expect(await screen.findByRole('dialog', { name: 'New Connection' })).toBeTruthy();
+  });
+
+  describe('No MongoDB yet? (C03 §13.5, #38)', () => {
+    const toggle = () => screen.findByRole('button', { name: 'No MongoDB yet?' });
+    const panel = () => screen.queryByRole('group', { name: 'No MongoDB yet?' });
+
+    it('opens and closes from the keyboard, and starts closed', async () => {
+      mount();
+      const button = await toggle();
+      expect(button.getAttribute('aria-expanded')).toBe('false');
+      expect(panel()).toBeNull();
+
+      button.focus();
+      await userEvent.keyboard('{Enter}');
+      expect(button.getAttribute('aria-expanded')).toBe('true');
+      expect(panel()).toBeTruthy();
+
+      await userEvent.keyboard(' ');
+      expect(panel()).toBeNull();
+    });
+
+    it('copies a command that keeps the server off the network', async () => {
+      const user = userEvent.setup();
+      mount();
+      await user.click(await toggle());
+      await user.click(screen.getByRole('button', { name: 'Copy the Docker command' }));
+
+      expect(await navigator.clipboard.readText()).toBe('docker run -d -p 127.0.0.1:27017:27017 mongo:8');
+    });
+
+    it('fills the field and focuses it, clears an old error, and asks main for nothing', async () => {
+      const parseUri = vi.fn(async () => {
+        throw { code: 'VALIDATION', message: 'not a URI' };
+      });
+      const { calls } = mount({ conn: { parseUri: parseUri as never } });
+      await submit('nope');
+      await screen.findByRole('alert');
+      await userEvent.click(await toggle());
+
+      const before = calls.length;
+      await userEvent.click(screen.getByRole('button', { name: 'Fill in mongodb://localhost:27017' }));
+
+      const input = await field();
+      expect(input.value).toBe('mongodb://localhost:27017');
+      expect(document.activeElement).toBe(input);
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(calls.slice(before).filter((c) => /^(conn|mongo)\./.test(c.channel))).toEqual([]);
+    });
+
+    it('opens the Atlas sign-up page, and says so when it cannot', async () => {
+      const openExternal = vi.fn(async () => {
+        throw { code: 'VALIDATION', message: 'That link is not allowed' };
+      });
+      mount({ app: { openExternal: openExternal as never } });
+      await userEvent.click(await toggle());
+      await userEvent.click(screen.getByRole('button', { name: 'Open Atlas' }));
+
+      expect(openExternal).toHaveBeenCalledWith('https://www.mongodb.com/cloud/atlas/register');
+      expect(await screen.findByText('That link is not allowed')).toBeTruthy();
+    });
   });
 });

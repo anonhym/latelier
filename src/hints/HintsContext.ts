@@ -10,6 +10,16 @@ export interface HintsContextValue {
   registerCandidate: (id: FeatureHintId) => void;
   unregisterCandidate: (id: FeatureHintId) => void;
   visibleId: FeatureHintId | null;
+  /**
+   * A hint the user asked for (X06 §9): it shows wherever its anchor is, even
+   * if its own condition is false or it was dismissed before. Nothing else
+   * shows by itself until it closes.
+   */
+  requestedId: FeatureHintId | null;
+  request: (id: FeatureHintId) => void;
+  cancelRequest: (id: FeatureHintId) => void;
+  /** Hints that must not appear by themselves for now; an empty list gives them back. */
+  holdBack: (ids: readonly FeatureHintId[]) => void;
   recordSessionEvent: (kind: string, key: string) => void;
   getSessionEventCount: (kind: string, key: string) => number;
 }
@@ -28,6 +38,10 @@ const NULL_HINTS: HintsContextValue = {
   registerCandidate: () => {},
   unregisterCandidate: () => {},
   visibleId: null,
+  requestedId: null,
+  request: () => {},
+  cancelRequest: () => {},
+  holdBack: () => {},
   recordSessionEvent: () => {},
   getSessionEventCount: () => 0,
 };

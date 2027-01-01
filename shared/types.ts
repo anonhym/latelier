@@ -1581,11 +1581,28 @@ export type FeatureHintId =
   | 'monitor.profiler'
   | 'indexes.usage'
   | 'find.options'
-  | 'agents.share';
+  | 'agents.share'
+  | 'aggregation.preview';
 
 export interface FeatureHintDismissalState {
   dismissedIds: FeatureHintId[];
   resetAt?: string;
+}
+
+// ─── First steps (X06 §9) ────────────────────────────────────────────────────
+
+export type FirstStepId =
+  | 'open-collection'
+  | 'run-query'
+  | 'preview-stage'
+  | 'follow-reference'
+  | 'find-action';
+
+/** Never holds the name of a Connection, Database or Collection. */
+export interface FirstStepsState {
+  done: FirstStepId[];
+  collapsed: boolean;
+  hidden: boolean;
 }
 
 // ─── Indexes (C09) ───────────────────────────────────────────────────────────

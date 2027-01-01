@@ -112,6 +112,8 @@ Anchored popover (use existing popover primitive from X05's `ReferenceHoverPopov
 - Optional CTA button on the left, "Got it" on the right.
 - Close (`×`) in the corner — same effect as "Got it".
 
+It sits above the page and below every dialog, so it never covers an open one.
+
 Click-outside does **not** dismiss — only explicit "Got it", CTA, or `×` does. This avoids accidentally clearing a hint the user didn't read.
 
 #### Focus and keyboard
@@ -197,3 +199,53 @@ The session-scoped counters (`tabs.pin`, `saved.create`, `palette.discover`, and
 
 ### E2E
 - `hints-persist.e2e.ts` — trigger `refs.configure`, click "Got it", relaunch app, reproduce trigger conditions, assert hint does **not** reappear. Then Settings → Reset hints, assert it does reappear.
+
+## 9. First steps (#38)
+
+> **Implemented** (#38).
+
+A short list at the foot of the navigator, above `+ Add connection`, for a profile's first session. It is not a tour (see Scope): the user can ignore it, and a step is ticked only by doing it.
+
+### 9.1 Steps
+
+| Step | Ticked when | Clicking it | Hint it covers |
+| --- | --- | --- | --- |
+| Open a collection | a collection tab is opened (one restored at launch does not count) | focuses the navigator | none |
+| Run a query | a find the user asked for succeeds: Run, ⌘↵, the palette, a saved query, a sort, Clear filter. The automatic run of a new tab and a page change do not count | Documents view, and the `run.execute` hint | `run.execute` |
+| Preview a pipeline stage | "Run up to this stage" returns, or a full run that sampled its stages | the `aggregation.preview` hint | `aggregation.preview` |
+| Follow a reference | the reference drawer finds a document | Documents view, and the `refs.configure` hint on References | `refs.configure` |
+| Find any action | the palette opens | opens the palette | `palette.discover` |
+
+A step that needs an open collection, clicked with none on screen, focuses the navigator and says so in the list's live region.
+
+`aggregation.preview` (priority 120) is the one hint with no condition of its own: it shows only when asked for. Title "See what each stage does"; body "Build a pipeline one stage at a time. Each stage shows the documents that leave it, so you can see where a result changes."; anchor, the Aggregation tab of the collection's view strip; CTA "Open Aggregation".
+
+### 9.2 When it shows
+
+- Only to a profile with no saved Connection when it first runs a version with this feature. The answer is stored at once, so it never changes later. When the preference or the Connections cannot be read, no list is drawn and nothing is stored.
+- It collapses, and × hides it and leaves the focus in the navigator. After the fifth step it says "You have tried them all. Settings has **Show first steps** if you want it back." until × or the next launch.
+- Not drawn while the sidebar is collapsed or in Agents mode, nor on the welcome canvas, which has no navigator.
+- **Settings → Maintenance → Data and support → Show first steps** and the palette's `Show first steps` bring it back with every step unticked.
+
+### 9.3 Hints
+
+- While the list is on (not hidden, even if the sidebar is collapsed), the hints it covers do not appear by themselves. Hiding it early gives them back.
+- Completing a step dismisses its hint for good.
+- A hint asked for by a click shows even if its own condition is false or it was dismissed, alone, until it is dismissed or its anchor leaves the screen. It waits for an anchor that is still loading.
+
+### 9.4 State
+
+One preference, `ui.firstSteps` = `{ done: FirstStepId[], collapsed, hidden }`. It never holds the name of a Connection, Database or Collection. Code: `src/features/firstSteps/`.
+
+### 9.5 Acceptance criteria
+
+- Each step ticks when its action is done from anywhere in the app, and survives a relaunch.
+- A profile with a saved Connection at upgrade sees no list.
+- No covered hint appears by itself while the list is on.
+- ×, collapse, Show first steps and the palette command work, and every control is reachable by keyboard.
+
+### 9.6 Test cases
+
+- Unit: the step-state transitions and the preference's schema (`first-steps.spec.ts`).
+- Component: the list, its hints, Settings (`first-steps.spec.tsx`); what ticks a step and what a click shows, in the workspace (`workspace-first-steps.spec.tsx`).
+- E2E: a new profile does all five steps, and a relaunch shows none of it (`w01-first-run.e2e.ts`).

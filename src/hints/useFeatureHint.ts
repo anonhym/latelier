@@ -17,12 +17,16 @@ export const HINTS_SUPPRESSED =
 export function useFeatureHint(
   id: FeatureHintId,
   when: boolean,
+  /** Whether the anchor is on screen, for a hint the user asked for. */
+  available = true,
 ): UseFeatureHintResult {
   const {
     loaded,
     settled,
     isDismissed,
     visibleId,
+    requestedId,
+    cancelRequest,
     registerCandidate,
     unregisterCandidate,
     dismiss: hintsDismiss,
@@ -36,7 +40,24 @@ export function useFeatureHint(
     return () => unregisterCandidate(id);
   }, [eligible, id, registerCandidate, unregisterCandidate]);
 
-  const visible = eligible && settled && visibleId === id;
+  // Asked for from First steps (X06 §9). Not silenced under the e2e harness:
+  // it only ever follows a click, so it cannot race one.
+  const requested = requestedId === id && available;
+  // Once its anchor leaves the screen the request is over, or the hint would
+  // come back by itself the next time the user passes by.
+  const wasShown = React.useRef(false);
+  React.useEffect(() => {
+    if (requested) wasShown.current = true;
+    else if (wasShown.current) {
+      wasShown.current = false;
+      cancelRequest(id);
+    }
+  }, [requested, cancelRequest, id]);
+
+  // So is one whose screen goes away: the provider outlives it.
+  React.useEffect(() => () => cancelRequest(id), [cancelRequest, id]);
+
+  const visible = requested || (eligible && settled && visibleId === id);
   const dismiss = React.useCallback(() => hintsDismiss(id), [hintsDismiss, id]);
 
   return { visible, dismiss };
