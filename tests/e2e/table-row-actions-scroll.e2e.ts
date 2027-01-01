@@ -114,3 +114,57 @@ test('Table expanded detail stays inside the visible box after horizontal scroll
     expect(box!.y + box!.height).toBeLessThanOrEqual(containerBox!.y + containerBox!.height + 1);
   });
 });
+
+/**
+ * #1139 — the cell editor saves on blur, and React reports none for an input
+ * that virtualization removes: what was typed went with the row.
+ */
+test('Table cell edit is saved when the wheel scrolls its row out, and a refused one says so', async () => {
+  const docs = Array.from({ length: 50 }, (_, i) => ({ _id: String(i), name: `name-${i}`, qty: i }));
+
+  await withOpenOrders('Edit Scrolled Out', docs, 'name-0', async (win, ws) => {
+    await ws.viewTableButton.click();
+    const grid = win.getByRole('grid', { name: 'Documents' });
+    const row = win.locator('#table-row-1');
+    const scrollAway = async () => {
+      await grid.hover();
+      await win.mouse.wheel(0, 20_000);
+      await expect(row).toHaveCount(0);
+    };
+    const edit = async (field: string, typed: string) => {
+      await win.mouse.wheel(0, -20_000);
+      const cell = row.locator(`[data-cell-key="1:${field}"]`);
+      await cell.hover();
+      await cell.getByRole('button', { name: 'Edit cell value' }).click();
+      const input = row.getByRole('textbox', { name: `Edit ${field}` });
+      await expect(input).toBeFocused();
+      await input.fill(typed);
+    };
+
+    await edit('name', 'typed-then-scrolled');
+    await scrollAway();
+    await expect(grid).toBeFocused();
+    await win.mouse.wheel(0, -20_000);
+    await expect(row).toContainText('typed-then-scrolled');
+
+    // A number that cannot be parsed is not written, and the loss is announced.
+    await edit('qty', 'twelve');
+    await scrollAway();
+    await expect(win.getByText(/qty was not saved/)).toBeVisible();
+
+    // The same when focus had already left the refused editor: no blur is left to fire.
+    await edit('qty', 'thirteen');
+    await row.getByRole('textbox', { name: 'Edit qty' }).blur();
+    await expect(row.getByRole('alert')).toBeVisible();
+    const before = await win.getByText(/qty was not saved/).count();
+    await scrollAway();
+    await expect(win.getByText(/qty was not saved/)).toHaveCount(before + 1);
+
+    // Escape still drops the draft.
+    await edit('name', 'abandoned');
+    await win.keyboard.press('Escape');
+    await scrollAway();
+    await win.mouse.wheel(0, -20_000);
+    await expect(row).toContainText('typed-then-scrolled');
+  });
+});

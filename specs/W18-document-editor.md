@@ -131,6 +131,8 @@ Quick Edit (the inline Table cell) keeps its behavior for strings and gains:
 - **numbers**: a numeric input that keeps the loaded numeric type, saved as a one-path diff through the same save path (§5) with its compare-and-set guard;
 - **booleans**: a toggle, saved the same way.
 
+Scrolling its row out of the table saves the cell, as losing focus does; a number that cannot be parsed is not written, and a toast says so.
+
 A string or number cell stays open, read-only, until its write settles. A failed write (an error, or a compare-and-set that matched nothing) keeps the cell open with the typed value and the reason in an inline alert, as well as the toast; Enter, or editing the value first, tries again, and losing focus does not re-send the failed write. A write that lost its connection is the exception: it may have landed, so the table is read again ([W08 §6](./W08-document-write-ops.md)), which closes the cell on what the server holds now, and the toast carries the reason. Escape, or the table swapping to other documents, drops a write still in flight: its late result touches nothing.
 
 Any other type (Date, ObjectId, Object, Array, …) opens the Document Editor on that field: scrolled into view, focused, and expanded if nested. `isInlineEditable` widens to match; `_id` stays non-editable.
