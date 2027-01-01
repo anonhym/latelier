@@ -21,7 +21,7 @@ interface LiveViewProps {
   onShowDocument: (filter: string) => void;
 }
 
-const isNoFilter = (text: string): boolean => /^\s*(\{\s*\})?\s*$/.test(text);
+const isNoFilter = (text: string): boolean => /^(?:\{\s*\})?$/.test(text.trim());
 
 /** Why Live cannot run here, and the way out. */
 function CannotRun({ failure, onRetry }: { failure: LiveFailure; onRetry: () => void }) {
