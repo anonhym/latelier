@@ -95,6 +95,14 @@ function forget(auditId: string) {
 /** X13's refusals, which hold however often the undo is retried. */
 const FINAL_REFUSALS = new Set(['AUDIT_TARGET_CHANGED', 'AUDIT_ALREADY_UNDONE', 'AUDIT_UNDO_EXPIRED', 'AUDIT_NOT_REVERSIBLE', 'CONFLICT']);
 
+/** Drops `auditId` once X13 refused its undo for good; any other failure keeps it. */
+export function forgetIfRefused(auditId: string, e: unknown): void {
+  if (isIpcError(e) && FINAL_REFUSALS.has(e.code)) forget(auditId);
+}
+
+/** An undo of `auditId` that landed from somewhere else (the audit log's Revert). */
+export const forgetReverted: (auditId: string) => void = forget;
+
 /**
  * Runs one undo the way the toast's button does. An entry that ran is
  * forgotten, since it cannot run twice, and so is one X13 refused, since it
@@ -110,7 +118,7 @@ export function runUndo(entry: UndoEntry): Promise<void> {
       entry.onUndone();
     },
     (e: unknown) => {
-      if (isIpcError(e) && FINAL_REFUSALS.has(e.code)) forget(entry.auditId);
+      forgetIfRefused(entry.auditId, e);
       notify.error(undoFailureMessage(e), { title: 'Undo failed' });
       if (mayHaveWritten(e)) entry.onUndone();
     },

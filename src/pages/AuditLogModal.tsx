@@ -7,7 +7,7 @@ import { invalidateSampleSchemaCache } from '../features/fieldSuggestions/source
 import { invalidateSchemaEnumCache } from '../features/fieldSuggestions/sources/schemaEnumSource';
 import { useDialogFocusReturn } from '../hooks/useDialogFocusReturn';
 import { useTimeZone } from '../state/timeZone';
-import { rerunCollection } from './Workspace/undoStore';
+import { forgetIfRefused, forgetReverted, rerunCollection } from './Workspace/undoStore';
 
 interface AuditLogModalProps {
   /** The Focused Tab's Connection; the picker falls back to the first one. */
@@ -130,8 +130,12 @@ export function AuditLogModal({ initialConnectionId, onClose }: AuditLogModalPro
     void api.audit
       .undo({ entryId: entry.id })
       .then(
-        () => true,
+        () => {
+          forgetReverted(entry.id);
+          return true;
+        },
         (err: unknown) => {
+          forgetIfRefused(entry.id, err);
           setRevertError(undoFailureMessage(err));
           return mayHaveWritten(err);
         },
