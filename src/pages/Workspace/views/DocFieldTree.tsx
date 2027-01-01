@@ -735,7 +735,7 @@ export function DocFieldTree({
       // The keyboard's selecting keys (W06 §8.18), before the roving keys, which
       // would read Shift+↓ as a plain move.
       if (e.target === e.currentTarget && activeRow) {
-        if (e.key === 'Escape' && picks.size > 0) {
+        if (e.key === 'Escape' && selection.picked.size > 0) {
           e.preventDefault();
           e.stopPropagation();
           setSelection(clearPicks(activeRow.path));
@@ -821,7 +821,7 @@ export function DocFieldTree({
     // `roving` itself is a fresh object every render; depend on the one
     // function this actually calls instead.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [roving.onKeyDown, roving.activeIndex, activeRow, flatRows, expandedPaths, onToggle, onSetPaths, onOpenMenu, fullValuePath, picks],
+    [roving.onKeyDown, roving.activeIndex, activeRow, flatRows, expandedPaths, onToggle, onSetPaths, onOpenMenu, fullValuePath, selection.picked, picks],
   );
 
   return (

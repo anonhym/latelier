@@ -302,7 +302,7 @@ In an expanded document (Tree, or a Table row's panel) several fields can be sel
 - A range adds to what was already selected, and drawing it again from the same start shrinks or grows it. Once the active field has moved some other way, the next range starts there.
 - Dragging a selected field drags them all, in document order, with a count under the pointer. The drag carries no plain text, so a text box takes nothing from it. Dragging a field that is not selected, or the only one selected, drags that field alone, as before.
 - Selection belongs to one document and is not saved. It survives a re-run that leaves the document in the same row, and is lost when another document takes that row, the document is collapsed or scrolled far out of view, or the view or tab changes.
-- A selected field hidden inside a collapsed one is left out of a drag and of the count, and is selected again when shown.
+- A selected field hidden inside a collapsed one is left out of a drag and of the count, and is selected again when shown. `Escape` clears it too.
 - A field holding BSON `undefined` cannot be selected, as it cannot be dragged.
 - The tree is `aria-multiselectable` and each field says whether it is selected. A selected row has the accent tint and a bar at its left edge, both distinct from the active field's outline.
 

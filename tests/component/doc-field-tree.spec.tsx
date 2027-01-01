@@ -947,6 +947,15 @@ describe('DocFieldTree — selecting several fields (#158)', () => {
     expect(picked()).toBe(0);
   });
 
+  it('Escape also clears a selection hidden inside a collapsed field', () => {
+    const { tree, row, selected, collapse, expand } = mount();
+    fireEvent.click(row('b.x'), { ctrlKey: true });
+    collapse();
+    fireEvent.keyDown(tree, { key: 'Escape' });
+    expand();
+    expect(selected()).toEqual([]);
+  });
+
   it('the field menu gets the selection for a selected row, from the mouse and the keyboard', () => {
     const { tree, row, onOpenMenu } = mount();
     fireEvent.click(row('a'), { ctrlKey: true });
