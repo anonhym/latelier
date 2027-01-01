@@ -577,7 +577,8 @@ unchanged.
   its own, and together they make one OR group.
   - On a group, that OR group is added to it. An OR group takes the fields as its
     own alternatives instead: an OR inside an OR says nothing more.
-  - On a row, the OR group takes the row's place, and a non-empty Raw Clause asks
+  - On a row, the OR group takes the row's place, or the fields do when the row is
+    already in an OR group; they stay switched off if the row was. A non-empty Raw Clause asks
     first, as for one field. Nothing merges into a list.
   - On a row's group-with strip, under an AND the row and every field make one OR
     group; under an OR or NOR the row is ANDed with the OR group of the fields.
@@ -866,7 +867,7 @@ Retired test ids and controls, so the churn isn't a surprise:
 - Disabled nodes: a disabled cond, raw node or group prints as pending with no problem; a `$nor` whose only child is disabled is omitted; `parseFilter` never sets `disabled`; `toRawNode` / `tryParseRaw` carry it over.
 - `unwrapGroup`: unwraps a one-child nested group; returns `root` for the root, a multi-child group, a cond and a bad path. Negating a top-level cond prints `{"$nor":[…]}` and parses back to the same tree: a NOT group under an `$and` root.
 - `andAtRoot`: appends to an `$and` root; wraps a root `$or` / `$nor` in an `$and` beside the new node.
-- `anyOf` / `insertAnyOf` / `parseDragged`: one node stands for itself, several make an OR group; an OR parent takes them as its own; a payload with anything that is not a field is refused whole.
+- `anyOf` / `insertAnyOf` / `replaceWithAnyOf` / `groupWithAt` with several, and `parseDragged` (`parse-dragged.spec.ts`): one node stands for itself, several make an OR group; an OR parent takes them as its own; a payload with anything that is not a field is refused whole.
 - `pairLogic` / `groupWithAt`: the opposite logic of an `$and` / `$or` parent and `$and` under `$nor`; the node at the path and the new one, in that order, in a group that takes its place, nested or switched off; `root` itself for the root and for a path that doesn't resolve.
 - Edit API: `updateAt` / `insertAt` / `removeAt` / `wrapInGroup` purity and path arithmetic; `removeAt` collapsing an emptied nested group; the root group surviving; `toRawNode`'s fallback is a blank pending raw node, never `{}`; `tryParseRaw` on a clause modeling to more than one cond returns an `$and`-wrapped group, and a single-cond clause returns bare.
 

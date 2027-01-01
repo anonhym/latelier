@@ -2,15 +2,12 @@ import { DRAGGED_FIELDS_MIME, type DraggedField } from '../builder';
 
 /**
  * Starts a drag of several fields. They travel under a type of their own, so a
- * target that takes one field (Sort) does not light up for them. The browser
+ * target that takes one field (Sort) does not light up for them, and with no
+ * plain text beside it, which a text box would take as typed. The browser
  * would draw only the row under the pointer, so the drag carries its count.
  */
 export function startFieldsDrag(dt: DataTransfer, fields: readonly DraggedField[]): void {
   dt.setData(DRAGGED_FIELDS_MIME, JSON.stringify(fields));
-  dt.setData(
-    'text/plain',
-    fields.map(({ value }) => (typeof value === 'string' ? value : JSON.stringify(value))).join('\n'),
-  );
   const badge = document.createElement('div');
   badge.textContent = `${fields.length} fields`;
   badge.style.cssText =

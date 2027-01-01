@@ -36,7 +36,7 @@ import {
   moveAt,
   wrapInGroup,
   groupWithAt,
-  anyOf,
+  replaceWithAnyOf,
   insertAnyOf,
   pairLogic,
   unwrapGroup,
@@ -615,10 +615,10 @@ function useRowDropHandlers(
       if (dragged.length === 0) return;
       // Several fields have no one row to merge into: their OR group takes the
       // row's place, as a different field's condition does.
-      const dropped = (): FilterNode =>
+      const dropped = (): GroupNode =>
         dragged.length === 1
-          ? sameRow(node, carryDisabled(node, dropOnRow(node, dragged[0])))
-          : carryDisabled(node, anyOf(dragged.map(nodeFromDragged)));
+          ? updateAt(root, path, sameRow(node, carryDisabled(node, dropOnRow(node, dragged[0]))))
+          : replaceWithAnyOf(root, path, dragged.map(nodeFromDragged));
       // A raw row can hold a hand-typed clause a dropped field would
       // silently overwrite (`mergeOrReplaceDragged` only merges onto an
       // existing `cond`, so a `raw` target always falls to replace). An
@@ -632,11 +632,11 @@ function useRowDropHandlers(
           body: `Dropping here replaces this hand-typed clause with ${dragged.length === 1 ? 'a new condition' : 'a new OR group'}. Undo puts it back.`,
           confirmLabel: 'Replace',
         }).then((proceed) => {
-          if (proceed) applyEdit(updateAt(root, path, dropped()));
+          if (proceed) applyEdit(dropped());
         });
         return;
       }
-      applyEdit(updateAt(root, path, dropped()));
+      applyEdit(dropped());
     },
   };
 }

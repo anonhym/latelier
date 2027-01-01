@@ -670,6 +670,12 @@ export function DocFieldTree({
   );
 
   const [selection, setSelection] = React.useState(NO_PICKS);
+  // The row shows another document (a re-run, a new page): the selection was the old one's.
+  const [selectionDocId, setSelectionDocId] = React.useState(docId);
+  if (selectionDocId !== docId) {
+    setSelectionDocId(docId);
+    setSelection(NO_PICKS);
+  }
   const picks = React.useMemo(
     () => visiblePicks(flatRows, selection.picked),
     [flatRows, selection.picked],
@@ -729,7 +735,7 @@ export function DocFieldTree({
       // The keyboard's selecting keys (W06 §8.18), before the roving keys, which
       // would read Shift+↓ as a plain move.
       if (e.target === e.currentTarget && activeRow) {
-        if (e.key === 'Escape' && selection.picked.size > 0) {
+        if (e.key === 'Escape' && picks.size > 0) {
           e.preventDefault();
           e.stopPropagation();
           setSelection(clearPicks(activeRow.path));
@@ -815,7 +821,7 @@ export function DocFieldTree({
     // `roving` itself is a fresh object every render; depend on the one
     // function this actually calls instead.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [roving.onKeyDown, roving.activeIndex, activeRow, flatRows, expandedPaths, onToggle, onSetPaths, onOpenMenu, fullValuePath, selection, picks],
+    [roving.onKeyDown, roving.activeIndex, activeRow, flatRows, expandedPaths, onToggle, onSetPaths, onOpenMenu, fullValuePath, picks],
   );
 
   return (

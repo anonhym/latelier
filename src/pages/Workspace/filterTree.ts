@@ -1084,6 +1084,21 @@ export function anyOf(nodes: readonly FilterNode[]): FilterNode {
   return nodes.length === 1 ? nodes[0] : { kind: 'group', logic: '$or', children: [...nodes] };
 }
 
+/**
+ * Puts `nodes` in the place of the row at `path`, as alternatives: one OR
+ * group, or side by side when the row is already in one. They stay switched
+ * off if the row was.
+ */
+export function replaceWithAnyOf(root: GroupNode, path: NodePath, nodes: readonly FilterNode[]): GroupNode {
+  const row = nodeAt(root, path);
+  if (!row) return root;
+  const parentPath = path.slice(0, -1);
+  const parent = nodeAt(root, parentPath);
+  if (parent?.kind !== 'group' || parent.logic !== '$or') return updateAt(root, path, carryDisabled(row, anyOf(nodes)));
+  const children = parent.children.flatMap((c, i) => (i === path.at(-1) ? nodes.map((n) => carryDisabled(row, n)) : [c]));
+  return updateAt(root, parentPath, { ...parent, children });
+}
+
 /** Adds `nodes` to a group as alternatives: an OR group takes them as its own children, any other as one OR group. */
 export function insertAnyOf(root: GroupNode, parent: NodePath, nodes: readonly FilterNode[]): GroupNode {
   const target = nodeAt(root, parent);

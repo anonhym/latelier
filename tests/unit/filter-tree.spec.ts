@@ -12,6 +12,7 @@ import {
   groupWithAt,
   anyOf,
   insertAnyOf,
+  replaceWithAnyOf,
   pairLogic,
   unwrapGroup,
   andAtRoot,
@@ -2117,6 +2118,26 @@ describe('several fields at once (#158)', () => {
 
   it('insertAnyOf adds a single node bare', () => {
     expect(insertAnyOf(group('$and', [a]), [], [b])).toEqual(group('$and', [a, b]));
+  });
+
+  it('replaceWithAnyOf puts an OR group in the row\'s place, switched off if the row was', () => {
+    const off = { ...a, disabled: true };
+    expect(replaceWithAnyOf(group('$and', [off, b]), [0], [b, c])).toEqual(
+      group('$and', [{ ...group('$or', [b, c]), disabled: true }, b]),
+    );
+    expect(replaceWithAnyOf(group('$nor', [a]), [0], [b, c])).toEqual(group('$nor', [group('$or', [b, c])]));
+  });
+
+  it('replaceWithAnyOf puts them side by side where the row was in an OR group', () => {
+    const off = { ...a, disabled: true };
+    expect(replaceWithAnyOf(group('$and', [group('$or', [c, off, c])]), [0, 1], [b, c])).toEqual(
+      group('$and', [group('$or', [c, { ...b, disabled: true }, { ...c, disabled: true }, c])]),
+    );
+  });
+
+  it('replaceWithAnyOf returns the root itself for a path that does not resolve', () => {
+    const root = group('$or', [a]);
+    expect(replaceWithAnyOf(root, [4], [b, c])).toBe(root);
   });
 
   it('groupWithAt makes one OR group of the node and the fields under an AND', () => {

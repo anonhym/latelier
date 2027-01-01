@@ -869,9 +869,8 @@ describe('DocFieldTree — selecting several fields (#158)', () => {
     fireEvent.click(row('b.x'), { ctrlKey: true });
     const { data, dataTransfer } = drag(row('c'));
     expect(JSON.parse(data[FIELDS])).toEqual([{ field: 'b.x', value: 2 }, { field: 'c', value: 'three' }]);
-    // Not offered as one field, so Sort does not light up for it.
-    expect(data[FIELD]).toBeUndefined();
-    expect(data['text/plain']).toBe('2\nthree');
+    // Nothing else: as one field it would light up Sort, and as text a text box would take it.
+    expect(Object.keys(data)).toEqual([FIELDS]);
     expect((dataTransfer.setDragImage.mock.calls[0][0] as HTMLElement).textContent).toBe('2 fields');
     expect(row('c').title).toBe('Drag to add 2 fields to builder as an OR group');
   });
@@ -931,6 +930,21 @@ describe('DocFieldTree — selecting several fields (#158)', () => {
     expect(onParentKey).not.toHaveBeenCalled();
     fireEvent.keyDown(tree, { key: 'Escape' });
     expect(onParentKey).toHaveBeenCalledTimes(1);
+  });
+
+  it('another document in the same row starts with nothing selected', () => {
+    const tree = (docId: string) => (
+      <DocFieldTree doc={{ a: 1, b: 2 }} docId={docId} expandedPaths={new Set()} onToggle={vi.fn()}
+        copiedPath={null} onCopy={vi.fn()} onOpenMenu={vi.fn()} />
+    );
+    const { container, rerender } = render(tree('one'));
+    fireEvent.click(document.getElementById('field-row-one::a')!, { ctrlKey: true });
+    const picked = () => container.querySelectorAll('[aria-selected="true"]').length;
+    rerender(tree('one'));
+    expect(picked()).toBe(1);
+    rerender(tree('two'));
+    rerender(tree('one'));
+    expect(picked()).toBe(0);
   });
 
   it('the field menu gets the selection for a selected row, from the mouse and the keyboard', () => {
