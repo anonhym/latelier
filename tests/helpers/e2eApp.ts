@@ -90,7 +90,7 @@ export function freshUserData(): string {
 export async function launchApp(
   userDataDir: string,
   // `extraArgs` follow the entry script on the command line, as an OS hands a `latelier://` link to a cold start.
-  opts: { nativeCredentialStore?: boolean; extraArgs?: string[] } = {},
+  opts: { nativeCredentialStore?: boolean; extraArgs?: string[]; env?: Record<string, string> } = {},
 ): Promise<ElectronApplication> {
   const launch = opts.nativeCredentialStore ? nativeCredentialStoreLaunch() : { args: [MAIN_JS] };
   const app = await electron.launch({
@@ -100,6 +100,7 @@ export async function launchApp(
       ...process.env,
       ATELIER_USER_DATA_DIR: userDataDir,
       NODE_ENV: 'test',
+      ...opts.env,
     },
   });
   // A test instance never shows its window (`electron/main.ts`). macOS still
@@ -146,7 +147,7 @@ async function closeApp(app: ElectronApplication, proc: ChildProcess): Promise<v
  */
 export async function withApp<T>(
   fn: (app: ElectronApplication, userDataDir: string) => Promise<T>,
-  opts: { nativeCredentialStore?: boolean } = {},
+  opts: { nativeCredentialStore?: boolean; env?: Record<string, string> } = {},
 ): Promise<T> {
   const userDataDir = freshUserData();
   let app: ElectronApplication | null = null;

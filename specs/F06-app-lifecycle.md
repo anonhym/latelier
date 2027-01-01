@@ -154,7 +154,11 @@ Before the sequence above starts, `before-quit` checks for work that quitting wo
 - Rotating file at `userData/logs/latelier.<date>.log`. Daily rotation, 7-day retention.
 - Each file is capped at 10 MiB. A day that outgrows it continues in `latelier.<date>.1.log`, then `.2`, and so on; a line bigger than the cap still goes whole into an empty part. The logger counts bytes in memory and reads a size from disk only when it opens a day, where it resumes that day's highest part. Parts age out like any other log file. The diagnostic bundle keeps the newest files by date, then part number counted as a number, then the pre-rename `mongolab.` file before the `latelier.` one of the same day.
 - On POSIX the `logs/` dir is `0700` and log files are `0600`; existing files are tightened at startup, and a dir or file that cannot be is reported as a `warn` line. No-op on Windows.
-- Log levels: `debug` (dev only), `info`, `warn`, `error`.
+- Log levels: `debug`, `info`, `warn`, `error`. A development build logs at `debug`. A packaged build logs at `info`, unless the user turned verbose logging on.
+- **Verbose logging** is a switch in Settings, under Data and support, for a bug report. Off by default, stored as `app_state['logging.verbose']`, and applied at once, without a relaunch. While on:
+  - a packaged build logs at `debug`, and the `ipc.req` line of every call carries its payload as well as its shape, cut to 20,000 characters, so the log holds document contents, filters and shell input. The switch says so, and that a password in the data, a query, the Shell or a script can be among them;
+  - saved secrets stay out: the redaction by key name and of URI credentials applies to the payload, inside the JSON text that documents, filters and tab state cross IPC as, and to the value of a condition on a secret-named field. Text that is not JSON (shell input, a script, a query typed in shell syntax) is scrubbed of URI credentials only. And a channel that takes a secret (`scripts/ipc-secret-allowlist.txt`) logs its shape only;
+  - a "Verbose logging on" button sits in the bottom right corner of every screen and opens the switch.
 - `log.info(tag, msg, data?)` — `tag` is a short namespace (`'boot'`, `'mongo'`, `'db'`, `'ipc'`).
 - Renderer never writes to this log directly; it calls `app:log`, which main validates, rate-limits and writes under the `renderer` tag, with `{ source, stack }` as data. The usual scrubbing applies.
   - Payload: `level` is `warn` or `error`; `message` is at most 2000 characters; `source` is `window.error`, `unhandledrejection`, `errorBoundary` or `component`; the optional `stack` is at most 8000 characters. Anything else is refused as `VALIDATION`. The renderer cuts the message and stack to those lengths itself, so a long error is shortened, never refused whole.
@@ -165,6 +169,7 @@ Before the sequence above starts, `before-quit` checks for work that quitting wo
 
 ## 9. Acceptance criteria
 
+- A packaged build logs at `info` and no payload unless the user turns verbose logging on; while it is on, every screen says so.
 - With a clean userData dir, first launch: DB created, migrations run, window appears with no error dialogs.
 - Second instance quits silently and focuses the primary.
 - On quit with a live MongoClient, the app exits within 8 seconds.
@@ -186,7 +191,8 @@ Before the sequence above starts, `before-quit` checks for work that quitting wo
 - **app-log-channel.spec.ts**: `app:log` writes the line at its level under the `renderer` tag with source and stack, scrubbed; accepts a message and stack exactly at their caps; refuses an unknown level or source, a message over 2000, a stack over 8000, a missing message and a non-object; writes 50 lines, one notice and then nothing, answering ok; a flood of 200 calls leaves exactly 50 lines and the notice in the file, none from the router; takes lines again after a reset; `resetGateOnFreshPage` resets the gate on a main-frame, cross-document navigation only.
 - **diagnostic-service.spec.ts**: the bundle keeps the newest parts of a day, with `.10` after `.2`.
 - **log.spec.ts** (unit): a line that lands exactly on the cap stays and the next rolls to `.1`; bytes are counted, not characters; an oversized line goes into an empty part; startup resumes the day's highest part and counts its bytes; a new day starts at part 0; a failed append is not counted. `compareLogFiles` and `createRateGate` (cap, first refusal, window boundary, a clock that moves back, reset) are covered here and by property tests.
-- **router-dispatch.spec.ts**: a quiet channel writes no `ipc.req` or `ipc.ok` line and its `ipc.err` line no payload, while a normal channel keeps all three.
+- **router-dispatch.spec.ts**: a quiet channel writes no `ipc.req` or `ipc.ok` line and its `ipc.err` line no payload, while a normal channel keeps all three. With verbose logging on, `ipc.req` carries the redacted payload, except on a channel that takes a secret.
+- **log.spec.ts**: a packaged build logs at `info` while verbose logging is unset.
 - **workspace-state-dirty-count.spec.ts**: `dirtyPipelineCount` counts collection tabs with a truthy `aggregation.dirty`, ignores clean, plain and script tabs, and counts an unparseable row as 0 with one warning.
 - **shutdown-budget.spec.ts**: stub `pool.disconnectAll` to hang; total shutdown time is ≤ 8s.
 - **quit-guard.spec.ts** (unit): the sentence for each mix of running scripts and shell commands, the unsaved-work sentence alone and after the running-work one, none when idle, a hold on unsaved work alone, and the gate: asked once per close, a request while the question is open, the shutdown bypass, and Cancel followed by a later quit asking again. `resetUnsavedWork` drops the form and takes the recount; `awaitRendererFlush` answers `no-window`, `flushed` and `timeout`, and an ack after the timeout changes nothing. `createBeforeQuitHandler` holds every quit, starts the teardown once, holds a second quit during it, and asks over held work.

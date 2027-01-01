@@ -8,6 +8,11 @@
  * no worker children, and a killed hang can report exit 0 on an empty log.
  * Run separately, each project always completes quickly.
  *
+ * One at a time, not three processes at once (measured for #297, 4 cores: 563 s
+ * concurrent against 707 s in turn). The component project takes most of the
+ * time and slows down under the other two, and CI already splits it off and
+ * shards it, so the gain is too small for the extra load on timing-bound tests.
+ *
  * Each project also gets a hard wall-clock timeout so a hang fails loudly
  * (non-zero exit) instead of running forever or being silently killed.
  */

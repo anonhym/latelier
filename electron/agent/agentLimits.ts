@@ -18,3 +18,12 @@ export const AGENT_OPEN_TIMEOUT_MS = 5_000;
 
 /** The most Query requests one session may have open at once (X28 §4.4). */
 export const MAX_OPEN_QUERY_REQUESTS = 5;
+
+/** The most Query requests one Agent may have open across all its sessions (X28 §4.4). */
+export const MAX_OPEN_QUERY_REQUESTS_PER_AGENT = 10;
+
+/** The most new Query requests one Agent may file in an hour. */
+export const MAX_QUERY_REQUESTS_PER_HOUR = 20;
+
+/** How long a query the user opened is not filed again. */
+export const OPENED_QUERY_MEMORY_MS = 10 * 60 * 1000;

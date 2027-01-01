@@ -16,6 +16,7 @@ import { useDialogFocusReturn } from '../../hooks/useDialogFocusReturn';
 import { themeVars } from '../../theme/themeVars';
 import { notifyRowSummaryChanged } from '../rowSummary/useRowSummary';
 import { ReferenceRulesEditor } from '../references/ReferenceRulesEditor';
+import { RowSummaryPicker } from '../rowSummary/RowSummaryPicker';
 import { NEW_FROM_FILE, plural, uniqueFamilyName } from './familyCopy';
 
 type Step = 'open' | 'target' | 'conflicts' | 'summary';
@@ -71,7 +72,8 @@ export function ApplyFamilyExportDialog({ families, connections, initialFamilyId
   const [notice, setNotice] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [editing, setEditing] = React.useState<{ connectionId: string; dbName: string; collection: string } | null>(null);
+  /** The override being opened: a member's Reference Rules editor or Row Summary picker, stacked on this dialog. */
+  const [editing, setEditing] = React.useState<{ kind: 'rule' | 'rowSummary'; connectionId: string; dbName: string; collection: string } | null>(null);
 
   const target = targetOf(choice, newName);
   const creating = choice === NEW_FROM_FILE;
@@ -134,7 +136,11 @@ export function ApplyFamilyExportDialog({ families, connections, initialFamilyId
     if (!isIpcError(e)) return;
     // The family is gone: back to picking one. It changed: check it again.
     if (e.code === 'NOT_FOUND') setStep('target');
-    if (e.code === 'CONFLICT') {
+    // Someone took the new family's name since it was proposed: checking again would only meet it again.
+    if (e.code === 'CONFLICT' && (e.details as { field?: string } | undefined)?.field === 'name') {
+      setError(`A family named "${newName.trim()}" already exists. Choose another name.`);
+      setStep('target');
+    } else if (e.code === 'CONFLICT') {
       setNotice('The family changed while you were choosing. Review the conflicts again.');
       void replan();
     }
@@ -289,7 +295,7 @@ export function ApplyFamilyExportDialog({ families, connections, initialFamilyId
               <div>
                 <Text size="xs" c="dimmed" lh={1.5}>
                   These members have their own setting for something just brought in, and theirs still wins. Open a
-                  rule in its editor to reset it to shared.
+                  rule or a row summary to reset it to shared.
                 </Text>
                 <List size="xs" withPadding aria-label="Members that override what was applied">
                   {result.overriddenBy.map((o) => (
@@ -301,14 +307,14 @@ export function ApplyFamilyExportDialog({ families, connections, initialFamilyId
                             <Text span size="xs" ff="monospace">
                               {itemLabel(item)}
                             </Text>{' '}
-                            {item.kind === 'rule' && (
+                            {(item.kind === 'rule' || item.kind === 'rowSummary') && (
                               <Button
                                 size="compact-xs"
                                 variant="subtle"
-                                aria-label={`Open the reference rules of ${nameOf(o.connectionId)} for ${item.dbName}.${item.collection}`}
-                                onClick={() => setEditing({ connectionId: o.connectionId, dbName: item.dbName, collection: item.collection })}
+                                aria-label={`Open the ${item.kind === 'rule' ? 'reference rules' : 'row summary'} of ${nameOf(o.connectionId)} for ${item.dbName}.${item.collection}`}
+                                onClick={() => setEditing({ kind: item.kind === 'rule' ? 'rule' : 'rowSummary', connectionId: o.connectionId, dbName: item.dbName, collection: item.collection })}
                               >
-                                Open rules
+                                {item.kind === 'rule' ? 'Open rules' : 'Open row summary'}
                               </Button>
                             )}
                           </li>
@@ -340,7 +346,15 @@ export function ApplyFamilyExportDialog({ families, connections, initialFamilyId
           </Group>
         )}
       </Stack>
-      {editing && (
+      {editing?.kind === 'rowSummary' && (
+        <RowSummaryPicker
+          connectionId={editing.connectionId}
+          dbName={editing.dbName}
+          collection={editing.collection}
+          onClose={() => setEditing(null)}
+        />
+      )}
+      {editing?.kind === 'rule' && (
         <ReferenceRulesEditor
           connectionId={editing.connectionId}
           dbName={editing.dbName}
