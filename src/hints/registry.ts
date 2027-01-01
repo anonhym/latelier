@@ -93,4 +93,12 @@ export const HINT_REGISTRY: Record<FeatureHintId, FeatureHintCopy> = {
     ctaLabel: 'Set up',
     priority: 110,
   },
+  // Only ever asked for, from First steps (X06 §9): it has no condition of its own.
+  'aggregation.preview': {
+    id: 'aggregation.preview',
+    title: 'See what each stage does',
+    body: 'Build a pipeline one stage at a time. Each stage shows the documents that leave it, so you can see where a result changes.',
+    ctaLabel: 'Open Aggregation',
+    priority: 120,
+  },
 };

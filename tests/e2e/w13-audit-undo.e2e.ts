@@ -236,7 +236,7 @@ test('an Import from the navigator puts the new rows in the open tab', async () 
       await expectStatusDot(win, 'Navigator Import', 'connected');
       const ws = new WorkspacePage(win);
       await ws.openCollectionFromNavigator('shop', 'orders');
-      await expect(win.getByText('first')).toBeVisible({ timeout: 8000 });
+      await expect(win.getByText('"first"')).toBeVisible({ timeout: 8000 });
 
       await ws.collectionRow('shop', 'orders').click({ button: 'right' });
       await win.getByRole('menuitem', { name: /^Import/ }).click();

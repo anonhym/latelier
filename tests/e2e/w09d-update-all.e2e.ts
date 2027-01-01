@@ -62,7 +62,7 @@ test('update all matching: overflow action updates only the filtered rows and re
 
       // Type the update body and Review it.
       await win.getByLabel('Update document').fill('{ "$set": { "status": "archived" } }');
-      await win.getByRole('button', { name: 'Review' }).click();
+      await win.getByRole('button', { name: 'Review', exact: true }).click();
 
       // Dialog shows the *actual* matched count (2), not a placeholder.
       await expect(win.getByText('2 matching documents')).toBeVisible({ timeout: 5000 });

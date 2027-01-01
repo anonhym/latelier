@@ -3,6 +3,7 @@ import { UnstyledButton } from '@mantine/core';
 import { SpotlightRoot, createSpotlight, useSpotlight } from '@mantine/spotlight';
 import { useRovingHighlight } from '../hooks/useRovingHighlight';
 import { useHints } from '../hints/HintsContext';
+import { useFirstSteps } from '../features/firstSteps/FirstStepsContext';
 import { useFeatureHint } from '../hints/useFeatureHint';
 import { FeatureHint } from '../hints/FeatureHint';
 import { api, getErrorMessage } from '../api/atelier';
@@ -1413,6 +1414,10 @@ export function CommandPalette({ registerApi }: PaletteShellProps) {
   const discoverHint = useFeatureHint('palette.discover', paletteOpenedCount === 0);
   const { opened } = useSpotlight(paletteStore);
   React.useEffect(() => setPaletteOpen(opened), [opened]);
+  const { complete: completeFirstStep } = useFirstSteps();
+  React.useEffect(() => {
+    if (opened) completeFirstStep('find-action');
+  }, [opened, completeFirstStep]);
 
   const openPalette = React.useCallback(() => {
     hints.recordSessionEvent('palette', 'opened');

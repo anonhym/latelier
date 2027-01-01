@@ -10,6 +10,7 @@ import { isSameReferenceTarget, makeFrameId, renderDisplayTemplate } from './dis
 import { useReferenceRules } from './useReferenceRules';
 import { ReferenceChip } from './ReferenceChip';
 import type { TimeZone } from '../../utils/dateTime';
+import { useFirstSteps } from '../firstSteps/FirstStepsContext';
 import { useTimeZone } from '../../state/timeZone';
 
 export interface ReferenceFrame {
@@ -72,6 +73,7 @@ export function ReferenceDrawer({
   width,
 }: ReferenceDrawerProps) {
   const timeZone = useTimeZone();
+  const { complete: completeFirstStep } = useFirstSteps();
   const T = themeVars;
   const [loaded, setLoaded] = React.useState<Record<string, LoadedFrame>>({});
   const topFrame = stack[stack.length - 1];
@@ -111,6 +113,7 @@ export function ReferenceDrawer({
           ...prev,
           [topFrame.id]: { result, loading: false, error: null },
         }));
+        if (result.found) completeFirstStep('follow-reference');
       } catch (err) {
         if (cancelled) return;
         setLoaded((prev) => ({

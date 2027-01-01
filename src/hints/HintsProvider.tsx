@@ -19,6 +19,8 @@ export function HintsProvider({ children }: { children: React.ReactNode }) {
     () => new Set(),
   );
   const [candidates, setCandidates] = React.useState<FeatureHintId[]>([]);
+  const [heldBack, setHeldBack] = React.useState<readonly FeatureHintId[]>([]);
+  const [requestedId, setRequestedId] = React.useState<FeatureHintId | null>(null);
   // Nested by kind so callers' keys (which may contain any character) never
   // collide with each other across kinds. Each inner map is bounded to
   // SESSION_COUNTER_CAP entries via FIFO eviction.
@@ -53,7 +55,12 @@ export function HintsProvider({ children }: { children: React.ReactNode }) {
     [dismissedIds],
   );
 
+  const cancelRequest = React.useCallback((id: FeatureHintId) => {
+    setRequestedId((cur) => (cur === id ? null : cur));
+  }, []);
+
   const dismiss = React.useCallback((id: FeatureHintId) => {
+    setRequestedId((cur) => (cur === id ? null : cur));
     setDismissedIds((prev) => {
       if (prev.has(id)) return prev;
       const next = new Set(prev);
@@ -97,10 +104,13 @@ export function HintsProvider({ children }: { children: React.ReactNode }) {
   // Lowest `priority` wins, not registration order — the primary-path hint
   // (Run) must beat a secondary one even when it registers later. Ties keep
   // whichever candidate `reduce` saw first, i.e. mount order.
-  const visibleId = candidates.reduce<FeatureHintId | null>((best, id) => {
-    if (best === null) return id;
-    return HINT_REGISTRY[id].priority < HINT_REGISTRY[best].priority ? id : best;
-  }, null);
+  const visibleId =
+    requestedId ??
+    candidates.reduce<FeatureHintId | null>((best, id) => {
+      if (heldBack.includes(id)) return best;
+      if (best === null) return id;
+      return HINT_REGISTRY[id].priority < HINT_REGISTRY[best].priority ? id : best;
+    }, null);
 
   const value = React.useMemo<HintsContextValue>(
     () => ({
@@ -112,6 +122,10 @@ export function HintsProvider({ children }: { children: React.ReactNode }) {
       registerCandidate,
       unregisterCandidate,
       visibleId,
+      requestedId,
+      request: setRequestedId,
+      cancelRequest,
+      holdBack: setHeldBack,
       recordSessionEvent,
       getSessionEventCount,
     }),
@@ -124,6 +138,8 @@ export function HintsProvider({ children }: { children: React.ReactNode }) {
       registerCandidate,
       unregisterCandidate,
       visibleId,
+      requestedId,
+      cancelRequest,
       recordSessionEvent,
       getSessionEventCount,
     ],

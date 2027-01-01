@@ -35,6 +35,8 @@ interface CreateCollectionDrawerProps {
   onCreated: (result: { dbName: string; name: string }) => void;
   /** Supplied when the opener is gone by first render (context menu). */
   returnFocusTo?: HTMLElement | null;
+  /** Shown above the fields when creating the collection is a step of something else. */
+  note?: string;
 }
 
 const GRANULARITY_OPTIONS = [
@@ -68,6 +70,7 @@ export function CreateCollectionDrawer({
   onCancel,
   onCreated,
   returnFocusTo,
+  note,
 }: CreateCollectionDrawerProps) {
   const close = useDialogFocusReturn(onCancel, returnFocusTo);
   const [dbNameInput, setDbNameInput] = React.useState('');
@@ -251,6 +254,7 @@ export function CreateCollectionDrawer({
       closeOnClickOutside={false}
     >
       <Stack gap="md" style={{ height: '100%' }}>
+        {note && <Text size="sm" c="dimmed">{note}</Text>}
         {!fixedDbName && (
           <TextInput
             label="Database name"

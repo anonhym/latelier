@@ -27,10 +27,12 @@ export interface CollectionTabActions {
 export function useCollectionTabActions(deps: {
   activeCollectionRef: React.RefObject<CollectionTab | null>;
   tabs: WorkspaceTabsState;
-  run: (override?: Partial<CollectionTabState>) => Promise<void>;
+  run: (override?: Partial<CollectionTabState>, target?: undefined, onFound?: () => void) => Promise<void>;
   cancel: () => void;
+  /** A query the user ran themselves returned: not an automatic run, nor a page change. */
+  onUserRun?: () => void;
 }): CollectionTabActions {
-  const { activeCollectionRef, tabs, run, cancel } = deps;
+  const { activeCollectionRef, tabs, run, cancel, onUserRun } = deps;
 
   const patchActiveCollection = React.useCallback(
     (patch: Partial<CollectionTabState>) => {
@@ -52,8 +54,8 @@ export function useCollectionTabActions(deps: {
     const a = activeCollectionRef.current;
     if (!a) return;
     tabs.patchCollectionState(a.id, CLEAR_FILTER_PATCH);
-    void run(CLEAR_FILTER_PATCH);
-  }, [activeCollectionRef, tabs.patchCollectionState, run]);
+    void run(CLEAR_FILTER_PATCH, undefined, onUserRun);
+  }, [activeCollectionRef, tabs.patchCollectionState, run, onUserRun]);
   // These three use the functional-updater variant so the merge runs against the latest pending patch, not a stale ref snapshot.
   const handleColumnResize = React.useCallback(
     (field: string, width: number) => {
@@ -77,9 +79,9 @@ export function useCollectionTabActions(deps: {
       if (!a) return;
       const patch = sortFieldPatch(a.state, field);
       tabs.patchCollectionState(a.id, patch);
-      void run(patch);
+      void run(patch, undefined, onUserRun);
     },
-    [activeCollectionRef, tabs.patchCollectionState, run],
+    [activeCollectionRef, tabs.patchCollectionState, run, onUserRun],
   );
   const patchAggregation = React.useCallback(
     (patch: Partial<AggregationTabState>) => {
@@ -109,9 +111,11 @@ export function useCollectionTabActions(deps: {
   );
   const runActiveCollection = React.useCallback(
     (override?: Partial<CollectionTabState>) => {
-      void run(override);
+      const keys = Object.keys(override ?? {});
+      const paging = keys.length > 0 && keys.every((k) => k === 'page' || k === 'pageSize');
+      void run(override, undefined, paging ? undefined : onUserRun);
     },
-    [run],
+    [run, onUserRun],
   );
   const cancelActiveCollection = React.useCallback(() => {
     cancel();

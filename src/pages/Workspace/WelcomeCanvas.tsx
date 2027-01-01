@@ -13,6 +13,7 @@ import { probeResultToText } from '../../features/connections/connectionStatus';
 import { connectionNameFromUri, redactUriSecrets } from '../../features/connections/welcomeName';
 import { useTroubleshooting } from '../../troubleshooting/TroubleshootingContext';
 import type { RecipeMatchInput } from '../../troubleshooting/types';
+import { NoServerHelp } from './NoServerHelp';
 
 interface WelcomeCanvasProps {
   /** The canvas has saved a Connection: the host lists it and connects it. */
@@ -114,20 +115,26 @@ export function WelcomeCanvas({ onSaved, onEnterManually, onImport }: WelcomeCan
     }
   };
 
+  const editUri = (text: string) => {
+    setUri(text);
+    setError(null);
+    setFailure(null);
+  };
+
   return (
     <div
       data-testid="welcome-canvas"
       style={{
         flex: 1,
         display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
         overflow: 'auto',
         padding: 24,
         background: T.bg,
       }}
     >
-      <div style={{ width: 560, maxWidth: '100%', display: 'flex', flexDirection: 'column', gap: T.gapLg }}>
+      {/* Centred by its margins, not by the flex container: a column taller than
+          the window would have its top cut off, out of the scroller's reach. */}
+      <div style={{ width: 560, maxWidth: '100%', margin: 'auto', display: 'flex', flexDirection: 'column', gap: T.gapLg }}>
         <Wordmark size={32} />
         <h1 style={{ margin: 0, fontSize: T.fsLg, fontWeight: 600, color: T.text }}>Connect to MongoDB</h1>
         <form
@@ -143,11 +150,7 @@ export function WelcomeCanvas({ onSaved, onEnterManually, onImport }: WelcomeCan
             aria-invalid={error !== null}
             aria-describedby={error !== null ? 'welcome-uri-error' : undefined}
             value={uri}
-            onChange={(e) => {
-              setUri(e.target.value);
-              setError(null);
-              setFailure(null);
-            }}
+            onChange={(e) => editUri(e.target.value)}
             placeholder="mongodb://localhost:27017  or  mongodb+srv://…"
             autoComplete="off"
             spellCheck={false}
@@ -206,6 +209,14 @@ export function WelcomeCanvas({ onSaved, onEnterManually, onImport }: WelcomeCan
             </React.Fragment>
           ))}
         </div>
+        <NoServerHelp
+          disabled={busy}
+          onFillUri={(text) => {
+            editUri(text);
+            // Filled, not connected: Enter is the next key either way.
+            uriRef.current?.focus();
+          }}
+        />
         {keychain && (
           <div style={{ fontSize: T.fsSm, color: T.textMuted }}>
             Passwords are encrypted with your system keychain and never leave this machine.

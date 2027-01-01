@@ -233,6 +233,9 @@ export interface DialogStackProps {
   setQueryBarSaveOpen: (open: boolean) => void;
   setSavedRefreshKey: React.Dispatch<React.SetStateAction<number>>;
   refsConfigureHint: UseFeatureHintResult;
+  aggregationPreviewHint: UseFeatureHintResult;
+  /** Brings the focused collection's Aggregation view forward. */
+  onOpenAggregation: () => void;
   tabsPinHint: UseFeatureHintResult;
   savedCreateHint: UseFeatureHintResult;
   runExecuteHint: UseFeatureHintResult;
@@ -269,6 +272,8 @@ export function DialogStack({
   setQueryBarSaveOpen,
   setSavedRefreshKey,
   refsConfigureHint,
+  aggregationPreviewHint,
+  onOpenAggregation,
   tabsPinHint,
   savedCreateHint,
   runExecuteHint,
@@ -475,6 +480,12 @@ export function DialogStack({
         visible={refsConfigureHint.visible}
         onDismiss={refsConfigureHint.dismiss}
         onCta={() => setRefEditorOpen(true)}
+      />
+      <FeatureHint
+        id="aggregation.preview"
+        visible={aggregationPreviewHint.visible}
+        onDismiss={aggregationPreviewHint.dismiss}
+        onCta={onOpenAggregation}
       />
       <FeatureHint
         id="tabs.pin"
