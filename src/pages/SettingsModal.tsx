@@ -37,6 +37,7 @@ import {
 } from '../state/queryTimeLimit';
 import { loadVerboseLogging, setVerboseLogging, useVerboseLogging } from '../state/verboseLogging';
 import { QUERY_TIME_LIMIT_OPTIONS } from './Workspace/queryCaps';
+import { loadBuilderPrefs, setBuilderPref, useBuilderPrefs, type BuilderPrefs } from '../state/builderPrefs';
 
 const RESTORE_TABS_KEY = 'ui.workspace.restoreTabs';
 const CONFIRM_DESTRUCTIVE_KEY = CONFIRM_DESTRUCTIVE_PREF_KEY;
@@ -66,6 +67,7 @@ const SECTION_GROUPS = [
     sections: [
       { value: 'appearance', label: 'Appearance' },
       { value: 'results', label: 'Results' },
+      { value: 'builder', label: 'Query Builder' },
       { value: 'editor', label: 'Editor and startup' },
       { value: 'agents', label: 'Agent Access' },
     ],
@@ -87,6 +89,58 @@ function Section({ value, children }: { value: string; children: React.ReactNode
   );
 }
 
+const BUILDER_SWITCHES: Array<{ name: keyof BuilderPrefs; label: string; description: string }> = [
+  {
+    name: 'autoConvert',
+    label: 'Convert values when a field changes',
+    description:
+      "When a condition's new field is sampled as another type and the typed value reads as it, switch the type at once, with an Undo. Off, the switch is only offered.",
+  },
+  {
+    name: 'matchEither',
+    label: 'Offer Match either on mixed fields',
+    description:
+      'When a field holds two types, offer to turn an equality into a list that matches the value as each. Off, only the hint shows.',
+  },
+  {
+    name: 'rankOperators',
+    label: 'Rank operators by use',
+    description:
+      'The operator list puts the ones you pick most first in each group. Off, the order is fixed and picks are not counted.',
+  },
+];
+
+function BuilderSection() {
+  const prefs = useBuilderPrefs();
+  React.useEffect(() => {
+    loadBuilderPrefs().catch((err: unknown) =>
+      notify.error(getErrorMessage(err, 'Failed to read the Query Builder settings.')),
+    );
+  }, []);
+  return BUILDER_SWITCHES.map(({ name, label, description }) => (
+    <Group key={name} justify="space-between" align="flex-start" wrap="nowrap">
+      <Stack gap="var(--atelier-gap-xs)" style={{ flex: 1 }}>
+        <Text size="sm" fw={600}>
+          {label}
+        </Text>
+        <Text id={`builder-${name}-description`} size="xs" c="dimmed">
+          {description}
+        </Text>
+      </Stack>
+      <Switch
+        aria-label={label}
+        aria-describedby={`builder-${name}-description`}
+        checked={prefs[name]}
+        onChange={(e) =>
+          void setBuilderPref(name, e.currentTarget.checked).catch((err: unknown) =>
+            notify.error(getErrorMessage(err, 'Failed to save the Query Builder setting.')),
+          )
+        }
+      />
+    </Group>
+  ));
+}
+
 /** The rail's sign that an update is waiting: a small accent dot, spoken as text. */
 function UpdateDot() {
   return (
@@ -101,7 +155,7 @@ function UpdateDot() {
   );
 }
 
-export type SettingsSection = 'appearance' | 'results' | 'editor' | 'agents' | 'maintenance' | 'about';
+export type SettingsSection = 'appearance' | 'results' | 'builder' | 'editor' | 'agents' | 'maintenance' | 'about';
 
 interface SettingsModalProps {
   /** A link about one setting opens on the section that holds it. */
@@ -496,6 +550,10 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
                 onChange={handleView}
               />
             </Group>
+          </Section>
+
+          <Section value="builder">
+            <BuilderSection />
           </Section>
 
           <Section value="editor">

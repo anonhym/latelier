@@ -31,8 +31,8 @@ import { RegexOptionToggles } from './RegexOptionToggles';
 import { useCrossPaste } from './crossPaste';
 import { regexOptionsText } from './regexOptions';
 import { fieldTypeSplit, type TypeShare } from './fieldTypeSplit';
+import { useBuilderPrefs } from '../../state/builderPrefs';
 import {
-  MATCH_EITHER_OPTIONS,
   eitherPlan,
   isEitherRow,
   isMixedSplit,
@@ -255,9 +255,12 @@ function ValueBox({
   placement,
   onPasteCapture,
   onPasteSeen,
+  wrap,
   children,
 }: {
   invalid: boolean;
+  /** Lets the controls after the input drop under it where the box is too narrow for both. */
+  wrap?: boolean;
   placement: React.CSSProperties;
   onPasteCapture?: React.ClipboardEventHandler<HTMLDivElement>;
   /** Observes every paste into the box, before `onPasteCapture` can stop it. Never prevents it. */
@@ -280,6 +283,7 @@ function ValueBox({
       style={{
         ...placement,
         display: 'flex',
+        flexWrap: wrap ? 'wrap' : undefined,
         alignItems: 'flex-start',
         gap: T.gapXs,
         minHeight: 30,
@@ -297,6 +301,8 @@ function ValueBox({
   );
 }
 
+/** The narrowest chips area before the controls beside it move under it (W05 §9.7). */
+const CHIP_AREA_MIN_PX = 150;
 /** Height of one line of chips, in px (the pill row the chips area is measured in). */
 const CHIP_LINE_PX = 28;
 /** Lines of chips shown while the box is at rest; past it the area scrolls. */
@@ -380,6 +386,7 @@ export function CondValueEditor({
   // typing in the text box: a half-typed list that happens to parse must not
   // swap the box out from under the caret.
   const [listAsText, setListAsText] = React.useState(false);
+  const { matchEither: offerMatchEither } = useBuilderPrefs();
   const chipMode = chips !== null && !listAsText;
   // What is typed in the chip box but not yet a chip.
   const [chipSearch, setChipSearch] = React.useState('');
@@ -579,7 +586,7 @@ export function CondValueEditor({
   // Only equality reads "matches this or that": `!=`, `>` and the rest would
   // turn into a list that includes the value they exclude or order against.
   const equality = node.op === '$eq';
-  const either = mixed && equality && MATCH_EITHER_OPTIONS.offered ? eitherPlan(split, node.value, node.valType) : null;
+  const either = mixed && equality && offerMatchEither ? eitherPlan(split, node.value, node.valType) : null;
   const matchEither = either ? () => onPatch(either.patch) : null;
   const eitherActive = mixed && chips !== null && node.valType === 'array' && isEitherRow(chips, split);
   // A sampled type with no editor is typed as text; the chip says what it really is.
@@ -655,7 +662,7 @@ export function CondValueEditor({
     };
     return (
       <>
-        <ValueBox invalid={!!problem} placement={boxPlacement} onPasteCapture={onPasteChips} onPasteSeen={onValuePaste}>
+        <ValueBox invalid={!!problem} wrap placement={boxPlacement} onPasteCapture={onPasteChips} onPasteSeen={onValuePaste}>
           <TagsInput
             aria-label="Values"
             ref={chipInputRef}
@@ -678,7 +685,7 @@ export function CondValueEditor({
             isDuplicate={(v, current) => current.includes(v)}
             disabled={readOnly}
             size="xs"
-            style={{ flex: 1, minWidth: 0 }}
+            style={{ flex: `1 1 ${CHIP_AREA_MIN_PX}px`, minWidth: 0 }}
             styles={{
               input: {
                 ...BARE_INPUT,
@@ -704,8 +711,10 @@ export function CondValueEditor({
               </Pill>
             )}
           />
-          <ListToggle asText={false} disabled={readOnly} onToggle={() => setListAsText(true)} />
-          {chipSlot}
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: T.gapXs, marginLeft: 'auto' }}>
+            <ListToggle asText={false} disabled={readOnly} onToggle={() => setListAsText(true)} />
+            {chipSlot}
+          </div>
         </ValueBox>
         {helperNote([], chipFooter)}
       </>

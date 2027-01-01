@@ -224,6 +224,8 @@ A 3.5-second query used to change nothing on screen but the Run button's label, 
   - **Filter**: the Query Builder, without the Saved and Recent tabs. Its footer keeps Reset, Copy code ▾ and Open as pipeline.
   - **Plan**: the explain view, opened from the result bar's plan badge or from the Run menu. It was a drawer over the results.
 - The Inspector is **closed by default**: a profile with no stored choice starts with it closed; a stored choice wins. Open, it used to take a fifth of the width to show an empty state.
+- **Below 1100px** of window width only one side panel shows: opening the Inspector closes the sidebar, and the reverse ([W01 §14.2](./W01-workspace-shell.md)).
+- **A condition row at 320px** (the minimum) clips nothing but long text in its own boxes: the operator box widens to hold the longest operator (`$bitsAllClear`), and a list's "Edit as JSON" and type chip move under its chips when the box is too narrow for both. The row stacks its value under the field and operator below 560px.
 - It does not host document editing, which stays in the Document Editor's modal ([W18](./W18-document-editor.md)). A row click does not open it.
 - The result list stays visible and usable while it is open.
 
