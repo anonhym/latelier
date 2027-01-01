@@ -112,6 +112,11 @@ describe('queryRequestKey', () => {
     expect(find({ filter: { n: 5 } })).not.toBe(find({ filter: { n: '5' } }));
   });
 
+  it('keeps the other fields of a subdocument that holds a type’s key', () => {
+    const dated = (kept: string) => find({ filter: { v: { $date: '2026-01-01T00:00:00Z', kept } } });
+    expect(dated('x')).not.toBe(dated('y'));
+  });
+
   it('reads a limit, and an empty or zero part, as no part at all', () => {
     const bare = find({});
     expect(find({ limit: 20 })).toBe(bare);

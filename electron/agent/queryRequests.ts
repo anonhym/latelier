@@ -1,4 +1,3 @@
-import { EJSON } from 'bson';
 import type { AgentQueryKind, AgentQueryRequest, AgentQueryRequestSeed } from '@shared/types';
 import {
   MAX_OPEN_QUERY_REQUESTS,
@@ -7,6 +6,7 @@ import {
   OPENED_QUERY_MEMORY_MS,
 } from './agentLimits.ts';
 import { AgentToolError } from './errorMap.ts';
+import { ejsonStringify, safeEjsonParse } from '../mongo/ejson.ts';
 
 /** Who files a request: the session and the names the user knows it by. */
 export interface QueryRequestAuthor {
@@ -83,7 +83,8 @@ function canonicalCondition(value: unknown): unknown {
 
 /** One spelling for a value Extended JSON can write several ways, as `5` and `{"$numberInt": "5"}`. */
 function oneSpelling(value: unknown): unknown {
-  return JSON.parse(EJSON.stringify(EJSON.parse(JSON.stringify(value), { relaxed: false }), { relaxed: false }));
+  // Shape-exact revival: `{"$date": …, "kept": 1}` is a subdocument, not a date that loses `kept`.
+  return JSON.parse(ejsonStringify(safeEjsonParse(JSON.stringify(value))));
 }
 
 /** A find's parts as one query: no `limit`, and an empty or zero part reads as absent. A sort keeps its order. */
