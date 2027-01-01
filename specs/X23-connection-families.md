@@ -112,7 +112,7 @@ No channel carries a secret, so nothing is added to `scripts/ipc-secret-allowlis
 
 Errors: `VALIDATION` (empty or over-long name, Row Summary outside 1–4 fields or containing `_id`, a `refs:override` whose shared rule isn't from the Connection's Family), `CONFLICT` (duplicate Family name, a second rule for the same owner and key), `NOT_FOUND`.
 
-`setMembership` moving a Connection from one Family to another is a leave then a join, in one transaction.
+`setMembership` moving a Connection from one Family to another is a leave then a join, in one transaction. Without `keepAsLocal` (and in `families:create` with `memberIds`, which has no such choice) the moved Connection loses the old Family's shared settings, so its effective rules change. The Add to family dialog, which ticks the keep box by default, says so while the box is unticked.
 
 ## 4. Resolution
 

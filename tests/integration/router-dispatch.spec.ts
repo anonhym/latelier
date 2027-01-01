@@ -163,4 +163,46 @@ describe('router', () => {
       expect(JSON.stringify(errs[1]!.data)).toContain('c-secret');
     });
   });
+
+  describe('verbose logging (F06 §8)', () => {
+    async function payloadLogged(channel: string, raw: unknown, verbose: () => boolean) {
+      const lines: Array<{ tag: string; data?: unknown }> = [];
+      const record = (tag: string, _msg: string, data?: unknown) => void lines.push({ tag, data });
+      const log = { debug: record, info: record, warn: record, error: record };
+      const router = untypedRouter(createRouter(shim.ipcMain, testSenderCheck, log, undefined, verbose));
+      router.register(channel, zodValidator(z.unknown()), () => ({}));
+      await shim.invoke(channel, raw);
+      return (lines.find((l) => l.tag === 'ipc.req')!.data as { payload?: string }).payload;
+    }
+
+    it('records the payload only while it is on, read on every call', async () => {
+      let on = false;
+      const raw = { filter: { name: 'SENTINEL' }, input: 'db.orders.find()' };
+      expect(await payloadLogged('test:a', raw, () => on)).toBeUndefined();
+      on = true;
+      expect(await payloadLogged('test:b', raw, () => on)).toBe(JSON.stringify(raw));
+    });
+
+    it('redacts secret-named fields and URI credentials', async () => {
+      const raw = { docJson: '{"password":"hunter2"}', doc: { note: 'mongodb://u:p4ss@h/' } };
+      const payload = await payloadLogged('test:secret', raw, () => true);
+      expect(payload).toContain('<redacted>');
+      expect(payload).not.toMatch(/hunter2|p4ss/);
+    });
+
+    it('never records the payload of a channel that takes a secret', async () => {
+      expect(await payloadLogged('conn:test', { proxyPassword: 'x' }, () => true)).toBeUndefined();
+    });
+
+    it('answers the call when a payload is too deep to walk', async () => {
+      let raw: unknown = 'leaf';
+      for (let i = 0; i < 100_000; i++) raw = { raw };
+      expect(await payloadLogged('test:deep', raw, () => true)).toBe('[unserializable]');
+    });
+
+    it('cuts a long payload', async () => {
+      const payload = await payloadLogged('test:long', { text: 'a'.repeat(30_000) }, () => true);
+      expect(payload).toMatch(/^\{"text":"a+…\(\+10011\)$/);
+    });
+  });
 });

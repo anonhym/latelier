@@ -31,6 +31,9 @@ export const AGENT_SERVER_NAMES_KEY = 'agentAccess.serverNames';
 
 export { NOTIFY_OUTSIDE_WINDOW_KEY };
 
+/** Verbose logging (F06 §8), off unless the user turns it on in Settings. */
+export const VERBOSE_LOGGING_KEY = 'logging.verbose';
+
 /**
  * Query time limit (X01 §4), in seconds. Main reads it on every query, so the
  * schema admits only the choices Settings offers: the renderer must not be
@@ -86,6 +89,7 @@ const SET_SCHEMAS = new Map<string, z.ZodType>([
   ['refs.discovery.never', z.array(z.string().max(1024)).max(500)],
   // What the sidebar shows (X30 §2): the navigator, or Agents and their sessions. X30 names the key, so it has no `ui.` prefix.
   ['sidebar.mode', z.enum(['databases', 'agents'])],
+  [VERBOSE_LOGGING_KEY, z.boolean()],
   // Off by default (X30 §8): an absent key reads as off.
   [NOTIFY_OUTSIDE_WINDOW_KEY, z.boolean()],
 ]);
