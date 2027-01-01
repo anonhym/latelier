@@ -32,7 +32,7 @@ import {
   runBlockedReason,
   formatBody,
 } from './pipeline';
-import { formatOnRun, loadFormatOnRun } from '../../../state/formatOnRun';
+import { formatOnRun } from '../../../state/formatOnRun';
 import { isUnordered } from './resultScope';
 import { closeRemoved, openAdded, openSet, setMultiOpen, toggleOpenStage } from './stageOpen';
 import { StageAccordion } from './StageAccordion';
@@ -414,8 +414,6 @@ export function AggregationTab({
     if (next !== stages) onPatch({ stages: next });
     return next;
   }, [stages, onPatch]);
-
-  React.useEffect(() => loadFormatOnRun(), []);
 
   // A03 §3.1: only a Run formats. Run up to stage and Explain leave the text as
   // typed, so neither marks the last result stale over whitespace.

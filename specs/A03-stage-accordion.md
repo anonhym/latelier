@@ -91,9 +91,9 @@ When the stage list is narrower than 640 px, the editor sits above a full-width 
 
 ### 3.1 Formatting and Format on run
 
-Formatting rewrites only the whitespace between JSON tokens. Number spelling, string escapes, key order and repeated keys stay as typed. Comments never reach it: a body with comments is refused by validation, so it is neither formatted nor run.
+Formatting rewrites only the whitespace between JSON tokens. Number spelling, string escapes, key order and repeated keys stay as typed. It only ever sees JSON, which holds no comments: the Shell Syntax repair runs first, and validation refuses a body it leaves a comment in.
 
-**Format stages on run** (Settings → Editor and startup, `ui.aggregation.formatOnRun`, off by default) formats every enabled stage when a Run starts, after the Shell Syntax repair, and marks the pipeline as changed when any text differs. Disabled stages, `Run up to stage` and Explain leave the text as it is.
+**Format stages on run** (Settings → Editor and startup, `ui.aggregation.formatOnRun`, off by default) formats every enabled stage when a Run starts, after the Shell Syntax repair, and marks the pipeline as changed when formatting changes any text. Disabled stages are not formatted, and neither `Run up to stage`, Explain nor Save as formats.
 
 ## 4. Add-stage pill + `StageOpPicker` (T2.1)
 
@@ -180,7 +180,7 @@ Any `$out` or `$merge` stage shows a warning strip across the stage header: "Thi
 - **collapsed-render.spec.tsx**: summary heuristic for `$match` / `$group`.
 - **expand-single.spec.tsx**: expanding stage 2 collapses stage 1.
 - **editor-validate.spec.tsx**: typing invalid EJSON → error bar; valid body clears it.
-- **format-click.spec.tsx**: mock valid body → clicking Format calls `EJSON.stringify` indirectly (observe textarea value).
+- **format-click.spec.tsx**: mock valid body → clicking Format re-indents it (observe the editor text).
 - **stage-accordion.spec.tsx** (`StageOpPicker` / T2.1): open picker → type "mat" → highlights `$match` → enter inserts at correct index with default body. Typing `sort` (no `$`) matches `$sort`. Clicking the stage-row op badge opens the same picker and calls `onChangeOp`; "Other / custom stage…" submits a normalized `$name`; unknown-op badge renders only for non-curated ops.
 - **aggregation-tab.spec.tsx** (T2.1): changing a stage's op after a run (body unchanged) marks it stale; changing op to `$out` shows the write-warning strip, changing away hides it.
 - **keyboard-run-stage.spec.tsx**: Shift+⌘↵ in editor → `api.agg.previewUpToStage` called with stage id.

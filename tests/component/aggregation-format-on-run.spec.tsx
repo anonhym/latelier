@@ -5,7 +5,7 @@ import { EditorView } from '@codemirror/view';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { AggregationTab } from '../../src/pages/Workspace/Aggregation/AggregationTab';
 import { DarkCtx } from '../../src/ThemeContext';
-import { applyFormatOnRun, formatOnRun } from '../../src/state/formatOnRun';
+import { applyFormatOnRun, formatOnRun, loadFormatOnRun } from '../../src/state/formatOnRun';
 import type { AggregationTabState, Stage } from '@shared/types';
 
 const KEY = 'ui.aggregation.formatOnRun';
@@ -57,6 +57,7 @@ async function runPipeline(stored: boolean | null, beforeRun?: () => Promise<voi
       </DarkCtx.Provider>
     );
   }
+  loadFormatOnRun(); // App does this at boot.
   render(<Tab />);
   await waitFor(() => expect(formatOnRun()).toBe(stored === true));
   await waitFor(() => expect(get).toHaveBeenCalledWith(KEY));
