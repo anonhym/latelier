@@ -13,6 +13,8 @@ import { filledFills } from '../../theme/mantineTheme';
 import { themeVars } from '../../theme/themeVars';
 import { I } from '../../icons';
 import { notify } from '../../theme/notifications';
+import { getErrorMessage } from '../../api/atelier';
+import { loadBuilderPrefs, useBuilderPrefs } from '../../state/builderPrefs';
 import {
   emptyBuilder,
   DRAGGED_FIELD_MIME,
@@ -67,7 +69,6 @@ import { liveValidity } from '../../utils/shellSyntax';
 import { useLiveMatchCount } from './useLiveMatchCount';
 import { CondValueEditor, type ValueNotice } from './CondValueEditor';
 import {
-  KIND_CHANGE_OPTIONS,
   convertedNoticeText,
   kindSwitchPatch,
   operatorSwitch,
@@ -801,6 +802,7 @@ function CondRow({
   const patch = (p: Partial<CondNode>, key?: string) =>
     applyEdit(updateAt(root, path, sameRow(node, { ...node, ...p })), key);
   const undoFilter = React.useContext(FilterUndoContext);
+  const { autoConvert } = useBuilderPrefs();
   const [notice, setNotice] = React.useState<RowNotice | null>(null);
   // Counts the times the field gave this row its type; the chip flashes on each.
   const [typeFlash, setTypeFlash] = React.useState(0);
@@ -929,7 +931,7 @@ function CondRow({
   ) => {
     const base: CondNode = pickedField === undefined ? node : { ...node, field: pickedField };
     const fieldStep = pickedField === undefined ? root : rowWith(root, node, { field: pickedField });
-    const plan = planFieldKind(base, valTypeFromDisplayType(typeName), share, KIND_CHANGE_OPTIONS);
+    const plan = planFieldKind(base, valTypeFromDisplayType(typeName), share, { autoConvert });
     if (plan.kind === 'adopt') {
       applyEdit(rowWith(root, node, { ...(pickedField === undefined ? {} : { field: pickedField }), ...plan.patch }));
       setTypeFlash((n) => n + 1);
@@ -1956,6 +1958,11 @@ function seedTree(
 function FilterDrawer({ queryRaw, filterDraft, onCommit, suggestionContext }: FilterDrawerProps) {
   const T = themeVars;
   const { meta } = useCollectionWorkspace();
+  React.useEffect(() => {
+    loadBuilderPrefs().catch((err: unknown) =>
+      notify.error(getErrorMessage(err, 'Failed to read the Query Builder settings.')),
+    );
+  }, []);
   const [seed] = React.useState(() => seedTree(queryRaw, filterDraft));
   // Undo / redo history of the tree (§5.7): in memory only, so a remount (tab
   // switch, Reset, a Saved or Recent load) starts it afresh.

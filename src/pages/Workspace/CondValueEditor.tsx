@@ -31,8 +31,8 @@ import { RegexOptionToggles } from './RegexOptionToggles';
 import { useCrossPaste } from './crossPaste';
 import { regexOptionsText } from './regexOptions';
 import { fieldTypeSplit, type TypeShare } from './fieldTypeSplit';
+import { useBuilderPrefs } from '../../state/builderPrefs';
 import {
-  MATCH_EITHER_OPTIONS,
   eitherPlan,
   isEitherRow,
   isMixedSplit,
@@ -380,6 +380,7 @@ export function CondValueEditor({
   // typing in the text box: a half-typed list that happens to parse must not
   // swap the box out from under the caret.
   const [listAsText, setListAsText] = React.useState(false);
+  const { matchEither: offerMatchEither } = useBuilderPrefs();
   const chipMode = chips !== null && !listAsText;
   // What is typed in the chip box but not yet a chip.
   const [chipSearch, setChipSearch] = React.useState('');
@@ -579,7 +580,7 @@ export function CondValueEditor({
   // Only equality reads "matches this or that": `!=`, `>` and the rest would
   // turn into a list that includes the value they exclude or order against.
   const equality = node.op === '$eq';
-  const either = mixed && equality && MATCH_EITHER_OPTIONS.offered ? eitherPlan(split, node.value, node.valType) : null;
+  const either = mixed && equality && offerMatchEither ? eitherPlan(split, node.value, node.valType) : null;
   const matchEither = either ? () => onPatch(either.patch) : null;
   const eitherActive = mixed && chips !== null && node.valType === 'array' && isEitherRow(chips, split);
   // A sampled type with no editor is typed as text; the chip says what it really is.

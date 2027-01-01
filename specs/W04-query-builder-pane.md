@@ -491,3 +491,14 @@ hand-edits to escape the flag.
   kind in a table test; the list's caps and footer; the object raw clause cap; kind changes and the
   mixed-field cases, through a stateful wrapper so each patch round-trips into props.
 - **saved-section.spec.tsx**: mock returns one saved query for collection → row visible; "Run here" hydrates state and triggers run.
+
+## 11. Settings
+
+Settings → Query Builder. Each is a preference, on when unset, and applies to
+open rows at once. Neither changes what an existing filter holds or how it
+reparses.
+
+| Setting | Preference | Off |
+| --- | --- | --- |
+| Convert values when a field changes | `ui.builder.autoConvert` | A value that reads as the new field's sampled type stays as typed, with a "Use <type>" link. A blank box still takes the sampled type. |
+| Offer Match either on mixed fields | `ui.builder.matchEither` | No "Match either" action or "either" menu entry; the hint stays. |

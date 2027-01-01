@@ -10,7 +10,7 @@ import { chipText, chipsFromValue, parseChipText, valTypePatch, valueFromChips, 
 import { SIMPLE_OPS, printFilter } from './filterTree';
 
 /**
- * How kind changes behave. One object, so a settings toggle can drive it later.
+ * How kind changes behave; the Builder passes the user's setting (W04 §10).
  * `autoConvert`: a value that reads as the new kind is converted on the spot
  * (with an Undo for a field change); off, it is only offered.
  */
