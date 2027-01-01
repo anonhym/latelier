@@ -5,6 +5,7 @@ import { MongoClient } from 'mongodb';
 import { MongoPool } from '../../electron/mongo/MongoPool';
 import type { SecretsVault } from '../../electron/secrets/SecretsVault';
 import { makeConnection, makeReader, uriToHostPort } from '../helpers/mongo';
+import { retryPortInUse } from '../helpers/startMongoMemoryServer';
 
 /**
  * A replica set that advertises a host name the client cannot resolve, as a set
@@ -18,7 +19,7 @@ let replSet: MongoMemoryReplSet;
 let seed: { host: string; port: number };
 
 beforeAll(async () => {
-  replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+  replSet = await retryPortInUse(() => MongoMemoryReplSet.create({ replSet: { count: 1 } }));
   seed = uriToHostPort(replSet.getUri());
   const admin = new MongoClient(`mongodb://${seed.host}:${seed.port}/?directConnection=true`);
   try {
