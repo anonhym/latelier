@@ -74,7 +74,6 @@ export function useNavigatorDialogs(deps: {
   cancelDropDb: () => void;
   handleDatabaseDropped: () => void;
   closeImport: () => void;
-  handleImported: () => void;
 } {
   const { refreshDb, refreshAll, onCollectionRenamed, onCollectionDropped, onDatabaseDropped } =
     deps;
@@ -177,11 +176,6 @@ export function useNavigatorDialogs(deps: {
   }, [dropDbTarget, refreshAll, onDatabaseDropped]);
 
   const closeImport = React.useCallback(() => setImportTarget(null), []);
-  // The dialog stays open on its report, so this refreshes without closing it.
-  const handleImported = React.useCallback(() => {
-    if (importTarget) refreshDb(importTarget.connectionId, importTarget.dbName, { force: true });
-  }, [importTarget, refreshDb]);
-
   return {
     menu,
     createCollDb,
@@ -215,6 +209,5 @@ export function useNavigatorDialogs(deps: {
     cancelDropDb,
     handleDatabaseDropped,
     closeImport,
-    handleImported,
   };
 }

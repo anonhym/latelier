@@ -1,6 +1,7 @@
 import React from 'react';
 import { themeVars } from '../../theme/themeVars';
 import { api } from '../../api/atelier';
+import { onCollectionChanged } from '../../state/collectionChanges';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { humanBytes } from '../../utils/humanBytes';
 
@@ -42,6 +43,16 @@ export function CollectionHeader({
   } | null>(null);
   const current = stats && stats.key === cacheKey ? stats : null;
 
+  // A write made away from the Workspace's own dialogs: Import, its Undo, a Revert.
+  const [changes, bumpChanges] = React.useReducer((n: number) => n + 1, 0);
+  React.useEffect(
+    () =>
+      onCollectionChanged((c) => {
+        if (c.connectionId === connectionId && c.dbName === dbName && c.collection === collection) bumpChanges();
+      }),
+    [connectionId, dbName, collection],
+  );
+
   React.useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -64,7 +75,7 @@ export function CollectionHeader({
     return () => {
       cancelled = true;
     };
-  }, [connectionId, dbName, collection, cacheKey, refreshSignal]);
+  }, [connectionId, dbName, collection, cacheKey, refreshSignal, changes]);
 
   // A count shows whole or not at all: "1…" would read as one document.
   const [rowRef, rowWidth] = useElementWidth<HTMLDivElement>();

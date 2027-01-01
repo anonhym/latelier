@@ -266,10 +266,6 @@ export function ResultBar({ references }: ResultBarProps = {}) {
             dbName={meta.dbName}
             collection={meta.collection}
             onClose={() => setImportOpen(false)}
-            onImported={(report) => {
-              if (report.inserted > 0) actions.run();
-            }}
-            onPartialImport={() => actions.run()}
           />
         )}
       </Group>

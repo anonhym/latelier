@@ -780,3 +780,22 @@ describe('repairToCanonicalEjson — unquoted dotted keys', () => {
     expect(mustFail(typed).index).toBe(index);
   });
 });
+
+describe('a comment inside a rewritten span (#1171)', () => {
+  it.each([
+    ['{_id: ObjectId(/* c */ "507f1f77bcf86cd799439011")}', 16],
+    ['{"at": ISODate("2024-01-01" // c\n)}', 29],
+    ['{"a": -/* c */1}', 8],
+  ])('refuses %s rather than drop it', (text, column) => {
+    expect(refusalMessage(text, repairToCanonicalEjson(text))).toBe(
+      `Line 1, column ${column}: A comment here would be lost. Remove it.`,
+    );
+  });
+
+  it('still repairs comment-like text inside a string', () => {
+    expect(repairToCanonicalEjson('{a: NumberDecimal("1" ), b: "/* c */"}')).toEqual({
+      kind: 'repaired',
+      text: '{"a": {"$numberDecimal":"1"}, "b": "/* c */"}',
+    });
+  });
+});

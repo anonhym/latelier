@@ -154,6 +154,13 @@ export class WorkspaceTabRepo {
     };
   }
 
+  /** Every tab on a collection: "Open in new tab" allows more than one. */
+  findAllMatching(connectionId: string, dbName: string, collection: string): WorkspaceTabRow[] {
+    return this.list().filter(
+      (t) => t.connection_id === connectionId && t.kind === 'collection' && t.db_name === dbName && t.collection === collection,
+    );
+  }
+
   findMatching(
     connectionId: string,
     kind: StoredTabKind,

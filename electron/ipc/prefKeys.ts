@@ -66,6 +66,8 @@ const SET_SCHEMAS = new Map<string, z.ZodType>([
   ['ui.workspace.defaultView', z.enum(['Table', 'Tree', 'JSON'])],
   ['ui.workspace.copyFormat', z.enum(['readable', 'canonical', 'mongosh'])],
   ['ui.editor.fontSize', z.number().int().min(10).max(20)],
+  // Off by default (A03 §3.1): an absent key reads as off.
+  ['ui.aggregation.formatOnRun', z.boolean()],
   // `local`, or the IANA zone dates are shown in (X01 §9). The renderer checks the name against the zones it knows.
   ['ui.timeZone', z.string().min(1).max(64)],
   ['ui.workspace.leftWidth', finite],
