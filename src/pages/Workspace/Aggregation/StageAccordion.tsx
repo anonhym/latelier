@@ -518,6 +518,8 @@ function StageRow({
   const [localBody, setLocalBody] = React.useState(stage.body);
   const [bodyErr, setBodyErr] = React.useState<string | null>(null);
   const dirtyRef = React.useRef(false);
+  // The body this row last sent up, to tell a rewrite from its own echo.
+  const sentBodyRef = React.useRef(stage.body);
   const idleTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   // Read via getter closures (mirrors ScriptEditor's own `getCollections`
   // ref pattern) so the completion source stays fresh across an in-place op
@@ -545,10 +547,11 @@ function StageRow({
       getStageShape: () => shapeInputRef.current,
     });
 
-  // Sync external updates only when we're not mid-edit (cleared on blur —
-  // see `onEditorBlur` below).
+  // Sync external updates. Mid-edit (cleared on blur, see `onEditorBlur`
+  // below) only a body this row did not send counts: Format on run rewrites it
+  // while the editor still has focus, and the blur must not put the old text back.
   React.useEffect(() => {
-    if (!dirtyRef.current) {
+    if (!dirtyRef.current || stage.body !== sentBodyRef.current) {
       setLocalBody(stage.body);
     }
   }, [stage.body]);
@@ -590,6 +593,7 @@ function StageRow({
   const onChange = (val: string) => {
     setLocalBody(val);
     dirtyRef.current = true;
+    sentBodyRef.current = val;
     if (idleTimer.current) clearTimeout(idleTimer.current);
     idleTimer.current = setTimeout(() => {
       validate(val);

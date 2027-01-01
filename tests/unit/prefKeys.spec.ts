@@ -21,6 +21,7 @@ const VALID: Record<string, unknown> = {
   'ui.workspace.sidebarCollapsed': false,
   'ui.workspace.builderCollapsed': true,
   'ui.workspace.restoreTabs': false,
+  'ui.aggregation.formatOnRun': true,
   'ui.scripts.confirmDestructive': false,
   'ui.workspace.documentEditorSize': { width: 600, height: 400 },
   'ui.commandPalette.mru': ['tab.new', 'query.run'],
