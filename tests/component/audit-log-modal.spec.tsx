@@ -386,6 +386,12 @@ describe('AuditLogModal', () => {
         expect(latestUndo(NS)).toBeUndefined();
       });
 
+      // A unique index can stop a bulk undo part-way; the rest can still be restored.
+      it('is kept when a bulk Revert hits a conflict part-way', async () => {
+        await revert(() => Promise.reject({ code: 'CONFLICT', message: 'duplicate', details: { mayHaveWritten: true } }));
+        expect(latestUndo(NS)).toBe(held);
+      });
+
       it('is kept after a failure worth another try', async () => {
         await revert(() => Promise.reject({ code: 'NETWORK', message: 'connection closed' }));
         expect(latestUndo(NS)).toBe(held);

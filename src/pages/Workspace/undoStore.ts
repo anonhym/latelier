@@ -121,9 +121,13 @@ function forget(auditId: string) {
 /** X13's refusals, which hold however often the undo is retried. */
 const FINAL_REFUSALS = new Set(['AUDIT_TARGET_CHANGED', 'AUDIT_ALREADY_UNDONE', 'AUDIT_UNDO_EXPIRED', 'AUDIT_NOT_REVERSIBLE', 'CONFLICT']);
 
-/** Drops `auditId` once X13 refused its undo for good; any other failure keeps it. */
+/**
+ * Drops `auditId` once X13 refused its undo for good; any other failure keeps
+ * it. A CONFLICT part-way through a bulk undo is not a refusal: the documents
+ * still missing can be restored on another try.
+ */
 export function forgetIfRefused(auditId: string, e: unknown): void {
-  if (isIpcError(e) && FINAL_REFUSALS.has(e.code)) forget(auditId);
+  if (isIpcError(e) && FINAL_REFUSALS.has(e.code) && !mayHaveWritten(e)) forget(auditId);
 }
 
 /** An undo of `auditId` that landed from somewhere else (the audit log's Revert). */
