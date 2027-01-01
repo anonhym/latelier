@@ -90,6 +90,7 @@
     "src/state/closedTabs.ts",
     "src/pages/Workspace/scriptDestructiveScan.ts",
     "src/pages/Workspace/views/docFieldFlatten.ts",
+    "src/pages/Workspace/views/fieldPicks.ts",
     "src/pages/Workspace/views/scrollMemory.ts",
     "src/pages/Workspace/views/columnScroll.ts",
     "src/pages/Workspace/views/fieldPathKey.ts",

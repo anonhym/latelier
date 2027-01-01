@@ -1236,13 +1236,14 @@ export function TableView({
     fieldPath: string;
     segments?: string[];
     value: unknown;
+    selected?: FieldMenuOpenPayload['selected'];
     // #68/#69 — `DocFieldTree` injects `returnFocusTo` on both the mouse and
     // keyboard open paths.
     returnFocusTo?: HTMLElement | null;
   } | null>(null);
   const handleOpenFieldMenu = React.useCallback(
-    ({ anchor, fieldPath, segments, value, returnFocusTo }: FieldMenuOpenPayload) => {
-      setFieldContextMenu({ ...anchor, fieldPath, segments, value, returnFocusTo });
+    ({ anchor, fieldPath, segments, value, selected, returnFocusTo }: FieldMenuOpenPayload) => {
+      setFieldContextMenu({ ...anchor, fieldPath, segments, value, selected, returnFocusTo });
     },
     [],
   );
@@ -2234,6 +2235,7 @@ export function TableView({
               segments: fieldContextMenu.segments,
               value: fieldContextMenu.value,
               hasValue: fieldContextMenu.value !== undefined,
+              selected: fieldContextMenu.selected,
               isReadOnly: meta.isReadOnly,
               filterBarValid,
               onAddToFilter: handleAddToFilter,

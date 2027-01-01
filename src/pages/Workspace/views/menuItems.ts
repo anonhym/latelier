@@ -3,9 +3,9 @@ import { copyToClipboard } from '../../../utils/clipboard';
 import { withFieldPath, type CopySource } from '../../../utils/copyOrigin';
 import { formatDocsForCopy, type CopyFormat } from '../../../utils/copyFormat';
 import { isRecord, valueToClipboardText } from '../../../utils/displayValue';
-import { nodeFromDragged } from '../builder';
+import { nodeFromDragged, type DraggedField } from '../builder';
 import { pathRefusal } from '../literalField';
-import type { FilterNode } from '../filterTree';
+import { anyOf, type FilterNode } from '../filterTree';
 import { getDocIdCopyText } from './docId';
 
 export interface FieldMenuInput {
@@ -15,6 +15,8 @@ export interface FieldMenuInput {
   value: unknown;
   /** Gates Copy value and Add to filter; Copy field path always renders. */
   hasValue: boolean;
+  /** Every selected field, when the menu's row is one of several selected. */
+  selected?: DraggedField[];
   isReadOnly?: boolean;
   /** Add to filter disables up front when the filter bar's text doesn't parse. */
   filterBarValid: boolean;
@@ -29,6 +31,7 @@ export function fieldMenuItems({
   segments,
   value,
   hasValue,
+  selected,
   isReadOnly,
   filterBarValid,
   onAddToFilter,
@@ -55,6 +58,15 @@ export function fieldMenuItems({
       disabledTitle: "The filter bar's text isn't valid JSON",
       onClick: () => void onAddToFilter(nodeFromDragged({ field: fieldPath, value, segments })),
     });
+    if (selected) {
+      items.push({
+        kind: 'item',
+        label: `Add ${selected.length} fields to filter as OR group`,
+        disabled: !filterBarValid,
+        disabledTitle: "The filter bar's text isn't valid JSON",
+        onClick: () => void onAddToFilter(anyOf(selected.map(nodeFromDragged))),
+      });
+    }
   }
   return items;
 }

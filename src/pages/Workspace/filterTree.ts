@@ -1062,18 +1062,33 @@ export function pairLogic(parent: GroupNode['logic']): '$and' | '$or' {
 }
 
 /**
- * Puts `node` beside the node at `path` in a new group that takes that
- * node's place (`pairLogic` of its parent), so the two combine with each
- * other before their siblings. Returns `root` itself for the root or a path
+ * Puts `nodes` beside the node at `path` in a new group that takes that
+ * node's place (`pairLogic` of its parent), so they combine with each
+ * other before their siblings. Several nodes are alternatives (`anyOf`), so an
+ * AND pair takes them as one OR group. Returns `root` itself for the root or a path
  * that doesn't resolve.
  */
-export function groupWithAt(root: GroupNode, path: NodePath, node: FilterNode): GroupNode {
+export function groupWithAt(root: GroupNode, path: NodePath, ...nodes: FilterNode[]): GroupNode {
   const parent = nodeAt(root, path.slice(0, -1));
   if (parent?.kind !== 'group') return root;
   // The root's own path is empty: no last index, so no target either.
   const target = parent.children[path.at(-1) ?? -1];
   if (!target) return root;
-  return updateAt(root, path, { kind: 'group', logic: pairLogic(parent.logic), children: [target, node] });
+  const logic = pairLogic(parent.logic);
+  const added = logic === '$or' ? nodes : [anyOf(nodes)];
+  return updateAt(root, path, { kind: 'group', logic, children: [target, ...added] });
+}
+
+/** What several fields dropped or added together mean: any one of them. A single node stands for itself. */
+export function anyOf(nodes: readonly FilterNode[]): FilterNode {
+  return nodes.length === 1 ? nodes[0] : { kind: 'group', logic: '$or', children: [...nodes] };
+}
+
+/** Adds `nodes` to a group as alternatives: an OR group takes them as its own children, any other as one OR group. */
+export function insertAnyOf(root: GroupNode, parent: NodePath, nodes: readonly FilterNode[]): GroupNode {
+  const target = nodeAt(root, parent);
+  const added = target?.kind === 'group' && target.logic === '$or' ? nodes : [anyOf(nodes)];
+  return added.reduce<GroupNode>((next, node) => insertAt(next, parent, node), root);
 }
 
 /**

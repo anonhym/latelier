@@ -10,6 +10,8 @@ import {
   moveAt,
   wrapInGroup,
   groupWithAt,
+  anyOf,
+  insertAnyOf,
   pairLogic,
   unwrapGroup,
   andAtRoot,
@@ -2092,5 +2094,38 @@ describe('printFilter blocks a value the server cannot use', () => {
     expect(problemOf(cond({ op: '$type', valType: 'objectid', value: '["string","null"]' }))).toBeUndefined();
     // `$oid` beside another key is a sub-document, not an ObjectId.
     expect(problemOf(cond({ op: '$in', valType: 'array', value: '[{"$oid":"abc","extra":1}]' }))).toBeUndefined();
+  });
+});
+
+describe('several fields at once (#158)', () => {
+  const [a, b, c] = ['a', 'b', 'c'].map((field) => cond({ field }));
+
+  it('anyOf is an OR group, or the node itself when there is only one', () => {
+    expect(anyOf([a, b])).toEqual(group('$or', [a, b]));
+    expect(anyOf([a])).toBe(a);
+  });
+
+  it.each(['$and', '$nor'] as const)('insertAnyOf adds one OR group to an %s group', (logic) => {
+    const root = group('$and', [group(logic, [a])]);
+    expect(insertAnyOf(root, [0], [b, c])).toEqual(group('$and', [group(logic, [a, group('$or', [b, c])])]));
+  });
+
+  it('insertAnyOf adds them to an OR group as its own alternatives', () => {
+    const root = group('$and', [group('$or', [a])]);
+    expect(insertAnyOf(root, [0], [b, c])).toEqual(group('$and', [group('$or', [a, b, c])]));
+  });
+
+  it('insertAnyOf adds a single node bare', () => {
+    expect(insertAnyOf(group('$and', [a]), [], [b])).toEqual(group('$and', [a, b]));
+  });
+
+  it('groupWithAt makes one OR group of the node and the fields under an AND', () => {
+    expect(groupWithAt(group('$and', [a]), [0], b, c)).toEqual(group('$and', [group('$or', [a, b, c])]));
+  });
+
+  it.each(['$or', '$nor'] as const)('groupWithAt requires any of them beside the node under an %s', (logic) => {
+    expect(groupWithAt(group(logic, [a]), [0], b, c)).toEqual(
+      group(logic, [group('$and', [a, group('$or', [b, c])])]),
+    );
   });
 });
