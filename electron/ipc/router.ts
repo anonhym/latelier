@@ -111,14 +111,6 @@ function compactField(v: unknown, max = MAX_LOGGED_FIELD_LEN): unknown {
   return str.length > max ? `${str.slice(0, max)}…(+${str.length - max})` : str;
 }
 
-/**
- * Compact summary of a request payload — surfaces DB-routing fields
- * (connection / db / collection) and the few inputs that matter for
- * diagnosing pagination or filter issues without dumping the whole
- * envelope. Filter / sort / projection / aggregation stages get
- * stringified-and-truncated. The debug ipc.req line carries only the
- * payload's shape, unless the user turned verbose logging on.
- */
 /** The payload as the verbose log records it. Logging must never break a call, so one too deep to walk says so. */
 function loggedPayload(raw: unknown): unknown {
   try {
@@ -129,6 +121,14 @@ function loggedPayload(raw: unknown): unknown {
   }
 }
 
+/**
+ * Compact summary of a request payload — surfaces DB-routing fields
+ * (connection / db / collection) and the few inputs that matter for
+ * diagnosing pagination or filter issues without dumping the whole
+ * envelope. Filter / sort / projection / aggregation stages get
+ * stringified-and-truncated. The debug ipc.req line carries only the
+ * payload's shape, unless the user turned verbose logging on.
+ */
 function summarizeRequest(raw: unknown): Record<string, unknown> | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Record<string, unknown>;

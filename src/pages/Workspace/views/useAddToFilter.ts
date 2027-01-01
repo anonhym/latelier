@@ -20,7 +20,7 @@ export function useAddToFilter({
       if (state.activeBuilderTab === 'Builder') {
         const proceed = await confirmDestructive({
           title: 'Add to filter?',
-          body: 'The filter drawer is open and may hold edits that haven\'t been applied yet. Adding this field will replace the drawer\'s content.',
+          body: 'The filter drawer is open and may hold edits that haven\'t been applied yet. Adding this will replace the drawer\'s content.',
           confirmLabel: 'Add',
         });
         if (!proceed) return;

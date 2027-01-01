@@ -10,6 +10,9 @@ import {
   moveAt,
   wrapInGroup,
   groupWithAt,
+  anyOf,
+  insertAnyOf,
+  replaceWithAnyOf,
   pairLogic,
   unwrapGroup,
   andAtRoot,
@@ -2092,5 +2095,68 @@ describe('printFilter blocks a value the server cannot use', () => {
     expect(problemOf(cond({ op: '$type', valType: 'objectid', value: '["string","null"]' }))).toBeUndefined();
     // `$oid` beside another key is a sub-document, not an ObjectId.
     expect(problemOf(cond({ op: '$in', valType: 'array', value: '[{"$oid":"abc","extra":1}]' }))).toBeUndefined();
+  });
+});
+
+describe('several fields at once (#158)', () => {
+  const [a, b, c] = ['a', 'b', 'c'].map((field) => cond({ field }));
+
+  it('anyOf is an OR group, or the node itself when there is only one', () => {
+    expect(anyOf([a, b])).toEqual(group('$or', [a, b]));
+    expect(anyOf([a])).toBe(a);
+  });
+
+  it.each(['$and', '$nor'] as const)('insertAnyOf adds one OR group to an %s group', (logic) => {
+    const root = group('$and', [group(logic, [a])]);
+    expect(insertAnyOf(root, [0], [b, c])).toEqual(group('$and', [group(logic, [a, group('$or', [b, c])])]));
+  });
+
+  it('insertAnyOf adds them to an OR group as its own alternatives', () => {
+    const root = group('$and', [group('$or', [a])]);
+    expect(insertAnyOf(root, [0], [b, c])).toEqual(group('$and', [group('$or', [a, b, c])]));
+  });
+
+  it('insertAnyOf adds a single node bare', () => {
+    expect(insertAnyOf(group('$and', [a]), [], [b])).toEqual(group('$and', [a, b]));
+  });
+
+  it('replaceWithAnyOf puts an OR group in the row\'s place, switched off if the row was', () => {
+    const off = { ...a, disabled: true };
+    expect(replaceWithAnyOf(group('$and', [off, b]), [0], [b, c])).toEqual(
+      group('$and', [{ ...group('$or', [b, c]), disabled: true }, b]),
+    );
+    expect(replaceWithAnyOf(group('$nor', [a]), [0], [b, c])).toEqual(group('$nor', [group('$or', [b, c])]));
+  });
+
+  it('replaceWithAnyOf puts them side by side where the row was in an OR group', () => {
+    const off = { ...a, disabled: true };
+    expect(replaceWithAnyOf(group('$and', [group('$or', [c, off, c])]), [0, 1], [b, c])).toEqual(
+      group('$and', [group('$or', [c, { ...b, disabled: true }, { ...c, disabled: true }, c])]),
+    );
+  });
+
+  it('replaceWithAnyOf finds the OR group at any depth', () => {
+    const at = (children: FilterNode[]) => group('$and', [group('$and', [c, group('$or', children)])]);
+    expect(replaceWithAnyOf(at([a, c]), [0, 1, 0], [b, c])).toEqual(at([b, c, c]));
+  });
+
+  it('insertAnyOf changes nothing for a path that does not resolve', () => {
+    const root = group('$and', [a]);
+    expect(insertAnyOf(root, [4], [b, c])).toEqual(root);
+  });
+
+  it('replaceWithAnyOf returns the root itself for a path that does not resolve', () => {
+    const root = group('$or', [a]);
+    expect(replaceWithAnyOf(root, [4], [b, c])).toBe(root);
+  });
+
+  it('groupWithAt makes one OR group of the node and the fields under an AND', () => {
+    expect(groupWithAt(group('$and', [a]), [0], b, c)).toEqual(group('$and', [group('$or', [a, b, c])]));
+  });
+
+  it.each(['$or', '$nor'] as const)('groupWithAt requires any of them beside the node under an %s', (logic) => {
+    expect(groupWithAt(group(logic, [a]), [0], b, c)).toEqual(
+      group(logic, [group('$and', [a, group('$or', [b, c])])]),
+    );
   });
 });

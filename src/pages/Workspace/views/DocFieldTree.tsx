@@ -16,6 +16,17 @@ import { isContextMenuKey, anchorFromRect } from '../../../utils/contextMenuKey'
 import { literalSegments } from '../literalField';
 import { childKey, keySegments, pathCoversSubtree, rootKey } from './fieldPathKey';
 import { TYPE_HUES, TYPE_THEMED } from '../typeColors';
+import { startFieldsDrag } from './fieldDrag';
+import {
+  clearPicks,
+  coversPick,
+  extendPicks,
+  isPickable,
+  NO_PICKS,
+  pickedFields,
+  togglePick,
+  visiblePicks,
+} from './fieldPicks';
 import { FullValuePopover } from './FullValuePopover';
 import { useTimeZone } from '../../../state/timeZone';
 
@@ -76,7 +87,17 @@ export interface FieldMenuOpenPayload {
   /** `DraggedField.segments`: set when a name on the path holds a dot. */
   segments?: string[];
   value: unknown;
+  /** Every selected field, when the menu's row is one of several selected. */
+  selected?: DraggedField[];
   returnFocusTo: HTMLElement | null;
+}
+
+/** A click that selects instead of opening the row: one field on or off, or a range up to it. */
+type PickGesture = 'toggle' | 'range';
+
+function pickGesture(e: React.MouseEvent): PickGesture | null {
+  if (e.metaKey || e.ctrlKey) return 'toggle';
+  return e.shiftKey ? 'range' : null;
 }
 
 interface FieldNodeProps {
@@ -114,7 +135,10 @@ interface FieldNodeProps {
   // index too (even a non-expandable leaf, which has no `onToggle` action of
   // its own), or the next Arrow key jumps from wherever the highlight was
   // sitting rather than from the row just clicked.
-  onActivate: (path: string) => void;
+  // A `⌘`/`Ctrl`- or Shift-click also selects (W06 §8.18).
+  onRowClick: (path: string, pick: PickGesture | null) => void;
+  /** The selected rows on screen, by path. */
+  picks: ReadonlyMap<string, FlatFieldRow>;
   // #60 — the path of the row the container's `highlightIndex` currently
   // names, or `null` when the tree doesn't have focus (or has no rows).
   // Compared against this node's own `path` — not an index, since this tree
@@ -146,7 +170,8 @@ function FieldNodeImpl({
   onRefHoverLeave,
   onRefOpen,
   rowId,
-  onActivate,
+  onRowClick,
+  picks,
   activePath,
   fullValuePath,
   onFullValueChange,
@@ -157,6 +182,7 @@ function FieldNodeImpl({
   const isExpanded = isExpandable && expandedPaths.has(path);
   const isCopied = copiedPath === path;
   const isActive = path === activePath;
+  const isPicked = picks.has(path);
   const fullValueOpen = fullValuePath === path;
   const [hovered, setHovered] = React.useState(false);
   // The trigger is out of Tab order (Enter on the active leaf is the
@@ -194,14 +220,19 @@ function FieldNodeImpl({
   const draggable = value !== undefined;
 
   const handleDragStart = (e: React.DragEvent<HTMLDivElement>) => {
+    e.dataTransfer.effectAllowed = 'copy';
+    e.stopPropagation();
+    const fields = pickedFields(path, picks);
+    if (fields) {
+      startFieldsDrag(e.dataTransfer, fields);
+      return;
+    }
     const payload: DraggedField = { field: fieldPath, value, segments: literalSegments(keySegments(path)) };
     e.dataTransfer.setData(DRAGGED_FIELD_MIME, JSON.stringify(payload));
     e.dataTransfer.setData(
       'text/plain',
       typeof value === 'string' ? value : JSON.stringify(value),
     );
-    e.dataTransfer.effectAllowed = 'copy';
-    e.stopPropagation();
   };
 
   return (
@@ -228,14 +259,18 @@ function FieldNodeImpl({
         // element that can hold real focus): deleted, in favour of the
         // tree-level handling in `DocFieldTree` below.
         onClick={(e) => {
-          onActivate(path);
-          if (rowClickable) toggleFor(e.altKey);
+          const pick = pickGesture(e);
+          onRowClick(path, pick);
+          if (rowClickable && !pick) toggleFor(e.altKey);
         }}
         id={rowId(path)}
         role="treeitem"
         aria-expanded={isExpandable ? isExpanded : undefined}
+        aria-selected={draggable ? isPicked : undefined}
         onDoubleClick={(e) => {
           e.stopPropagation();
+          // Two quick selecting clicks are not a copy.
+          if (pickGesture(e)) return;
           onCopy(path, value, fieldPath);
         }}
         onContextMenu={(e) => {
@@ -246,6 +281,7 @@ function FieldNodeImpl({
             fieldPath,
             segments: literalSegments(keySegments(path)),
             value,
+            selected: pickedFields(path, picks),
           });
         }}
         onMouseEnter={() => setHovered(true)}
@@ -253,9 +289,11 @@ function FieldNodeImpl({
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         title={
-          draggable
-            ? `Drag to add "${fieldPath} $eq …" to builder · double-click to copy`
-            : undefined
+          isPicked && picks.size > 1
+            ? `Drag to add ${picks.size} fields to builder as an OR group`
+            : draggable
+              ? `Drag to add "${fieldPath} $eq …" to builder · double-click to copy · ⌘/Ctrl- or Shift-click to select several`
+              : undefined
         }
         style={{
           display: 'grid',
@@ -268,7 +306,12 @@ function FieldNodeImpl({
           fontSize: 'var(--atelier-fs-xs)',
           cursor: rowClickable ? 'pointer' : 'grab',
           userSelect: 'none',
-          background: isCopied ? 'var(--atelier-accent)' : undefined,
+          background: isCopied
+            ? 'var(--atelier-accent)'
+            : isPicked
+              ? 'var(--atelier-accent-soft)'
+              : undefined,
+          boxShadow: isPicked ? 'inset 3px 0 var(--atelier-accent)' : undefined,
           // #83 — keep the flash inside the padding: the #60 outline below is the
           // same accent, inset 2px, and would vanish into a full-row flash.
           backgroundClip: isCopied ? 'content-box' : undefined,
@@ -417,7 +460,8 @@ function FieldNodeImpl({
             onRefHoverLeave={onRefHoverLeave}
             onRefOpen={onRefOpen}
             rowId={rowId}
-            onActivate={onActivate}
+            onRowClick={onRowClick}
+            picks={picks}
             activePath={activePath}
             fullValuePath={fullValuePath}
             onFullValueChange={onFullValueChange}
@@ -445,7 +489,7 @@ export const FieldNode = React.memo(FieldNodeImpl, (prev, next) => {
     prev.onRefHoverLeave !== next.onRefHoverLeave ||
     prev.onRefOpen !== next.onRefOpen ||
     prev.rowId !== next.rowId ||
-    prev.onActivate !== next.onActivate ||
+    prev.onRowClick !== next.onRowClick ||
     prev.onFullValueChange !== next.onFullValueChange
   ) {
     return false;
@@ -478,6 +522,11 @@ export const FieldNode = React.memo(FieldNodeImpl, (prev, next) => {
     prev.copiedPath !== next.copiedPath &&
     (pathCoversSubtree(next.path, prev.copiedPath) || pathCoversSubtree(next.path, next.copiedPath))
   ) {
+    return false;
+  }
+  // A selected row also names how many are selected with it, so every change
+  // of the selection repaints each row that was or is in it, and its parents.
+  if (prev.picks !== next.picks && (coversPick(next.path, prev.picks) || coversPick(next.path, next.picks))) {
     return false;
   }
   // expandedPaths Set identity changes on every toggle, but most FieldNodes
@@ -565,6 +614,10 @@ export function DocFieldTree({
   // Not virtualized — every visible row is already mounted, so scrolling it
   // into view is a plain DOM lookup + `scrollIntoView`, no imperative list
   // API needed (unlike TableView/TreeView's react-window `listRef`).
+  const scrollRowIntoView = (i: number) => {
+    const path = flatRows[i]?.path;
+    if (path) document.getElementById(fieldRowDomId(path))?.scrollIntoView({ block: 'nearest' });
+  };
   const roving = useRovingFocus({
     count: flatRows.length,
     // Unused: this caller identifies rows by `path` (stable across a
@@ -573,10 +626,7 @@ export function DocFieldTree({
     // `onKeyDown` are the only pieces of the hook this caller needs.
     idPrefix: 'unused-',
     resetKey: docId,
-    scrollToIndex: (i) => {
-      const path = flatRows[i]?.path;
-      if (path) document.getElementById(fieldRowDomId(path))?.scrollIntoView({ block: 'nearest' });
-    },
+    scrollToIndex: scrollRowIntoView,
     // #119 — `scrollIntoView` on a mounted row is exact, and these rows are
     // keyed by path, not `${idPrefix}${i}`, so the settle loop has nothing
     // to converge on and could never see it done.
@@ -619,6 +669,40 @@ export function DocFieldTree({
     [flatRows, roving.setActiveIndex],
   );
 
+  const [selection, setSelection] = React.useState(NO_PICKS);
+  // The row shows another document (a re-run, a new page): the selection was the old one's.
+  const [selectionDocId, setSelectionDocId] = React.useState(docId);
+  if (selectionDocId !== docId) {
+    setSelectionDocId(docId);
+    setSelection(NO_PICKS);
+  }
+  // The active row left the range's end by a plain key or a collapse: that range
+  // is over, so coming back to the same row must start a new one, not redraw it.
+  if (selection.head !== null && activeRow?.path !== selection.head) {
+    setSelection((s) => ({ ...s, head: null }));
+  }
+  const picks = React.useMemo(
+    () => visiblePicks(flatRows, selection.picked),
+    [flatRows, selection.picked],
+  );
+  // Read by the click handler, which must not change identity as the active
+  // row moves: every `FieldNode` takes it, and would re-render on each arrow key.
+  const activePathRef = React.useRef<string | undefined>(undefined);
+  React.useLayoutEffect(() => {
+    activePathRef.current = activeRow?.path;
+  });
+  const handleRowClick = React.useCallback(
+    (path: string, pick: PickGesture | null) => {
+      const active = activePathRef.current ?? path;
+      const row = flatRows.find((r) => r.path === path);
+      if (!pick) setSelection(clearPicks(path));
+      else if (pick === 'range') setSelection((s) => extendPicks(s, flatRows, active, path));
+      else if (row && isPickable(row)) setSelection((s) => togglePick(s, path));
+      handleActivate(path);
+    },
+    [flatRows, handleActivate],
+  );
+
   const [fullValuePath, setFullValuePath] = React.useState<string | null>(null);
   // The popover belongs to the active leaf. Anything that makes another row
   // active, or takes the leaf away (a collapse, a re-run, another document),
@@ -653,6 +737,32 @@ export function DocFieldTree({
         containerRef.current?.focus();
         return;
       }
+      // The keyboard's selecting keys (W06 §8.18), before the roving keys, which
+      // would read Shift+↓ as a plain move.
+      if (e.target === e.currentTarget && activeRow) {
+        if (e.key === 'Escape' && selection.picked.size > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          setSelection(clearPicks(activeRow.path));
+          return;
+        }
+        const bareShift = e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey;
+        if (bareShift && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+          e.preventDefault();
+          // A range stops at either end; only a plain arrow wraps around.
+          const step = e.key === 'ArrowDown' ? 1 : -1;
+          const next = Math.min(Math.max(roving.activeIndex + step, 0), flatRows.length - 1);
+          setSelection((s) => extendPicks(s, flatRows, activeRow.path, flatRows[next].path));
+          roving.setActiveIndex(next);
+          scrollRowIntoView(next);
+          return;
+        }
+        if (bareShift && e.key === ' ') {
+          e.preventDefault();
+          if (isPickable(activeRow)) setSelection((s) => togglePick(s, activeRow.path));
+          return;
+        }
+      }
       roving.onKeyDown(e);
       if (e.defaultPrevented) return;
       // Mirrors FieldNode's own guard: only Enter/Space typed while this
@@ -672,6 +782,7 @@ export function DocFieldTree({
           fieldPath: activeRow.fieldPath,
           segments: literalSegments(keySegments(activeRow.path)),
           value: activeRow.value,
+          selected: pickedFields(activeRow.path, picks),
           returnFocusTo: containerRef.current,
         });
         return;
@@ -715,7 +826,7 @@ export function DocFieldTree({
     // `roving` itself is a fresh object every render; depend on the one
     // function this actually calls instead.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [roving.onKeyDown, roving.activeIndex, activeRow, flatRows, expandedPaths, onToggle, onSetPaths, onOpenMenu, fullValuePath],
+    [roving.onKeyDown, roving.activeIndex, activeRow, flatRows, expandedPaths, onToggle, onSetPaths, onOpenMenu, fullValuePath, selection.picked, picks],
   );
 
   return (
@@ -728,6 +839,7 @@ export function DocFieldTree({
       data-expanded-doc-section="true"
       ref={containerRef}
       role="tree"
+      aria-multiselectable="true"
       tabIndex={roving.containerProps.tabIndex}
       aria-activedescendant={activeRow ? fieldRowDomId(activeRow.path) : undefined}
       onFocus={roving.containerProps.onFocus}
@@ -777,7 +889,8 @@ export function DocFieldTree({
           onRefHoverLeave={onRefHoverLeave}
           onRefOpen={onRefOpen}
           rowId={fieldRowDomId}
-          onActivate={handleActivate}
+          onRowClick={handleRowClick}
+          picks={picks}
           activePath={highlightRow?.path ?? null}
           fullValuePath={fullValuePath}
           onFullValueChange={handleFullValueChange}

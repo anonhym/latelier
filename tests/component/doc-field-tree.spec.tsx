@@ -768,3 +768,211 @@ describe('DocFieldTree — keyboard-opened full value takes focus', () => {
     expect(screen.getByRole('dialog')).toBeTruthy();
   });
 });
+
+// #158 — several fields selected at once, then dragged or added together.
+describe('DocFieldTree — selecting several fields (#158)', () => {
+  const DOC = { a: 1, b: { x: 2 }, c: 'three', d: undefined, e: 5 };
+
+  function mount(onOpenMenu = vi.fn()) {
+    const onToggle = vi.fn();
+    const onParentKey = vi.fn();
+    const onCopy = vi.fn();
+    const ui = (expanded: Set<string>) => (
+      <div onKeyDown={onParentKey}>
+        <DocFieldTree
+          doc={DOC}
+          docId="d"
+          expandedPaths={expanded}
+          onToggle={onToggle}
+          copiedPath={null}
+          onCopy={onCopy}
+          onOpenMenu={onOpenMenu}
+        />
+      </div>
+    );
+    const { container, rerender } = render(ui(new Set(['d::b'])));
+    const row = (path: string) => document.getElementById(`field-row-d::${path}`)!;
+    const selected = () =>
+      [...container.querySelectorAll('[aria-selected="true"]')].map((el) => el.id.slice('field-row-d::'.length));
+    return {
+      tree: container.querySelector<HTMLElement>('[role="tree"]')!,
+      row, selected, onToggle, onParentKey, onCopy, onOpenMenu,
+      collapse: () => rerender(ui(new Set())),
+      expand: () => rerender(ui(new Set(['d::b']))),
+    };
+  }
+
+  function drag(el: HTMLElement) {
+    const data: Record<string, string> = {};
+    const dataTransfer = {
+      setData: (type: string, value: string) => void (data[type] = value),
+      setDragImage: vi.fn(),
+      effectAllowed: '',
+    };
+    fireEvent.dragStart(el, { dataTransfer });
+    return { data, dataTransfer };
+  }
+  const FIELD = 'application/x-atelier-field';
+  const FIELDS = 'application/x-atelier-fields';
+
+  it('⌘/Ctrl-click turns fields on and off without opening them', () => {
+    const { tree, row, selected, onToggle } = mount();
+    expect(tree.getAttribute('aria-multiselectable')).toBe('true');
+    fireEvent.click(row('b'), { metaKey: true });
+    fireEvent.click(row('a'), { ctrlKey: true });
+    expect(selected()).toEqual(['a', 'b']);
+    fireEvent.click(row('b'), { ctrlKey: true });
+    expect(selected()).toEqual(['a']);
+    expect(onToggle).not.toHaveBeenCalled();
+  });
+
+  it('Shift-click selects the range from the last click, and a shorter one shrinks it', () => {
+    const { row, selected, onToggle } = mount();
+    fireEvent.click(row('a'));
+    fireEvent.click(row('e'), { shiftKey: true });
+    // `d` holds undefined: no condition to make, so never selected.
+    expect(selected()).toEqual(['a', 'b', 'b.x', 'c', 'e']);
+    expect(row('d').hasAttribute('aria-selected')).toBe(false);
+    fireEvent.click(row('b'), { shiftKey: true });
+    expect(selected()).toEqual(['a', 'b']);
+    expect(onToggle).not.toHaveBeenCalled();
+  });
+
+  it('a field holding undefined cannot be selected on its own either', () => {
+    const { tree, row, selected } = mount();
+    fireEvent.click(row('d'), { ctrlKey: true });
+    fireEvent.keyDown(tree, { key: ' ', shiftKey: true });
+    expect(selected()).toEqual([]);
+  });
+
+  it('a plain click clears the selection; the chevron keeps it', () => {
+    const { row, selected, onToggle } = mount();
+    fireEvent.click(row('a'), { ctrlKey: true });
+    fireEvent.click(within(row('b')).getByLabelText('Collapse'));
+    expect(selected()).toEqual(['a']);
+    fireEvent.click(row('c'));
+    expect(selected()).toEqual([]);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it('two quick selecting clicks do not copy the value', () => {
+    const { row, onCopy } = mount();
+    fireEvent.doubleClick(row('a'), { ctrlKey: true });
+    expect(onCopy).not.toHaveBeenCalled();
+    fireEvent.doubleClick(row('a'));
+    expect(onCopy).toHaveBeenCalledTimes(1);
+  });
+
+  it('one drag of a selected field carries the whole selection, in document order', () => {
+    const { row } = mount();
+    fireEvent.click(row('c'), { ctrlKey: true });
+    fireEvent.click(row('b.x'), { ctrlKey: true });
+    const { data, dataTransfer } = drag(row('c'));
+    expect(JSON.parse(data[FIELDS])).toEqual([{ field: 'b.x', value: 2 }, { field: 'c', value: 'three' }]);
+    // Nothing else: as one field it would light up Sort, and as text a text box would take it.
+    expect(Object.keys(data)).toEqual([FIELDS]);
+    expect((dataTransfer.setDragImage.mock.calls[0][0] as HTMLElement).textContent).toBe('2 fields');
+    expect(row('c').title).toBe('Drag to add 2 fields to builder as an OR group');
+  });
+
+  it('dragging an unselected field, or the only selected one, is a drag of that field alone', () => {
+    const { row } = mount();
+    fireEvent.click(row('a'), { ctrlKey: true });
+    const single = { [FIELD]: '{"field":"a","value":1}', 'text/plain': '1' };
+    expect(drag(row('a')).data).toEqual(single);
+    fireEvent.click(row('c'), { ctrlKey: true });
+    fireEvent.click(row('a'), { ctrlKey: true });
+    fireEvent.click(row('e'), { ctrlKey: true });
+    expect(drag(row('a')).data).toEqual(single);
+  });
+
+  it('a selected field inside a collapsed one is not dragged, and is selected again once shown', () => {
+    const { row, selected, collapse, expand } = mount();
+    fireEvent.click(row('a'), { ctrlKey: true });
+    fireEvent.click(row('b.x'), { ctrlKey: true });
+    fireEvent.click(row('c'), { ctrlKey: true });
+    collapse();
+    expect(JSON.parse(drag(row('a')).data[FIELDS])).toEqual([{ field: 'a', value: 1 }, { field: 'c', value: 'three' }]);
+    expand();
+    expect(selected()).toEqual(['a', 'b.x', 'c']);
+  });
+
+  it('Shift+↓/↑ selects from the active field and stops at the ends', () => {
+    const { tree, selected } = mount();
+    fireEvent.keyDown(tree, { key: 'ArrowDown', shiftKey: true });
+    expect(selected()).toEqual(['a', 'b']);
+    fireEvent.keyDown(tree, { key: 'ArrowUp', shiftKey: true });
+    fireEvent.keyDown(tree, { key: 'ArrowUp', shiftKey: true });
+    expect(selected()).toEqual(['a']);
+    expect(tree.getAttribute('aria-activedescendant')).toBe('field-row-d::a');
+    for (let i = 0; i < 9; i++) fireEvent.keyDown(tree, { key: 'ArrowDown', shiftKey: true });
+    expect(selected()).toEqual(['a', 'b', 'b.x', 'c', 'e']);
+    expect(tree.getAttribute('aria-activedescendant')).toBe('field-row-d::e');
+  });
+
+  it('moving off the end of a range and back starts a new one, keeping the first', () => {
+    const { tree, selected } = mount();
+    fireEvent.keyDown(tree, { key: 'ArrowDown', shiftKey: true });
+    fireEvent.keyDown(tree, { key: 'ArrowDown' });
+    fireEvent.keyDown(tree, { key: 'ArrowUp' });
+    fireEvent.keyDown(tree, { key: 'ArrowUp', shiftKey: true });
+    expect(selected()).toEqual(['a', 'b']);
+  });
+
+  it('Shift+Space picks fields apart from each other, and plain arrows keep them', () => {
+    const { tree, selected, onToggle } = mount();
+    fireEvent.keyDown(tree, { key: ' ', shiftKey: true });
+    fireEvent.keyDown(tree, { key: 'End' });
+    fireEvent.keyDown(tree, { key: ' ', shiftKey: true });
+    expect(selected()).toEqual(['a', 'e']);
+    fireEvent.keyDown(tree, { key: ' ', shiftKey: true });
+    expect(selected()).toEqual(['a']);
+    expect(onToggle).not.toHaveBeenCalled();
+  });
+
+  it('Escape clears the selection and stops there; with none it reaches the parent', () => {
+    const { tree, selected, onParentKey } = mount();
+    fireEvent.keyDown(tree, { key: ' ', shiftKey: true });
+    onParentKey.mockClear();
+    fireEvent.keyDown(tree, { key: 'Escape' });
+    expect(selected()).toEqual([]);
+    expect(onParentKey).not.toHaveBeenCalled();
+    fireEvent.keyDown(tree, { key: 'Escape' });
+    expect(onParentKey).toHaveBeenCalledTimes(1);
+  });
+
+  it('another document in the same row starts with nothing selected', () => {
+    const tree = (docId: string) => (
+      <DocFieldTree doc={{ a: 1, b: 2 }} docId={docId} expandedPaths={new Set()} onToggle={vi.fn()}
+        copiedPath={null} onCopy={vi.fn()} onOpenMenu={vi.fn()} />
+    );
+    const { container, rerender } = render(tree('one'));
+    fireEvent.click(document.getElementById('field-row-one::a')!, { ctrlKey: true });
+    const picked = () => container.querySelectorAll('[aria-selected="true"]').length;
+    rerender(tree('one'));
+    expect(picked()).toBe(1);
+    rerender(tree('two'));
+    rerender(tree('one'));
+    expect(picked()).toBe(0);
+  });
+
+  it('Escape also clears a selection hidden inside a collapsed field', () => {
+    const { tree, row, selected, collapse, expand } = mount();
+    fireEvent.click(row('b.x'), { ctrlKey: true });
+    collapse();
+    fireEvent.keyDown(tree, { key: 'Escape' });
+    expand();
+    expect(selected()).toEqual([]);
+  });
+
+  it('the field menu gets the selection for a selected row, from the mouse and the keyboard', () => {
+    const { tree, row, onOpenMenu } = mount();
+    fireEvent.click(row('a'), { ctrlKey: true });
+    fireEvent.click(row('c'), { ctrlKey: true });
+    const both = [{ field: 'a', value: 1 }, { field: 'c', value: 'three' }];
+    fireEvent.contextMenu(row('a'));
+    fireEvent.keyDown(tree, { key: 'F10', shiftKey: true });
+    fireEvent.contextMenu(row('e'));
+    expect(onOpenMenu.mock.calls.map(([p]) => (p as { selected?: unknown }).selected)).toEqual([both, both, undefined]);
+  });
+});

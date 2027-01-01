@@ -572,6 +572,19 @@ unchanged.
   OR under AND, AND under OR or NOR — since the parent's own logic would read
   the same as a sibling drop. It is how a single condition at the root becomes
   an OR, which no other drop target can reach.
+- **Several fields in one drag** ([W06 §8.18](./W06-result-views.md), ADR 0007
+  item 5) mean *any of these*: each field becomes the condition it would be on
+  its own, and together they make one OR group.
+  - On a group, that OR group is added to it. An OR group takes the fields as its
+    own alternatives instead: an OR inside an OR says nothing more.
+  - On a row, the OR group takes the row's place, or the fields do when the row is
+    already in an OR group; they stay switched off if the row was. A non-empty Raw Clause asks
+    first, as for one field. Nothing merges into a list.
+  - On a row's group-with strip, under an AND the row and every field make one OR
+    group; under an OR or NOR the row is ANDed with the OR group of the fields.
+  - Sort takes one field, so it does not light up for several and ignores the drop.
+  - *Add {n} fields to filter as OR group*, in the field menu, adds the same
+    group to the whole filter, as *Add to filter* does for one.
 
 ### 6a. Query bar (replaces W05 §1 and §2's sync pill)
 
@@ -836,6 +849,9 @@ Retired test ids and controls, so the churn isn't a surprise:
   the field, OR under an AND parent and AND under an OR or NOR parent. A raw
   row's clause is kept without a confirm. Nothing shows while the drawer is
   read-only, and the strip goes away when the drag ends (§6).
+- One drag of several fields ends as one OR group holding every one of them,
+  wherever it is dropped in the drawer, as does the field menu's *Add {n} fields
+  to filter as OR group*; a drag of one field is unchanged (§6).
 
 ## 11. Test cases
 
@@ -851,6 +867,7 @@ Retired test ids and controls, so the churn isn't a surprise:
 - Disabled nodes: a disabled cond, raw node or group prints as pending with no problem; a `$nor` whose only child is disabled is omitted; `parseFilter` never sets `disabled`; `toRawNode` / `tryParseRaw` carry it over.
 - `unwrapGroup`: unwraps a one-child nested group; returns `root` for the root, a multi-child group, a cond and a bad path. Negating a top-level cond prints `{"$nor":[…]}` and parses back to the same tree: a NOT group under an `$and` root.
 - `andAtRoot`: appends to an `$and` root; wraps a root `$or` / `$nor` in an `$and` beside the new node.
+- `anyOf` / `insertAnyOf` / `replaceWithAnyOf` / `groupWithAt` with several, and `parseDragged` (`parse-dragged.spec.ts`): one node stands for itself, several make an OR group; an OR parent takes them as its own; a payload with anything that is not a field is refused whole.
 - `pairLogic` / `groupWithAt`: the opposite logic of an `$and` / `$or` parent and `$and` under `$nor`; the node at the path and the new one, in that order, in a group that takes its place, nested or switched off; `root` itself for the root and for a path that doesn't resolve.
 - Edit API: `updateAt` / `insertAt` / `removeAt` / `wrapInGroup` purity and path arithmetic; `removeAt` collapsing an emptied nested group; the root group surviving; `toRawNode`'s fallback is a blank pending raw node, never `{}`; `tryParseRaw` on a clause modeling to more than one cond returns an `$and`-wrapped group, and a single-cond clause returns bare.
 
@@ -875,13 +892,14 @@ Retired test ids and controls, so the churn isn't a surprise:
 - **filter-tree-raw.spec.tsx**: convert-to-raw, edit raw, try-to-parse.
 - **filter-tree-print-failure.spec.tsx**: a bad value leaves `queryRaw` untouched and surfaces the row message.
 - **saved-legacy-payload.spec.tsx**: the §8 shim — legacy payload hydrates to its original filter.
-- **builder-drag-merge-replace.spec.tsx**: the group-with strip — hidden until a field is over a row; a drop on it makes the OR (under AND) or AND (under OR) group; a raw row's clause kept without a confirm; gone on `dragend`; never shown read-only.
+- **builder-drag-merge-replace.spec.tsx**: the group-with strip — hidden until a field is over a row; a drop on it makes the OR (under AND) or AND (under OR) group; a raw row's clause kept without a confirm; gone on `dragend`; never shown read-only. A drop of several fields on an AND group, an OR group, a row, a strip and a Raw Clause.
 - **table-view-quick-sort**, **result-view-menus**, **query-bar-sort-drop**: a Table column named `a.b`, its menu and a drop of it on Sort do not sort and say why; a nested `a.b` dropped on Sort still does (§6b).
 - **drawer-tree-presentation.spec.tsx**: the root's labelled add and its menu, a starter from the menu landing below existing rows, and the status line's row counts.
 
 ### E2E
 - **workspace-filter-tree.e2e.ts**: open a seeded collection → build `(a AND (b OR c))` in the drawer → Run → results → hand-edit the bar to an `$elemMatch` → the drawer shows a raw clause rather than disabling → Run still works. A second test switches a condition off and runs without it, keeps it across a switch to another tab and back, then negates it and runs NOT.
 - **filter-tree-group-with-drop.e2e.ts**: a real held drag over the only root condition and onto its group-with strip makes an `$or` of the two; a drag that passes a nested row's strip on its way to the group's own strip still lands in that group.
+- **multi-field-drag.e2e.ts**: fields selected with ⌘/Ctrl-click and Shift-click, dragged once into the drawer, make one `$or` of them all; the keyboard gets to the same filter; holding Shift+↓ down a long document selects every field.
 - **dotted-field-sort-index.e2e.ts**: a field named `a.b` cannot be sorted by or hidden from its header, header menu or a drag, and has no index action in the schema (§6b).
 - **dotted-field-filter.e2e.ts**: a field named `a.b` filtered from the tree, from a table cell, by a drag and from the schema finds the documents that hold it (§6b).
 - **workspace-filter-tree.e2e.ts** also holds §6's fixed regions: the add control, the list and the bottom row keep their bounding boxes across 12 added rows, and the list takes the overflow.

@@ -286,3 +286,26 @@ Supersedes the wording of §5's query-error and failed states; their actions sta
 - **Property** (`*.property.spec.ts`, real `bson` constructors): for a generated document, the readable and canonical copy texts each parse back to a document whose Canonical EJSON equals the original's; the mongosh text repairs through the Shell Syntax transform to the same Canonical EJSON, for the types that transform covers; the row id of a scalar `_id` never begins with `{"$`.
 - **Component**: the canvas header; the stale strip (with a stateful wrapper) and the unchanged row opacity; hover checkboxes and the floating pill; row ids and action names in Tree, Table and JSON; `—` cells; Copy as and its remembered choice; ⌘C / ⌘⇧C and the native-copy exception; the single toast; the four menus as `ContextMenu`; subtree expansion and entering fields; popover focus and Escape (render under a parent with its own key spy to prove the stop); the column picker's find; shell and canonical JSON display; scroll restore; empty-collection actions; error copy and Details.
 - **E2E**: copy a selected document and a JSON card and compare the clipboard; expand a six-level document with one ⌥-click; open a collection with integer ids and read distinct row ids.
+
+### 8.18 Selecting several fields
+
+In an expanded document (Tree, or a Table row's panel) several fields can be selected and then used together: one drag into the Query Builder, or one menu item, makes an OR group of them ([W13 §6](./W13-filter-tree-editor.md), ADR 0007 item 5).
+
+| | Pointer | Keyboard, on the field tree |
+|---|---|---|
+| One field on or off | `⌘`/`Ctrl`-click | `⇧Space` |
+| A range | `⇧`-click, from the active field | `⇧↓` / `⇧↑`, stopping at either end |
+| Clear | a click on any field | `Escape` |
+| Use them | drag any selected field | `⇧F10` on a selected field, `Add {n} fields to filter as OR group` |
+
+- A selecting click never expands the field or copies its value. The chevron and `→` / `←` expand without touching the selection, so a field inside an object can join it.
+- A range adds to what was already selected, and drawing it again from the same start shrinks or grows it. Once the active field has moved some other way, the next range starts there, even if it has come back to where the last one ended.
+- Dragging a selected field drags them all, in document order, with a count under the pointer. The drag carries no plain text, so a text box takes nothing from it. Dragging a field that is not selected, or the only one selected, drags that field alone, as before.
+- Selection belongs to one document and is not saved. It survives a re-run that leaves the document in the same row, and is lost when another document takes that row, the document is collapsed or scrolled far out of view, or the view or tab changes.
+- A selected field hidden inside a collapsed one is left out of a drag and of the count, and is selected again when shown. `Escape` clears it too.
+- A field holding BSON `undefined` cannot be selected, as it cannot be dragged.
+- The tree is `aria-multiselectable` and each field says whether it is selected. A selected row has the accent tint and a bar at its left edge, both distinct from the active field's outline.
+
+Acceptance: each cell of the table does what it says in both views; a drag of a selection carries every selected field in one payload, and its drop makes one OR group; a drag of one field is unchanged.
+
+Tests: unit `field-picks.spec.ts` (ranges, order, collapsed and `undefined` fields); component `doc-field-tree.spec.tsx` and `add-to-filter-menu.spec.tsx`; E2E `multi-field-drag.e2e.ts`.

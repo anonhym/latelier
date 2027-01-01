@@ -344,6 +344,22 @@ describe(' "Add to filter" on the field-tree context menu', () => {
       expect(JSON.parse(patched.queryRaw!)).toEqual({ name: { $eq: 'alpha' } });
     });
 
+    // #158 — the keyboard's way to do what dragging several fields does.
+    it('adds the fields selected with the keyboard as one OR group', async () => {
+      const user = userEvent.setup();
+      const { actions, container } = mount({ doc: DOC2, state: { queryRaw: '{"status":{"$eq":"active"}}' } });
+      await user.click(fieldTreeOf(container));
+      await user.keyboard('{Shift>}{ArrowDown}{F10}{/Shift}');
+      await user.click(await screen.findByText('Add 2 fields to filter as OR group'));
+      await confirmAdd();
+
+      await waitFor(() => expect(actions.patch).toHaveBeenCalledTimes(1));
+      const patched = (actions.patch as ReturnType<typeof vi.fn>).mock.calls[0][0] as Partial<CollectionTabState>;
+      expect(JSON.parse(patched.queryRaw!)).toEqual({
+        $and: [{ status: { $eq: 'active' } }, { $or: [{ _id: { $eq: DOC2._id } }, { name: { $eq: DOC2.name } }] }],
+      });
+    });
+
     it('adds to the existing root filter alongside what is already there', async () => {
       const { actions } = mount({ state: { queryRaw: '{"status":{"$eq":"active"}}' } });
 
@@ -486,6 +502,19 @@ describe(' "Add to filter" on the field-tree context menu', () => {
       if (!panel) throw new Error('no expanded field-tree panel rendered');
       return within(panel as HTMLElement).getByTitle(new RegExp(`Drag to add "${field}`));
     }
+
+    it('an expanded row\'s panel adds its selected fields as one OR group (#158)', async () => {
+      const { actions, container } = mount();
+      fireEvent.click(fieldTreeRow(container, '_id'), { ctrlKey: true });
+      fireEvent.click(fieldTreeRow(container), { ctrlKey: true });
+      fireEvent.contextMenu(within(fieldTreeOf(container)).getAllByTitle(/^Drag to add 2 fields/)[0]);
+      fireEvent.click(screen.getByText('Add 2 fields to filter as OR group'));
+      await confirmAdd();
+
+      await waitFor(() => expect(actions.patch).toHaveBeenCalledTimes(1));
+      const patched = (actions.patch as ReturnType<typeof vi.fn>).mock.calls[0][0] as Partial<CollectionTabState>;
+      expect(JSON.parse(patched.queryRaw!)).toEqual({ $or: [{ _id: { $eq: DOC._id } }, { name: { $eq: DOC.name } }] });
+    });
 
     it.each([
       ['$or', '{"$or":[{"a":{"$eq":1}},{"b":{"$eq":2}}]}'],
