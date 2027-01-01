@@ -212,15 +212,16 @@ function numberQuery(
 ): Record<string, unknown> {
   const next = lists.find((depth) => depth > from);
   const end = next ?? names.length;
-  const query: Record<string, unknown> = {};
+  // Entries, not assignments: a field may be called `__proto__`.
+  const query: [string, unknown][] = [];
   for (let depth = from + 1; depth < end; depth++) {
-    if (listDepths.has(depth)) query[names.slice(from, depth).join('.')] = NOT_A_LIST;
+    if (listDepths.has(depth)) query.push([names.slice(from, depth).join('.'), NOT_A_LIST]);
   }
   let clause: Record<string, unknown> = { ...typed, ...NOT_A_LIST };
   if (next === names.length) clause = { $elemMatch: typed };
   else if (next !== undefined) clause = { $elemMatch: numberQuery(names, typed, lists, listDepths, next) };
-  query[names.slice(from, end).join('.')] = clause;
-  return query;
+  query.push([names.slice(from, end).join('.'), clause]);
+  return Object.fromEntries(query);
 }
 
 function exactNode(path: string, v: SampledValue): FilterNode {

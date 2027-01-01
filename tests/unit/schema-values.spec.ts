@@ -276,6 +276,13 @@ describe('valueFilterNode — lists and refusals', () => {
     expect(json(first(docs, path), path)).toEqual(want);
   });
 
+  it.each([
+    ['{"__proto__":{"$numberInt":"1"}}', '__proto__', '{"__proto__":{"$eq":{"$numberInt":"1"},"$type":"int","$not":{"$type":"array"}}}'],
+    ['{"a":[{"__proto__":[{"$numberInt":"1"}]}]}', 'a.__proto__', '{"a":{"$elemMatch":{"__proto__":{"$elemMatch":{"$eq":{"$numberInt":"1"},"$type":"int"}}}}}'],
+  ])('keeps the clause of a number named __proto__ in %s', (doc, path, want) => {
+    expect(valueFilterNode(path, first([JSON.parse(doc)], path))).toEqual({ kind: 'raw', json: want });
+  });
+
   it('rules a list out where the number was also seen without one', () => {
     const typed = { $eq: int(1), $type: 'int', $not: { $type: 'array' } };
     const node = valueFilterNode('o.a.n', first([{ o: { a: { n: int(1) } } }, { o: { a: [{ n: int(1) }, { n: int(1) }] } }], 'o.a.n'));
