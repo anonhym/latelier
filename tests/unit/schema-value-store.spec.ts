@@ -23,7 +23,7 @@ function install() {
 }
 
 const values = new Map();
-const put = (tabId: string, connectionId = 'c1', ranAt = 't1') => startSchemaSample(tabId, connectionId)(ranAt, values);
+const put = (tabId: string, connectionId = 'c1', ranAt = 't1') => startSchemaSample(tabId, connectionId).keep(ranAt, values);
 
 afterEach(() => {
   resetSchemaValues();
@@ -74,7 +74,7 @@ describe('schema value store', () => {
     ['the Connection went', () => emit({ id: 'c1', status: 'disconnected' })],
   ])('keeps nothing from a sample that answers after %s', (_, happens) => {
     install();
-    const keep = startSchemaSample('a', 'c1');
+    const { keep } = startSchemaSample('a', 'c1');
     happens();
     keep('t1', values);
     expect(getSchemaValues('a', 't1')).toBeUndefined();
@@ -84,15 +84,17 @@ describe('schema value store', () => {
     install();
     const older = startSchemaSample('a', 'c1');
     const newer = startSchemaSample('a', 'c1');
-    newer('t2', values);
-    older('t1', values);
+    expect(older.isNewest()).toBe(false);
+    expect(newer.isNewest()).toBe(true);
+    newer.keep('t2', values);
+    older.keep('t1', values);
     expect(getSchemaValues('a', 't2')).toBe(values);
     expect(getSchemaValues('a', 't1')).toBeUndefined();
   });
 
   it('lets other tabs keep theirs when one Connection goes mid-sample', () => {
     install();
-    const keep = startSchemaSample('b', 'c2');
+    const { keep } = startSchemaSample('b', 'c2');
     startSchemaSample('a', 'c1');
     emit({ id: 'c1', status: 'error' });
     keep('t1', values);
@@ -127,7 +129,7 @@ describe('schema value store', () => {
   it('forgets its values, its samples in flight and its subscription on reset', () => {
     install();
     put('a');
-    const keep = startSchemaSample('b', 'c1');
+    const { keep } = startSchemaSample('b', 'c1');
     resetSchemaValues();
     keep('t1', values);
     expect(off).toHaveBeenCalledTimes(1);
@@ -144,7 +146,7 @@ describe('schema value store', () => {
 
   it('keeps one answer per sample', () => {
     install();
-    const keep = startSchemaSample('a', 'c1');
+    const { keep } = startSchemaSample('a', 'c1');
     keep('t1', values);
     keep('t2', values);
     expect(getSchemaValues('a', 't1')).toBe(values);

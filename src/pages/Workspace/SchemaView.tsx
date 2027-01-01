@@ -102,7 +102,7 @@ export function SchemaView({
     if (!connectionId || !dbName || !collection) return;
     setSampling(true);
     const startedAt = performance.now();
-    const keepValues = startSchemaSample(tabId, connectionId);
+    const sample = startSchemaSample(tabId, connectionId);
     try {
       const { docs } = await api.meta.sampleSchema({
         connectionId,
@@ -110,9 +110,11 @@ export function SchemaView({
         collection,
         size: sampleSize,
       });
+      // Leaving the view and coming back asks again; only the newest answer counts.
+      if (!sample.isNewest()) return;
       const entries = summarizeSchema(docs);
       const ranAt = new Date().toISOString();
-      keepValues(ranAt, sampleValues(docs));
+      sample.keep(ranAt, sampleValues(docs));
       onPatch({
         entries,
         sampledCount: docs.length,
@@ -122,6 +124,7 @@ export function SchemaView({
         errorMessage: undefined,
       }, tabId);
     } catch (e) {
+      if (!sample.isNewest()) return;
       const message = isIpcError(e) ? e.message : getErrorMessage(e, String(e));
       dropSchemaValues(tabId);
       onPatch({

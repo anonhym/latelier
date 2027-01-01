@@ -201,7 +201,7 @@ describe('valueFilterNode', () => {
     [{ $numberDouble: '1.0' }, 'double'],
     [{ $numberDecimal: '1' }, 'decimal'],
   ])('names the type of the number %j', (value, type) => {
-    expect(json(only(value))).toEqual({ a: { $eq: value, $type: type } });
+    expect(json(only(value))).toEqual({ a: { $eq: value, $type: type, $not: { $type: 'array' } } });
   });
 
   it('asks for a stored null, not a missing field', () => {
@@ -254,9 +254,17 @@ describe('valueFilterNode — lists and refusals', () => {
     expect(json(v)).toEqual({ a: { $elemMatch: { $eq: int(1), $type: 'int' } } });
   });
 
-  it('does not ask for an element when the field also held the number alone', () => {
+  it('asks for either shape when the field held the number alone and in a list', () => {
     const v = first([{ a: int(1) }, { a: [int(1)] }], 'a');
-    expect(json(v)).toEqual({ a: { $eq: int(1), $type: 'int' } });
+    const node = valueFilterNode('a', v);
+    expect(node).toEqual({
+      kind: 'group',
+      logic: '$or',
+      children: [
+        { kind: 'raw', json: JSON.stringify({ a: { $eq: int(1), $type: 'int', $not: { $type: 'array' } } }) },
+        { kind: 'raw', json: JSON.stringify({ a: { $elemMatch: { $eq: int(1), $type: 'int' } } }) },
+      ],
+    });
   });
 
   it('names the type of a number under a literal dotted name', () => {

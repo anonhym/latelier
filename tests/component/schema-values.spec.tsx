@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import React from 'react';
 import userEvent from '@testing-library/user-event';
-import { render, screen, within } from '../helpers/render';
+import { act, render, screen, within } from '../helpers/render';
 import { SchemaView } from '../../src/pages/Workspace/SchemaView';
 import { resetSchemaValues } from '../../src/pages/Workspace/schemaValueStore';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
@@ -125,6 +125,26 @@ describe('SchemaView — values of a field', () => {
       />,
     );
     await vi.waitFor(() => expect(tabs).toEqual(['t9']));
+  });
+
+  it('ignores the answer of a sample a newer one replaced', async () => {
+    const answers: ((docs: unknown[]) => void)[] = [];
+    installAtelierMock({
+      meta: { sampleSchema: () => new Promise<{ docs: unknown[] }>((resolve) => answers.push((docs) => resolve({ docs }))) },
+    });
+    const patches: Partial<SchemaTabState>[] = [];
+    const first = render(<Stateful patches={patches} />);
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    first.unmount();
+    render(<Stateful patches={patches} />);
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+
+    await act(async () => answers[1]!([{ a: 'new' }]));
+    await act(async () => answers[0]!([{ a: 'old' }]));
+
+    expect(patches).toHaveLength(1);
+    await userEvent.click(await toggle('a'));
+    expect(screen.getByText('"new"')).toBeTruthy();
   });
 
   it('never renders a value of a secret-named field', async () => {

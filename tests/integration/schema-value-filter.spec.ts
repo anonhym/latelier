@@ -89,5 +89,23 @@ describe('schema value filters against a server', () => {
     expect(await namesFor('list int', 'v')).toEqual(['list int']);
     expect(await namesFor('dot int', 'a.b')).toEqual(['dot int']);
   });
+
+  it('matches a number held alone or in a list, and no list that only has its value as another type', async () => {
+    const coll = client.db('schema_value_filter').collection<Document>('mixed');
+    await coll.deleteMany({});
+    await coll.insertMany([
+      { name: 'alone', v: new Int32(1) },
+      { name: 'listed', v: [new Int32(1)] },
+      { name: 'other types', v: [Long.fromNumber(1), new Int32(2)] },
+    ]);
+    const sample = ejsonEncodeArray(await coll.find({ name: { $ne: 'other types' } }).toArray());
+    const first = [...sampleValues(sample).get('v')!.values.values()][0]!;
+    const parsed = parseFilter('{}');
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const printed = printFilter(andAtRoot(parsed.root, valueFilterNode('v', first)!));
+    if (!printed.ok) throw new Error('not printable');
+    const found = await coll.find(safeEjsonParse(printed.json)).toArray();
+    expect(found.map((d) => d.name).sort((a, b) => a.localeCompare(b))).toEqual(['alone', 'listed']);
+  });
 });
 

@@ -14,6 +14,8 @@ interface Sample {
 const samples = new Map<string, Sample>();
 // Samples still being read, by tab. A drop removes the entry, so a late answer is not kept.
 const pending = new Map<string, { connectionId: string }>();
+// The newest sample each tab asked for: an older one that answers after it is void.
+const newest = new Map<string, object>();
 const listeners = new Set<() => void>();
 let detach: (() => void) | undefined;
 
@@ -34,25 +36,30 @@ function dropWhere(gone: (tabId: string, sample: { connectionId: string }) => bo
   if (dropped) emit();
 }
 
-/**
- * Announces a sample about to be read. The function returned keeps its values,
- * unless the tab closed, the Connection went or a newer sample started meanwhile.
- */
-export function startSchemaSample(
-  tabId: string,
-  connectionId: string,
-): (ranAt: string, values: ReadonlyMap<string, FieldValues>) => void {
+export interface SchemaSample {
+  /** False once the tab asked for a newer sample: this one's answer is to be ignored. */
+  isNewest: () => boolean;
+  /** Keeps the values, unless the tab closed, the Connection went or a newer sample started. */
+  keep: (ranAt: string, values: ReadonlyMap<string, FieldValues>) => void;
+}
+
+/** Announces a sample about to be read. */
+export function startSchemaSample(tabId: string, connectionId: string): SchemaSample {
   // One subscription for the app's life: a Connection can drop while no schema is on screen.
   detach ??= api.mongo.onStatus(({ id, status }) => {
     if (status === 'disconnected' || status === 'error') dropWhere((_, s) => s.connectionId === id);
   });
   const ticket = { connectionId };
   pending.set(tabId, ticket);
-  return (ranAt, values) => {
-    if (pending.get(tabId) !== ticket) return;
-    pending.delete(tabId);
-    samples.set(tabId, { connectionId, ranAt, values });
-    emit();
+  newest.set(tabId, ticket);
+  return {
+    isNewest: () => newest.get(tabId) === ticket,
+    keep: (ranAt, values) => {
+      if (pending.get(tabId) !== ticket) return;
+      pending.delete(tabId);
+      samples.set(tabId, { connectionId, ranAt, values });
+      emit();
+    },
   };
 }
 
@@ -71,6 +78,7 @@ export function resetSchemaValues(): void {
   detach = undefined;
   samples.clear();
   pending.clear();
+  newest.clear();
   listeners.clear();
 }
 

@@ -1106,7 +1106,7 @@ With no rules, the section is one line: `No validation rules` and an `Add rules`
 | List inside a list | `[…]`, with no filter |
 | Date main refuses to read | shown, with no filter |
 
-The filter matches the exact value: a number's clause names its BSON type (`{ $eq, $type }`), since the server compares numbers across types; `null` is `{ $type: "null" }`, so a missing field does not match; a regular expression is compared with `$eq`. A field whose own name holds a dot is named through `$getField` ([W13](./W13-filter-tree-editor.md) §6b). `undefined`, and a value in or under a list with such a name, have no filter. A number that only ever was a list element is matched with `$elemMatch`; one reached through a list of documents can still match across its elements when they mix number types.
+The filter matches the exact value: a number's clause names its BSON type (`{ $eq, $type }`), since the server compares numbers across types; `null` is `{ $type: "null" }`, so a missing field does not match; a regular expression is compared with `$eq`. A field whose own name holds a dot is named through `$getField` ([W13](./W13-filter-tree-editor.md) §6b). `undefined`, and a value in or under a list with such a name, have no filter. A number held alone is asked for outside a list and one held in a list with `$elemMatch` (both, joined by `$or`, when the sample had both); one reached through a list of documents can still match across its elements when they mix number types.
 
 ### 17.3 Where values live
 

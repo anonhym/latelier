@@ -190,20 +190,30 @@ function numberType(value: unknown): string | undefined {
   return isObject(value) ? NUMBER_TYPES[Object.keys(value)[0]!] : undefined;
 }
 
+function rawClause(path: string, clause: unknown): FilterNode {
+  return { kind: 'raw', json: JSON.stringify({ [path]: clause }) };
+}
+
+function either(nodes: FilterNode[]): FilterNode {
+  return nodes.length === 1 ? nodes[0]! : { kind: 'group', logic: '$or', children: nodes };
+}
+
 function exactNode(path: string, v: SampledValue): FilterNode {
   const { value } = v;
   const type = numberType(value);
-  let clause: unknown = value;
-  // `{ f: null }` would also match the documents without `f`.
-  if (value === null) clause = { $type: 'null' };
-  else if (type) {
-    // On a list, `$eq` and `$type` can each be met by a different element.
+  if (type) {
+    // On a list, `$eq` and `$type` can each be met by a different element, so a
+    // number held alone and one held in a list are asked for apart.
     const typed = { $eq: value, $type: type };
-    clause = v.onlyElement ? { $elemMatch: typed } : typed;
+    const nodes: FilterNode[] = [];
+    if (!v.onlyElement) nodes.push(rawClause(path, { ...typed, $not: { $type: 'array' } }));
+    if (v.element) nodes.push(rawClause(path, { $elemMatch: typed }));
+    return either(nodes);
   }
+  // `{ f: null }` would also match the documents without `f`.
+  if (value === null) return rawClause(path, { $type: 'null' });
   // A bare regex is a pattern match, not equality.
-  else if (inferType(value) === 'regex') clause = { $eq: value };
-  return { kind: 'raw', json: JSON.stringify({ [path]: clause }) };
+  return rawClause(path, inferType(value) === 'regex' ? { $eq: value } : value);
 }
 
 /**
@@ -226,5 +236,5 @@ export function valueFilterNode(path: string, v: SampledValue): FilterNode | und
       nodes.push(exactNode(path, v));
     }
   }
-  return nodes.length === 1 ? nodes[0] : { kind: 'group', logic: '$or', children: nodes };
+  return either(nodes);
 }
