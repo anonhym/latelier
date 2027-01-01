@@ -165,9 +165,13 @@ export function repairToCanonicalEjson(text: string): RepairOutcome {
   if (parsesAsJson(trimmed)) return { kind: 'repaired', text: trimmed };
 
   let root: Expression;
+  const comments: number[] = [];
   try {
     // Stryker disable next-line ObjectLiteral: the installed acorn version defaults to ecmaVersion 2020 when the option is omitted (verified with node: parseExpressionAt(text, 0, {}) throws/parses identically to passing `{ ecmaVersion: 2020 }` explicitly) — acorn only warns that omitting it will stop being allowed in a future release, it does not yet parse differently.
-    root = DottedKeyParser.parseExpressionAt(text, 0, { ecmaVersion: 2020 });
+    root = DottedKeyParser.parseExpressionAt(text, 0, {
+      ecmaVersion: 2020,
+      onComment: (_block, _body, start) => comments.push(start),
+    });
   } catch (e) {
     const err = e as { message?: string; pos?: number };
     return {
@@ -191,6 +195,13 @@ export function repairToCanonicalEjson(text: string): RepairOutcome {
     // Stryker disable next-line ConditionalExpression: every `throw` reachable from `walk` (grepped across this file) constructs `UnsupportedSyntax`, so the `throw e` rethrow below is unreachable for any input today; it is kept so a future bug elsewhere in `walk` surfaces as a real crash instead of being mislabeled as a clean parse failure.
     if (e instanceof UnsupportedSyntax) return { kind: 'failed', reason: e.message, index: e.index };
     throw e;
+  }
+
+  // A comment anywhere else stays in the text and fails the check below. One
+  // inside a rewritten span (`ObjectId(/* x */ "…")`, `-/* x */1`) would vanish.
+  const lost = comments.find((at) => edits.some((e) => at >= e.start && at < e.end));
+  if (lost !== undefined) {
+    return { kind: 'failed', reason: 'A comment here would be lost. Remove it.', index: lost };
   }
 
   let out = text;
