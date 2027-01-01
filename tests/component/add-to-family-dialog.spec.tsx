@@ -27,3 +27,21 @@ describe('AddToFamilyDialog — a new family', () => {
     expect(await screen.findByText(/no longer exists/)).toBeTruthy();
   });
 });
+
+describe('AddToFamilyDialog — moving a connection', () => {
+  const OLD = { id: 'f1', name: 'Old', memberIds: ['c1'], createdAt: 'x', updatedAt: 'x' };
+  const NEXT = { id: 'f2', name: 'Next', memberIds: [], createdAt: 'x', updatedAt: 'x' };
+  const warning = () => screen.queryByText(/will stop applying to this connection/);
+
+  it('says the old family’s settings stop applying only when they are not kept', async () => {
+    const user = userEvent.setup();
+    installAtelierMock({});
+    render(<AddToFamilyDialog connections={[{ ...CONN, familyId: 'f1' }]} families={[NEXT, OLD]} onCancel={() => {}} onDone={() => {}} />);
+    const keep = await screen.findByRole('checkbox', { name: /Keep the old family's settings/ });
+    expect(warning()).toBeNull();
+    await user.click(keep);
+    expect(warning()).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText('Family'), 'Old');
+    expect(warning()).toBeNull();
+  });
+});

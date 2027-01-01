@@ -319,6 +319,21 @@ describe('ApplyFamilyExportDialog', () => {
       expect(progress()).toBe('Step 2 of 4: Target');
     });
 
+    it('asks for another name when the new family\'s was taken meanwhile, without checking again', async () => {
+      const user = userEvent.setup();
+      planApply.mockResolvedValue(PLAN_CLEAN);
+      apply.mockRejectedValue({ code: 'CONFLICT', message: 'a family named … already exists', details: { field: 'name' } });
+      render(<Harness onClose={onClose} />);
+      await toTarget(user);
+      await user.selectOptions(screen.getByLabelText('Apply to'), 'New family from this file');
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      expect((await screen.findByRole('alert')).textContent).toBe('A family named "Client deployments (2)" already exists. Choose another name.');
+      expect(progress()).toBe('Step 2 of 4: Target');
+      expect(screen.queryByText(/The family changed/)).toBeNull();
+      expect(planApply).toHaveBeenCalledTimes(1);
+      expect(apply).toHaveBeenCalledTimes(1);
+    });
+
     it('shows a write failure and stays on Conflicts so nothing is lost', async () => {
       const user = userEvent.setup();
       render(<Harness onClose={onClose} />);
@@ -389,7 +404,18 @@ describe('ApplyFamilyExportDialog', () => {
       expect(list.getByText('shop.orders (row summary)')).toBeTruthy();
     });
 
-    it('links each overridden rule, not a row summary, to its Reference Rules editor', async () => {
+    it('links an overridden row summary to its picker, and Escape closes only that', async () => {
+      const user = userEvent.setup();
+      await toSummary(user);
+      await user.click(screen.getByRole('button', { name: 'Open the row summary of Alpha for shop.orders' }));
+      expect(await screen.findByRole('dialog', { name: 'Row summary' })).toBeTruthy();
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Row summary' })).toBeNull());
+      expect(progress()).toBe('Step 4 of 4: Summary');
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('links each overridden rule to its Reference Rules editor', async () => {
       const user = userEvent.setup();
       await toSummary(user);
       expect(screen.getAllByRole('button', { name: /Open the reference rules/ })).toHaveLength(1);

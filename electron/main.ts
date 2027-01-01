@@ -62,6 +62,7 @@ import {
   PLAINTEXT_FALLBACK_KEY,
   QUERY_TIME_LIMIT_KEY,
   queryTimeLimitMs,
+  VERBOSE_LOGGING_KEY,
 } from './ipc/prefKeys.ts';
 import { registerTabsChannels } from './ipc/handlers/tabs.ts';
 import { registerQueryChannels } from './ipc/handlers/query.ts';
@@ -132,7 +133,7 @@ import { registerDataChannels, makeDataEmitter } from './ipc/handlers/data.ts';
 import { ImportService } from './mongo/ImportService.ts';
 import { DEFAULT_EXPORT_CAP, QueryService } from './mongo/QueryService.ts';
 import { DocumentService } from './mongo/DocumentService.ts';
-import { createLogger, createRateGate, type Logger } from './log.ts';
+import { createLogger, createRateGate, logLevel, type Logger } from './log.ts';
 import {
   awaitRendererFlush,
   createBeforeQuitHandler,
@@ -234,6 +235,8 @@ let scriptSvc: ScriptService | null = null;
 let aggSvc: AggregationService | null = null;
 let importSvc: ImportService | null = null;
 let log: Logger | null = null;
+/** The verbose logging preference, read once the database is open and kept current. */
+let verboseLogging = false;
 let ipcRouter: AppRouter | null = null;
 let connExportSvc: ConnectionExportService | null = null;
 let importWizardSvc: ImportWizardService | null = null;
@@ -717,6 +720,8 @@ function registerDevResetShortcut(): void {
       return;
     }
     appState.reset();
+    // The preference went with the table, and a reset tells no listener.
+    verboseLogging = false;
     // Shell sessions belong to the connections just deleted.
     void mshellSvc?.disposeAll();
     if (pool) {
@@ -792,7 +797,7 @@ app.whenReady().then(() => {
   // `app.isPackaged` rather than NODE_ENV: nothing in the build sets NODE_ENV,
   // and Electron does not set it for a packaged app, so a NODE_ENV test reads
   // as "development" in every shipped build. `isPackaged` cannot be omitted.
-  log = createLogger(userDataDir, { level: app.isPackaged ? 'info' : 'debug' });
+  log = createLogger(userDataDir, { level: () => logLevel(app.isPackaged, verboseLogging) });
   log.info('boot', 'starting', { userDataDir, platform: process.platform });
   // macOS and Linux: the system is shutting down or restarting. Asking would
   // only hold it up (or be answered by nobody), so quit without the prompt.
@@ -837,6 +842,11 @@ app.whenReady().then(() => {
 
   // 2. Repos
   appState = new AppStateService(new AppStateRepo(db));
+  verboseLogging = appState.get(VERBOSE_LOGGING_KEY) === true;
+  appState.subscribe(VERBOSE_LOGGING_KEY, (on) => {
+    verboseLogging = on === true;
+    log?.info('log', verboseLogging ? 'verbose logging on' : 'verbose logging off');
+  });
 
   // Re-broadcast theme on OS theme change so 'system' mode tracks live.
   nativeTheme.on('updated', () => {
@@ -1072,6 +1082,7 @@ app.whenReady().then(() => {
     senderCheck(() => win?.webContents.mainFrame ?? null, isAppLocation),
     log,
     auditSvc,
+    () => verboseLogging,
   );
   ipcRouter = router;
   const savedRepo = new SavedQueryRepo(db, cipher, log);

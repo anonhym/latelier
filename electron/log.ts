@@ -123,6 +123,48 @@ function walk(value: unknown, seen: Map<object, unknown>): unknown {
   return result;
 }
 
+/**
+ * `redactSecrets` for a whole IPC payload, which the verbose log records.
+ * Documents, filters and tab state cross IPC as JSON text, so a string that
+ * parses as an object or array is redacted inside too; and a condition naming
+ * a secret field (`{ field: 'user.password', value }`) loses its value. Text
+ * that is not JSON (shell input, a script) is only scrubbed of URI credentials.
+ */
+export function redactPayload(value: unknown): unknown {
+  // Redacted first, which also replaces cycles, so the walk below ends.
+  return redactNested(redactSecrets(value));
+}
+
+function redactNested(value: unknown): unknown {
+  if (typeof value === 'string') return redactJsonText(value);
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(redactNested);
+  const record = value as Record<string, unknown>;
+  const name = record.field ?? record.path;
+  const namesSecret = typeof name === 'string' && isSecretFieldPath(name);
+  // fromEntries defines own properties, so a `__proto__` key stays a key.
+  return Object.fromEntries(
+    Object.entries(record).map(([k, v]) => [
+      k,
+      isSecretFieldPath(k) || (namesSecret && (k === 'value' || k === 'values')) ? REDACTED_PLACEHOLDER : redactNested(v),
+    ]),
+  );
+}
+
+function redactJsonText(text: string): string {
+  const start = text.trimStart()[0];
+  if (start !== '{' && start !== '[') return text;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  const clean = JSON.stringify(redactNested(parsed));
+  // Text with nothing to redact is kept as it was typed.
+  return clean === JSON.stringify(parsed) ? text : clean;
+}
+
 const SHAPE_MAX_DEPTH = 6;
 const SHAPE_MAX_ITEMS = 3;
 const SHAPE_MAX_KEYS = 50;
@@ -292,8 +334,17 @@ function tightenLogFiles(dir: string): StartupWarning[] {
   return failures;
 }
 
+/**
+ * The level the app logs at: `info` for a packaged build, unless the user
+ * turned verbose logging on in Settings. A development build is always verbose.
+ */
+export function logLevel(isPackaged: boolean, verbose: boolean): LogLevel {
+  return !isPackaged || verbose ? 'debug' : 'info';
+}
+
 export function createLogger(userDataDir: string, opts: {
-  level?: LogLevel;
+  /** A function is read on every line, so the level can change while the app runs. */
+  level?: LogLevel | (() => LogLevel);
   retentionDays?: number;
   toStderr?: boolean;
   /** A day's file rolls to the next `.N` part once it holds this many bytes. */
@@ -304,7 +355,8 @@ export function createLogger(userDataDir: string, opts: {
   // tags may carry more, so a debug default writes far more to disk for
   // anyone who forgets to pass a level.
   // Whoever wants the verbose level has to ask for it; forgetting is safe.
-  const level = opts.level ?? 'info';
+  const wanted = opts.level ?? 'info';
+  const level = typeof wanted === 'function' ? wanted : () => wanted;
   const retention = opts.retentionDays ?? 7;
   const toStderr = opts.toStderr ?? true;
 
@@ -360,7 +412,7 @@ export function createLogger(userDataDir: string, opts: {
   }
 
   function write(lvl: LogLevel, tag: string, msg: string, data?: unknown): void {
-    if (LEVEL_ORDER[lvl] < LEVEL_ORDER[level]) return;
+    if (LEVEL_ORDER[lvl] < LEVEL_ORDER[level()]) return;
     const line = {
       t: new Date().toISOString(),
       level: lvl,
