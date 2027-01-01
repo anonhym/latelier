@@ -52,7 +52,7 @@ async function read(entry: Entry): Promise<void> {
   entry.newest = mine;
   // A first read starts from a snapshot that already says loading. Saying it again
   // would draw the whole workspace once more on every tab switch (#310).
-  if (!entry.snapshot.loading || entry.snapshot.error !== null) {
+  if (!entry.snapshot.loading) {
     put(entry, { ...entry.snapshot, loading: true, error: null });
   }
   let next: CollectionRules;
