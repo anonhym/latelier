@@ -19,7 +19,7 @@ import {
   dropOnRow,
   nodeFromDragged,
   valTypeFromDisplayType,
-  type DraggedField,
+  type DraggedField, opAppliesTo,
 } from './builder';
 import {
   isCompilableOp,
@@ -1021,6 +1021,8 @@ function CondRow({
   // problem stays on the row.
   const valueProblem = isCompilableOp(node.op) ? problem : undefined;
   const opProblem = valueProblem === undefined ? problem : undefined;
+  // Advice only (W04 §2c): the row still prints and runs.
+  const opMismatch = !opProblem && isCompilableOp(node.op) && !opAppliesTo(node.op, node.valType);
 
   const wide = React.useContext(WideContext);
   const kind = condValueKind(node);
@@ -1232,6 +1234,11 @@ function CondRow({
       {opProblem && (
         <span role="alert" style={{ fontSize: T.fsXs, color: T.warn, lineHeight: 1.3 }}>
           {opProblem}
+        </span>
+      )}
+      {opMismatch && (
+        <span role="note" style={{ fontSize: T.fsXs, color: T.warn, lineHeight: 1.3 }}>
+          {node.op} doesn&apos;t apply to {node.valType}
         </span>
       )}
       <GroupWithStrip target={rowDrop.groupWith} rowKey={pathKey(path)} what="condition" />

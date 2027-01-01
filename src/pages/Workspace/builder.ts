@@ -32,6 +32,26 @@ export const FIELD_OPS: Record<ValType, MqlOp[]> = {
   array:    ['$in', '$nin', '$all', '$exists', '$type', '$size'],
 };
 
+const RANGE_OPS: ReadonlySet<string> = new Set(['$gt', '$gte', '$lt', '$lte']);
+
+/**
+ * Whether the row's advisory stays quiet for `op` on a `valType` row. The
+ * table is `FIELD_OPS`, plus the combinations it does not offer but that mean
+ * what they say: a row's type is read off its operand, so `$size`, `$mod` and
+ * the bit masks carry the operand's type rather than the field's.
+ */
+export function opAppliesTo(op: string, valType: ValType): boolean {
+  if ((FIELD_OPS[valType] as readonly string[]).includes(op)) return true;
+  // A list of values of any type.
+  if (op === '$in' || op === '$nin') return true;
+  // `{ $size: 2 }` is a number aimed at an array.
+  if (op === '$size') return valType === 'number';
+  // `{ $mod: [4, 0] }` and `{ $bitsAllSet: [1, 5] }` are lists aimed at a number.
+  if (valType === 'array') return op === '$eq' || op === '$ne' || op === '$mod' || op.startsWith('$bits');
+  // Ranges over ids are how documents are paged by creation time.
+  return valType === 'objectid' && RANGE_OPS.has(op);
+}
+
 export function valTypeFromDisplayType(dt: DisplayType | undefined): ValType {
   switch (dt) {
     case 'objectid': return 'objectid';

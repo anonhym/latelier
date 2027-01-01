@@ -20,13 +20,14 @@ import {
   emptyBuilder,
   sortFieldPatch,
   FIELD_OPS,
+  opAppliesTo,
   opForValType,
   mergeOrReplaceDragged,
   valTypeFromDisplayType,
   DRAGGED_FIELD_MIME,
 } from '../../src/pages/Workspace/builder';
 import { DEFAULT_COLLECTION_TAB_STATE } from '@shared/defaults';
-import type { BuilderState, CollectionTabState } from '@shared/types';
+import type { BuilderState, CollectionTabState, MqlOp, ValType } from '@shared/types';
 import { isCompilableOp, type FilterNode } from '../../src/pages/Workspace/filterTree';
 
 function makeTabState(overrides: Partial<CollectionTabState> = {}): CollectionTabState {
@@ -1321,5 +1322,37 @@ describe('DEFAULT_COLLECTION_TAB_STATE', () => {
   it('is frozen, builder included', () => {
     expect(Object.isFrozen(DEFAULT_COLLECTION_TAB_STATE)).toBe(true);
     expect(Object.isFrozen(DEFAULT_COLLECTION_TAB_STATE.builder)).toBe(true);
+  });
+});
+
+describe('opAppliesTo', () => {
+  const OPS = ['$eq', '$ne', '$gt', '$gte', '$lt', '$lte', '$in', '$nin', '$all', '$regex', '$exists', '$type',
+    '$size', '$mod', '$bitsAllSet', '$elemMatch'];
+
+  it('adds exactly these combinations to the FIELD_OPS table', () => {
+    const extra = Object.fromEntries(
+      Object.entries(FIELD_OPS).map(([valType, table]) => [
+        valType,
+        OPS.filter((op) => !(table as string[]).includes(op) && opAppliesTo(op, valType as ValType)),
+      ]),
+    );
+    expect(extra).toEqual({
+      string: ['$in', '$nin'].filter((op) => !FIELD_OPS.string.includes(op as MqlOp)),
+      number: ['$size'],
+      long: [],
+      decimal: [],
+      boolean: ['$in', '$nin'],
+      date: ['$in', '$nin'],
+      null: ['$in', '$nin'],
+      regex: ['$in', '$nin'],
+      objectid: ['$gt', '$gte', '$lt', '$lte'],
+      array: ['$eq', '$ne', '$mod', '$bitsAllSet'],
+    });
+  });
+
+  it('accepts everything the table offers', () => {
+    for (const [valType, ops] of Object.entries(FIELD_OPS)) {
+      for (const op of ops) expect(opAppliesTo(op, valType as ValType), `${op} on ${valType}`).toBe(true);
+    }
   });
 });

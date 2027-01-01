@@ -966,8 +966,8 @@ sample says `status` is 100% `string` and the user sets `valType: number`, the
 row can say so.
 
 The design precedent is the op-versus-type advisory that W04 §2b and X03
-specify from `FIELD_OPS` (the applicability table); no code shows that
-advisory today. This is the value-versus-schema half, from data already
+specify from `FIELD_OPS` (the applicability table), shown per W04 §2c.
+This is the value-versus-schema half, from data already
 computed, and it stays advisory — sampling is not a constraint.
 
 Shipped: a condition whose value type disagrees with the sample shows a line
