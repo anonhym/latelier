@@ -41,6 +41,7 @@ const { registerAuditChannels } = await import('../../electron/ipc/handlers/audi
 const { registerDataChannels } = await import('../../electron/ipc/handlers/data');
 const { registerAggChannels } = await import('../../electron/ipc/handlers/agg');
 const { registerDocsChannels } = await import('../../electron/ipc/handlers/docs');
+const { registerLiveChannels } = await import('../../electron/ipc/handlers/live');
 const { registerMshellChannels } = await import('../../electron/ipc/handlers/mshell');
 const { registerScriptChannels } = await import('../../electron/ipc/handlers/script');
 const { registerRefsChannels } = await import('../../electron/ipc/handlers/refs');
@@ -118,6 +119,7 @@ const PUSH_EVENT_CHANNELS = new Set<string>([
   IPC_CHANNELS.agentProposalsChangedEvent,
   IPC_CHANNELS.agentNoteProposalsChangedEvent,
   IPC_CHANNELS.notesChangedEvent,
+  IPC_CHANNELS.liveEvent,
 ]);
 
 describe('IPC channel registration — full router coverage', () => {
@@ -177,6 +179,7 @@ describe('IPC channel registration — full router coverage', () => {
     registerDataChannels(router, stubSvc<Parameters<typeof registerDataChannels>[1]>(), new Set());
     registerAggChannels(router, stubSvc<Parameters<typeof registerAggChannels>[1]>());
     registerDocsChannels(router);
+    registerLiveChannels(router, stubSvc<Parameters<typeof registerLiveChannels>[1]>());
     registerMshellChannels(router, stubSvc<Parameters<typeof registerMshellChannels>[1]>());
     registerScriptChannels(router, stubSvc<Parameters<typeof registerScriptChannels>[1]>());
     registerRefsChannels(router, stubSvc<Parameters<typeof registerRefsChannels>[1]>());

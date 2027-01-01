@@ -41,7 +41,7 @@ describe('ResultBar - pre-run Run action', () => {
     renderBar();
     const btn = screen.getByTestId('resultbar-run-cta') as HTMLButtonElement;
     expect(btn.textContent).toContain('Run');
-    expect(btn.textContent).toMatch(/Cmd\+Enter/);
+    expect(btn.textContent).toBe('Run (Ctrl+Enter)');
     expect(btn.disabled).toBe(false);
   });
 

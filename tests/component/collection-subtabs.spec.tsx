@@ -1,4 +1,4 @@
-// The Documents / Aggregation / Schema & indexes strip above a collection tab was
+// The Documents / Aggregation / Schema & indexes / Live strip above a collection tab was
 // three hand-rolled buttons: arrow keys did nothing and no tab pointed at a
 // panel. It is Mantine's Tabs now, like the Inspector's strip.
 import { describe, it, expect, afterEach, vi } from 'vitest';
@@ -99,8 +99,8 @@ describe('collection view strip — keyboard and ARIA', () => {
 
     // Home and End select as well as focus, like the arrows (Mantine 9.9 activates on them).
     fireEvent.keyDown(document.activeElement!, { key: 'End' });
-    await waitFor(() => expect(selected('Schema & indexes')).toBe(true));
-    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Schema & indexes' }));
+    await waitFor(() => expect(selected('Live')).toBe(true));
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Live' }));
 
     fireEvent.keyDown(document.activeElement!, { key: 'Home' });
     await waitFor(() => expect(selected('Documents')).toBe(true));
@@ -114,9 +114,10 @@ describe('collection view strip — keyboard and ARIA', () => {
       expect.stringMatching(/Documents/),
       expect.stringMatching(/Aggregation/),
       expect.stringMatching(/Schema & indexes/),
+      expect.stringMatching(/^Live$/),
     ]);
     // Sentence case in the DOM and on screen: no CSS shouts the labels.
-    expect(tabs.map((t) => t.style.textTransform)).toEqual(['', '', '']);
+    expect(tabs.map((t) => t.style.textTransform)).toEqual(['', '', '', '']);
     const reachable = tabs.filter((t) => t.getAttribute('tabindex') !== '-1');
     expect(reachable).toHaveLength(1);
     expect(reachable[0]!.getAttribute('aria-selected')).toBe('true');
