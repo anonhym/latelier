@@ -58,6 +58,17 @@ const SET_SCHEMAS = new Map<string, z.ZodType>([
       resetAt: z.string().max(64).optional(),
     }),
   ],
+  // The First steps list (X06 §9): step ids only, never a name from the user's servers.
+  [
+    'ui.firstSteps',
+    z.object({
+      done: z
+        .array(z.enum(['open-collection', 'run-query', 'preview-stage', 'follow-reference', 'find-action']))
+        .max(5),
+      collapsed: z.boolean(),
+      hidden: z.boolean(),
+    }),
+  ],
   ['ui.workspace.defaultPageSize', finite],
   [QUERY_TIME_LIMIT_KEY, queryTimeLimitSchema],
   ['ui.workspace.defaultView', z.enum(['Table', 'Tree', 'JSON'])],

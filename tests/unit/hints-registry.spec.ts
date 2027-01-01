@@ -17,6 +17,8 @@ describe('HINT_REGISTRY', () => {
     'monitor.profiler',
     'indexes.usage',
     'find.options',
+    'agents.share',
+    'aggregation.preview',
   ];
 
   it('contains every FeatureHintId exactly once', () => {
