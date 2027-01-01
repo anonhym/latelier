@@ -34,10 +34,12 @@ export function isIpcError(e: unknown): e is IpcError {
 /**
  * Whether a write that failed with `e` may have landed all the same: the
  * connection dropped before the server's answer arrived. Any other code is an
- * answer.
+ * answer, unless main says the write had several documents to go and may have
+ * stopped part-way (`details.mayHaveWritten`).
  */
 export function mayHaveWritten(e: unknown): boolean {
-  return isIpcError(e) && e.code === 'NETWORK';
+  if (!isIpcError(e)) return false;
+  return e.code === 'NETWORK' || (e.details as { mayHaveWritten?: unknown } | undefined)?.mayHaveWritten === true;
 }
 
 export function getErrorMessage(e: unknown, fallback: string): string {

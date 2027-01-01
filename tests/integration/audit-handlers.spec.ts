@@ -838,7 +838,9 @@ describe('audit log via the router', () => {
         validationLevel: 'strict',
       });
 
-      expect(await undoError(res.auditId!)).toBe('VALIDATION');
+      const failed = await undo(res.auditId!);
+      // Several documents were to be written, so some may be back: the renderer re-reads (#1092).
+      expect(failed).toMatchObject({ ok: false, error: { code: 'VALIDATION', details: { mayHaveWritten: true } } });
       expect(await orders().countDocuments()).toBe(0);
       const [entry] = await list();
       expect(entry).toMatchObject({ id: res.auditId, reversible: true });

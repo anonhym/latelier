@@ -166,3 +166,18 @@ describe('Undo last change in `⋯`', () => {
     expect(undo).toHaveBeenCalledOnce();
   });
 });
+
+// A bulk undo can restore some documents and then fail with any code (#1092).
+describe('an undo that failed part-way', () => {
+  it('re-runs what showed the write when main says it may have written', async () => {
+    const undo = installUndo(() =>
+      Promise.reject({ code: 'VALIDATION', message: 'rejected', details: { mayHaveWritten: true } }),
+    );
+    const onUndone = vi.fn();
+    mount();
+    act(() => recordUndo(NS, { auditId: 'a', label: 'Undo: x', onUndone }));
+    pressUndo(screen.getByRole('tree', { name: 'Documents' }));
+    await waitFor(() => expect(undo).toHaveBeenCalled());
+    await waitFor(() => expect(onUndone).toHaveBeenCalledOnce());
+  });
+});

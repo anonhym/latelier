@@ -154,7 +154,7 @@ export interface WorkspaceTabsState {
     dbName: string;
     collection: string;
     newCollection: string;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   setActive: (id: string) => Promise<void>;
   setActiveView: (id: string, view: CollectionView) => void;
   reorder: (orderedIds: string[]) => Promise<void>;
@@ -669,6 +669,7 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
 
   const retargetCollection: WorkspaceTabsState['retargetCollection'] = useCallback(
     async ({ connectionId, dbName, collection, newCollection }) => {
+      let moved = true;
       try {
         await api.tabs.collectionRenamed({
           connectionId,
@@ -679,8 +680,10 @@ export function useWorkspaceTabs(): WorkspaceTabsState {
       } catch (err) {
         // Best-effort: the navigator's own refresh still shows the new name.
         logFailure('retargeting tabs after a collection rename', err);
+        moved = false;
       }
       await refresh();
+      return moved;
     },
     [refresh],
   );

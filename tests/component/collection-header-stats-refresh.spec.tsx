@@ -1,5 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { act } from '@testing-library/react';
 import { render, screen, waitFor } from '../helpers/render';
+import { notifyCollectionChanged } from '../../src/state/collectionChanges';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import { CollectionHeader } from '../../src/pages/Workspace/CollectionHeader';
 
@@ -51,6 +53,28 @@ describe('CollectionHeader — stats refresh', () => {
     );
 
     await waitFor(() => expect(screen.getByText('13')).toBeTruthy());
+    expect(collectionDetails).toHaveBeenCalledTimes(2);
+  });
+
+  // Import, its Undo and a Revert write without going through the workspace's
+  // dialogs, so nothing moves `refreshSignal` (#1087).
+  it('re-reads the counts when its own collection is reported changed, and no other', async () => {
+    let count = 10;
+    const collectionDetails = vi.fn(async () => details({ documentCount: count }));
+    installAtelierMock({ meta: { collectionDetails } });
+    renderHeader(0);
+    await waitFor(() => expect(screen.getByText('10')).toBeTruthy());
+
+    count = 11;
+    act(() => {
+      notifyCollectionChanged({ connectionId: 'c2', dbName: 'shop', collection: 'orders' });
+      notifyCollectionChanged({ connectionId: 'c1', dbName: 'app', collection: 'orders' });
+      notifyCollectionChanged({ connectionId: 'c1', dbName: 'shop', collection: 'users' });
+    });
+    expect(collectionDetails).toHaveBeenCalledTimes(1);
+
+    act(() => notifyCollectionChanged({ connectionId: 'c1', dbName: 'shop', collection: 'orders' }));
+    await waitFor(() => expect(screen.getByText('11')).toBeTruthy());
     expect(collectionDetails).toHaveBeenCalledTimes(2);
   });
 

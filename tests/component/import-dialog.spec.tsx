@@ -7,6 +7,7 @@ import { invalidateSampleSchemaCache } from '../../src/features/fieldSuggestions
 import { ResultBar } from '../../src/pages/Workspace/ResultBar';
 import { StatusBar } from '../../src/pages/Workspace/StatusBar';
 import { CollectionWorkspaceProvider } from '../../src/pages/Workspace/CollectionWorkspaceProvider';
+import { onCollectionChanged } from '../../src/state/collectionChanges';
 import { clearUndoStore, latestUndo, recordUndo, registerCollectionRerun } from '../../src/pages/Workspace/undoStore';
 import type { CsvPreview, DataImportInput, DataImportProgressEvent, ImportReport } from '@shared/types';
 import type { PickFilePurpose } from '@shared/ipc';
@@ -85,27 +86,29 @@ function mockApi(opts: {
   return { pickFile, importFn, previewCsv, cancelImport, onImportProgress, emitProgress };
 }
 
+let unregisterRerun = () => {};
+
 function renderDialog(props: Partial<React.ComponentProps<typeof ImportDialog>> = {}) {
   const onClose = vi.fn();
-  const onImported = vi.fn();
-  const onPartialImport = vi.fn();
+  // The Workspace's re-run of every tab on a collection, which the dialog asks for.
+  const rerun = vi.fn();
+  unregisterRerun = registerCollectionRerun(rerun);
   render(
     <ImportDialog
       connectionId="c1"
       dbName="shop"
       collection="people"
       onClose={onClose}
-      onImported={onImported}
-      onPartialImport={onPartialImport}
       {...props}
     />,
   );
-  return { onClose, onImported, onPartialImport };
+  return { onClose, rerun };
 }
 
 const choose = () => fireEvent.click(screen.getByRole('button', { name: 'Choose file…' }));
 
 afterEach(() => {
+  unregisterRerun();
   uninstallAtelierMock();
   vi.restoreAllMocks();
   vi.mocked(invalidateSampleSchemaCache).mockClear();
@@ -114,7 +117,7 @@ afterEach(() => {
 describe('ImportDialog', () => {
   it('picks a data-import file, imports it and reports what landed and what failed', async () => {
     const { pickFile, importFn } = mockApi();
-    const { onImported, onClose } = renderDialog();
+    const { rerun, onClose } = renderDialog();
     choose();
 
     expect((await screen.findByRole('status')).textContent).toBe(
@@ -124,7 +127,7 @@ describe('ImportDialog', () => {
     expect(importFn).toHaveBeenCalledWith({
       connectionId: 'c1', dbName: 'shop', collection: 'people', path: '/home/me/people.jsonl', cancelToken: expect.any(String),
     });
-    expect(onImported).toHaveBeenCalledWith(REPORT);
+    expect(rerun).toHaveBeenCalledExactlyOnceWith({ connectionId: 'c1', dbName: 'shop', collection: 'people' });
     expect(onClose).not.toHaveBeenCalled();
     const items = screen.getAllByRole('listitem').map((li) => li.textContent);
     expect(items).toEqual([
@@ -154,12 +157,12 @@ describe('ImportDialog', () => {
 
   it('a cancelled picker runs nothing and leaves the dialog as it was', async () => {
     const { pickFile, importFn } = mockApi({ path: null });
-    const { onImported } = renderDialog();
+    const { rerun } = renderDialog();
     choose();
     await vi.waitFor(() => expect(pickFile).toHaveBeenCalledTimes(1));
     expect(await screen.findByRole('button', { name: 'Choose file…' })).toBeTruthy();
     expect(importFn).not.toHaveBeenCalled();
-    expect(onImported).not.toHaveBeenCalled();
+    expect(rerun).not.toHaveBeenCalled();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -177,10 +180,10 @@ describe('ImportDialog', () => {
 
   it('shows a refused import in an alert and reports nothing', async () => {
     mockApi({ fail: { code: 'READ_ONLY', message: 'Connection "prod" is read-only.' } });
-    const { onImported } = renderDialog();
+    const { rerun } = renderDialog();
     choose();
     expect((await screen.findByRole('alert')).textContent).toBe('Connection "prod" is read-only.');
-    expect(onImported).not.toHaveBeenCalled();
+    expect(rerun).not.toHaveBeenCalled();
     expect(screen.queryByRole('status')).toBeNull();
   });
 
@@ -376,12 +379,12 @@ describe('ImportDialog — field-suggestion sample', () => {
     const ns = { connectionId: 'c1', dbName: 'shop', collection: 'people' };
     recordUndo(ns, { auditId: 'older', label: 'Undo: field updated', onUndone: () => {} });
     mockApi({ fail: { code: 'NETWORK', message: 'connection closed' } });
-    const { onPartialImport } = renderDialog();
+    const { rerun } = renderDialog();
     choose();
     expect((await screen.findByRole('alert')).textContent).toMatch(/connection closed/);
     expect(invalidate).toHaveBeenCalledExactlyOnceWith('c1', 'shop', 'people');
     expect(latestUndo(ns)).toBeUndefined();
-    expect(onPartialImport).toHaveBeenCalledTimes(1);
+    expect(rerun).toHaveBeenCalledTimes(1);
     clearUndoStore();
   });
 
@@ -412,23 +415,66 @@ describe('ImportDialog — field-suggestion sample', () => {
   // The toast outlives the dialog, and ⌘Z runs the undo from any tab on the
   // collection: the re-run is every tab on the imported collection, not
   // whichever tab has focus by then, which `onImported` would re-run.
-  it('Undo re-runs every tab on the imported collection, and the host hears of it through onUndone', async () => {
-    const rerun = vi.fn();
-    const unregister = registerCollectionRerun(rerun);
-    const onUndone = vi.fn();
+  it('Undo re-runs every tab on the imported collection, and reports the collection changed again', async () => {
+    const changed = vi.fn();
+    const off = onCollectionChanged(changed);
     mockApi({ report: { ...REPORT, auditId: 'a9' }, undo: vi.fn(async () => ({ restored: 1200, skipped: 0 })) });
-    const { onImported } = renderDialog({ onUndone });
+    const { rerun } = renderDialog();
     choose();
     await screen.findByRole('status');
-    expect(onImported).toHaveBeenCalledOnce();
+    expect(rerun).toHaveBeenCalledOnce();
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ connectionId: 'c1', dbName: 'shop', collection: 'people' });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
 
-    await vi.waitFor(() => expect(rerun).toHaveBeenCalledExactlyOnceWith({ connectionId: 'c1', dbName: 'shop', collection: 'people' }));
-    expect(onUndone).toHaveBeenCalledOnce();
-    expect(onImported).toHaveBeenCalledOnce();
-    unregister();
+    await vi.waitFor(() => expect(rerun).toHaveBeenCalledTimes(2));
+    expect(rerun).toHaveBeenLastCalledWith({ connectionId: 'c1', dbName: 'shop', collection: 'people' });
+    expect(changed).toHaveBeenCalledTimes(2);
+    off();
     clearUndoStore();
+  });
+});
+
+// The header, the navigator and a Structure view hear of an import this way (#1087).
+describe('ImportDialog — says the collection changed', () => {
+  const NS = { connectionId: 'c1', dbName: 'shop', collection: 'people' };
+  const changed = vi.fn();
+  let off = () => {};
+  beforeEach(() => {
+    changed.mockReset();
+    off = onCollectionChanged(changed);
+  });
+  afterEach(() => {
+    off();
+    notifications.clean();
+    clearUndoStore();
+  });
+
+  it.each([
+    ['stopped after some documents landed', { code: 'MONGO_OP', message: 'batch 3 failed', details: { insertedCount: 2400 } }],
+    ['lost its connection', { code: 'NETWORK', message: 'connection closed' }],
+  ])('when the import %s', async (_name, fail) => {
+    mockApi({ fail });
+    renderDialog();
+    choose();
+    await screen.findByRole('alert');
+    expect(changed).toHaveBeenCalledExactlyOnceWith(NS);
+  });
+
+  it('but not when it was refused', async () => {
+    mockApi({ fail: { code: 'READ_ONLY', message: 'read-only' } });
+    renderDialog();
+    choose();
+    await screen.findByRole('alert');
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it('but not when nothing landed', async () => {
+    mockApi({ report: { ...REPORT, inserted: 0, failed: 2 } });
+    renderDialog();
+    choose();
+    await screen.findByRole('status');
+    expect(changed).not.toHaveBeenCalled();
   });
 });
 
@@ -440,23 +486,22 @@ describe('ImportDialog — failure after some documents landed', () => {
 
   it('tells the host to refresh and keeps the error visible', async () => {
     mockApi({ fail: { code: 'MONGO_OP', message: 'batch 3 failed', details: { insertedCount: 2400 } } });
-    const { onPartialImport, onImported } = renderDialog();
+    const { rerun } = renderDialog();
     choose();
     expect((await screen.findByRole('alert')).textContent).toMatch(/batch 3 failed/);
-    expect(onPartialImport).toHaveBeenCalledTimes(1);
-    expect(onImported).not.toHaveBeenCalled();
+    expect(rerun).toHaveBeenCalledTimes(1);
   });
 
   it('does the same for a CSV import, and keeps the mapping step up', async () => {
     mockApi({ path: '/p.csv', fail: { code: 'MONGO_OP', message: 'batch 2 failed', details: { insertedCount: 1000 } } });
-    const { onPartialImport } = renderDialog();
+    const { rerun } = renderDialog();
     choose();
     await screen.findByRole('table');
-    expect(onPartialImport).not.toHaveBeenCalled(); // the mapping step wrote nothing
+    expect(rerun).not.toHaveBeenCalled(); // the mapping step wrote nothing
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/batch 2 failed/);
     expect(screen.getByRole('table')).toBeTruthy();
-    expect(onPartialImport).toHaveBeenCalledTimes(1);
+    expect(rerun).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -465,11 +510,10 @@ describe('ImportDialog — failure after some documents landed', () => {
     ['carries a non-numeric insertedCount', { insertedCount: '2400' }],
   ])('leaves the host alone when a failed import %s', async (_name, details) => {
     mockApi({ fail: { code: 'MONGO_OP', message: 'batch 1 failed', details } });
-    const { onPartialImport, onImported } = renderDialog();
+    const { rerun } = renderDialog();
     choose();
     await screen.findByRole('alert');
-    expect(onPartialImport).not.toHaveBeenCalled();
-    expect(onImported).not.toHaveBeenCalled();
+    expect(rerun).not.toHaveBeenCalled();
   });
 });
 
@@ -604,6 +648,8 @@ describe('ResultBar — Import documents', () => {
   beforeEach(() => mockApi({ report: { ...REPORT, failed: 0, errors: [] } }));
 
   it('opens the import dialog on this collection and re-runs the query once documents landed', async () => {
+    const rerun = vi.fn();
+    unregisterRerun = registerCollectionRerun(rerun);
     const actions = emptyWorkspaceActions();
     render(
       <CollectionWorkspaceProvider
@@ -618,17 +664,18 @@ describe('ResultBar — Import documents', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: /Import…/ }));
     expect(await screen.findByRole('dialog', { name: /Import into "people"/ })).toBeTruthy();
-    expect(actions.run).not.toHaveBeenCalled();
+    expect(rerun).not.toHaveBeenCalled();
     choose();
     await screen.findByRole('status');
-    expect(actions.run).toHaveBeenCalledTimes(1);
+    expect(rerun).toHaveBeenCalledTimes(1);
   });
 
-  // The failure carries no report, so the result list is re-run from the
-  // partial-import callback instead of `onImported`.
+  // A failure carries no report, yet what landed must show.
   it('re-runs the query when the import fails after some documents landed', async () => {
     uninstallAtelierMock();
     mockApi({ fail: { code: 'MONGO_OP', message: 'batch 3 failed', details: { insertedCount: 2400 } } });
+    const rerun = vi.fn();
+    unregisterRerun = registerCollectionRerun(rerun);
     const actions = emptyWorkspaceActions();
     render(
       <CollectionWorkspaceProvider
@@ -645,6 +692,6 @@ describe('ResultBar — Import documents', () => {
     await screen.findByRole('dialog', { name: /Import into "people"/ });
     choose();
     expect((await screen.findByRole('alert')).textContent).toMatch(/batch 3 failed/);
-    expect(actions.run).toHaveBeenCalledTimes(1);
+    expect(rerun).toHaveBeenCalledTimes(1);
   });
 });

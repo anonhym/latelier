@@ -7,7 +7,9 @@ import { invalidateSampleSchemaCache } from '../features/fieldSuggestions/source
 import { invalidateSchemaEnumCache } from '../features/fieldSuggestions/sources/schemaEnumSource';
 import { useDialogFocusReturn } from '../hooks/useDialogFocusReturn';
 import { useTimeZone } from '../state/timeZone';
-import { rerunCollection } from './Workspace/undoStore';
+import { notifyCollectionChanged } from '../state/collectionChanges';
+import { logFailure } from '../utils/rendererLog';
+import { forgetIfRefused, forgetReverted, rerunCollection, retargetTabs } from './Workspace/undoStore';
 
 interface AuditLogModalProps {
   /** The Focused Tab's Connection; the picker falls back to the first one. */
@@ -29,6 +31,24 @@ function target(e: AuditEntry): string {
 function revertedCollections(e: AuditEntry): string[] {
   if (e.summary.op === 'collectionRename') return [e.summary.fromName, e.summary.toName];
   return e.collection === null ? [] : [e.collection];
+}
+
+/** Brings what is on screen up to date after a Revert of `e` that landed, or may have. */
+async function refreshReverted(e: AuditEntry, landed: boolean): Promise<void> {
+  const { connectionId, dbName, summary } = e;
+  let rerun = revertedCollections(e);
+  // The navigator, the header and an open Structure view read again.
+  for (const collection of rerun) notifyCollectionChanged({ connectionId, dbName, collection });
+  // Only a landed rename moves tabs: after a lost connection the name is unknown.
+  if (landed && summary.op === 'collectionRename') {
+    try {
+      await retargetTabs({ connectionId, dbName, collection: summary.toName }, summary.fromName);
+    } catch (err) {
+      logFailure('moving tabs back after a reverted rename', err);
+    }
+    rerun = [summary.fromName];
+  }
+  for (const collection of rerun) rerunCollection({ connectionId, dbName, collection });
 }
 
 const CHANGED_LABELS = {
@@ -130,13 +150,17 @@ export function AuditLogModal({ initialConnectionId, onClose }: AuditLogModalPro
     void api.audit
       .undo({ entryId: entry.id })
       .then(
-        () => true,
+        () => {
+          forgetReverted(entry.id);
+          return { landed: true, mayHaveLanded: true };
+        },
         (err: unknown) => {
+          forgetIfRefused(entry.id, err);
           setRevertError(undoFailureMessage(err));
-          return mayHaveWritten(err);
+          return { landed: false, mayHaveLanded: mayHaveWritten(err) };
         },
       )
-      .then((mayHaveLanded) => {
+      .then(async ({ landed, mayHaveLanded }) => {
         // Undo rewrites documents, and the entry can be a rename, drop or
         // import with no single collection, so the whole Connection's
         // field-suggestion samples go. The entry's own Connection, not the
@@ -144,10 +168,7 @@ export function AuditLogModal({ initialConnectionId, onClose }: AuditLogModalPro
         // request failed, since it may have restored documents before that.
         invalidateSampleSchemaCache(entry.connectionId);
         invalidateSchemaEnumCache(entry.connectionId);
-        if (mayHaveLanded) {
-          const { connectionId, dbName } = entry;
-          for (const collection of revertedCollections(entry)) rerunCollection({ connectionId, dbName, collection });
-        }
+        if (mayHaveLanded) await refreshReverted(entry, landed);
         setReverting(null);
         setReload((n) => n + 1);
       });
