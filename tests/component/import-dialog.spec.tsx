@@ -7,6 +7,7 @@ import { invalidateSampleSchemaCache } from '../../src/features/fieldSuggestions
 import { ResultBar } from '../../src/pages/Workspace/ResultBar';
 import { StatusBar } from '../../src/pages/Workspace/StatusBar';
 import { CollectionWorkspaceProvider } from '../../src/pages/Workspace/CollectionWorkspaceProvider';
+import { onCollectionChanged } from '../../src/state/collectionChanges';
 import { clearUndoStore, latestUndo, recordUndo, registerCollectionRerun } from '../../src/pages/Workspace/undoStore';
 import type { CsvPreview, DataImportInput, DataImportProgressEvent, ImportReport } from '@shared/types';
 import type { PickFilePurpose } from '@shared/ipc';
@@ -412,23 +413,69 @@ describe('ImportDialog — field-suggestion sample', () => {
   // The toast outlives the dialog, and ⌘Z runs the undo from any tab on the
   // collection: the re-run is every tab on the imported collection, not
   // whichever tab has focus by then, which `onImported` would re-run.
-  it('Undo re-runs every tab on the imported collection, and the host hears of it through onUndone', async () => {
+  it('Undo re-runs every tab on the imported collection, and reports the collection changed again', async () => {
     const rerun = vi.fn();
     const unregister = registerCollectionRerun(rerun);
-    const onUndone = vi.fn();
+    const changed = vi.fn();
+    const off = onCollectionChanged(changed);
     mockApi({ report: { ...REPORT, auditId: 'a9' }, undo: vi.fn(async () => ({ restored: 1200, skipped: 0 })) });
-    const { onImported } = renderDialog({ onUndone });
+    const { onImported } = renderDialog();
     choose();
     await screen.findByRole('status');
     expect(onImported).toHaveBeenCalledOnce();
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ connectionId: 'c1', dbName: 'shop', collection: 'people' });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
 
     await vi.waitFor(() => expect(rerun).toHaveBeenCalledExactlyOnceWith({ connectionId: 'c1', dbName: 'shop', collection: 'people' }));
-    expect(onUndone).toHaveBeenCalledOnce();
+    expect(changed).toHaveBeenCalledTimes(2);
     expect(onImported).toHaveBeenCalledOnce();
+    off();
     unregister();
     clearUndoStore();
+  });
+});
+
+// The header, the navigator and a Structure view hear of an import this way (#1087).
+describe('ImportDialog — says the collection changed', () => {
+  const NS = { connectionId: 'c1', dbName: 'shop', collection: 'people' };
+  const changed = vi.fn();
+  let off = () => {};
+  beforeEach(() => {
+    changed.mockReset();
+    off = onCollectionChanged(changed);
+  });
+  afterEach(() => {
+    off();
+    notifications.clean();
+    clearUndoStore();
+  });
+
+  it.each([
+    ['stopped after some documents landed', { code: 'MONGO_OP', message: 'batch 3 failed', details: { insertedCount: 2400 } }],
+    ['lost its connection', { code: 'NETWORK', message: 'connection closed' }],
+  ])('when the import %s', async (_name, fail) => {
+    mockApi({ fail });
+    renderDialog();
+    choose();
+    await screen.findByRole('alert');
+    expect(changed).toHaveBeenCalledExactlyOnceWith(NS);
+  });
+
+  it('but not when it was refused', async () => {
+    mockApi({ fail: { code: 'READ_ONLY', message: 'read-only' } });
+    renderDialog();
+    choose();
+    await screen.findByRole('alert');
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it('but not when nothing landed', async () => {
+    mockApi({ report: { ...REPORT, inserted: 0, failed: 2 } });
+    renderDialog();
+    choose();
+    await screen.findByRole('status');
+    expect(changed).not.toHaveBeenCalled();
   });
 });
 

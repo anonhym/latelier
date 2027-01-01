@@ -14,6 +14,7 @@ import { themeVars } from '../../theme/themeVars';
 import { useDialogFocusReturn } from '../../hooks/useDialogFocusReturn';
 import { SubmitButton } from '../../components/SubmitButton';
 import { invalidateSampleSchemaCache } from '../../features/fieldSuggestions/sources/sampleSchemaSource';
+import { notifyCollectionChanged } from '../../state/collectionChanges';
 import { offerUndo } from './offerUndo';
 import { forgetUndo, rerunCollection } from './undoStore';
 
@@ -24,17 +25,15 @@ interface ImportDialogProps {
   /** Known only to the navigator; the workspace host learns it from main's refusal. */
   readOnly?: boolean;
   onClose: () => void;
-  /** Called once the import has run, while the dialog stays open on its report. */
-  onImported: (report: ImportReport) => void;
+  /** Called once the import has run, while the dialog stays open on its report.
+   * For the host's own re-run; lists and counts hear of the write by themselves. */
+  onImported?: (report: ImportReport) => void;
   /** Called when a failure stopped the import after some documents had
    *  landed, or may have: there is no report to show, but the collection may
    *  have changed, so
    *  the host refreshes whatever lists it (same role as DocumentEditor's
    *  `onPartialInsert`). */
-  onPartialImport: () => void;
-  /** Called after an Undo of the import, beside the re-run of every open tab
-   *  on the collection, for whatever else the host lists (the navigator's counts). */
-  onUndone?: () => void;
+  onPartialImport?: () => void;
   /** Supplied when the opener is gone by first render (context menu). */
   returnFocusTo?: HTMLElement | null;
 }
@@ -83,7 +82,6 @@ export function ImportDialog({
   onClose,
   onImported,
   onPartialImport,
-  onUndone,
   returnFocusTo,
 }: ImportDialogProps) {
   const close = useDialogFocusReturn(onClose, returnFocusTo);
@@ -144,14 +142,15 @@ export function ImportDialog({
         dropStaleSample();
         // What landed has nothing to undo it: the older undo may no longer be the last change.
         forgetUndo({ connectionId, dbName, collection });
-        onPartialImport();
+        notifyCollectionChanged({ connectionId, dbName, collection });
+        onPartialImport?.();
       }
       throw err;
     }
     dropStaleSample();
     setCsv(null);
     setReport(result);
-    onImported(result);
+    onImported?.(result);
     // No toast when nothing landed — `result.auditId` is only set when
     // something did. Nothing landed is no write, so the collection's older
     // undo stays its newest. Undo removes the imported documents, so it drops
@@ -159,13 +158,14 @@ export function ImportDialog({
     // `onImported`'s focused one: the toast outlives the dialog, and ⌘Z runs
     // it from any tab on the collection.
     const target = { connectionId, dbName, collection };
+    if (result.inserted > 0) notifyCollectionChanged(target);
     offerUndo(
       `${plural(result.inserted, 'document')} imported from ${result.fileName}`,
       result.auditId,
       () => {
         dropStaleSample();
         rerunCollection(target);
-        onUndone?.();
+        notifyCollectionChanged(target);
       },
       result.inserted > 0 ? target : undefined,
     );

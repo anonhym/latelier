@@ -2,11 +2,12 @@
 // started before it must not repopulate that emptied cache, and an unforced
 // load issued after it (the active-database effect, the palette sweep) must
 // send a fresh request instead of joining the stale one.
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { act } from '@testing-library/react';
 import { renderHook } from '../helpers/render';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
-import { useNavigatorData } from '../../src/pages/Workspace/useNavigatorData';
+import { useNavigatorData, useNavigatorStatusSync } from '../../src/pages/Workspace/useNavigatorData';
+import { notifyCollectionChanged } from '../../src/state/collectionChanges';
 import type { CollectionInfo } from '@shared/ipc';
 
 const coll = (name: string) => ({ name, type: 'collection' }) as CollectionInfo;
@@ -124,5 +125,29 @@ describe('useNavigatorData: counts are read only when asked for', () => {
       await sweep;
     });
     expect(result.current.tree.caches.c1.colls.shop[0]!.documentCount).toBe(9);
+  });
+});
+
+// The tree's owner hears of writes made outside it, so a collapsed sidebar
+// does not come back with the names from before (#1090).
+describe('useNavigatorStatusSync: a collection reported changed', () => {
+  it('lists its database again, without joining a listing already in flight', async () => {
+    const listCollections = vi.fn(async () => [coll('orders')]);
+    installAtelierMock({ meta: { listCollections }, mongo: { onStatus: () => () => {} } });
+    const { result, unmount } = renderHook(() => {
+      const nav = useNavigatorData();
+      useNavigatorStatusSync(nav);
+      return nav;
+    });
+    await act(async () => {
+      void result.current.loadColls('c1', 'shop');
+      notifyCollectionChanged({ connectionId: 'c1', dbName: 'shop', collection: 'orders' });
+    });
+    expect(listCollections).toHaveBeenCalledTimes(2);
+    expect(listCollections).toHaveBeenLastCalledWith({ connectionId: 'c1', dbName: 'shop' });
+
+    unmount();
+    notifyCollectionChanged({ connectionId: 'c1', dbName: 'shop', collection: 'orders' });
+    expect(listCollections).toHaveBeenCalledTimes(2);
   });
 });
