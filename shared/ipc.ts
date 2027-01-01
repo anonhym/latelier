@@ -140,6 +140,8 @@ import type {
   ScriptTabState,
   ServerTab,
   ServerTabState,
+  LiveBatch,
+  LiveStartInput,
   ShellOutputEvent,
   ShellSessionInfo,
   ValidationAction,
@@ -796,6 +798,14 @@ export interface IpcApi {
     onOutput: (cb: (evt: ShellOutputEvent) => void) => () => void;
   };
 
+  /** Live tail (W21): one change stream per `streamId`, its changes pushed in batches. */
+  live: {
+    /** Settles once the server has accepted the stream. */
+    start: (input: LiveStartInput) => Promise<void>;
+    stop: (input: { streamId: string }) => Promise<void>;
+    onEvent: (cb: (batch: LiveBatch) => void) => () => void;
+  };
+
   /** Multi-statement JS buffer, structured result — same execution model as `mshell`. */
   script: {
     run: (input: ScriptRunInput) => Promise<ScriptRunResultWire>;
@@ -1090,6 +1100,11 @@ export const IPC_CHANNELS = {
   mshellStop:        'mshell:stop',
   mshellList:        'mshell:list',
   mshellOutputEvent: 'mshell:output-event',
+
+  // Live tail (W21) -----------------------------------------
+  liveStart: 'live:start',
+  liveStop:  'live:stop',
+  liveEvent: 'live:changes-event',
 
   // Script editor -----------------------------------------
   scriptRun:    'script:run',

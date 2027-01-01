@@ -22,7 +22,7 @@ import type { WorkspaceStateService, TabStatePatch } from '../../services/Worksp
 const TabStateShape = z
   .object({
     // ─── CollectionTabState ────────────────────────────────────────
-    activeView: z.enum(['documents', 'aggregation', 'structure']).optional(),
+    activeView: z.enum(['documents', 'aggregation', 'structure', 'live']).optional(),
     view: z.enum(['Tree', 'JSON', 'Table']).optional(),
     builder: z.record(z.string(), z.unknown()).optional(),
     queryRaw: z.string().optional(),
@@ -47,6 +47,9 @@ const TabStateShape = z
     referenceDrawer: z.record(z.string(), z.unknown()).optional(),
     aggregation: z.record(z.string(), z.unknown()).optional(),
     schema: z.record(z.string(), z.unknown()).optional(),
+    live: z
+      .object({ filter: z.string(), hidden: z.array(z.enum(['insert', 'update', 'replace', 'delete'])).max(4) })
+      .optional(),
     // ─── ServerTabState ────────────────────────────────────────────
     section: z.enum(['overview', 'monitor', 'collections', 'users', 'roles']).optional(),
     // ─── ScriptTabState ────────────────────────────────────────────

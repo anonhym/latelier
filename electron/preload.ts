@@ -14,6 +14,7 @@ import type {
   DataImportProgressEvent,
   FindResult,
   FindResultWire,
+  LiveBatch,
   ShellOutputEvent,
 } from '@shared/types';
 
@@ -380,6 +381,16 @@ const api: IpcApi = {
       const listener = (_evt: unknown, payload: unknown) => cb(payload as ShellOutputEvent);
       ipcRenderer.on(IPC_CHANNELS.mshellOutputEvent, listener);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.mshellOutputEvent, listener);
+    },
+  },
+
+  live: {
+    start: (input) => call(IPC_CHANNELS.liveStart, input),
+    stop: (input) => call(IPC_CHANNELS.liveStop, input),
+    onEvent: (cb) => {
+      const listener = (_evt: unknown, payload: unknown) => cb(payload as LiveBatch);
+      ipcRenderer.on(IPC_CHANNELS.liveEvent, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.liveEvent, listener);
     },
   },
 

@@ -52,6 +52,7 @@ const WRITE_CHANNELS = new Set<string>([
 ]);
 
 const READ_CHANNELS = new Set<string>([
+  IPC_CHANNELS.liveStart,
   IPC_CHANNELS.connTest,
   IPC_CHANNELS.mongoConnect,
   IPC_CHANNELS.mongoDisconnect,
@@ -219,6 +220,8 @@ const NON_MONGO_CHANNELS = new Set<string>([
   IPC_CHANNELS.mshellStop,
   IPC_CHANNELS.mshellList,
   IPC_CHANNELS.mshellOutputEvent,
+  IPC_CHANNELS.liveStop,
+  IPC_CHANNELS.liveEvent,
   IPC_CHANNELS.scriptCancel,
   IPC_CHANNELS.tabsList,
   IPC_CHANNELS.tabsOpenCollection,

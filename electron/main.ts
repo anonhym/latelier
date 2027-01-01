@@ -72,6 +72,8 @@ import { registerRecentChannels } from './ipc/handlers/recent.ts';
 import { registerAggChannels } from './ipc/handlers/agg.ts';
 import { registerDocsChannels } from './ipc/handlers/docs.ts';
 import { registerMshellChannels, makeMshellEmitter } from './ipc/handlers/mshell.ts';
+import { registerLiveChannels, makeLiveEmitter } from './ipc/handlers/live.ts';
+import { LiveTailService } from './services/LiveTailService.ts';
 import { ShellService } from './services/ShellService.ts';
 import { registerScriptChannels } from './ipc/handlers/script.ts';
 import { ScriptService } from './services/ScriptService.ts';
@@ -231,6 +233,7 @@ let vault: SecretsVault | null = null;
 let pool: MongoPool | null = null;
 let docSvc: DocumentService | null = null;
 let mshellSvc: ShellService | null = null;
+let liveSvc: LiveTailService | null = null;
 let scriptSvc: ScriptService | null = null;
 let aggSvc: AggregationService | null = null;
 let importSvc: ImportService | null = null;
@@ -530,7 +533,10 @@ function createWindow(): void {
   // own route changes are hash navigations, which are same-document and keep
   // their reports.
   win.webContents.on('did-start-navigation', (details) => {
-    if (details.isMainFrame && !details.isSameDocument) clearUnsavedWork();
+    if (!details.isMainFrame || details.isSameDocument) return;
+    clearUnsavedWork();
+    // The feeds went with the page (W21 §1).
+    void liveSvc?.stopAll();
   });
   resetGateOnFreshPage(win.webContents, rendererLogGate);
   win.webContents.on('render-process-gone', (_evt, details) => {
@@ -649,6 +655,7 @@ function beginShutdown(): void {
       ['persist bounds', persistBoundsNow],
       ['dispose documents', () => docSvc?.dispose()],
       ['dispose shells', () => mshellSvc?.disposeAll()],
+      ['stop live tails', () => liveSvc?.stopAll()],
       ['cancel scripts', () => scriptSvc?.cancelAll()],
       ['disconnect pool', () => pool?.disconnectAll()],
       // The writes the disconnect just cut off answer in a moment, and may have
@@ -1204,6 +1211,9 @@ app.whenReady().then(() => {
     log,
   });
   registerMshellChannels(router, mshellSvc);
+
+  liveSvc = new LiveTailService({ pool, emit: makeLiveEmitter(() => win?.webContents ?? null), log });
+  registerLiveChannels(router, liveSvc);
 
   scriptSvc = new ScriptService({
     pool,

@@ -6,6 +6,7 @@
 import type {
   AggregationTabState,
   CollectionTabState,
+  LiveTabState,
   SchemaTabState,
   ScriptTabState,
   ServerTabState,
@@ -57,6 +58,8 @@ export const SCHEMA_SAMPLE_MAX = 200;
 export const DEFAULT_SCHEMA_TAB_STATE: SchemaTabState = deepFreeze({
   sampleSize: 100,
 });
+
+export const DEFAULT_LIVE_TAB_STATE: LiveTabState = deepFreeze({ filter: '', hidden: [] });
 
 export const DEFAULT_SERVER_TAB_STATE: ServerTabState = deepFreeze({ section: 'overview' });
 

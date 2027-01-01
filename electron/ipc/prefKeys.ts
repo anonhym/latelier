@@ -74,6 +74,8 @@ const SET_SCHEMAS = new Map<string, z.ZodType>([
   ],
   ['ui.workspace.defaultPageSize', finite],
   [QUERY_TIME_LIMIT_KEY, queryTimeLimitSchema],
+  // How many changes a Live feed keeps (W21 §2.2); an absent key reads as 1,000.
+  ['ui.live.maxChanges', z.literal([200, 1000, 5000])],
   ['ui.workspace.defaultView', z.enum(['Table', 'Tree', 'JSON'])],
   ['ui.workspace.copyFormat', z.enum(['readable', 'canonical', 'mongosh'])],
   ['ui.editor.fontSize', z.number().int().min(10).max(20)],

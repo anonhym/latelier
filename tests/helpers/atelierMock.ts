@@ -331,6 +331,11 @@ export function installAtelierMock(overrides: Deep<IpcApi> = {}): IpcApi {
       list: async () => [],
       onOutput: () => () => {},
     },
+    live: {
+      start: unused('live.start') as IpcApi['live']['start'],
+      stop: async () => undefined,
+      onEvent: () => () => {},
+    },
     script: {
       run: unused('script.run') as IpcApi['script']['run'],
       cancel: async () => undefined,
@@ -370,6 +375,7 @@ export function installAtelierMock(overrides: Deep<IpcApi> = {}): IpcApi {
     rowSummary: { ...base.rowSummary, ...(overrides.rowSummary ?? {}) } as IpcApi['rowSummary'],
     tabs:   { ...base.tabs,   ...(overrides.tabs   ?? {}) } as IpcApi['tabs'],
     mshell: { ...base.mshell, ...(overrides.mshell ?? {}) } as IpcApi['mshell'],
+    live:   { ...base.live,   ...(overrides.live   ?? {}) } as IpcApi['live'],
     script: { ...base.script, ...(overrides.script ?? {}) } as IpcApi['script'],
   };
 
@@ -764,6 +770,11 @@ function makePermissiveStub(): IpcApi {
       list: async () => [],
       onOutput: () => noopFn,
     },
+    live: {
+      start: async () => undefined,
+      stop: async () => undefined,
+      onEvent: () => noopFn,
+    },
     script: {
       run: noopAsync as IpcApi['script']['run'],
       cancel: async () => undefined,
@@ -790,6 +801,7 @@ const SERVER_CHANNELS: Record<string, readonly string[] | '*'> = {
   data: '*',
   agg: '*',
   mshell: '*',
+  live: '*',
   script: '*',
   conn: ['test'],
   refs: ['resolve', 'autodetect'],

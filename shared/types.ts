@@ -343,7 +343,7 @@ export interface ImportCommitResult {
 // ─── Workspace tabs (W01) ───────────────────────────────────────────────────
 
 /** Sub-views shown inside a collection tab. */
-export type CollectionView = 'documents' | 'aggregation' | 'structure';
+export type CollectionView = 'documents' | 'aggregation' | 'structure' | 'live';
 
 export type ResultViewMode = 'Tree' | 'JSON' | 'Table';
 export type BuilderTab = 'Builder' | 'Saved' | 'Recent';
@@ -978,6 +978,8 @@ export interface CollectionTabState {
   aggregation?: AggregationTabState;
   /** Schema sub-view state. Lazily populated when the user opens it. */
   schema?: SchemaTabState;
+  /** Live sub-view choices (W21 §2). The feed itself is never persisted. */
+  live?: LiveTabState;
 }
 
 /**
@@ -1919,6 +1921,62 @@ export interface ShellOutputEvent {
   exitCode?: number | null;
   /** Present only when kind === 'exit' and the process was signalled. */
   signal?: string | null;
+}
+
+// ─── Live tail (W21) ─────────────────────────────────────────────────────────
+
+export type LiveOp = 'insert' | 'update' | 'replace' | 'delete';
+
+export interface LiveTabState {
+  /** The filter box's text, in Shell Syntax. Blank is no filter. */
+  filter: string;
+  /** Kinds the feed leaves out. */
+  hidden: LiveOp[];
+}
+
+export interface LiveChange {
+  /** 1, 2, 3… within its stream. */
+  seq: number;
+  op: LiveOp;
+  /** The server's wall clock (MongoDB 6.0 and later), else when main received it. ISO-8601. */
+  at: string;
+  /** Canonical EJSON of `documentKey._id`. */
+  idJson: string;
+  /** Canonical EJSON. Absent on a delete, when the document was gone before the lookup, and when `tooLarge`. */
+  documentJson?: string;
+  /** Update only. Canonical EJSON object: dotted path to new value. */
+  setJson?: string;
+  /** Update only. */
+  removed?: string[];
+  /** Update only: arrays cut short, as the server reports them. */
+  truncated?: { field: string; newSize: number }[];
+  /** Over the per-change limit, so its document and values were left out. */
+  tooLarge?: true;
+}
+
+export interface LiveStartInput {
+  /** Renderer-generated UUID, so a batch or a Stop that crosses the answer still finds its feed. */
+  streamId: string;
+  connectionId: string;
+  dbName: string;
+  collection: string;
+  /** Canonical EJSON query document on the changed document; blank or `{}` is none. */
+  filter: string;
+}
+
+export interface LiveEnd {
+  reason: 'disconnected' | 'dropped' | 'renamed' | 'error';
+  message?: string;
+}
+
+/** One batch of a stream's changes, pushed at most every 100 ms. */
+export interface LiveBatch {
+  streamId: string;
+  changes: LiveChange[];
+  /** Changes dropped since the last batch because they came faster than they can be shown. */
+  skipped: number;
+  /** In the last batch of a stream the user did not stop. */
+  end?: LiveEnd;
 }
 
 /**

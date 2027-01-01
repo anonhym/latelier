@@ -510,6 +510,16 @@ export class MongoPool extends EventEmitter {
     }
   }
 
+  /**
+   * The client one live tail reads through (W21 §1), closed with it. An open
+   * change stream holds a connection for as long as it runs, which a small
+   * pool of the user's own could not spare. It is silent between changes, so
+   * it has no socket timeout either.
+   */
+  async openStreamClient(id: string, signal: AbortSignal): Promise<MongoClient> {
+    return this.openOwnClient(id, 1, 'live tail client', signal, { socketTimeoutMS: 0 });
+  }
+
   private async openOwnClient(
     id: string,
     maxPoolSize: number,

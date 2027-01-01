@@ -552,7 +552,7 @@ function parseState<T>(raw: string): Partial<T> {
  * tab stuck on a view the renderer no longer knows how to render.
  */
 function normalizeActiveView(raw: unknown): CollectionView {
-  if (raw === 'aggregation' || raw === 'structure') return raw;
+  if (raw === 'aggregation' || raw === 'structure' || raw === 'live') return raw;
   if (raw === 'schema') return 'structure';
   return 'documents';
 }
