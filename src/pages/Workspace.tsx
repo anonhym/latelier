@@ -34,7 +34,8 @@ import { useQueryRunner } from './Workspace/useQueryRunner';
 import { recordFilterStep } from './Workspace/filterStep';
 import { parsePastedObjectId } from '../commands/pastedId';
 import type { RunnerTarget } from './Workspace/useQueryRunner';
-import { forgetUndo, registerCollectionRerun, registerTabRetarget, type UndoTarget } from './Workspace/undoStore';
+import { forgetUndo, registerCollectionRerun, registerTabRetarget, rerunCollection, type UndoTarget } from './Workspace/undoStore';
+import { notifyCollectionChanged } from '../state/collectionChanges';
 import { useWorkspacePanelPrefs } from './Workspace/useWorkspacePanelPrefs';
 import { useNavigatorData, useNavigatorStatusSync } from './Workspace/useNavigatorData';
 import { ownGet } from '../utils/ownProperty';
@@ -1391,6 +1392,9 @@ function WorkspaceInner() {
         // A dropped sample database leaves these behind for the same names.
         forgetUndo({ connectionId, dbName: SAMPLE_DB, collection });
         invalidateSampleSchemaCache(connectionId, SAMPLE_DB, collection);
+        // A tab kept open from before the database was dropped shows what it holds now.
+        notifyCollectionChanged({ connectionId, dbName: SAMPLE_DB, collection });
+        rerunCollection({ connectionId, dbName: SAMPLE_DB, collection });
       }
       void showDatabase(connectionId, SAMPLE_DB);
     },

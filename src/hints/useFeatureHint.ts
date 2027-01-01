@@ -54,6 +54,9 @@ export function useFeatureHint(
     }
   }, [requested, cancelRequest, id]);
 
+  // So is one whose screen goes away: the provider outlives it.
+  React.useEffect(() => () => cancelRequest(id), [cancelRequest, id]);
+
   const visible = requested || (eligible && settled && visibleId === id);
   const dismiss = React.useCallback(() => hintsDismiss(id), [hintsDismiss, id]);
 

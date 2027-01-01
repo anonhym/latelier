@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '../helpers/rend
 import Workspace from '../../src/pages/Workspace';
 import { CommandPaletteRoot, usePaletteApi, _resetPaletteStoreForTests } from '../../src/commands/CommandPalette';
 import { PaletteContextProvider } from '../../src/commands/PaletteContext';
+import { onCollectionChanged } from '../../src/state/collectionChanges';
 import { commandRegistry } from '../../src/commands/registry';
 import { collectionTabFixture, connectionFixture, installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
 import type { CollectionTab, ConnectionSummary, ImportReport } from '@shared/types';
@@ -28,6 +29,7 @@ function mount(
     tabs?: CollectionTab[];
     listDatabases?: () => Promise<never>;
     insertMany?: (input: { collection: string }) => Promise<never>;
+    find?: () => Promise<{ documents: never[]; durationMs: number; hasMore: boolean }>;
   } = {},
 ) {
   const dbs: Record<string, string[]> = structuredClone(opts.dbs ?? {});
@@ -69,6 +71,7 @@ function mount(
         (dbs[dbName] ?? []).map((name) => ({ name, type: 'collection', capped: false }))) as never,
     },
     doc: { insertMany: insertMany as never },
+    ...(opts.find ? { query: { find: opts.find, count: async () => ({ count: 0 }) } } : {}),
     collection: { create: create as never },
     app: { pickFile: async () => ({ path: '/tmp/people.json' }) },
     data: { import: importFile as never },
@@ -238,6 +241,22 @@ describe('the palette’s Add sample data… (W01 §14.7.1, #38)', () => {
 
     await waitFor(() => expect(insertMany).toHaveBeenCalledTimes(3));
     expect(await screen.findByTestId('nav-coll-latelier_sample-orders')).toBeTruthy();
+  });
+
+  it('refreshes a tab left open on a sample collection that was dropped', async () => {
+    const findDocs = vi.fn(async () => ({ documents: [], durationMs: 1, hasMore: false }));
+    const stale = collectionTabFixture({ id: 't1', connectionId: 'c1', dbName: 'latelier_sample', collection: 'orders', isActive: true });
+    mount({ dbs: { shop: ['orders'] }, tabs: [stale], find: findDocs });
+    await waitFor(() => expect(findDocs).toHaveBeenCalledTimes(1));
+    const changed: string[] = [];
+    const stop = onCollectionChanged((c) => changed.push(`${c.connectionId} ${c.dbName}.${c.collection}`));
+
+    fireEvent.click((await find())!);
+    await userEvent.click(within(await dialog()).getByRole('button', { name: 'Add sample data' }));
+
+    await waitFor(() => expect(findDocs).toHaveBeenCalledTimes(2));
+    stop();
+    expect(changed).toEqual(['c1 latelier_sample.customers', 'c1 latelier_sample.products', 'c1 latelier_sample.orders']);
   });
 
   it('is greyed, with the reason, once the database exists', async () => {

@@ -58,20 +58,20 @@ function mount(opts: {
       set: set as never,
     },
   });
-  const tree = (available?: boolean) => (
+  const tree = (available?: boolean, probe = true) => (
     <MantineProvider>
       <HintsProvider>
         <FirstStepsProvider>
           <FirstStepsSection onStep={opts.onStep ?? (() => null)} />
           <Controls />
-          <Probe id="run.execute" available={available} />
+          {probe && <Probe id="run.execute" available={available} />}
           <Probe id="tabs.pin" />
         </FirstStepsProvider>
       </HintsProvider>
     </MantineProvider>
   );
   const view = render(tree(opts.available));
-  return { store, set, setAvailable: (a: boolean) => view.rerender(tree(a)) };
+  return { store, set, setAvailable: (a: boolean) => view.rerender(tree(a)), setProbe: (on: boolean) => view.rerender(tree(undefined, on)) };
 }
 
 const list = () => screen.findByRole('region', { name: 'First steps' });
@@ -195,6 +195,18 @@ describe('First steps and the hints it covers (#38)', () => {
     expect(screen.getByTestId('tabs.pin').textContent).toBe('shown');
     click('ask run.execute');
     expect(screen.getByTestId('run.execute').textContent).toBe('shown');
+  });
+
+  it('drops a request when the screen that shows it goes away', async () => {
+    const { setProbe } = mount();
+    await list();
+    await pastSettle();
+    click('ask run.execute');
+    expect(screen.getByTestId('tabs.pin').textContent).toBe('not shown');
+    setProbe(false);
+    expect(screen.getByTestId('tabs.pin').textContent).toBe('shown');
+    setProbe(true);
+    expect(screen.getByTestId('run.execute').textContent).toBe('not shown');
   });
 
   it('drops a request once its anchor leaves the screen', async () => {
