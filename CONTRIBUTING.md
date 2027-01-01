@@ -85,8 +85,8 @@ Two points worth calling out because they surprise people:
   not belong in your diff — file it, and link it as a blocker of the work that
   found it. The feature stays unfinished while a blocker is open. Only the
   maintainer can de-scope one, and only in writing.
-- **The `ipc-channel-auditor` agent is not in CI.** A gate that CI cannot run is
-  still owed; someone runs it by hand.
+- **`npm run test:mutation` is not in CI.** Neither is the `ipc-channel-auditor`
+  agent. A gate that CI does not run is still owed; someone runs it by hand.
 
 Tier is picked once, from the change as a whole. Docs-only — Markdown files and
 nothing else, `specs/` included — owes only the discovered-issues gate. A

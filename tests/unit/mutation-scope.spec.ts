@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error -- a plain Node script, with no type declarations
-import { combinedScore, importedPaths, selectModules, shardModules } from '../../scripts/mutation-scope.mjs';
+import { combinedScore, importedPaths, selectModules } from '../../scripts/mutation-scope.mjs';
 
 const config = { testRunner: 'vitest', mutate: ['src/a.ts', 'src/b.ts', 'electron/c.ts'] };
 
@@ -59,8 +59,8 @@ describe('selectModules', () => {
     expect(select([{ path: 'tests/component/x.spec.tsx', removed: 5 }, { path: 'tests/integration/x.spec.ts', removed: 5 }], { readSpec })).toEqual([]);
   });
 
-  it.each(['vitest.stryker.config.ts', 'scripts/run-mutation.mjs', 'scripts/mutation-scope.mjs'])('takes everything when %s changed', (path) => {
-    expect(select([{ path, removed: 0 }])).toEqual(config.mutate);
+  it('takes everything when the Vitest config of the mutation runs changed', () => {
+    expect(select([{ path: 'src/b.ts', removed: 0 }, { path: 'vitest.stryker.config.ts', removed: 0 }])).toEqual(config.mutate);
   });
 
   it('takes everything when a Stryker option other than the list changed', () => {
@@ -84,33 +84,6 @@ describe('importedPaths', () => {
     ].join('\n');
     const byName = (a: string, b: string) => a.localeCompare(b);
     expect([...(importedPaths('tests/unit/s.spec.ts', source) as Set<string>)].sort(byName)).toEqual(['electron/side', 'src/utils/x', 'src/y', 'src/z']);
-  });
-});
-
-describe('shardModules', () => {
-  const sizes: Record<string, number> = { a: 100, b: 60, c: 50, d: 5, e: 1 };
-  const modules = Object.keys(sizes);
-  const shard = (i: number, n: number) => shardModules(modules, i, n, (m: string) => sizes[m]) as string[];
-
-  it('puts every module in exactly one shard', () => {
-    const all = [1, 2, 3].flatMap((i) => shard(i, 3));
-    expect(all).toHaveLength(modules.length);
-    expect(new Set(all)).toEqual(new Set(modules));
-  });
-
-  it('balances by size, not by count', () => {
-    expect(shard(1, 2)).toEqual(['a', 'd', 'e']);
-    expect(shard(2, 2)).toEqual(['b', 'c']);
-  });
-
-  it('gives the same split whatever order the modules are listed in', () => {
-    const reversed = [...modules].reverse();
-    expect(shardModules(reversed, 1, 2, (m: string) => sizes[m])).toEqual(['a', 'd', 'e']);
-    expect(shardModules(['c', 'a', 'b'], 1, 1, () => 7)).toEqual(['a', 'b', 'c']);
-  });
-
-  it('leaves a shard empty when there are fewer modules than shards', () => {
-    expect(shard(6, 6)).toEqual([]);
   });
 });
 

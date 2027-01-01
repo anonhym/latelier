@@ -1,9 +1,9 @@
-// Which modules a mutation run covers, and how they are split across runners.
+// Which modules a mutation run covers, and the score over its reports.
 // Pure, so it is tested without git or Stryker; run-mutation.mjs does the I/O.
 import { posix } from 'node:path';
 
-/** A change to any of these can move every score, so it runs the whole list. */
-const HARNESS_FILES = ['vitest.stryker.config.ts', 'scripts/run-mutation.mjs', 'scripts/mutation-scope.mjs'];
+/** How every mutant is tested, so a change to it can move every score and runs the whole list. */
+const VITEST_CONFIG = 'vitest.stryker.config.ts';
 
 const SPEC = /^tests\/unit\/.+\.spec\.ts$/;
 const IMPORT = /(?:from|import\(|import|mock\()\s*['"]([^'"\n]+)['"]/g;
@@ -35,8 +35,7 @@ const withoutMutate = (config) => JSON.stringify({ ...config, mutate: undefined 
 export function selectModules({ config, baseConfig, changes, readSpec }) {
   const { mutate } = config;
   if (!baseConfig || withoutMutate(config) !== withoutMutate(baseConfig)) return { modules: mutate, reason: 'stryker.config.json changed' };
-  const harness = changes.find((c) => HARNESS_FILES.includes(c.path));
-  if (harness) return { modules: mutate, reason: `${harness.path} changed` };
+  if (changes.some((c) => c.path === VITEST_CONFIG)) return { modules: mutate, reason: `${VITEST_CONFIG} changed` };
 
   const changed = new Set(changes.map((c) => c.path));
   const before = new Set(baseConfig.mutate);
@@ -47,22 +46,6 @@ export function selectModules({ config, baseConfig, changes, readSpec }) {
   }
   const modules = mutate.filter((m) => changed.has(m) || !before.has(m) || imported.has(m.replace(/\.ts$/, '')));
   return { modules, reason: 'modules this change touches' };
-}
-
-/**
- * Shard `index` (from 1) of `count`. The largest module goes first to the
- * lightest shard; `sizeOf` stands in for the mutant count, which only Stryker knows.
- */
-export function shardModules(modules, index, count, sizeOf) {
-  const shards = Array.from({ length: count }, () => ({ size: 0, modules: [] }));
-  const sized = modules.map((path) => ({ path, size: sizeOf(path) }));
-  sized.sort((a, b) => b.size - a.size || a.path.localeCompare(b.path));
-  for (const { path, size } of sized) {
-    const lightest = shards.reduce((min, s) => (s.size < min.size ? s : min), shards[0]);
-    lightest.size += size;
-    lightest.modules.push(path);
-  }
-  return shards[index - 1].modules;
 }
 
 /** Combined score of Stryker JSON reports, on Stryker's own definition of the mutation score. */

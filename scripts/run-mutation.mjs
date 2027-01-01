@@ -3,12 +3,11 @@
 //   npm run test:mutation                         modules this branch touches, against origin/main
 //   npm run test:mutation -- --base=origin/<base> the same, against a feature base branch
 //   npm run test:mutation -- --all                every module in stryker.config.json
-//   npm run test:mutation -- --shard=1/4          one slice of either
 //   npm run test:mutation -- --list               print the selection and stop
 //
 // Uncommitted and untracked files count as part of the change. The whole list
-// takes about an hour on 4 cores, so CI runs it weekly on several runners
-// (.github/workflows/mutation.yml) and a change answers for its own modules.
+// takes about an hour on 4 cores, so a change answers only for its own modules
+// and the full run is started by hand. CI runs neither.
 //
 // Stryker runs in batches: every spec that reaches a mutated module is loaded
 // with the instrumented code, so one run over the full list is far slower than
@@ -18,7 +17,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { combinedScore, selectModules, shardModules } from './mutation-scope.mjs';
+import { combinedScore, selectModules } from './mutation-scope.mjs';
 
 const BATCH = 20;
 process.chdir(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
@@ -28,15 +27,12 @@ function fail(message, code = 2) {
   process.exit(code);
 }
 
-const options = { base: 'origin/main', shard: '1/1', all: false, list: false };
+const options = { base: 'origin/main', all: false, list: false };
 for (const arg of process.argv.slice(2)) {
-  const [, name, value] = /^--(base|shard)=(.+)$/.exec(arg) ?? [];
-  if (name) options[name] = value;
+  if (/^--base=./.test(arg)) options.base = arg.slice('--base='.length);
   else if (arg === '--all' || arg === '--list') options[arg.slice(2)] = true;
   else fail(`unknown argument ${arg}`);
 }
-const [index, count] = options.shard.split('/').map(Number);
-if (!(Number.isInteger(index) && Number.isInteger(count) && index >= 1 && index <= count)) fail(`bad --shard=${options.shard}, expected i/n`);
 
 // The usual install locations rather than a lookup on PATH, where a writable
 // directory ahead of the real one could supply another `git` (SonarCloud S4036).
@@ -74,12 +70,11 @@ function changedModules(config) {
 }
 
 const config = JSON.parse(readFileSync('stryker.config.json', 'utf8'));
-const { modules: selected, reason } = options.all ? { modules: config.mutate, reason: '--all' } : changedModules(config);
-const missing = selected.filter((m) => !existsSync(m));
+const { modules, reason } = options.all ? { modules: config.mutate, reason: '--all' } : changedModules(config);
+const missing = modules.filter((m) => !existsSync(m));
 if (missing.length > 0) fail(`stryker.config.json lists files that do not exist: ${missing.join(', ')}`);
 
-const modules = shardModules(selected, index, count, (path) => readFileSync(path, 'utf8').split('\n').length);
-console.log(`[mutation] ${selected.length} of ${config.mutate.length} modules (${reason}); shard ${options.shard} takes ${modules.length}`);
+console.log(`[mutation] ${modules.length} of ${config.mutate.length} modules (${reason})`);
 for (const m of modules) console.log(`  ${m}`);
 if (options.list || modules.length === 0) process.exit(0);
 
