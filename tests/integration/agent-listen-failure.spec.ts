@@ -32,19 +32,26 @@ describe('a failed listen is reported in the Agents state', () => {
     expect(h.states.at(-1)?.listenError).toBe(LISTEN_ERROR_ANSWERED);
   });
 
-  it.each([
-    ['EACCES', 0o000, 'permission was denied on the socket folder'],
-  ])('reports a probe that fails with %s by its code, not as another listener', async (_code, mode, reason) => {
+  /** Fails the next probe. Not with a `chmod` on the socket: root connects through any mode. */
+  const denyNextProbe = () =>
+    vi.spyOn(net, 'connect').mockImplementationOnce((() => {
+      const probe = new net.Socket();
+      process.nextTick(() => probe.emit('error', Object.assign(new Error('connect EACCES'), { code: 'EACCES' })));
+      return probe;
+    }) as typeof net.connect);
+
+  it('reports a probe that fails with EACCES by its code, not as another listener', async () => {
     h = createAgentHarness();
     const path = await h.enable();
     await h.disable();
     const other = net.createServer();
     others.push(other);
     await new Promise<void>((resolve) => other.listen(path, resolve));
-    fs.chmodSync(path, mode);
+    const probe = denyNextProbe();
     h.appState.set('agentAccess.enabled', true);
     await h.svc.settled();
-    expect(h.svc.getState().listenError).toBe(reason);
+    expect(probe).toHaveBeenCalledWith(path);
+    expect(h.svc.getState().listenError).toBe('permission was denied on the socket folder');
     expect(h.log.error).toHaveBeenCalledWith('agent', 'Agent server could not listen', { errCode: 'EACCES', errName: 'Error' });
   });
 
@@ -68,7 +75,7 @@ describe('a failed listen is reported in the Agents state', () => {
     h.appState.set('agentAccess.enabled', false);
     await h.svc.settled();
     fs.writeFileSync(file, `${path}\n`);
-    fs.chmodSync(path, 0o000);
+    denyNextProbe();
     h.appState.set('agentAccess.enabled', true);
     await h.svc.settled();
     expect(h.svc.getState().listenError).toBe('permission was denied on the socket folder');

@@ -445,33 +445,33 @@ describe('QueryService.exportToFile', () => {
     await seed(1);
     const file = outPath('readonly.jsonl');
     await fs.writeFile(file, 'keep me\n', 'utf8');
-    await fs.chmod(file, 0o444); // read-only — `fs.open(file, 'w')` itself must fail
+    // Not a read-only `chmod`: root writes through any mode.
+    const spy = vi.spyOn(fs, 'open').mockRejectedValueOnce(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }));
 
+    let caught: unknown;
     try {
-      let caught: unknown;
-      try {
-        await svc.exportToFile(
-          { connectionId: connId, dbName, collection: collName, filter: '{}', format: 'jsonl' },
-          file,
-        );
-      } catch (err) {
-        caught = err;
-      }
-      expect(caught).toBeInstanceOf(Error);
-      // A disk/permission failure is not a Mongo driver error — it must not
-      // come out labelled MONGO_ERROR, the code `classifyMongoOpError`
-      // stamps on an unrecognized error it hasn't already seen as an
-      // AppError.
-      expect((caught as { code?: string }).code).toBe('INTERNAL');
-      expect((caught as { code?: string }).code).not.toBe('MONGO_ERROR');
-
-      // Nothing was ever truncated or opened for this export, so the
-      // unrelated pre-existing content must survive — the catch path must
-      // not unlink a file it never actually opened.
-      expect(await fs.readFile(file, 'utf8')).toBe('keep me\n');
-    } finally {
-      await fs.chmod(file, 0o644); // restore so afterEach's rm can clean up
+      await svc.exportToFile(
+        { connectionId: connId, dbName, collection: collName, filter: '{}', format: 'jsonl' },
+        file,
+      );
+    } catch (err) {
+      caught = err;
     }
+    expect(spy).toHaveBeenCalledWith(file, 'w', 0o600);
+    spy.mockRestore();
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toMatch(/failed to open export file: EACCES/);
+    // A disk/permission failure is not a Mongo driver error — it must not
+    // come out labelled MONGO_ERROR, the code `classifyMongoOpError`
+    // stamps on an unrecognized error it hasn't already seen as an
+    // AppError.
+    expect((caught as { code?: string }).code).toBe('INTERNAL');
+    expect((caught as { code?: string }).code).not.toBe('MONGO_ERROR');
+
+    // Nothing was ever truncated or opened for this export, so the
+    // unrelated pre-existing content must survive — the catch path must
+    // not unlink a file it never actually opened.
+    expect(await fs.readFile(file, 'utf8')).toBe('keep me\n');
   });
 });
 
