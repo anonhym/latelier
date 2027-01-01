@@ -1,6 +1,7 @@
 import type { SchemaSampleEntry } from '@shared/types';
 import { isExactSentinel } from '../../utils/ejson';
 import { literalSegments } from './literalField';
+import { isSecretFieldPath } from '../../utils/secretFieldPath';
 
 /**
  * Walk a sample of EJSON-shaped documents and aggregate field paths and their
@@ -42,7 +43,8 @@ export function summarizeSchema(docs: unknown[]): SchemaSampleEntry[] {
     // A sum that overflows makes the average Infinity, which JSON persists as
     // null; a null `avg` would crash the row on restore, so there is no range.
     const avg = info.numSum / info.numCount;
-    if (info.numCount > 0 && Number.isFinite(avg)) {
+    // Min and max are values from single documents, so a secret-named path gets none.
+    if (info.numCount > 0 && Number.isFinite(avg) && !isSecretFieldPath(path)) {
       entry.numeric = { min: info.numMin, max: info.numMax, avg };
     }
     out.push(entry);
@@ -303,11 +305,11 @@ export function inferType(v: unknown): string {
   return t;
 }
 
-function isObject(v: unknown): v is Record<string, unknown> {
+export function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-function isEjsonWrapper(v: Record<string, unknown>): boolean {
+export function isEjsonWrapper(v: Record<string, unknown>): boolean {
   for (const k of Object.keys(v)) {
     if (k.startsWith('$')) return true;
   }

@@ -1,6 +1,6 @@
 # W16 — Structure: the collection's shape and access paths
 
-> **Status: Implemented.** §0–§15 shipped. §16 shipped, with the tab labelled "Schema & indexes": stat strip, sticky section pills, one Refresh, Sample/Resample, frequency bars, a schema row menu and the one-line validation state.
+> **Status: Implemented.** §0–§15 shipped. §16 shipped, with the tab labelled "Schema & indexes": stat strip, sticky section pills, one Refresh, Sample/Resample, frequency bars, a schema row menu and the one-line validation state. §17 shipped.
 
 ## Purpose
 
@@ -37,8 +37,6 @@ the user has to think to ask.
   distinct counts and numeric range (§14, Tier 6). Both are *sections poured
   into the container this spec builds*, not changes to it, and shipped after
   Tiers 1–4.
-- **Out**: sample values and value distributions in the schema section. §14.3
-  records why they stay out.
 - **Out**: composition-time index awareness — W15 §14.2. That is a different
   half of the same idea and the boundary is stated in §5, not left to whoever
   picks up second.
@@ -714,7 +712,7 @@ are specified but untracked") is what that failure looks like once it has aged:
 | --- | --- |
 | Collection stats header | shipped as a Structure section, §13 (not as a navigation change: a nav click still opens a tab on Documents) |
 | Schema depth — cardinality, numeric stats | shipped inside the schema section, §14 |
-| Schema sample values and value distributions | out of scope, §14.3 |
+| Schema sample values and value distributions | shipped as opened schema rows, §17 |
 | Validation rules | shipped as a Structure section, §15 |
 | Composition-time index marking | W15 §14.2; sequence after Tier 1 and reuse its collection-scoped list (§5) |
 | Suggesting an extension to an existing index | §4.4; no issue yet — file if it survives first use |
@@ -855,18 +853,16 @@ to infinity has no range at all, because the persisted JSON would turn it into
 both are numbers derived from the sample, like `frequency`.
 
 `numeric.min` and `numeric.max` are literal values of single documents, which
-makes them results in all but name. Main therefore drops `numeric` from an
-entry whose path is secret-named (`isSecretFieldPath`, the rule the log
-redactor and the recent-value recorder already share) before the tab is
-written to SQLite; the renderer, which cannot import that rule, keeps it in
-memory for the session. `distinct` is a count and is kept. A restored tab shows
-`—` in Range for such a field until the next sample.
+makes them results in all but name. A path that is secret-named
+(`isSecretFieldPath`, the rule the log redactor and the recent-value recorder
+share) therefore gets no `numeric` at all (§17.4), so Range shows `—`. Main
+still drops it before the tab is written to SQLite, which covers a tab saved by
+an earlier version. `distinct` is a count and is kept.
 
 ### 14.3 What stays out
 
-Sample values and value distributions ("top values") are out of scope. They
-would write user document values into SQLite with the tab, and the feature this
-tier answers asks only for cardinality and numeric range.
+This tier adds numbers only. Sample values and the most common ones are §17,
+which holds them in memory and writes nothing with the tab.
 
 The sample is the most recent documents blended with a random draw, each
 document counted once, so a small collection is sampled in full rather than
@@ -1081,3 +1077,65 @@ With no rules, the section is one line: `No validation rules` and an `Add rules`
 - **Component** (`structure-view`): one Refresh and what it reloads; `Sample` / `Resample`; the tiles, including a missing figure and a capped collection; pills, order and the marked pill; the frequency bar's width for 0, 50 and 100%; the row menu's two actions and their absence on a view; the index action disabled on a literal dotted name only; the one-line validation state.
 - **Component** (`collection-subtabs`, palette specs): the renamed tab and `Go to …` landing on the sections.
 - **E2E** (`w16-collscan-create-index`, `w02-views-validation`): updated to the new name; create an index from a schema row.
+
+---
+
+## 17. Values of a field
+
+> **Built.** Design approved 2026-12-31: a field's values show when its row is opened, not in a column, so no document value is on screen as the view opens and the table keeps its columns.
+
+### 17.1 What it shows
+
+- A field row in the Schema table opens in place, by its name button. Every row starts closed. The columns do not change.
+- **Most common**: up to five values, most frequent first, ties in sample order, each with a bar and its share. The share is of the field's sampled values, not of the Collection, and the heading says so. Below it, `N more values` when there are more.
+- **Samples**: up to five distinct values, each from a different document, leaving out the ones already under Most common.
+- Five distinct values or fewer: all are listed, and there is no Samples column.
+- Two or more values and none occurs twice: the panel reads `Every value is different` and shows only Samples.
+- Each value has **Filter by this value**, which opens Documents and adds `field = value` to the filter, running nothing, as `Filter by this field` does.
+
+### 17.2 How values are written
+
+| Value | Shown as |
+| --- | --- |
+| Scalars | Shell Syntax, so `1` and `"1"` differ; `null` counts as a value |
+| Date | in the time zone set in Settings |
+| Long text | the first 80 characters, `…`, and the full length; the filter uses the whole value. Any other value is cut at 120 characters |
+| Binary | type and size, never the bytes; a UUID is shown as one |
+| List of scalars | its elements, under `Most common elements`; `Distinct` stays `—` |
+| Object, or a list of objects | not openable: its fields have their own rows |
+| List inside a list | `[…]`, with no filter |
+| Date main refuses to read | shown, with no filter |
+
+The filter matches the exact value: a number's clause names its BSON type (`{ $eq, $type }`), since the server compares numbers across types; `null` is `{ $type: "null" }`, so a missing field does not match; a regular expression is compared with `$eq`. A field whose own name holds a dot is named through `$getField` ([W13](./W13-filter-tree-editor.md) §6b). `undefined`, and a value in or under a list with such a name, have no filter. A number held alone is asked for outside a list and one held in a list with `$elemMatch` (both, joined by `$or`, when the sample had both); one reached through a list of documents can still match across its elements when they mix number types.
+
+### 17.3 Where values live
+
+- In renderer memory only, computed from the sample the section already holds. No new query, no new channel.
+- `SchemaSampleEntry` gains no field, so nothing new reaches `workspace_tabs.state_json`. Which rows are open is not persisted.
+- Values are kept per tab across view and tab switches. They are dropped when the tab closes, its Connection disconnects or is lost, or a new sample replaces them.
+- A restored tab shows its table as before. An opened row reads `Values are not saved with the tab.` with Resample.
+- Agents see no change: `collection_schema` returns no values.
+- Filter by this value is the one way a sampled value leaves memory: it becomes part of the filter text, which is saved with the tab like any filter.
+
+### 17.4 Secret-named paths
+
+- A path `isSecretFieldPath` matches shows `Values are hidden because this field is named like a secret.` Its values are never computed, so they cannot reach the filter action. A secret name anywhere in the path hides everything below it, and a value that itself holds a secret name (Code with a scope) is left out. Range (§14) is not computed for such a path either.
+- The rule matches whole names (`password`, `token`, `apiKey`…), not parts: `apiToken` or `userPassword` is not matched, here or in the logs.
+
+### 17.5 Acceptance criteria
+
+- A row opens and closes by mouse and keyboard and shows what §17.1 states for 1, 5, 6 and all-different values.
+- A secret-named path, and any path under one, never renders a value.
+- After opening rows, the persisted tab state is the same as without this section.
+- Opening a row sends no request.
+- A restored tab offers Resample instead of values.
+- Filter by this value matches documents that hold that exact value, type included, and a long text by its whole value.
+
+### 17.6 Test cases
+
+- **Unit** (`schema-values`, `schema-value-store`): counts, ties, cut lengths, each row of §17.2, secret paths at every depth, and when values are dropped.
+- **Property**: no output for any generated document has a value under a secret-named path.
+- **Component** (`schema-values`): open and close, the states of §17.1, restored tab, filter action, and no value in a tab patch.
+- **Integration** (`schema-value-filter`): each value's filter against a server.
+- **E2E** (`w16-schema-values`): open a field, filter by a value, see the matching documents.
+

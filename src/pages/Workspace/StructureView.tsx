@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button } from '@mantine/core';
-import type { SchemaTabState } from '@shared/types';
+import type { FilterNode, SchemaTabState } from '@shared/types';
 import { themeVars } from '../../theme/themeVars';
 import { I } from '../../icons';
 import { SubmitButton } from '../../components/SubmitButton';
@@ -11,11 +11,12 @@ import { ValidationSection } from './ValidationSection';
 import { useCollectionDetails } from './useCollectionDetails';
 
 interface Props {
+  tabId: string;
   connectionId: string;
   dbName: string;
   collection: string;
   state: SchemaTabState;
-  onPatch: (patch: Partial<SchemaTabState>) => void;
+  onPatch: (patch: Partial<SchemaTabState>, tabId?: string) => void;
   /** See `IndexCreateRequest` — threaded straight through to `IndexesTab`. */
   initialCreate?: IndexCreateRequest | null;
   onInitialCreateConsumed?: () => void;
@@ -23,6 +24,8 @@ interface Props {
   onChanged?: () => void;
   /** Schema row menu: adds the field to the Documents filter. Omitted: no such item. */
   onFilterField?: (path: string, segmentations?: string[][]) => void;
+  /** An opened schema row's Filter by this value. Omitted: no such button. */
+  onFilterValue?: (node: FilterNode) => void;
   /** A Read-Only Connection: the schema row menu offers no index creation. */
   readOnly?: boolean;
 }
@@ -68,6 +71,7 @@ function jumpTo(root: ParentNode, key: SectionKey) {
  * indexes and the validation rules; sampling the schema stays its own button.
  */
 export function StructureView({
+  tabId,
   connectionId,
   dbName,
   collection,
@@ -77,6 +81,7 @@ export function StructureView({
   onInitialCreateConsumed,
   onChanged,
   onFilterField,
+  onFilterValue,
   readOnly,
 }: Props) {
   const T = themeVars;
@@ -201,12 +206,14 @@ export function StructureView({
             }}
           />
           <SchemaView
+            tabId={tabId}
             connectionId={connectionId}
             dbName={dbName}
             collection={collection}
             state={state}
             onPatch={onPatch}
             onFilterField={onFilterField}
+            onFilterValue={onFilterValue}
             onCreateIndex={
               isView || readOnly
                 ? undefined

@@ -183,6 +183,8 @@
     "src/utils/secretFieldPath.ts",
     "src/features/fieldSuggestions/placement.ts",
     "src/pages/Workspace/schemaSummary.ts",
+    "src/pages/Workspace/schemaValues.ts",
+    "src/pages/Workspace/schemaValueStore.ts",
     "src/utils/humanBytes.ts",
     "src/commands/rank.ts",
     "src/commands/layout.ts",
