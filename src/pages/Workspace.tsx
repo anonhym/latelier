@@ -34,7 +34,7 @@ import { useQueryRunner } from './Workspace/useQueryRunner';
 import { recordFilterStep } from './Workspace/filterStep';
 import { parsePastedObjectId } from '../commands/pastedId';
 import type { RunnerTarget } from './Workspace/useQueryRunner';
-import { forgetUndo, registerCollectionRerun, type UndoTarget } from './Workspace/undoStore';
+import { forgetUndo, registerCollectionRerun, registerTabRetarget, type UndoTarget } from './Workspace/undoStore';
 import { useWorkspacePanelPrefs } from './Workspace/useWorkspacePanelPrefs';
 import { useNavigatorData, useNavigatorStatusSync } from './Workspace/useNavigatorData';
 import { ownGet } from '../utils/ownProperty';
@@ -796,6 +796,16 @@ function WorkspaceInner() {
         for (const t of resolveNamespaceTargets(ns)) void run(undefined, t);
       }),
     [resolveNamespaceTargets, run],
+  );
+  React.useEffect(
+    () =>
+      registerTabRetarget(async (from, newCollection) => {
+        // Read before the move: `tabsRef` follows it only after a render.
+        const moved = resolveNamespaceTargets(from);
+        await tabsRef.current.retargetCollection({ ...from, newCollection });
+        for (const t of moved) void run(undefined, { ...t, collection: newCollection });
+      }),
+    [resolveNamespaceTargets, run, tabsRef],
   );
   const activeIsView =
     activeCollection !== null &&
