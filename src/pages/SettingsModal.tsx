@@ -43,6 +43,7 @@ import { QUERY_TIME_LIMIT_OPTIONS } from './Workspace/queryCaps';
 import { loadBuilderPrefs, setBuilderPref, useBuilderPrefs, type BuilderPrefs } from '../state/builderPrefs';
 
 const RESTORE_TABS_KEY = 'ui.workspace.restoreTabs';
+const CONNECT_ON_LAUNCH_KEY = 'ui.workspace.connectOnLaunch';
 const CONFIRM_DESTRUCTIVE_KEY = CONFIRM_DESTRUCTIVE_PREF_KEY;
 
 const THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
@@ -192,6 +193,22 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
     };
   }, []);
 
+  // Unset means connect, so the switch starts on (X16 §4.7).
+  const [connectOnLaunch, setConnectOnLaunch] = React.useState(true);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    api.prefs
+      .get<boolean>(CONNECT_ON_LAUNCH_KEY)
+      .then((v) => {
+        if (!cancelled) setConnectOnLaunch(v !== false);
+      })
+      .catch((err) => notify.error(getErrorMessage(err, 'Failed to read the connect on launch setting.')));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Unset means confirm, so the switch starts on (W12 §8.4).
   const [confirmDestructive, setConfirmDestructive] = React.useState(true);
 
@@ -295,6 +312,16 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
     } catch (err) {
       setRestoreTabs(!next);
       notify.error(getErrorMessage(err, 'Failed to save the tab restore setting.'));
+    }
+  };
+
+  const handleConnectOnLaunch = async (next: boolean) => {
+    setConnectOnLaunch(next);
+    try {
+      await api.prefs.set(CONNECT_ON_LAUNCH_KEY, next);
+    } catch (err) {
+      setConnectOnLaunch(!next);
+      notify.error(getErrorMessage(err, 'Failed to save the connect on launch setting.'));
     }
   };
 
@@ -642,6 +669,24 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
                 aria-describedby="restore-tabs-description"
                 checked={restoreTabs}
                 onChange={(e) => void handleRestoreTabs(e.currentTarget.checked)}
+              />
+            </Group>
+
+            <Group justify="space-between" align="flex-start" wrap="nowrap">
+              <Stack gap="var(--atelier-gap-xs)" style={{ flex: 1 }}>
+                <Text size="sm" fw={600}>
+                  Connect on launch
+                </Text>
+                <Text id="connect-on-launch-description" size="xs" c="dimmed">
+                  Connects the tab in front when the app starts. When off, your tabs come back
+                  without connecting.
+                </Text>
+              </Stack>
+              <Switch
+                aria-label="Connect on launch"
+                aria-describedby="connect-on-launch-description"
+                checked={connectOnLaunch}
+                onChange={(e) => void handleConnectOnLaunch(e.currentTarget.checked)}
               />
             </Group>
 

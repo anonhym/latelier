@@ -31,6 +31,7 @@ const ROUND_TRIPS: Array<[string, unknown]> = [
   ['ui.workspace.sidebarCollapsed', true],
   ['ui.workspace.builderCollapsed', false],
   ['ui.workspace.restoreTabs', false],
+  ['ui.workspace.connectOnLaunch', false],
   ['ui.aggregation.formatOnRun', true],
   ['ui.scripts.confirmDestructive', false],
   ['ui.workspace.documentEditorSize', { width: 600, height: 400 }],

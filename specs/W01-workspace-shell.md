@@ -387,7 +387,8 @@ Test cases:
 ### 14.10 Restore and focus
 
 - After a launch restore, when the Focused Tab is a collection tab on Documents, its Connection is connected and its query can run, it runs once, whatever its filter. Other tabs stay lazy. A tab holding an Agent's query the user has not run (X30 §5.2), or opened by a link or an Agent surface and not run since (X32 §6), stays unrun.
-- After that run, focus rests in that tab's filter editor rather than on `<body>`.
+- After that run, focus rests in that tab's filter editor rather than on `<body>`. When the Connection pane stands in for the Filter Bar while the Connection opens, the focus waits for the Filter Bar, and is dropped if the user has moved to another tab or view (#1173).
+- With "Connect on launch" off (X16 §4.7), that tab runs when the user connects.
 - After a Connection is opened from the palette with no tab in front, focus moves to that Connection's root in the navigator.
 
 ### 14.11 Keyboard

@@ -220,6 +220,87 @@ describe('Workspace — auto-run on open', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('query-bar-input')));
   });
 
+  // #1173 — the tabs can land before the Connections: the default query then
+  // runs at once, and the Connection pane stands in for the Filter Bar until
+  // the connect lands. `listed` releases the list; `status` is the pool's event.
+  function mountBeforeConnections(opts: { connectOnLaunch?: boolean } = {}) {
+    let listed: (conns: unknown[]) => void = () => {};
+    const listeners = new Set<(runtime: { id: string; status: string }) => void>();
+    const findSpy = vi.fn<IpcApi['query']['find']>(async () => ({ documents: [], durationMs: 0, hasMore: false }));
+    const connectSpy = vi.fn(async (id: string) => ({ id, status: 'connecting' }));
+    installAtelierMock({
+      tabs: {
+        list: async () => [
+          makeCollectionTab(),
+          makeCollectionTab({ id: 't2', collection: 'orders', isActive: false, position: 1 }),
+        ],
+        setActive: async (id) => ({ id }),
+        update: async () => makeCollectionTab(),
+      },
+      conn: { list: (() => new Promise((res) => { listed = res; })) as unknown as IpcApi['conn']['list'] },
+      mongo: {
+        connect: connectSpy as unknown as IpcApi['mongo']['connect'],
+        onStatus: ((cb: (runtime: { id: string; status: string }) => void) => { listeners.add(cb); return () => listeners.delete(cb); }) as unknown as IpcApi['mongo']['onStatus'],
+      },
+      prefs: {
+        get: (async (key: string) =>
+          key === 'ui.workspace.connectOnLaunch' ? (opts.connectOnLaunch ?? null) : null) as never,
+      },
+      query: { find: findSpy, count: async () => ({ count: 0 }) },
+    });
+    const view = mountWorkspace();
+    return {
+      ...view,
+      findSpy,
+      connectSpy,
+      list: () => act(async () => listed([{ ...connections[0]!, status: 'unknown' }])),
+      connected: () => act(async () => listeners.forEach((cb) => cb({ id: 'c1', status: 'connected' }))),
+    };
+  }
+
+  it('AC4: the focus waits for a Filter Bar that the Connection pane is standing in for', async () => {
+    const { findSpy, list, connected } = mountBeforeConnections();
+    await waitFor(() => expect(findSpy).toHaveBeenCalledTimes(1));
+    await list();
+    expect(screen.queryByTestId('query-bar-input')).toBeNull();
+
+    await connected();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('query-bar-input')));
+  });
+
+  it('AC4: that focus is dropped once the user is on another tab', async () => {
+    const { findSpy, list, connected, container } = mountBeforeConnections();
+    await waitFor(() => expect(findSpy).toHaveBeenCalledTimes(1));
+    await list();
+    fireEvent.click(container.querySelector('[data-tab-id="t2"]') as Element);
+    await settle();
+
+    await connected();
+    await screen.findByTestId('query-bar-input');
+    await settle();
+    expect(document.activeElement).not.toBe(screen.getByTestId('query-bar-input'));
+  });
+
+  // X16 §4.7 — "Connect on launch" off (#901).
+  it('with "Connect on launch" off, nothing connects or runs until the user connects', async () => {
+    const { findSpy, connectSpy, list, connected } = mountBeforeConnections({ connectOnLaunch: false });
+    await settle();
+    await list();
+    await settle();
+    expect(connectSpy).not.toHaveBeenCalled();
+    expect(findSpy).not.toHaveBeenCalled();
+
+    await connected();
+    await waitFor(() => expect(findSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it('with "Connect on launch" unset, the tab in front connects', async () => {
+    const { connectSpy, list } = mountBeforeConnections();
+    await settle();
+    await list();
+    await waitFor(() => expect(connectSpy).toHaveBeenCalledWith('c1'));
+  });
+
   it('AC4: a restored query that cannot run does not run, and says it has not', async () => {
     const { findSpy, container } = mountRestored([makeCollectionTab({ state: customState('{"status":') })]);
 

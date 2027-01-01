@@ -158,6 +158,7 @@ function WorkspaceInner() {
   useNavigatorStatusSync(navigatorData, onNavigatorReconnect);
   const {
     prefsReady,
+    connectOnLaunch,
     leftWidth,
     innerHSplit,
     onePanelOnly,
@@ -542,7 +543,8 @@ function WorkspaceInner() {
   // than on <body>. `undefined` until the restore has landed, then that tab's
   // id until it has run; every other tab stays lazy.
   const restoredTabRef = React.useRef<string | null | undefined>(undefined);
-  const focusFilterRef = React.useRef(false);
+  // The tab whose filter is still owed that focus.
+  const focusFilterRef = React.useRef<string | null>(null);
   // Opens that must run nothing (a link, an Agent surface) still waiting for main. Leaving the Agents tab
   // puts the stored tab in front at once, before the open can mark it, so no tab runs by itself meanwhile.
   const unrunOpensRef = React.useRef(0);
@@ -565,6 +567,10 @@ function WorkspaceInner() {
       if (restoredTabRef.current === activeCollection.id) restoredTabRef.current = null;
       return;
     }
+    // With "Connect on launch" off, the run must not open the Connection by
+    // itself: a read on one the list has not named yet would connect it.
+    const held = restoredTabRef.current === activeCollection.id && (!prefsReady || !connectOnLaunch);
+    if (held && focusedConnection?.status !== 'connected') return;
     // A restored query is the user's own, so it runs only against a
     // Connection known to be connected and only when it can run as written.
     const restored =
@@ -576,17 +582,23 @@ function WorkspaceInner() {
     if (isKnownNotConnected(focusedConnection)) return;
     if (restoredTabRef.current === activeCollection.id) {
       restoredTabRef.current = null;
-      focusFilterRef.current = true;
+      focusFilterRef.current = activeCollection.id;
     }
     void queryRunner.run();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tabs.loading, activeCollection?.id, activeView, queryRunner.run, focusedConnection, unrunOpenFailures]);
+  }, [tabs.loading, activeCollection?.id, activeView, queryRunner.run, focusedConnection, unrunOpenFailures, prefsReady, connectOnLaunch]);
   // After the run above, once the Filter Bar is on screen. Only from <body>:
-  // a dialog or a field the user already reached keeps the focus.
+  // a dialog or a field the user already reached keeps the focus. The run can
+  // start before the Connections have loaded, and the Connection pane then
+  // stands in for the Filter Bar until the connect lands, so the focus stays
+  // owed until the filter is there (#1173), or the user has gone elsewhere.
   React.useEffect(() => {
-    if (!focusFilterRef.current || initialLoadPending) return;
-    focusFilterRef.current = false;
-    if (document.activeElement === document.body) document.getElementById('query-bar-filter')?.focus();
+    if (focusFilterRef.current === null || initialLoadPending) return;
+    const stillThere = focusFilterRef.current === activeCollection?.id && activeView === 'documents';
+    const filter = stillThere ? document.getElementById('query-bar-filter') : null;
+    if (stillThere && !filter) return;
+    focusFilterRef.current = null;
+    if (document.activeElement === document.body) filter?.focus();
   }, [initialLoadPending, tabs.loading, activeCollection?.id, activeView, focusedConnection]);
 
   // Refs let palette-command perform() closures see fresh values without
@@ -1761,15 +1773,16 @@ function WorkspaceInner() {
   // Only the Focused Tab's own Connection auto-connects on launch; every
   // other Connection with tabs stays Dormant, keeping launch fast. Fires at
   // most once, guarded on isConnectionActive so an already-connecting/-connected one isn't re-kicked.
+  // "Connect on launch" off leaves it Dormant too, behind its pane's Connect button (#901).
   const launchConnectRef = React.useRef(false);
   React.useEffect(() => {
     if (launchConnectRef.current) return;
-    if (tabs.loading || connectionsLoading) return;
+    if (tabs.loading || connectionsLoading || !prefsReady) return;
     launchConnectRef.current = true;
-    if (focusedConnection && !isConnectionActive(focusedConnection.status)) {
+    if (connectOnLaunch && focusedConnection && !isConnectionActive(focusedConnection.status)) {
       openConnection(focusedConnection.id);
     }
-  }, [tabs.loading, connectionsLoading, focusedConnection, openConnection]);
+  }, [tabs.loading, connectionsLoading, prefsReady, connectOnLaunch, focusedConnection, openConnection]);
 
   // A closed tab takes its sampled values with it (W16 §17).
   React.useEffect(() => {

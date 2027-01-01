@@ -260,6 +260,11 @@ That row is the Focused Tab, and its `connectionId` is the answer to "where am I
 - Restore the tab set as persisted.
 - Connect the Focused Tab's Connection only.
 - Every other Connection with at least one tab restores **Dormant**.
+- Settings → Editor and startup carries a **Connect on launch** switch, stored under
+  `ui.workspace.connectOnLaunch`. Unset means on. When it is `false`, the Focused Tab's Connection
+  restores Dormant like the others: its tab shows the Connection pane with its Connect button, and
+  nothing runs until the user connects, including the run W01 §14.10 gives that tab, which then
+  happens once on that connect (#901).
 - Retire `ui.workspace.activeConnectionId` and its restore path. The Focused Tab carries that
   identity. The one case the pref covered and tabs do not — a Connection left connected with no
   tabs — is a Connection that was not being used.
@@ -379,7 +384,7 @@ rewritten, not extended. Prior art: `conn-connect-disconnect.e2e.ts`, `connect-r
 - The Switcher marks connected Connections rather than an active one.
 - The command palette offers "Open connection → X".
 - At launch, the Focused Tab's Connection connects and every other Connection with tabs
-  restores Dormant.
+  restores Dormant. With "Connect on launch" off, all of them restore Dormant.
 - `ui.workspace.activeConnectionId` is written by nothing and read by nothing.
 - No new migration file. No new IPC channel.
 

@@ -88,6 +88,8 @@ const SET_SCHEMAS = new Map<string, z.ZodType>([
   ['ui.workspace.sidebarCollapsed', z.boolean()],
   ['ui.workspace.builderCollapsed', z.boolean()],
   ['ui.workspace.restoreTabs', z.boolean()],
+  // On by default (X16 §4.7): an absent key reads as on.
+  ['ui.workspace.connectOnLaunch', z.boolean()],
   // Query Builder (W04 §10); an absent key reads as on.
   ['ui.builder.autoConvert', z.boolean()],
   ['ui.builder.matchEither', z.boolean()],

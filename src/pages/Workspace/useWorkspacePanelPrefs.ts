@@ -34,6 +34,8 @@ export function useWorkspacePanelPrefs(): {
   commitBuilderCollapsed: (next: boolean) => void;
   /** Below the width that fits both side panels. Layout changes here are not the user's stored layout. */
   onePanelOnly: boolean;
+  /** "Connect on launch" (X16 §4.7). Meaningful once `prefsReady`. */
+  connectOnLaunch: boolean;
 } {
   const [leftWidth, setLeftWidth] = React.useState(240);
   // Pixels, not a percentage: a plain flex column resized via the bespoke ResizeHandle, not a react-resizable-panels Panel.
@@ -47,18 +49,20 @@ export function useWorkspacePanelPrefs(): {
   // W15 §16: closed unless a stored choice says otherwise. Open, it spent a
   // fifth of the width on an empty state for a profile that never asked for it.
   const [builderCollapsed, setBuilderCollapsed] = React.useState(true);
+  const [connectOnLaunch, setConnectOnLaunch] = React.useState(true);
 
   React.useEffect(() => {
     let active = true;
     void (async () => {
       try {
-        const [l, rdw, ihs, ss, collapsed, builderC] = await Promise.all([
+        const [l, rdw, ihs, ss, collapsed, builderC, connect] = await Promise.all([
           api.prefs.get<number>('ui.workspace.leftWidth'),
           api.prefs.get<number>('ui.workspace.refDrawerWidth'),
           api.prefs.get<number>('ui.workspace.innerHSplit'),
           api.prefs.get<number>('ui.workspace.shellSplit'),
           api.prefs.get<boolean>('ui.workspace.sidebarCollapsed'),
           api.prefs.get<boolean>('ui.workspace.builderCollapsed'),
+          api.prefs.get<boolean>('ui.workspace.connectOnLaunch'),
         ]);
         if (!active) return;
         if (typeof l === 'number') setLeftWidth(l);
@@ -70,6 +74,8 @@ export function useWorkspacePanelPrefs(): {
         if (typeof ss === 'number') setShellSplit(ss);
         if (typeof collapsed === 'boolean') setSidebarCollapsed(collapsed);
         if (typeof builderC === 'boolean') setBuilderCollapsed(builderC);
+        // Only an explicit `false` turns it off.
+        setConnectOnLaunch(connect !== false);
       } catch (err) {
         // Keep the default layout; the log keeps the cause.
         logFailure('reading the workspace layout preferences', err);
@@ -150,5 +156,6 @@ export function useWorkspacePanelPrefs(): {
     builderCollapsed: onePanelOnly ? narrowOpen !== 'builder' : builderCollapsed,
     commitBuilderCollapsed,
     onePanelOnly,
+    connectOnLaunch,
   };
 }
