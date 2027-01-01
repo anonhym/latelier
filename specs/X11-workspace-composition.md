@@ -234,11 +234,12 @@ No forks. No new props on the compounds. ~10 lines for the consumer.
 - `<ResultViewer>` supports being rendered without a tab context, given a manually-constructed provider value.
 
 ### Phase 5, second half — `QueryEditor` and `QueryBuilder` (#303)
-Both are folders of named parts under `src/pages/Workspace/`, each reading its context rather than props handed down.
+Both are folders of named parts under `src/pages/Workspace/`, so a view can compose the parts it needs.
 
-- **`QueryEditor/`**: `QueryEditorRoot` holds the state every part shares (`useQueryEditorController`) and hands it out through its own context. The parts are `FilterField`, `OptionPills`, `SavedQueries`, `BuilderButton`, `RunButton`, `QueryNotices`, `ExpandedOptions` and `QueryStrips`, laid out by `FilterBarRow` and `FilterBarActions`. `QueryBar` is the Documents view's own arrangement of them and holds no logic. The `SyncPill` of §3 is gone with the sync machine it reported on (W13 §8).
+- **`QueryEditor/`**: `QueryEditorRoot` holds the state every part shares (`useQueryEditorController`) and hands it out through its own context, `useQueryEditor`. The parts are `FilterField`, `OptionPills`, `SavedQueries`, `BuilderButton`, `RunButton`, `QueryNotices`, `ExpandedOptions` and `QueryStrips`, laid out by `FilterBarRow` and `FilterBarActions`. `QueryBar` is the Documents view's own arrangement of them and holds no logic. The `SyncPill` of §3 is gone with the sync machine it reported on (W13 §8).
 - **`QueryBuilder/`**: `FilterDrawer` is the tree editor; `GroupView`, `CondRow`, `RawRow` and `RootAddControls` are its rows; the tree and drop logic is in plain modules (`treeRows.ts`, `rowDrop.ts`, `focus.ts`). `BuilderPane` wires it to the tab. The `Projection`, `Sort` and `SavedStrip` slots of §3 have no counterpart: those controls left the builder (W14 §4, W05 §9).
-- A part renders under `CollectionWorkspaceProvider` with the others left out. No behaviour changed.
+- A part renders with the others left out, under `CollectionWorkspaceProvider` and, for the Query Bar's, `QueryEditorRoot`. The rows of the tree are driven by props. No behaviour changed.
+- Not built: the per-part `readOnly` prop of §3. Nothing shows a read-only Query Bar; a read-only view leaves it out.
 
 ### Phase 6 — reuse demonstrated
 - Either: `ScriptTab` renders its result view through `<ResultViewer>` (no direct `TreeView` / `JsonView` / `TableView` imports), or a new `<SavedQueryPreview>` consumer exists and renders against a synthetic provider.

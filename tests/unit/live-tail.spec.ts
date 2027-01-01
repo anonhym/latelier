@@ -14,6 +14,10 @@ import {
 import { ValidationError } from '../../electron/errors';
 
 describe('the live filter (W21 §1.1)', () => {
+  /** The part of the stage that holds the user's own conditions. */
+  const conditions = (text: string) => livePipeline(text)[0]!.$match.$or[1].$and[1];
+
+
   it('is no stage at all when blank, empty or only a comment', () => {
     expect(livePipeline('')).toEqual([]);
     expect(livePipeline('  \n')).toEqual([]);
@@ -23,20 +27,28 @@ describe('the live filter (W21 §1.1)', () => {
 
   it('puts each field on the changed document, at every depth', () => {
     const text = '{"status":"paid","a.b":{"$gt":"c"},"$comment":"x","$or":[{"x":1},{"$and":[{"y":2},{"$nor":[{"z":3}]}]}]}';
-    expect(livePipeline(text)).toEqual([
+    expect(conditions(text)).toEqual({
+      'fullDocument.status': 'paid',
+      'fullDocument.a.b': { $gt: 'c' },
+      $or: [{ 'fullDocument.x': 1 }, { $and: [{ 'fullDocument.y': 2 }, { $nor: [{ 'fullDocument.z': 3 }] }] }],
+    });
+  });
+
+  it('lets what ends the stream through, and nothing else without a document', () => {
+    expect(livePipeline('{"a":null}')).toEqual([
       {
         $match: {
-          'fullDocument.status': 'paid',
-          'fullDocument.a.b': { $gt: 'c' },
-          $or: [{ 'fullDocument.x': 1 }, { $and: [{ 'fullDocument.y': 2 }, { $nor: [{ 'fullDocument.z': 3 }] }] }],
+          $or: [
+            { operationType: { $in: ['drop', 'rename', 'dropDatabase', 'invalidate'] } },
+            { $and: [{ fullDocument: { $type: 'object' } }, { 'fullDocument.a': null }] },
+          ],
         },
       },
     ]);
   });
 
   it('keeps a typed value typed', () => {
-    const [stage] = livePipeline('{"_id":{"$oid":"6776f0a1c2d3e4f5a6b7c8d9"}}');
-    expect(stage!.$match['fullDocument._id']).toBeInstanceOf(ObjectId);
+    expect(conditions('{"_id":{"$oid":"6776f0a1c2d3e4f5a6b7c8d9"}}')['fullDocument._id']).toBeInstanceOf(ObjectId);
   });
 
   it.each(['$expr', '$where', '$text', '$jsonSchema'])('refuses %s by name, nested too', (op) => {
@@ -50,6 +62,9 @@ describe('the live filter (W21 §1.1)', () => {
     expect(() => livePipeline('[1]')).toThrow(ValidationError);
     expect(() => livePipeline('{oops')).toThrow(ValidationError);
     expect(() => livePipeline('{"$or":{"a":1}}')).toThrow('$or takes a list of conditions.');
+    for (const clause of ['1', 'null', '[]', '"a"', '{"$oid":"6776f0a1c2d3e4f5a6b7c8d9"}']) {
+      expect(() => livePipeline(`{"$or":[{"a":1},${clause}]}`)).toThrow('$or takes a list of conditions.');
+    }
   });
 });
 

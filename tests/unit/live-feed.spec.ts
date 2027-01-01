@@ -56,6 +56,8 @@ describe('the Live feed (W21 §2)', () => {
     expect(received(feed, batch([1], { streamId: 'old' }), 10, AT)).toBe(feed);
     expect(started(feed, 'old', AT)).toBe(feed);
     expect(failed(feed, 'old', { kind: 'other', message: 'x' })).toBe(feed);
+    const next = starting(feed, 's2', '');
+    expect(started(next, 's1', AT)).toBe(next);
     const idle = stopped(starting(EMPTY_FEED, 's1', ''), 10);
     expect(started(idle, 's1', AT)).toBe(idle);
     // An answer that lands twice does not move the start time.

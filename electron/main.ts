@@ -501,6 +501,7 @@ function createWindow(): void {
     win = null;
     // On macOS the app outlives its window, and the page that reported is gone.
     clearUnsavedWork();
+    void liveSvc?.stopAll();
     // An import token does not outlive the window that asked for it.
     importWizardSvc?.clearPending();
   });

@@ -26,7 +26,7 @@ export function acceptsCards(capabilities: unknown): boolean {
 
 /** The `_meta` that gives a `tools/list` entry its card, or nothing for a tool without one. */
 export function cardMeta(toolName: string): { _meta: { ui: { resourceUri: string; visibility: string[] } } } | undefined {
-  // `model` only: the card never calls a tool, so the host must refuse one that tries.
+  // `model` only: neither tool is for the card to call.
   return CARD_TOOLS.has(toolName) ? { _meta: { ui: { resourceUri: CARD_URI, visibility: ['model'] } } } : undefined;
 }
 
@@ -66,7 +66,7 @@ code { user-select: all; }
 </main>
 <script>
 (function () {
-  var LINK = /latelier:\\/\\/(?:proposal|session)\\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/;
+  var LINK = /latelier:\\/\\/(?:proposal|session)\\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
   var nextId = 1, waiting = {}, link = null;
   var $ = function (id) { return document.getElementById(id); };
   function post(message) { message.jsonrpc = '2.0'; window.parent.postMessage(message, '*'); }
@@ -91,8 +91,9 @@ code { user-select: all; }
   }
   function onResult(result) {
     var text = (result.content || []).map(function (part) { return part.type === 'text' ? part.text : ''; }).join('\\n');
-    var found = result.isError ? null : LINK.exec(text);
-    link = found ? found[0] : null;
+    // The last one: the app writes its link after any name the Agent chose.
+    var found = result.isError ? null : text.match(LINK);
+    link = found ? found[found.length - 1] : null;
     $('open').hidden = link === null;
     $('note').textContent = link === null
       ? 'Nothing to open. The answer above says why.'

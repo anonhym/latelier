@@ -79,7 +79,7 @@ describe('nextScriptTitle', () => {
 
 describe('keepsPreview', () => {
   it.each([
-    'activeView', 'view', 'queryRaw', 'builder', 'filterDraft', 'columnConfig', 'page', 'pageSize', 'aggregation',
+    'activeView', 'view', 'queryRaw', 'builder', 'filterDraft', 'columnConfig', 'page', 'pageSize', 'aggregation', 'live',
   ])('a patch to %s is an edit and keeps the preview tab', (key) => {
     expect(keepsPreview({ [key]: undefined })).toBe(true);
   });

@@ -9,6 +9,7 @@ const VALID: Record<string, unknown> = {
   'ui.users.lastDb': 'admin',
   'ui.hints.dismissed': { dismissedIds: ['run.execute'], resetAt: '2026-01-01T00:00:00.000Z' },
   'ui.workspace.defaultPageSize': 50,
+  'ui.live.maxChanges': 200,
   'query.timeLimitSeconds': 60,
   'ui.workspace.defaultView': 'JSON',
   'ui.workspace.copyFormat': 'mongosh',

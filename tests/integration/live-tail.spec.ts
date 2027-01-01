@@ -5,7 +5,7 @@ import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { IPC_CHANNELS } from '@shared/ipc';
 import type { LiveBatch, LiveChange, LiveStartInput } from '@shared/types';
 import { createRouter } from '../../electron/ipc/router';
-import { registerLiveChannels } from '../../electron/ipc/handlers/live';
+import { makeLiveEmitter, registerLiveChannels } from '../../electron/ipc/handlers/live';
 import { MongoPool } from '../../electron/mongo/MongoPool';
 import type { SecretsVault } from '../../electron/secrets/SecretsVault';
 import { LiveTailService, MAX_LIVE_STREAMS } from '../../electron/services/LiveTailService';
@@ -105,6 +105,15 @@ describe('live tail', () => {
     expect(changes().map((c) => `${c.op} ${c.idJson}`)).toEqual(['insert "paid"', 'insert "big"', 'update "no"']);
   });
 
+  it('leaves deletes out even where a missing field matches', async () => {
+    await svc.start(input({ filter: '{"status":{"$ne":"paid"}}' }));
+    await col().insertOne({ _id: 1, status: 'draft' });
+    await col().deleteOne({ _id: 1 });
+    await col().insertOne({ _id: 2, status: 'draft' });
+    await vi.waitFor(() => expect(changes().at(-1)?.idJson).toContain('2'), 5_000);
+    expect(changes().map((c) => c.op)).toEqual(['insert', 'insert']);
+  });
+
   it('refuses a filter it cannot apply before opening anything', async () => {
     await expect(svc.start(input({ filter: '{"$expr":{"$gt":["$a","$b"]}}' }))).rejects.toMatchObject({
       code: 'VALIDATION',
@@ -132,14 +141,14 @@ describe('live tail', () => {
     await vi.waitFor(async () => expect(await openStreams()).toBe(0), 5_000);
   });
 
-  it('says why it ended when the collection is dropped or renamed', async () => {
+  it.each(['', '{"status":"paid"}'])('says why it ended when the collection is dropped or renamed, filter %j', async (filter) => {
     await admin.db(dbName).createCollection(coll);
-    await svc.start(input());
+    await svc.start(input({ filter }));
     await col().drop();
     await vi.waitFor(() => expect(batches.at(-1)?.end).toEqual({ reason: 'dropped' }), 5_000);
 
     await admin.db(dbName).createCollection(coll);
-    await svc.start(input());
+    await svc.start(input({ filter }));
     await col().rename(`${coll}_2`);
     await vi.waitFor(() => expect(batches.at(-1)?.end).toEqual({ reason: 'renamed' }), 5_000);
   });
@@ -174,6 +183,19 @@ describe('live tail', () => {
   });
 
   describe('through the router', () => {
+    it('pushes a batch on the channel the window listens to, and nothing to a closed one', () => {
+      const send = vi.fn();
+      let destroyed = false;
+      const batch: LiveBatch = { streamId: randomUUID(), changes: [], skipped: 0 };
+      const emit = makeLiveEmitter(() => ({ send, isDestroyed: () => destroyed }) as never);
+      emit(batch);
+      expect(send.mock.calls).toEqual([['live:changes-event', batch]]);
+      destroyed = true;
+      emit(batch);
+      makeLiveEmitter(() => null)(batch);
+      expect(send).toHaveBeenCalledTimes(1);
+    });
+
     it('starts and stops, and refuses a malformed call', async () => {
       const shim = createIpcShim();
       registerLiveChannels(createRouter(shim.ipcMain, testSenderCheck), svc);

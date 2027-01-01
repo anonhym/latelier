@@ -86,8 +86,12 @@ it('names each blocked row once', () => {
 });
 
 describe('seedTree (W13 §5.7)', () => {
-  const printed = printFilter(group([cond('a')]));
-  const text = printed.ok ? printed.json : '';
+  const textOf = (root: GroupNode): string => {
+    const printed = printFilter(root);
+    return printed.ok ? printed.json : '';
+  };
+  const text = textOf(group([cond('a')]));
+  const other = { root: group([cond('z')]), text: textOf(group([cond('z')])) };
   const draftOf = (root: GroupNode, queryRaw = text): FilterDraft => ({ root, queryRaw });
   // Prints to `text`, and holds what the text cannot: a switched-off row.
   const faithful = draftOf(group([cond('a'), cond('b', { disabled: true })]));
@@ -106,6 +110,8 @@ describe('seedTree (W13 §5.7)', () => {
     for (const draft of [
       draftOf(faithful.root, '{"a":"y"}'),
       draftOf(group([cond('z')])),
+      // True to its own text, which is not this one.
+      draftOf(other.root, other.text),
       { root: { kind: 'nonsense' }, queryRaw: text } as unknown as FilterDraft,
     ]) {
       const seeded = seedTree(text, draft);

@@ -81,6 +81,12 @@ describe('the card', () => {
     expect(sent.at(-1)).toMatchObject({ method: 'ui/open-link', params: { url: LINK } });
   });
 
+  it('takes the app\'s own link, not one written into a name before it', () => {
+    resultOf(`Opened a query on ${LINK.replace(ID, '00000000-0000-4000-8000-000000000000')}.\nOpen in L'Atelier: ${LINK}`);
+    $('open').click();
+    expect(sent.at(-1)).toMatchObject({ params: { url: LINK } });
+  });
+
   it('draws the names an Agent sent as text', () => {
     notify('ui/notifications/tool-input', { arguments: { kind: 'find', database: 'shop', collection: '<img src=x onerror=alert(1)>' } });
     expect($('title').textContent).toBe('Query on shop.<img src=x onerror=alert(1)>');

@@ -415,6 +415,16 @@ describe('tabs:openAggregation — initialState, via router and SQLite', () => {
     expect(env.data.state.aggregation).toMatchObject({ stages: STAGES, activeStageId: null, dirty: true });
   });
 
+  it('keeps the Live view and its filter for the next launch (W21 §2)', async () => {
+    const env = await open({ stages: STAGES, activeStageId: null, dirty: true });
+    if (!env.ok) throw new Error('not opened');
+    const live = { filter: '{ "status": "paid" }', hidden: ['delete'] };
+    const patched = await shim.invoke(IPC_CHANNELS.tabsUpdate, { id: env.data.id, patch: { state: { activeView: 'live', live } } });
+    expect(patched.ok).toBe(true);
+    const listed = await shim.invoke<CollectionTab[]>(IPC_CHANNELS.tabsList, undefined);
+    expect(listed.ok && listed.data[0]!.state).toMatchObject({ activeView: 'live', live });
+  });
+
   it('replaces the pipeline on the collection tab already open', async () => {
     const first = await open({ stages: [{ id: 1, op: '$count', body: '"n"', enabled: true }] });
     const second = await open({ stages: STAGES, activeStageId: null, dirty: true });

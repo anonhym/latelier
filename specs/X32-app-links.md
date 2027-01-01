@@ -1,6 +1,6 @@
 # X32 — App links: `latelier://` takes the user to a place in L'Atelier
 
-> **Status: Draft.**
+> **Status: Accepted.** The links and the card (§7.1) are built. The checklist for packaged builds has not been run.
 
 ## Purpose
 
@@ -126,7 +126,7 @@ Some hosts draw an MCP App card (`io.modelcontextprotocol/ui`) beside a tool's t
 
 - **What it shows.** What the call named (`orders.customerId → customers._id`, or `Query on shop.orders`), one line on where it stands, and an **Open in L'Atelier** button. A refused call shows no button.
 - **What it does.** One thing, on the user's click: it asks the host to open the link already in the text result. The host may ask the user first. When the host will not open a `latelier://` link, the card shows the link to copy; when the user says no, it shows nothing.
-- **What it cannot do.** It calls no tool (`visibility` is `model`, so a host refuses one from it), loads nothing (the host's default policy allows no network), and sets every name as text, because the names are the Agent's arguments. It takes the link only from the result, only when it is a Proposal or session link with a UUID.
+- **What it cannot do.** It calls no tool, loads nothing (the host's default policy allows no network), and sets every name as text, because the names are the Agent's arguments. It takes the link only from the result, only when it is a Proposal or session link with a UUID, and takes the last one, which the app writes after any name the Agent chose.
 - **Serving it.** The server declares `resources`. `resources/list` is always empty, as MCP Apps allows for a resource that is only a card, and `resources/read` answers that one address. It is a static page of the app's own, so it passes no gate and writes no Agent Read Log row. The Agent Bridge declares the same while the app is away, or a client started first would never read the card.
 
 ## 8. URL-mode elicitation

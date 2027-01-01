@@ -25,13 +25,13 @@ Watch one Collection change as it happens: a feed of its inserts, updates, repla
 - The driver resumes a stream by itself after a short interruption, with nothing missed.
 - A stream is a read: it works on a read-only Connection.
 - At most **10** streams run at once. Start on an eleventh is refused and says so.
-- A stream ends when it is stopped, when its tab closes, when its Connection disconnects or is lost, when the Collection is dropped or renamed or its database dropped, when the server ends it, when the window reloads, and when the app quits. Except on Stop, the feed says why.
+- A stream ends when it is stopped, when its tab closes, when the window closes, when its Connection disconnects or is lost, when the Collection is dropped or renamed or its database dropped, when the server ends it, when the window reloads, and when the app quits. Except on Stop, the feed says why.
 
 ### 1.1 Filter
 
 The filter is a query document for the changed document, in Shell Syntax like every other filter. Main turns it into a `$match` on the event by prefixing each field with `fullDocument.`, inside `$and`, `$or` and `$nor` too. `$comment` is dropped. Any other top-level operator (`$expr`, `$where`, `$text`, `$jsonSchema`) is refused with a message that names it: its field paths cannot be prefixed safely.
 
-The server sends no document with a delete, so a filter leaves deletes out. The view says so while a filter applies. An update is matched on the document as it is after the update; one that no longer matches does not appear.
+The server sends no document with a delete, so a filter leaves deletes out, `{ a: null }` and `$ne` included. Events that end the stream pass every filter. The view says so while a filter applies. An update is matched on the document as it is after the update; one that no longer matches, or whose document is already gone, does not appear.
 
 ### 1.2 What crosses IPC
 
@@ -98,7 +98,7 @@ The feed keeps the newest **1,000** changes, and the older ones fall off. This i
 
 The view draws the newest 200 of them, and **Show older changes** adds 200 at a time.
 
-Changes waiting behind Pause count against the same number.
+Pause keeps up to the same number of waiting changes beside the ones shown, so nothing on screen disappears while it is frozen. Resume brings the total back to the setting.
 
 ### 2.3 When it cannot run
 
@@ -115,10 +115,10 @@ Changes waiting behind Pause count against the same number.
 - A filter shows only changes whose document matches, also inside `$or`, and the view says deletes are left out.
 - `$expr` in the filter is refused with a message that names it, and no stream starts.
 - Pause freezes the feed and counts what waits; Resume shows it; Stop ends the stream on the server.
-- The feed never holds more than the setting's number of changes.
+- The feed never shows more than the setting's number of changes, and no more than that wait behind Pause.
 - A burst over the batch limit is cut and the feed says how many changes were not shown.
 - Switching view or tab keeps the feed and the stream. Closing the tab, disconnecting, reloading and quitting end the stream.
-- Dropping the Collection ends the stream and the feed says so.
+- Dropping or renaming the Collection ends the stream and the feed says so, with a filter too.
 - A standalone server shows the explanation, not a raw error.
 - Live works on a read-only Connection.
 - Nothing starts by itself after a relaunch.
