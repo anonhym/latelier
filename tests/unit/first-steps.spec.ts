@@ -5,6 +5,7 @@ import {
   completeStep,
   COVERED_HINTS,
   FIRST_STEPS,
+  FIRST_STEPS_PREF_KEY,
   initialFirstSteps,
   RESTARTED,
 } from '../../src/features/firstSteps/steps';
@@ -53,6 +54,13 @@ describe('First steps state (#38)', () => {
     expect(COVERED_HINTS).toEqual(['run.execute', 'aggregation.preview', 'refs.configure', 'palette.discover']);
   });
 
+  it('shows the shortcut of the two steps that have one', () => {
+    expect(FIRST_STEPS.flatMap((s) => (s.shortcut ? [[s.id, s.shortcut]] : []))).toEqual([
+      ['run-query', '⌘↵'],
+      ['find-action', '⌘K'],
+    ]);
+  });
+
   it('lists the five steps in order, and which need an open collection', () => {
     expect(FIRST_STEPS.map((s) => [s.label, s.needsCollection])).toEqual([
       ['Open a collection', false],
@@ -65,11 +73,16 @@ describe('First steps state (#38)', () => {
 });
 
 describe('ui.firstSteps preference', () => {
-  const schema = prefSetSchema('ui.firstSteps');
+  const schema = prefSetSchema(FIRST_STEPS_PREF_KEY);
 
   it('takes every step this list has', () => {
     const all = { done: FIRST_STEPS.map((s) => s.id), collapsed: true, hidden: true };
     expect(schema?.safeParse(all).success).toBe(true);
+  });
+
+  it('refuses more entries than there are steps', () => {
+    const six = Array.from({ length: FIRST_STEPS.length + 1 }, () => 'run-query');
+    expect(schema?.safeParse({ ...open, done: six }).success).toBe(false);
   });
 
   it('refuses anything that is not a step id', () => {

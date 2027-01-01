@@ -343,7 +343,8 @@ test('navigator: Tab brings a scrolled-out database row back; a collection row, 
     await expect(coll).toHaveCount(0);
     await win.keyboard.press('Tab');
     // #1137 — one Tab leaves the tree: its scrolling list is not a second stop.
-    await expect(win.getByRole('button', { name: 'Add connection' })).toBeFocused();
+    // The next stop is the First steps list a new profile has under it (X06 §9).
+    await expect(win.getByRole('button', { name: /^First steps/ })).toBeFocused();
     await expect(coll).toHaveCount(0);
 
     // Out of the Tab order it can still be clicked, and hands the focus to the tree.
