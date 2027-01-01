@@ -33,19 +33,15 @@ test('command palette: ⌘K opens, "new connection" navigates, the last query re
       // that contains it.
       const search = win.locator('input[aria-label="Search commands"]');
       const palette = win.getByRole('dialog').filter({ has: search });
-      // On CI this first ⌘K after a cold launch is sometimes lost: the app is
-      // fully rendered, the window is focused on <body>, and no palette opens.
-      // The cause is not known. Press again while the palette is still closed
-      // (never while open, which would toggle it shut).
-      await expect(async () => {
-        if (!(await palette.isVisible())) {
-          // Off macOS a Ctrl+K typed in a text field stays the field's, and the
-          // welcome field can autofocus after an earlier blur: blur on every try.
-          await win.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-          await win.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
-        }
-        await expect(palette).toBeVisible({ timeout: 1000 });
-      }).toPass({ timeout: 8000 });
+      const shortcut = process.platform === 'darwin' ? 'Meta+K' : 'Control+K';
+      // A key sent before the window draws can end with no dialog: the palette's
+      // open transition runs on animation frames. Wait for one to be produced,
+      // then press once. No retry, so a lost ⌘K fails the test (#657).
+      await win.evaluate(
+        () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+      );
+      await win.keyboard.press(shortcut);
+      await expect(palette).toBeVisible();
       await search.fill('new connection');
 
       // The matching option renders with role="option". "New connection"
@@ -65,7 +61,6 @@ test('command palette: ⌘K opens, "new connection" navigates, the last query re
       // the same focus-stealing reason as above.
       await win.getByRole('button', { name: 'Cancel' }).click();
       await welcome.waitFor({ state: 'visible' });
-      await welcome.blur();
 
       // ── Theme toggle via the palette ────────────────────────────────────
       // Capture the current theme via IPC so we can confirm the click flipped it.
@@ -75,16 +70,9 @@ test('command palette: ⌘K opens, "new connection" navigates, the last query re
         }).atelier.prefs.getTheme();
       });
 
-      // The same lost-⌘K retry as the first open.
-      await expect(async () => {
-        if (!(await palette.isVisible())) {
-          // Off macOS a Ctrl+K typed in a text field stays the field's, and the
-          // welcome field can autofocus after an earlier blur: blur on every try.
-          await win.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-          await win.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
-        }
-        await expect(palette).toBeVisible({ timeout: 1000 });
-      }).toPass({ timeout: 8000 });
+      await welcome.blur();
+      await win.keyboard.press(shortcut);
+      await expect(palette).toBeVisible();
       // The palette reopens on its last query, selected, so typing replaces it.
       await expect(search).toHaveValue('new connection');
       // Typing into a field that is not focused yet makes Playwright focus it

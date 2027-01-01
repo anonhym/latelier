@@ -15,8 +15,12 @@
 /** A percent for a `<Panel>` size prop, which would read the bare number as pixels. */
 export const asPercent = (pct: number): string => `${pct}%`;
 
-/** Smallest width a user can drag the builder to. */
-export const BUILDER_MIN_PCT = 15;
+/**
+ * Below this percent a layout is not a width anyone dragged to. A drag stops at
+ * `BUILDER_MIN_PX`, which is 2% only on a 16,000px group, and the collapsed
+ * rail stays under it on any window wide enough to hold both panels.
+ */
+export const BUILDER_STORED_MIN_PCT = 2;
 
 /**
  * Width of the collapsed rail, in pixels: a 4% rail would be tens of pixels too
@@ -45,9 +49,10 @@ export const BUILDER_MAX_PX = 640;
  * `toggleBuilder` can trigger synchronously, before the re-render.
  *
  * Geometry does not have that problem. A drag cannot produce a width below
- * `minSize`, so anything below it came from us — true whenever the handler
- * happens to run.
+ * `minSize`, so anything as narrow as the rail came from us — true whenever the
+ * handler happens to run. The floor is not a share of the window the drag has
+ * to reach: `minSize` is pixels, and 320px of a wide window is a small share.
  */
 export function isUserChosenBuilderSplit(pct: number | undefined): pct is number {
-  return typeof pct === 'number' && Number.isFinite(pct) && pct >= BUILDER_MIN_PCT;
+  return typeof pct === 'number' && Number.isFinite(pct) && pct >= BUILDER_STORED_MIN_PCT;
 }

@@ -25,8 +25,8 @@ Move theme preference and window geometry from renderer-only `localStorage` (cur
 | `window.bounds`       | `{ x, y, width, height }`                                 |
 | `window.maximized`    | `boolean`                                                 |
 | `ui.showSystemDbs`    | `boolean`                                                 |
-| `agg.instrumentation` | `'facet' \| 'separate' \| 'off'` (A04)                   |
 | `ui.timeZone`         | `'local'` or an IANA zone name (§9)                      |
+| `logging.verbose`     | `boolean`, off when unset (F06 §8)                        |
 
 ## 2. Service
 

@@ -328,8 +328,8 @@ doesn't start with `$` or isn't encodable (`'<op> is not encodable —
 convert to a raw clause'`), a value that isn't a value of its type, an empty
 or invalid `$in`/`$nin`/`$all` list, a malformed `{$oid}`/`{$date}`, and a
 malformed `$mod`. A condition with a blank field is pending and never
-checked. Applicability (`FIELD_OPS`) is not checked and no advisory is shown
-for it.
+checked. Applicability is not a problem: the row shows the advisory of W04 §2c
+and still prints and runs.
 
 ### `CompiledMql.invalidCondIds`
 
@@ -399,8 +399,8 @@ lives in memory.
 - AddStagePill search accepts bare stage names (`sort` → `$sort`).
 - Builder condition row's op field is an autocomplete input
   offering exactly the field-position operators (`FIELD_POSITION_OPS`).
-- Typing an op outside `FIELD_OPS[valType]` flags the row and
-  disables Run; the warning message names the mismatch.
+- Typing an op that doesn't apply to the valType shows an advisory naming
+  the mismatch (W04 §2c); Run stays enabled.
 - Typing an object-shape op (e.g. `$elemMatch`) flags the row as
   "needs raw JSON" and disables Run.
 - `$mod` with an empty, single-element, or divisor-0 value is
@@ -467,7 +467,7 @@ lives in memory.
   - New shape buckets: `$size`, `$mod`, `$in` all emit the right
     value shape.
   - Object-shape op (`$elemMatch`) populates `invalidCondIds`.
-  - `$size` on a `string` valType populates `invalidCondIds`.
+  - `$size` on a `string` valType prints and shows the W04 §2c advisory.
   - `isCompilableOp` exercises the trivial-shape and object-shape
     boundaries; `FIELD_OPS` is asserted as the exact per-valType table.
 - **filter-tree.spec.ts** — `printFilter`'s problems carry the W04 §2b

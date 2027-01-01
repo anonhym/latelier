@@ -36,7 +36,9 @@ import {
   QUERY_TIME_LIMIT_PREF_KEY,
   useQueryTimeLimit,
 } from '../state/queryTimeLimit';
+import { loadVerboseLogging, setVerboseLogging, useVerboseLogging } from '../state/verboseLogging';
 import { QUERY_TIME_LIMIT_OPTIONS } from './Workspace/queryCaps';
+import { loadBuilderPrefs, setBuilderPref, useBuilderPrefs, type BuilderPrefs } from '../state/builderPrefs';
 
 const RESTORE_TABS_KEY = 'ui.workspace.restoreTabs';
 const CONFIRM_DESTRUCTIVE_KEY = CONFIRM_DESTRUCTIVE_PREF_KEY;
@@ -66,6 +68,7 @@ const SECTION_GROUPS = [
     sections: [
       { value: 'appearance', label: 'Appearance' },
       { value: 'results', label: 'Results' },
+      { value: 'builder', label: 'Query Builder' },
       { value: 'editor', label: 'Editor and startup' },
       { value: 'agents', label: 'Agent Access' },
     ],
@@ -87,6 +90,58 @@ function Section({ value, children }: { value: string; children: React.ReactNode
   );
 }
 
+const BUILDER_SWITCHES: Array<{ name: keyof BuilderPrefs; label: string; description: string }> = [
+  {
+    name: 'autoConvert',
+    label: 'Convert values when a field changes',
+    description:
+      "When a condition's new field is sampled as another type and the typed value reads as it, switch the type at once, with an Undo. Off, the switch is only offered.",
+  },
+  {
+    name: 'matchEither',
+    label: 'Offer Match either on mixed fields',
+    description:
+      'When a field holds two types, offer to turn an equality into a list that matches the value as each. Off, only the hint shows.',
+  },
+  {
+    name: 'rankOperators',
+    label: 'Rank operators by use',
+    description:
+      'The operator list puts the ones you pick most first in each group. Off, the order is fixed and picks are not counted.',
+  },
+];
+
+function BuilderSection() {
+  const prefs = useBuilderPrefs();
+  React.useEffect(() => {
+    loadBuilderPrefs().catch((err: unknown) =>
+      notify.error(getErrorMessage(err, 'Failed to read the Query Builder settings.')),
+    );
+  }, []);
+  return BUILDER_SWITCHES.map(({ name, label, description }) => (
+    <Group key={name} justify="space-between" align="flex-start" wrap="nowrap">
+      <Stack gap="var(--atelier-gap-xs)" style={{ flex: 1 }}>
+        <Text size="sm" fw={600}>
+          {label}
+        </Text>
+        <Text id={`builder-${name}-description`} size="xs" c="dimmed">
+          {description}
+        </Text>
+      </Stack>
+      <Switch
+        aria-label={label}
+        aria-describedby={`builder-${name}-description`}
+        checked={prefs[name]}
+        onChange={(e) =>
+          void setBuilderPref(name, e.currentTarget.checked).catch((err: unknown) =>
+            notify.error(getErrorMessage(err, 'Failed to save the Query Builder setting.')),
+          )
+        }
+      />
+    </Group>
+  ));
+}
+
 /** The rail's sign that an update is waiting: a small accent dot, spoken as text. */
 function UpdateDot() {
   return (
@@ -101,7 +156,7 @@ function UpdateDot() {
   );
 }
 
-export type SettingsSection = 'appearance' | 'results' | 'editor' | 'agents' | 'maintenance' | 'about';
+export type SettingsSection = 'appearance' | 'results' | 'builder' | 'editor' | 'agents' | 'maintenance' | 'about';
 
 interface SettingsModalProps {
   /** A link about one setting opens on the section that holds it. */
@@ -343,6 +398,20 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
     );
   };
 
+  const verbose = useVerboseLogging();
+
+  React.useEffect(() => {
+    loadVerboseLogging().catch((err) =>
+      notify.error(getErrorMessage(err, 'Failed to read the verbose logging setting.')),
+    );
+  }, []);
+
+  const handleVerbose = (next: boolean) => {
+    setVerboseLogging(next).catch((err: unknown) =>
+      notify.error(getErrorMessage(err, 'Failed to save the verbose logging setting.')),
+    );
+  };
+
   const handleResetHints = () => {
     setResetting(true);
     reset();
@@ -512,6 +581,10 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
             </Group>
           </Section>
 
+          <Section value="builder">
+            <BuilderSection />
+          </Section>
+
           <Section value="editor">
             <Group justify="space-between" align="flex-start" wrap="nowrap">
               <Stack gap="var(--atelier-gap-xs)" style={{ flex: 1 }}>
@@ -636,6 +709,26 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
               >
                 {resetting ? 'Resetting…' : 'Reset hints'}
               </Button>
+            </Group>
+
+            <Group justify="space-between" align="flex-start" wrap="nowrap">
+              <Stack gap="var(--atelier-gap-xs)" style={{ flex: 1 }}>
+                <Text size="sm" fw={600}>
+                  Verbose logging
+                </Text>
+                <Text id="verbose-logging-description" size="xs" c="dimmed">
+                  For a bug report. While on, the log holds your document contents, filters and shell
+                  input. Saved connection secrets stay out, but a password in your data or typed into a
+                  query, the Shell or a script can be in it. Turn it off once you have reproduced the
+                  problem.
+                </Text>
+              </Stack>
+              <Switch
+                aria-label="Verbose logging"
+                aria-describedby="verbose-logging-description"
+                checked={verbose}
+                onChange={(e) => handleVerbose(e.currentTarget.checked)}
+              />
             </Group>
 
             <Group justify="space-between" align="flex-start" wrap="nowrap">

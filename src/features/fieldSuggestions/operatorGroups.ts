@@ -1,5 +1,5 @@
 import type { OperatorClass } from './operators';
-import type { Suggestion } from './types';
+import type { OperatorSuggestion, Suggestion } from './types';
 
 /**
  * Header text for each operator class in the builder's grouped op picker. The
@@ -52,4 +52,18 @@ export function groupOperatorRows(items: readonly Suggestion[]): OperatorGroupRa
     });
   });
   return groups;
+}
+
+/**
+ * Puts the most picked operators first within each run of one class, the runs
+ * the headers are drawn over. Runs keep their order, and so do operators picked
+ * equally often, so with no picks the list is unchanged.
+ */
+export function rankByPicks(
+  items: readonly OperatorSuggestion[],
+  picks: Readonly<Record<string, number>>,
+): OperatorSuggestion[] {
+  return groupOperatorRows(items).flatMap(({ start, end }) =>
+    items.slice(start, end).sort((a, b) => (picks[b.name] ?? 0) - (picks[a.name] ?? 0)),
+  );
 }
