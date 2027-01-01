@@ -14,7 +14,8 @@ import { themeVars } from '../../theme/themeVars';
 import { I } from '../../icons';
 import { notify } from '../../theme/notifications';
 import { getErrorMessage } from '../../api/atelier';
-import { loadBuilderPrefs, useBuilderPrefs } from '../../state/builderPrefs';
+import { loadBuilderPrefs, operatorPicks, recordOperatorPick, useBuilderPrefs } from '../../state/builderPrefs';
+import { rankByPicks } from '../../features/fieldSuggestions/operatorGroups';
 import {
   emptyBuilder,
   DRAGGED_FIELD_MIME,
@@ -54,7 +55,7 @@ import { useSuggestions } from '../../features/fieldSuggestions/useSuggestions';
 import { SuggestionPopover } from '../../features/fieldSuggestions/SuggestionPopover';
 import { DEFAULT_FIELD_SOURCES, fieldOperatorSource } from '../../features/fieldSuggestions/sources';
 import { operatorDisplay, resolveOperatorSymbol } from '../../features/fieldSuggestions/operators';
-import type { SuggestionContext } from '../../features/fieldSuggestions/types';
+import type { FieldSource, OperatorSuggestion, SuggestionContext } from '../../features/fieldSuggestions/types';
 import type {
   BuilderState,
   CollectionTabState,
@@ -102,6 +103,10 @@ interface BuilderPaneProps {
   onLoaded: () => void;
 }
 
+
+/** The operator list, most picked first within each class (W04 §11). */
+const rankedOperatorSource: FieldSource = (ctx) =>
+  rankByPicks(fieldOperatorSource(ctx) as OperatorSuggestion[], operatorPicks());
 
 const EMPTY_ROOT: GroupNode = { kind: 'group', logic: '$and', children: [] };
 
@@ -796,7 +801,7 @@ function CondRow({
   const { items: opSuggestionItems } = useSuggestions(
     opPopoverOpen ? opSuggestionCtx : null,
     opToken,
-    { fieldSources: [fieldOperatorSource] },
+    { fieldSources: [rankedOperatorSource] },
   );
 
   const patch = (p: Partial<CondNode>, key?: string) =>
@@ -1170,6 +1175,9 @@ function CondRow({
                 // functional update.
                 symbolResolvedByPopover.current = true;
                 changeOp(s.name);
+                recordOperatorPick(s.name).catch((err: unknown) =>
+                  notify.error(getErrorMessage(err, 'Failed to save the operator ranking.')),
+                );
                 // A pick is itself a commit (per the issue's fix shape) — clear
                 // the draft so the box falls back to `node.op` (about to become
                 // `s.name`) instead of showing the typed text the pick replaced.

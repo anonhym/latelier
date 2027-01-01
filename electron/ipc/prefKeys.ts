@@ -75,6 +75,14 @@ const SET_SCHEMAS = new Map<string, z.ZodType>([
   // Query Builder (W04 §10); an absent key reads as on.
   ['ui.builder.autoConvert', z.boolean()],
   ['ui.builder.matchEither', z.boolean()],
+  ['ui.builder.rankOperators', z.boolean()],
+  // Picks per operator name. The catalog has under 300 names, none over 32 characters.
+  [
+    'ui.builder.operatorPicks',
+    z
+      .record(z.string().max(32), z.number().int().nonnegative())
+      .refine((picks) => Object.keys(picks).length <= 300),
+  ],
   ['ui.scripts.confirmDestructive', z.boolean()],
   ['ui.workspace.documentEditorSize', z.object({ width: finite, height: finite.optional() })],
   ['ui.commandPalette.mru', z.array(z.string().max(512)).max(16)],

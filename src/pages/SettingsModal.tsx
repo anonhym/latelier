@@ -101,6 +101,12 @@ const BUILDER_SWITCHES: Array<{ name: keyof BuilderPrefs; label: string; descrip
     description:
       'When a field holds two types, offer to turn an equality into a list that matches the value as each. Off, only the hint shows.',
   },
+  {
+    name: 'rankOperators',
+    label: 'Rank operators by use',
+    description:
+      'The operator list puts the ones you pick most first in each group. Off, the order is fixed and picks are not counted.',
+  },
 ];
 
 function BuilderSection() {

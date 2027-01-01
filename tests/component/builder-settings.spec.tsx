@@ -75,6 +75,7 @@ describe('SettingsModal: Query Builder', () => {
   it.each([
     ['Convert values when a field changes', 'ui.builder.autoConvert'],
     ['Offer Match either on mixed fields', 'ui.builder.matchEither'],
+    ['Rank operators by use', 'ui.builder.rankOperators'],
   ])('%s starts on and saves off', async (name, key) => {
     const set = vi.fn(async (_k: string, v: unknown) => v);
     await mountSettings(async () => null, set);

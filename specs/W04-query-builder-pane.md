@@ -502,3 +502,11 @@ reparses.
 | --- | --- | --- |
 | Convert values when a field changes | `ui.builder.autoConvert` | A value that reads as the new field's sampled type stays as typed, with a "Use <type>" link. A blank box still takes the sampled type. |
 | Offer Match either on mixed fields | `ui.builder.matchEither` | No "Match either" action or "either" menu entry; the hint stays. |
+| Rank operators by use | `ui.builder.rankOperators` | The operator list keeps its fixed order and picks are not counted. |
+
+**Ranking.** A pick from the operator list is counted per operator
+(`ui.builder.operatorPicks`), across every collection. The list orders each
+class by that count and keeps the class grouping; operators picked equally
+often keep the catalog order, so before any pick nothing moves. A typed token
+still ranks by match first. An operator typed out and committed with Enter or
+Tab away is not a pick.
