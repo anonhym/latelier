@@ -374,11 +374,12 @@ function TableCell({
   };
 
   // #1139 — scrolling the row out removes the editor, and React reports no
-  // blur for an element it removes, so the draft would go with it. Chromium does
-  // send a native `blur`, before the element is gone, hence the microtask.
+  // blur for an element it removes, so the draft would go with it.
   const saveOnRemovalRef = React.useRef<() => void>(() => {});
   React.useLayoutEffect(() => {
     saveOnRemovalRef.current = () => {
+      // Nothing is written for a document the table no longer holds.
+      if (!documentsRef.current.includes(doc)) return;
       // A failed write is already on screen as a toast, and is not re-sent by losing focus.
       if (commitGuardRef.current || writeFailedRef.current) return;
       if (isNumericKind) {
@@ -395,15 +396,14 @@ function TableCell({
     const input = inputRef.current;
     if (!editing || !input) return;
     const grid = input.closest('[role="grid"]');
-    const onBlur = () =>
-      queueMicrotask(() => {
-        // Only a row that scrolled out: the table is still there and still holds the document.
-        if (input.isConnected || !grid?.isConnected || !documentsRef.current.includes(doc)) return;
-        saveOnRemovalRef.current();
-      });
-    input.addEventListener('blur', onBlur);
-    return () => input.removeEventListener('blur', onBlur);
-  }, [editing, doc, documentsRef]);
+    // The cleanup, not a `blur` listener: an editor that already lost focus
+    // (a number it refused) sends none when its row leaves.
+    return () => {
+      // Only a row that scrolled out: the table itself is still there.
+      if (input.isConnected || !grid?.isConnected) return;
+      saveOnRemovalRef.current();
+    };
+  }, [editing]);
 
   // S9379 — an `autoFocus` attribute is a Sonar finding regardless of intent;
   // this is the same "focus the input once it mounts" behaviour without it.

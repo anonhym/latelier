@@ -152,6 +152,14 @@ test('Table cell edit is saved when the wheel scrolls its row out, and a refused
     await scrollAway();
     await expect(win.getByText(/qty was not saved/)).toBeVisible();
 
+    // The same when focus had already left the refused editor: no blur is left to fire.
+    await edit('qty', 'thirteen');
+    await row.getByRole('textbox', { name: 'Edit qty' }).blur();
+    await expect(row.getByRole('alert')).toBeVisible();
+    const before = await win.getByText(/qty was not saved/).count();
+    await scrollAway();
+    await expect(win.getByText(/qty was not saved/)).toHaveCount(before + 1);
+
     // Escape still drops the draft.
     await edit('name', 'abandoned');
     await win.keyboard.press('Escape');
