@@ -9,11 +9,9 @@ import { resetPasteWarnings } from '../../src/state/pasteWarning';
 import { resetReferenceDiscovery } from '../../src/state/referenceDiscovery';
 
 // jsdom doesn't implement ResizeObserver, and reports offsetWidth/offsetHeight
-// as 0 for every element. react-window reads both to compute the visible
-// window — without them it renders zero items and every assertion about list
-// contents fails. Provide permissive shims sized large enough that the
-// virtualizer renders the entire list (component specs never feed it long
-// lists).
+// as 0 for every element. The no-op observer leaves react-window on each list's
+// own default row height, and the flat sizes below keep anything that reads
+// `offset*` from seeing an empty box.
 class NoopResizeObserver {
   observe(): void {}
   unobserve(): void {}
@@ -51,6 +49,19 @@ Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
   configurable: true,
   get() { return 1000; },
 });
+
+// jsdom doesn't implement Element.scrollTo. react-window's `scrollToRow` ends in
+// it; without it the list only moves its mounted window for one render and then
+// reads `scrollTop` 0 back, so a long jump (End) can lose its target. Store the
+// offset and announce it, as a browser does.
+if (typeof Element !== 'undefined' && typeof Element.prototype.scrollTo !== 'function') {
+  Element.prototype.scrollTo = function scrollTo(this: Element, x?: ScrollToOptions | number, y?: number) {
+    const { left, top } = typeof x === 'object' ? x : { left: x, top: y };
+    if (left !== undefined) this.scrollLeft = left;
+    if (top !== undefined) this.scrollTop = top;
+    this.dispatchEvent(new Event('scroll'));
+  };
+}
 
 // jsdom has no layout, so `getBoundingClientRect()` returns zeros for every
 // element — and every synthetic pointer event carries clientX/clientY of 0.
@@ -121,10 +132,7 @@ beforeEach(() => {
 // since they have no setupFiles of their own.
 installJsdomTeardown();
 
-// findBy*/waitFor give up after 1 s by default. On a CI runner, with or without
-// --coverage, a cold Workspace mount alone can take longer, so the first test of
-// a file fails for lack of time, not for lack of the element. Same condition as
-// testTimeout in vitest.config.ts, which sets ATELIER_SLOW_RUN: this file runs
-// in a worker whose own argv never carries `--coverage`. Plain local runs keep
-// the strict default.
-if (process.env.ATELIER_SLOW_RUN === '1') configure({ asyncUtilTimeout: 10_000 });
+// findBy*/waitFor give up after 1 s by default. A first Workspace mount on a
+// busy machine can take longer (#751), and the test then fails for lack of time,
+// not for lack of the element. A missing element still fails, only later.
+configure({ asyncUtilTimeout: 10_000 });
