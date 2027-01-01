@@ -100,6 +100,17 @@ describe('queryRequestKey', () => {
     expect(find({ filter: { $or: 'x' } })).not.toBe(find({ filter: { $or: 'y' } }));
   });
 
+  it('ignores a comment and how a value is spelt', () => {
+    expect(find({ filter: { n: 5, $comment: 'again' } })).toBe(find({ filter: { n: 5 } }));
+    expect(find({ filter: { $and: [{ n: 5, $comment: 'x' }] } })).toBe(find({ filter: { $and: [{ n: 5 }] } }));
+    expect(find({ filter: { n: { $numberInt: '5' } } })).toBe(find({ filter: { n: 5 } }));
+    const regex = (body: Record<string, string>) => find({ filter: { a: { $regularExpression: body } } });
+    expect(regex({ pattern: 'x', options: 'i' })).toBe(regex({ options: 'i', pattern: 'x' }));
+    expect(find({ projection: { a: true, b: false } })).toBe(find({ projection: { a: 1, b: 0 } }));
+    expect(pipeline([{ $match: { n: { $numberInt: '5' } } }])).toBe(pipeline([{ $match: { n: 5 } }]));
+    expect(find({ filter: { n: 5 } })).not.toBe(find({ filter: { n: '5' } }));
+  });
+
   it('reads a limit, and an empty or zero part, as no part at all', () => {
     const bare = find({});
     expect(find({ limit: 20 })).toBe(bare);

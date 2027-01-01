@@ -1,6 +1,6 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { ChannelIn, ChannelOut, Envelope, InvokeChannel } from '@shared/ipc';
-import { describeShape, redactSecrets, type Logger } from '../log.ts';
+import { describeShape, redactPayload, type Logger } from '../log.ts';
 import { SECRET_PAYLOAD_CHANNELS } from './secretChannels.ts';
 import { writesAuditLog } from './auditChannels.ts';
 import type { SenderCheck } from './senderGuard.ts';
@@ -119,6 +119,16 @@ function compactField(v: unknown, max = MAX_LOGGED_FIELD_LEN): unknown {
  * stringified-and-truncated. The debug ipc.req line carries only the
  * payload's shape, unless the user turned verbose logging on.
  */
+/** The payload as the verbose log records it. Logging must never break a call, so one too deep to walk says so. */
+function loggedPayload(raw: unknown): unknown {
+  try {
+    // Redacted before it becomes one string, while secrets still sit under their key names.
+    return compactField(redactPayload(raw), MAX_LOGGED_PAYLOAD_LEN);
+  } catch {
+    return '[unserializable]';
+  }
+}
+
 function summarizeRequest(raw: unknown): Record<string, unknown> | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Record<string, unknown>;
@@ -187,10 +197,7 @@ export function createRouter(
         // document ids or shell input to disk. Verbose logging, which the user
         // turns on for a bug report, adds the payload, secrets redacted.
         if (!quiet) {
-          // Redacted before it becomes one string, while secrets still sit under their key names.
-          const payload = verbose() && !SECRET_PAYLOAD_CHANNELS.has(channel)
-            ? compactField(redactSecrets(raw), MAX_LOGGED_PAYLOAD_LEN)
-            : undefined;
+          const payload = verbose() && !SECRET_PAYLOAD_CHANNELS.has(channel) ? loggedPayload(raw) : undefined;
           log?.debug('ipc.req', channel, { shape: describeShape(raw), payload });
         }
         // Set only once validation passes: a payload that fails its schema

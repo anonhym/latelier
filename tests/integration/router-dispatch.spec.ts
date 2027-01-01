@@ -184,7 +184,7 @@ describe('router', () => {
     });
 
     it('redacts secret-named fields and URI credentials', async () => {
-      const raw = { doc: { password: 'hunter2', note: 'mongodb://u:p4ss@h/' } };
+      const raw = { docJson: '{"password":"hunter2"}', doc: { note: 'mongodb://u:p4ss@h/' } };
       const payload = await payloadLogged('test:secret', raw, () => true);
       expect(payload).toContain('<redacted>');
       expect(payload).not.toMatch(/hunter2|p4ss/);
@@ -192,6 +192,12 @@ describe('router', () => {
 
     it('never records the payload of a channel that takes a secret', async () => {
       expect(await payloadLogged('conn:test', { proxyPassword: 'x' }, () => true)).toBeUndefined();
+    });
+
+    it('answers the call when a payload is too deep to walk', async () => {
+      let raw: unknown = 'leaf';
+      for (let i = 0; i < 100_000; i++) raw = { raw };
+      expect(await payloadLogged('test:deep', raw, () => true)).toBe('[unserializable]');
     });
 
     it('cuts a long payload', async () => {

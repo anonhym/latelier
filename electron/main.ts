@@ -720,6 +720,8 @@ function registerDevResetShortcut(): void {
       return;
     }
     appState.reset();
+    // The preference went with the table, and a reset tells no listener.
+    verboseLogging = false;
     // Shell sessions belong to the connections just deleted.
     void mshellSvc?.disposeAll();
     if (pool) {

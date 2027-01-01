@@ -9,6 +9,8 @@ export const VERBOSE_LOGGING_PREF_KEY = 'logging.verbose';
  * copy is what the Settings switch and the on-screen sign read.
  */
 let on = false;
+/** Counts the user's changes, so a read that began before one is dropped. */
+let changes = 0;
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void): () => void {
@@ -24,12 +26,15 @@ function apply(next: boolean): void {
 }
 
 export async function loadVerboseLogging(): Promise<void> {
-  apply((await api.prefs.get<boolean>(VERBOSE_LOGGING_PREF_KEY)) === true);
+  const before = changes;
+  const stored = await api.prefs.get<boolean>(VERBOSE_LOGGING_PREF_KEY);
+  if (changes === before) apply(stored === true);
 }
 
 /** Shows the new value at once and takes it back if it could not be saved. */
 export async function setVerboseLogging(next: boolean): Promise<void> {
   const prev = on;
+  changes += 1;
   apply(next);
   try {
     await api.prefs.set(VERBOSE_LOGGING_PREF_KEY, next);

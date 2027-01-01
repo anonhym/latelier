@@ -613,8 +613,9 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
                 </Text>
                 <Text id="verbose-logging-description" size="xs" c="dimmed">
                   For a bug report. While on, the log holds your document contents, filters and shell
-                  input, including any password typed into the Shell or a script. Saved connection secrets
-                  stay out. Turn it off once you have reproduced the problem.
+                  input. Saved connection secrets stay out, but a password in your data or typed into a
+                  query, the Shell or a script can be in it. Turn it off once you have reproduced the
+                  problem.
                 </Text>
               </Stack>
               <Switch

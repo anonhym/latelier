@@ -1,3 +1,4 @@
+import { EJSON } from 'bson';
 import type { AgentQueryKind, AgentQueryRequest, AgentQueryRequestSeed } from '@shared/types';
 import {
   MAX_OPEN_QUERY_REQUESTS,
@@ -64,7 +65,9 @@ function byKey(doc: Record<string, unknown>, map: (key: string, value: unknown) 
  */
 function canonicalFilter(filter: unknown): unknown {
   if (!isObject(filter)) return filter;
-  return byKey(filter, (key, value) => {
+  // A `$comment` changes nothing a query matches.
+  const { $comment: _, ...matching } = filter;
+  return byKey(matching, (key, value) => {
     if (LOGICAL_OPERATORS.has(key) && Array.isArray(value)) return value.map(canonicalFilter);
     return canonicalCondition(value);
   });
@@ -78,16 +81,26 @@ function canonicalCondition(value: unknown): unknown {
   });
 }
 
+/** One spelling for a value Extended JSON can write several ways, as `5` and `{"$numberInt": "5"}`. */
+function oneSpelling(value: unknown): unknown {
+  return JSON.parse(EJSON.stringify(EJSON.parse(JSON.stringify(value), { relaxed: false }), { relaxed: false }));
+}
+
 /** A find's parts as one query: no `limit`, and an empty or zero part reads as absent. A sort keeps its order. */
 function canonicalFind({ filter, projection, sort, skip }: Record<string, unknown>): unknown[] {
   const present = (doc: unknown) => (isObject(doc) && Object.keys(doc).length > 0 ? doc : null);
   const shown = present(projection);
-  return [canonicalFilter(filter ?? {}), shown && byKey(shown as Record<string, unknown>), present(sort), skip || 0];
+  // `true` and `false` include and exclude as `1` and `0` do.
+  const included = shown && byKey(shown as Record<string, unknown>, (_, v) => (typeof v === 'boolean' ? Number(v) : v));
+  return [canonicalFilter(oneSpelling(filter ?? {})), included && oneSpelling(included), present(sort), skip || 0];
 }
 
 function canonicalPipeline(pipeline: unknown): unknown {
   if (!Array.isArray(pipeline)) return pipeline;
-  return pipeline.map((stage) => (isObject(stage) && '$match' in stage ? { ...stage, $match: canonicalFilter(stage.$match) } : stage));
+  return pipeline.map((stage) => {
+    const spelt = oneSpelling(stage);
+    return isObject(spelt) && '$match' in spelt ? { ...spelt, $match: canonicalFilter(spelt.$match) } : spelt;
+  });
 }
 
 /**
