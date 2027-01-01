@@ -106,6 +106,7 @@ describe('queryRequestKey', () => {
     expect(find({ filter: { n: { $numberInt: '5' } } })).toBe(find({ filter: { n: 5 } }));
     const regex = (body: Record<string, string>) => find({ filter: { a: { $regularExpression: body } } });
     expect(regex({ pattern: 'x', options: 'i' })).toBe(regex({ options: 'i', pattern: 'x' }));
+    expect(find({ sort: { a: { $numberInt: '1' } } })).toBe(find({ sort: { a: 1 } }));
     expect(find({ projection: { a: true, b: false } })).toBe(find({ projection: { a: 1, b: 0 } }));
     expect(pipeline([{ $match: { n: { $numberInt: '5' } } }])).toBe(pipeline([{ $match: { n: 5 } }]));
     expect(find({ filter: { n: 5 } })).not.toBe(find({ filter: { n: '5' } }));

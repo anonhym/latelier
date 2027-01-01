@@ -92,7 +92,7 @@ function canonicalFind({ filter, projection, sort, skip }: Record<string, unknow
   const shown = present(projection);
   // `true` and `false` include and exclude as `1` and `0` do.
   const included = shown && byKey(shown as Record<string, unknown>, (_, v) => (typeof v === 'boolean' ? Number(v) : v));
-  return [canonicalFilter(oneSpelling(filter ?? {})), included && oneSpelling(included), present(sort), skip || 0];
+  return [canonicalFilter(oneSpelling(filter ?? {})), included && oneSpelling(included), present(sort) && oneSpelling(sort), skip || 0];
 }
 
 function canonicalPipeline(pipeline: unknown): unknown {

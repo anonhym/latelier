@@ -5,7 +5,7 @@ import { api } from '../api/atelier';
 export const VERBOSE_LOGGING_PREF_KEY = 'logging.verbose';
 
 /**
- * Whether the log is verbose (F06 §9). Main acts on the stored preference; this
+ * Whether the log is verbose (F06 §8). Main acts on the stored preference; this
  * copy is what the Settings switch and the on-screen sign read.
  */
 let on = false;

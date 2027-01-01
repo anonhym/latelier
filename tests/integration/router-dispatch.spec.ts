@@ -164,7 +164,7 @@ describe('router', () => {
     });
   });
 
-  describe('verbose logging (F06 §9)', () => {
+  describe('verbose logging (F06 §8)', () => {
     async function payloadLogged(channel: string, raw: unknown, verbose: () => boolean) {
       const lines: Array<{ tag: string; data?: unknown }> = [];
       const record = (tag: string, _msg: string, data?: unknown) => void lines.push({ tag, data });

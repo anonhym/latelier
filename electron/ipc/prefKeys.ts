@@ -31,7 +31,7 @@ export const AGENT_SERVER_NAMES_KEY = 'agentAccess.serverNames';
 
 export { NOTIFY_OUTSIDE_WINDOW_KEY };
 
-/** Verbose logging (F06 §9), off unless the user turns it on in Settings. */
+/** Verbose logging (F06 §8), off unless the user turns it on in Settings. */
 export const VERBOSE_LOGGING_KEY = 'logging.verbose';
 
 /**
