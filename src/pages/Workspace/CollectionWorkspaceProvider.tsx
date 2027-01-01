@@ -1,9 +1,11 @@
 import { useMemo, type ReactNode } from 'react';
 import {
   CollectionWorkspaceContext,
+  CollectionWorkspaceScopeContext,
   type CollectionWorkspaceActions,
   type CollectionWorkspaceContextValue,
   type CollectionWorkspaceMeta,
+  type CollectionWorkspaceScope,
 } from './context';
 import type { CollectionTabState } from '@shared/types';
 
@@ -35,9 +37,12 @@ export function CollectionWorkspaceProvider({
     () => ({ state, actions, meta }),
     [state, actions, meta],
   );
+  const scope = useMemo<CollectionWorkspaceScope>(() => ({ actions, meta }), [actions, meta]);
   return (
     <CollectionWorkspaceContext.Provider value={value}>
-      {children}
+      <CollectionWorkspaceScopeContext.Provider value={scope}>
+        {children}
+      </CollectionWorkspaceScopeContext.Provider>
     </CollectionWorkspaceContext.Provider>
   );
 }

@@ -134,6 +134,28 @@ export interface CollectionWorkspaceContextValue {
 export const CollectionWorkspaceContext =
   createContext<CollectionWorkspaceContextValue | null>(null);
 
+/** The part of the value that a query edit leaves alone. */
+export type CollectionWorkspaceScope = Pick<CollectionWorkspaceContextValue, 'actions' | 'meta'>;
+
+/**
+ * `actions` and `meta` on their own. A consumer re-renders whenever the value
+ * it reads changes, whatever its props say, and `state` is a new object on
+ * every keystroke in the query: a result row that reads only these two takes
+ * them from here, or typing one filter value renders every row on screen (#310).
+ */
+export const CollectionWorkspaceScopeContext = createContext<CollectionWorkspaceScope | null>(null);
+
+/** `useCollectionWorkspace` without `state`, for what is drawn once per row or cell. */
+export function useCollectionWorkspaceScope(): CollectionWorkspaceScope {
+  const value = use(CollectionWorkspaceScopeContext);
+  if (!value) {
+    throw new Error(
+      'useCollectionWorkspaceScope must be called inside <CollectionWorkspaceProvider>',
+    );
+  }
+  return value;
+}
+
 /**
  * Subtree hook for accessing the active collection workspace. Throws when
  * called outside a provider so missing-wrapper bugs surface at the call site

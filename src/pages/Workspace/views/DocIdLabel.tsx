@@ -6,7 +6,7 @@ import { withFieldPath } from '../../../utils/copyOrigin';
 import { isRecord } from '../../../utils/displayValue';
 import { getDocId, getDocIdCopyText, getShownDocIdText } from './docId';
 import { useCopyFormat } from './useCopyFormat';
-import { CollectionWorkspaceContext } from '../context';
+import { CollectionWorkspaceScopeContext } from '../context';
 import { useTimeZone } from '../../../state/timeZone';
 
 /**
@@ -22,7 +22,7 @@ export function DocIdLabel({ doc }: { doc: unknown }) {
   const full = getShownDocIdText(doc, timeZone);
   const [copyFormat] = useCopyFormat();
   // Rendered inside a workspace, which names the tab the id is copied in; a bare render has none.
-  const origin = use(CollectionWorkspaceContext)?.meta;
+  const origin = use(CollectionWorkspaceScopeContext)?.meta;
   const hasId = isRecord(doc) && doc._id !== undefined && doc._id !== null;
   return (
     <span

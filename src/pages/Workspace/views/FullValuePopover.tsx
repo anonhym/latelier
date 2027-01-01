@@ -2,7 +2,7 @@ import React, { use } from 'react';
 import { ActionIcon, Button, Popover, VisuallyHidden } from '@mantine/core';
 import { copyToClipboard } from '../../../utils/clipboard';
 import { withFieldPath } from '../../../utils/copyOrigin';
-import { CollectionWorkspaceContext } from '../context';
+import { CollectionWorkspaceScopeContext } from '../context';
 import { MountedTarget } from '../../../components/MountedTarget';
 
 interface FullValuePopoverProps {
@@ -59,7 +59,7 @@ export function FullValuePopover({
   tabIndex,
 }: FullValuePopoverProps) {
   // Table cells and Tree leaves both sit in a workspace, which names the tab the value is copied in.
-  const origin = use(CollectionWorkspaceContext)?.meta;
+  const origin = use(CollectionWorkspaceScopeContext)?.meta;
   const labelId = React.useId();
   const popoverId = React.useId();
   const trigger = React.useRef<HTMLButtonElement>(null);

@@ -869,6 +869,10 @@ export function AggregationTab({
   if (running) runTip = 'Cancel the run';
   else if (blockedReason) runTip = blockedReason;
 
+  const pasteTarget = React.useMemo(
+    () => (tabId === undefined ? undefined : { tabId, connectionId }),
+    [tabId, connectionId],
+  );
   const suggestionContext = React.useMemo<SuggestionContext | null>(() => {
     if (!connectionId || !dbName || !collection) return null;
     return {
@@ -1135,7 +1139,7 @@ export function AggregationTab({
             previewLoading={previewLoading}
             darkMode={darkMode}
             suggestionContext={suggestionContext}
-            pasteTarget={tabId === undefined ? undefined : { tabId, connectionId }}
+            pasteTarget={pasteTarget}
             freshPreviews={freshPreviews}
             onAdd={onAddStage}
             onToggleActive={onSelectStage}

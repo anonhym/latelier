@@ -13,7 +13,7 @@ import { I } from '../../../icons';
 import { isRecord, shownText, toDisplayValue, valueToClipboardText } from '../../../utils/displayValue';
 import type { ReferenceRule } from '@shared/types';
 import { ownGet } from '../../../utils/ownProperty';
-import { useCollectionWorkspace } from '../context';
+import { useCollectionWorkspace, useCollectionWorkspaceScope } from '../context';
 import { parseFilter } from '../filterTree';
 import { useResultSelection } from '../resultSelection';
 import { DocFieldTree, DOC_FIELD_TREE_GRID_TEMPLATE, type FieldMenuOpenPayload } from './DocFieldTree';
@@ -239,7 +239,7 @@ function DocRowImpl({
   rowId,
   setActiveIndex,
 }: RowComponentProps<DocRowProps>) {
-  const { meta, actions: { openEdit } } = useCollectionWorkspace();
+  const { meta, actions: { openEdit } } = useCollectionWorkspaceScope();
   const isView = !!meta.isView;
   const timeZone = useTimeZone();
   const doc = documents[index];

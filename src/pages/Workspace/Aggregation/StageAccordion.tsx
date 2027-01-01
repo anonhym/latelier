@@ -421,12 +421,19 @@ function StageOpPicker({ onPick, renderTrigger, align = 'center' }: StageOpPicke
 
 // ─── AddStagePill ──────────────────────────────────────────────────────────
 
-function AddStagePill({ onAdd }: { onAdd: (op: StageOp | string) => void }) {
+const AddStagePill = React.memo(function AddStagePill({
+  afterIndex,
+  onAdd,
+}: {
+  /** The stage the new one follows, -1 for the front; absent: the end. */
+  afterIndex?: number;
+  onAdd: (op: StageOp | string, afterIndex?: number) => void;
+}) {
   const T = themeVars;
   return (
     <div style={{ display: 'flex', justifyContent: 'center', padding: '6px 0' }}>
       <StageOpPicker
-        onPick={onAdd}
+        onPick={(op) => onAdd(op, afterIndex)}
         align="center"
         renderTrigger={(_open, toggle) => (
           <Button
@@ -444,9 +451,33 @@ function AddStagePill({ onAdd }: { onAdd: (op: StageOp | string) => void }) {
       />
     </div>
   );
-}
+});
 
 // ─── Stage row ────────────────────────────────────────────────────────────
+
+/**
+ * What a card can ask of the accordion, by stage id. One object for the life of
+ * the accordion, so typing in one card's body does not render the others (#310).
+ */
+interface StageRowActions {
+  toggleActive: (id: number) => void;
+  /** ↑↓ on the summary button move the selection. */
+  summaryKeyDown: (e: React.KeyboardEvent, id: number) => void;
+  toggleEnabled: (id: number) => void;
+  changeOp: (id: number, op: StageOp | string) => void;
+  changeBody: (id: number, body: string) => void;
+  moveUp: (id: number) => void;
+  moveDown: (id: number) => void;
+  remove: (id: number) => void;
+  duplicate: (id: number) => void;
+  runToStage: (id: number) => void;
+  gripDragStart: (id: number) => void;
+  gripDragEnd: () => void;
+  rowDragOver: (id: number) => void;
+  rowDrop: (id: number) => void;
+  /** The pipeline around a stage, for the fields that reach it. Read when a completion asks. */
+  shapeInput: (id: number) => StageShapeInput;
+}
 
 interface StageRowProps {
   stage: Stage;
@@ -462,28 +493,12 @@ interface StageRowProps {
   previewLoading: boolean;
   suggestionContext: SuggestionContext | null;
   pasteTarget?: { tabId: string; connectionId: string };
-  /** The pipeline around this stage, for the fields that reach it. */
-  shapeInput: StageShapeInput;
-  onToggleActive: () => void;
-  /** ↑↓ on the summary button move the selection. */
-  onSummaryKeyDown: (e: React.KeyboardEvent) => void;
-  onToggleEnabled: () => void;
-  onChangeOp: (op: StageOp | string) => void;
-  onBodyChange: (body: string) => void;
-  onMoveUp: () => void;
-  onMoveDown: () => void;
-  onRemove: () => void;
-  onDuplicate: () => void;
-  onRunToStage: () => void;
   dragging: boolean;
   dragOver: boolean;
-  onGripDragStart: () => void;
-  onGripDragEnd: () => void;
-  onRowDragOver: () => void;
-  onRowDrop: () => void;
+  actions: StageRowActions;
 }
 
-function StageRow({
+const StageRow = React.memo(function StageRow({
   stage,
   index,
   total,
@@ -495,25 +510,14 @@ function StageRow({
   previewLoading,
   suggestionContext,
   pasteTarget,
-  shapeInput,
-  onToggleActive,
-  onSummaryKeyDown,
-  onToggleEnabled,
-  onChangeOp,
-  onBodyChange,
-  onMoveUp,
-  onMoveDown,
-  onRemove,
-  onDuplicate,
-  onRunToStage,
   dragging,
   dragOver,
-  onGripDragStart,
-  onGripDragEnd,
-  onRowDragOver,
-  onRowDrop,
+  actions,
 }: StageRowProps) {
   const T = themeVars;
+  const onToggleActive = () => actions.toggleActive(stage.id);
+  const onBodyChange = (body: string) => actions.changeBody(stage.id, body);
+  const onRunToStage = () => actions.runToStage(stage.id);
   const c = opColor(stage.op, darkMode);
   const [localBody, setLocalBody] = React.useState(stage.body);
   const [bodyErr, setBodyErr] = React.useState<string | null>(null);
@@ -528,10 +532,6 @@ function StageRow({
   React.useEffect(() => {
     suggestionContextRef.current = suggestionContext;
   }, [suggestionContext]);
-  const shapeInputRef = React.useRef(shapeInput);
-  React.useEffect(() => {
-    shapeInputRef.current = shapeInput;
-  }, [shapeInput]);
   const stageOpRef = React.useRef(stage.op);
   React.useEffect(() => {
     stageOpRef.current = stage.op;
@@ -544,7 +544,7 @@ function StageRow({
     stageBodyCompletionSource({
       getContext: () => suggestionContextRef.current,
       getStageOp: () => stageOpRef.current,
-      getStageShape: () => shapeInputRef.current,
+      getStageShape: () => actions.shapeInput(stage.id),
     });
 
   // Sync external updates. Mid-edit (cleared on blur, see `onEditorBlur`
@@ -634,11 +634,11 @@ function StageRow({
       data-testid={`stage-row-${stage.id}`}
       onDragOver={(e) => {
         e.preventDefault();
-        onRowDragOver();
+        actions.rowDragOver(stage.id);
       }}
       onDrop={(e) => {
         e.preventDefault();
-        onRowDrop();
+        actions.rowDrop(stage.id);
       }}
       style={{
         border: `1px solid ${dragOver ? T.accent : active ? T.accentBorder : T.border}`,
@@ -708,9 +708,9 @@ function StageRow({
             // Firefox refuses to initiate an HTML5 drag unless dataTransfer
             // has data set during `dragstart`; the value itself is unused.
             e.dataTransfer?.setData('text/plain', '');
-            onGripDragStart();
+            actions.gripDragStart(stage.id);
           }}
-          onDragEnd={onGripDragEnd}
+          onDragEnd={actions.gripDragEnd}
           style={{ color: T.textGhost, display: 'flex', cursor: 'grab' }}
         >
           {I.drag}
@@ -721,7 +721,7 @@ function StageRow({
           {index + 1}
         </span>
         <StageOpPicker
-          onPick={onChangeOp}
+          onPick={(op) => actions.changeOp(stage.id, op)}
           align="left"
           renderTrigger={(_open, toggle) => (
             <OperatorTooltip name={stage.op} prefClass="stage" placement="right">
@@ -768,7 +768,7 @@ function StageRow({
           type="button"
           data-stage-summary={stage.id}
           aria-expanded={expanded}
-          onKeyDown={onSummaryKeyDown}
+          onKeyDown={(e) => actions.summaryKeyDown(e, stage.id)}
           onClick={(e) => {
             e.stopPropagation();
             onToggleActive();
@@ -817,7 +817,7 @@ function StageRow({
               c={stage.enabled ? undefined : T.textGhost}
               onClick={(e) => {
                 e.stopPropagation();
-                onToggleEnabled();
+                actions.toggleEnabled(stage.id);
               }}
               aria-label={stage.enabled ? 'Disable stage' : 'Enable stage'}
             >
@@ -846,16 +846,16 @@ function StageRow({
                 if (e.key === 'Escape') e.stopPropagation();
               }}
             >
-              <Menu.Item leftSection={I.chevU} onClick={onMoveUp} disabled={index === 0}>
+              <Menu.Item leftSection={I.chevU} onClick={() => actions.moveUp(stage.id)} disabled={index === 0}>
                 Move up
               </Menu.Item>
-              <Menu.Item leftSection={I.chevD} onClick={onMoveDown} disabled={index === total - 1}>
+              <Menu.Item leftSection={I.chevD} onClick={() => actions.moveDown(stage.id)} disabled={index === total - 1}>
                 Move down
               </Menu.Item>
-              <Menu.Item leftSection={I.copy} onClick={onDuplicate}>
+              <Menu.Item leftSection={I.copy} onClick={() => actions.duplicate(stage.id)}>
                 Duplicate
               </Menu.Item>
-              <Menu.Item leftSection={I.trash} onClick={onRemove}>
+              <Menu.Item leftSection={I.trash} onClick={() => actions.remove(stage.id)}>
                 Delete
               </Menu.Item>
             </Menu.Dropdown>
@@ -964,7 +964,7 @@ function StageRow({
       )}
     </div>
   );
-}
+});
 
 // ─── Accordion ────────────────────────────────────────────────────────────
 
@@ -1066,6 +1066,62 @@ export function StageAccordion(props: AccordionProps) {
     setDragOverStageId(null);
   };
 
+  // Everything the cards call, as of the last commit.
+  const currentActions: StageRowActions & { add: AccordionProps['onAdd'] } = {
+    add: onAdd,
+    toggleActive: onToggleActive,
+    summaryKeyDown: onSelectionKey,
+    toggleEnabled: onToggleEnabled,
+    changeOp: onChangeOp,
+    changeBody: onBodyChange,
+    moveUp: (id) => onMoveUp(stages.findIndex((s) => s.id === id)),
+    moveDown: (id) => onMoveDown(stages.findIndex((s) => s.id === id)),
+    remove: onRemove,
+    duplicate: onDuplicate,
+    runToStage: onRunToStage,
+    gripDragStart: setDragStageId,
+    gripDragEnd: () => {
+      setDragStageId(null);
+      setDragOverStageId(null);
+    },
+    rowDragOver: setDragOverStageId,
+    rowDrop: handleDrop,
+    shapeInput: (id) => {
+      const index = stages.findIndex((s) => s.id === id);
+      return {
+        stages,
+        index,
+        // The previous enabled stage's preview names the fields that reach this one.
+        previewDocs: freshPreviews[stages.slice(0, index).findLast((s) => s.enabled)?.id ?? -1],
+      };
+    },
+  };
+  const latest = React.useRef(currentActions);
+  React.useLayoutEffect(() => {
+    latest.current = currentActions;
+  });
+  const actions = React.useMemo<typeof currentActions>(
+    () => ({
+      add: (op, afterIndex) => latest.current.add(op, afterIndex),
+      toggleActive: (id) => latest.current.toggleActive(id),
+      summaryKeyDown: (e, id) => latest.current.summaryKeyDown(e, id),
+      toggleEnabled: (id) => latest.current.toggleEnabled(id),
+      changeOp: (id, op) => latest.current.changeOp(id, op),
+      changeBody: (id, body) => latest.current.changeBody(id, body),
+      moveUp: (id) => latest.current.moveUp(id),
+      moveDown: (id) => latest.current.moveDown(id),
+      remove: (id) => latest.current.remove(id),
+      duplicate: (id) => latest.current.duplicate(id),
+      runToStage: (id) => latest.current.runToStage(id),
+      gripDragStart: (id) => latest.current.gripDragStart(id),
+      gripDragEnd: () => latest.current.gripDragEnd(),
+      rowDragOver: (id) => latest.current.rowDragOver(id),
+      rowDrop: (id) => latest.current.rowDrop(id),
+      shapeInput: (id) => latest.current.shapeInput(id),
+    }),
+    [],
+  );
+
   const outputSelected = activeId === null;
 
   return (
@@ -1098,7 +1154,7 @@ export function StageAccordion(props: AccordionProps) {
 
       {stages.map((stage, idx) => (
         <div key={stage.id}>
-          <AddStagePill onAdd={(op) => onAdd(op, idx - 1)} />
+          <AddStagePill afterIndex={idx - 1} onAdd={actions.add} />
           <StageRow
             stage={stage}
             index={idx}
@@ -1111,31 +1167,9 @@ export function StageAccordion(props: AccordionProps) {
             previewLoading={previewLoading.has(stage.id)}
             suggestionContext={suggestionContext}
             pasteTarget={pasteTarget}
-            shapeInput={{
-              stages,
-              index: idx,
-              // The previous enabled stage's preview names the fields that reach this one.
-              previewDocs: freshPreviews[stages.slice(0, idx).findLast((s) => s.enabled)?.id ?? -1],
-            }}
-            onToggleActive={() => onToggleActive(stage.id)}
-            onSummaryKeyDown={(e) => onSelectionKey(e, stage.id)}
-            onToggleEnabled={() => onToggleEnabled(stage.id)}
-            onChangeOp={(op) => onChangeOp(stage.id, op)}
-            onBodyChange={(b) => onBodyChange(stage.id, b)}
-            onMoveUp={() => onMoveUp(idx)}
-            onMoveDown={() => onMoveDown(idx)}
-            onRemove={() => onRemove(stage.id)}
-            onDuplicate={() => onDuplicate(stage.id)}
-            onRunToStage={() => onRunToStage(stage.id)}
             dragging={dragStageId === stage.id}
             dragOver={dragOverStageId === stage.id && dragStageId !== stage.id}
-            onGripDragStart={() => setDragStageId(stage.id)}
-            onGripDragEnd={() => {
-              setDragStageId(null);
-              setDragOverStageId(null);
-            }}
-            onRowDragOver={() => setDragOverStageId(stage.id)}
-            onRowDrop={() => handleDrop(stage.id)}
+            actions={actions}
           />
         </div>
       ))}
@@ -1144,7 +1178,7 @@ export function StageAccordion(props: AccordionProps) {
         <StarterChips onAdd={(op) => onAdd(op)} />
       ) : (
         <div data-add-stage-tail>
-          <AddStagePill onAdd={(op) => onAdd(op)} />
+          <AddStagePill onAdd={actions.add} />
         </div>
       )}
 

@@ -976,19 +976,25 @@ function WorkspaceInner() {
       openDocuments,
     ],
   );
+  const metaTabId = activeCollection?.id;
+  const metaConnectionId = activeCollection?.connectionId;
+  const metaDbName = activeCollection?.dbName;
+  const metaCollection = activeCollection?.collection;
+  // Keyed on the identity's own fields: the tab is a new object on every
+  // keystroke, and every result row reads this (#310).
   const workspaceMeta = React.useMemo<CollectionWorkspaceMeta | null>(
     () =>
-      activeCollection
+      metaTabId !== undefined && metaConnectionId !== undefined && metaDbName !== undefined && metaCollection !== undefined
         ? {
-            connectionId: activeCollection.connectionId,
-            dbName: activeCollection.dbName,
-            collection: activeCollection.collection,
-            tabId: activeCollection.id,
+            connectionId: metaConnectionId,
+            dbName: metaDbName,
+            collection: metaCollection,
+            tabId: metaTabId,
             isLoading: showLoading,
             isView: activeIsView,
           }
         : null,
-    [activeCollection, showLoading, activeIsView],
+    [metaTabId, metaConnectionId, metaDbName, metaCollection, showLoading, activeIsView],
   );
   // `actions` is the `workspaceActions` reference itself, not a rewrap, so
   // its identity only changes when that memo's own deps do.

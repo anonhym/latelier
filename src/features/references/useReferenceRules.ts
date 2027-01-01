@@ -14,6 +14,9 @@ export interface UseReferenceRulesResult {
 
 const NO_COLLECTION: CollectionRules = { rules: [], loaded: false, loading: false, error: null };
 
+/** One map for every Collection without rules: the result rows all take it, and a new empty one would draw them again. */
+const NO_RULES: Map<string, ReferenceRule> = new Map();
+
 /**
  * The enabled reference rules for a specific source collection, shared with
  * every other reader of it. Returns both the rule list and an index keyed by
@@ -38,6 +41,7 @@ export function useReferenceRules(
   );
 
   const byField = React.useMemo(() => {
+    if (rules.length === 0) return NO_RULES;
     const map = new Map<string, ReferenceRule>();
     for (const r of rules) map.set(r.sourceField, r);
     return map;
