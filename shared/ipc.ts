@@ -444,7 +444,7 @@ export interface IpcApi {
      * With `keep` the query comes back and the request stays, so the renderer can fill the tab first and take the request only once that worked.
      */
     openQueryRequest: (input: { id: string; keep?: boolean }) => Promise<AgentQueryRequestSeed>;
-    /** Declines a Query request: it goes, and its session cannot show the same query again. */
+    /** Declines a Query request: it goes, and that Agent cannot show the same query again until the app restarts. */
     declineQueryRequest: (input: { id: string }) => Promise<{ ok: true }>;
     /**
      * After main's confirm, creates an Agent Token and copies the client's

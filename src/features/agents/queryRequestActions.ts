@@ -36,7 +36,7 @@ export async function openQueryRequest(item: QueryRequestItem, onOpenQuery: (see
   }
 }
 
-/** Decline on a Query request: it goes, and its session cannot show the same query again. */
+/** Decline on a Query request: it goes, and that Agent cannot show the same query again until the app restarts. */
 export async function declineQueryRequest(item: QueryRequestItem): Promise<void> {
   try {
     await api.agentAccess.declineQueryRequest({ id: item.request.id });

@@ -154,18 +154,18 @@ describe('show_query (X28 §4.4, X30 §20)', () => {
   });
 
   it(`refuses the request past ${MAX_OPEN_QUERY_REQUESTS} open in a session with QUERY_LIMIT`, async () => {
-    for (let i = 1; i <= MAX_OPEN_QUERY_REQUESTS; i++) expect((await find(a, { limit: i })).isError).toBeFalsy();
-    const r = await find(a, { limit: 99 });
+    for (let i = 1; i <= MAX_OPEN_QUERY_REQUESTS; i++) expect((await find(a, { skip: i })).isError).toBeFalsy();
+    const r = await find(a, { skip: 99 });
     expect(textOf(r)).toBe(`QUERY_LIMIT: This session already has ${MAX_OPEN_QUERY_REQUESTS} queries waiting for the user. Wait until the user opens or declines some of them.`);
     expect(rows().at(-1)!.outcome).toBe('QUERY_LIMIT');
   });
 
-  it('refuses a declined query in that session with QUERY_DECLINED, and files it from another', async () => {
+  it('refuses a declined query with QUERY_DECLINED, and files it from another Agent', async () => {
     const id = bodyOf(await find(a)).requestId;
     expect(h.svc.declineQueryRequest(id)).toEqual({ ok: true });
     expect(h.states.at(-1)!.queryRequests).toEqual([]);
     const r = await find(a, { reason: 'please' });
-    expect(textOf(r)).toBe('QUERY_DECLINED: The user declined to look at this query. Do not show it again unless asked.');
+    expect(textOf(r)).toBe('QUERY_DECLINED: The user declined to look at this query, and it stays declined until L\'Atelier restarts. Do not show it again.');
     expect(rows().at(-1)!.outcome).toBe('QUERY_DECLINED');
     expect((await find(b)).isError).toBeFalsy();
   });
@@ -184,8 +184,12 @@ describe('show_query (X28 §4.4, X30 §20)', () => {
     expect(h.states.length).toBeGreaterThan(pushes);
     expect(h.states.at(-1)!.queryRequests).toEqual([]);
     expect(() => h.svc.openQueryRequest(id)).toThrow('This query is no longer waiting.');
-    // Opening does not decline: the Agent may show it again.
-    expect((await find(a, { sort: { at: -1 }, limit: 20 })).isError).toBeFalsy();
+    // Opening does not decline; shown again at once, even with another limit, nothing new is filed.
+    const again = await find(a, { sort: { at: -1 }, limit: 5 });
+    expect(again.isError).toBeFalsy();
+    expect(textOf(again).split('\n')[1]).toBe('The user opened this query a few minutes ago. Nothing new was filed, and nothing ran.');
+    expect(bodyOf(again).requestId).toBe(id);
+    expect(h.svc.openQueryRequests()).toEqual([]);
   });
 
   it('reads the query without taking the request when asked to keep it', async () => {

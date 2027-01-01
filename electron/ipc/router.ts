@@ -1,6 +1,7 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { ChannelIn, ChannelOut, Envelope, InvokeChannel } from '@shared/ipc';
-import { describeShape, type Logger } from '../log.ts';
+import { describeShape, redactPayload, type Logger } from '../log.ts';
+import { SECRET_PAYLOAD_CHANNELS } from './secretChannels.ts';
 import { writesAuditLog } from './auditChannels.ts';
 import type { SenderCheck } from './senderGuard.ts';
 import { success, toIpcError } from './envelope.ts';
@@ -83,6 +84,9 @@ export interface AppRouter extends Router {
 
 const MAX_LOGGED_FIELD_LEN = 200;
 
+/** How much of one payload the verbose log keeps: enough to reproduce with, without one import filling the log. */
+const MAX_LOGGED_PAYLOAD_LEN = 20_000;
+
 /**
  * Stringify-and-truncate to a fixed length so a long EJSON filter or a
  * multi-stage aggregation pipeline doesn't bloat the log line. Strings pass
@@ -90,7 +94,7 @@ const MAX_LOGGED_FIELD_LEN = 200;
  * Aggregation `stages: Stage[]` payload) are JSON.stringified first, then
  * sliced.
  */
-function compactField(v: unknown): unknown {
+function compactField(v: unknown, max = MAX_LOGGED_FIELD_LEN): unknown {
   if (v === null || v === undefined) return v;
   let str: string;
   if (typeof v === 'string') {
@@ -104,9 +108,7 @@ function compactField(v: unknown): unknown {
   } else {
     return v;
   }
-  return str.length > MAX_LOGGED_FIELD_LEN
-    ? `${str.slice(0, MAX_LOGGED_FIELD_LEN)}…(+${str.length - MAX_LOGGED_FIELD_LEN})`
-    : str;
+  return str.length > max ? `${str.slice(0, max)}…(+${str.length - max})` : str;
 }
 
 /**
@@ -115,8 +117,18 @@ function compactField(v: unknown): unknown {
  * diagnosing pagination or filter issues without dumping the whole
  * envelope. Filter / sort / projection / aggregation stages get
  * stringified-and-truncated. The debug ipc.req line carries only the
- * payload's shape, never its values.
+ * payload's shape, unless the user turned verbose logging on.
  */
+/** The payload as the verbose log records it. Logging must never break a call, so one too deep to walk says so. */
+function loggedPayload(raw: unknown): unknown {
+  try {
+    // Redacted before it becomes one string, while secrets still sit under their key names.
+    return compactField(redactPayload(raw), MAX_LOGGED_PAYLOAD_LEN);
+  } catch {
+    return '[unserializable]';
+  }
+}
+
 function summarizeRequest(raw: unknown): Record<string, unknown> | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Record<string, unknown>;
@@ -156,6 +168,8 @@ export function createRouter(
   isTrustedSender: SenderCheck,
   log?: Logger,
   audit?: AuditSink,
+  /** The user's verbose logging switch: while on, `ipc.req` carries the payload itself. */
+  verbose: () => boolean = () => false,
 ): AppRouter {
   const auditedCalls = new Set<Promise<unknown>>();
   return {
@@ -180,8 +194,12 @@ export function createRouter(
         // Debug records the payload's shape — top-level key names and value
         // types, nested objects only as a key count — so a developer can
         // trace every request without the log copying documents, filters,
-        // document ids or shell input to disk.
-        if (!quiet) log?.debug('ipc.req', channel, { shape: describeShape(raw) });
+        // document ids or shell input to disk. Verbose logging, which the user
+        // turns on for a bug report, adds the payload, secrets redacted.
+        if (!quiet) {
+          const payload = verbose() && !SECRET_PAYLOAD_CHANNELS.has(channel) ? loggedPayload(raw) : undefined;
+          log?.debug('ipc.req', channel, { shape: describeShape(raw), payload });
+        }
         // Set only once validation passes: a payload that fails its schema
         // never reached a server, and has no trustworthy namespace to record.
         let validated: { input: I } | null = null;

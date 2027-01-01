@@ -13,13 +13,16 @@ import { filledFills } from '../../theme/mantineTheme';
 import { themeVars } from '../../theme/themeVars';
 import { I } from '../../icons';
 import { notify } from '../../theme/notifications';
+import { getErrorMessage } from '../../api/atelier';
+import { loadBuilderPrefs, operatorPicks, recordOperatorPick, useBuilderPrefs } from '../../state/builderPrefs';
+import { rankByPicks } from '../../features/fieldSuggestions/operatorGroups';
 import {
   emptyBuilder,
   DRAGGED_FIELD_MIME,
   dropOnRow,
   nodeFromDragged,
   valTypeFromDisplayType,
-  type DraggedField,
+  type DraggedField, opAppliesTo,
 } from './builder';
 import {
   isCompilableOp,
@@ -52,7 +55,7 @@ import { useSuggestions } from '../../features/fieldSuggestions/useSuggestions';
 import { SuggestionPopover } from '../../features/fieldSuggestions/SuggestionPopover';
 import { DEFAULT_FIELD_SOURCES, fieldOperatorSource } from '../../features/fieldSuggestions/sources';
 import { operatorDisplay, resolveOperatorSymbol } from '../../features/fieldSuggestions/operators';
-import type { SuggestionContext } from '../../features/fieldSuggestions/types';
+import type { FieldSource, OperatorSuggestion, SuggestionContext } from '../../features/fieldSuggestions/types';
 import type {
   BuilderState,
   CollectionTabState,
@@ -67,7 +70,6 @@ import { liveValidity } from '../../utils/shellSyntax';
 import { useLiveMatchCount } from './useLiveMatchCount';
 import { CondValueEditor, type ValueNotice } from './CondValueEditor';
 import {
-  KIND_CHANGE_OPTIONS,
   convertedNoticeText,
   kindSwitchPatch,
   operatorSwitch,
@@ -101,6 +103,10 @@ interface BuilderPaneProps {
   onLoaded: () => void;
 }
 
+
+/** The operator list, most picked first within each class (W04 §11). */
+const rankedOperatorSource: FieldSource = (ctx) =>
+  rankByPicks(fieldOperatorSource(ctx) as OperatorSuggestion[], operatorPicks());
 
 const EMPTY_ROOT: GroupNode = { kind: 'group', logic: '$and', children: [] };
 
@@ -795,12 +801,13 @@ function CondRow({
   const { items: opSuggestionItems } = useSuggestions(
     opPopoverOpen ? opSuggestionCtx : null,
     opToken,
-    { fieldSources: [fieldOperatorSource] },
+    { fieldSources: [rankedOperatorSource] },
   );
 
   const patch = (p: Partial<CondNode>, key?: string) =>
     applyEdit(updateAt(root, path, sameRow(node, { ...node, ...p })), key);
   const undoFilter = React.useContext(FilterUndoContext);
+  const { autoConvert } = useBuilderPrefs();
   const [notice, setNotice] = React.useState<RowNotice | null>(null);
   // Counts the times the field gave this row its type; the chip flashes on each.
   const [typeFlash, setTypeFlash] = React.useState(0);
@@ -929,7 +936,7 @@ function CondRow({
   ) => {
     const base: CondNode = pickedField === undefined ? node : { ...node, field: pickedField };
     const fieldStep = pickedField === undefined ? root : rowWith(root, node, { field: pickedField });
-    const plan = planFieldKind(base, valTypeFromDisplayType(typeName), share, KIND_CHANGE_OPTIONS);
+    const plan = planFieldKind(base, valTypeFromDisplayType(typeName), share, { autoConvert });
     if (plan.kind === 'adopt') {
       applyEdit(rowWith(root, node, { ...(pickedField === undefined ? {} : { field: pickedField }), ...plan.patch }));
       setTypeFlash((n) => n + 1);
@@ -1021,12 +1028,15 @@ function CondRow({
   // problem stays on the row.
   const valueProblem = isCompilableOp(node.op) ? problem : undefined;
   const opProblem = valueProblem === undefined ? problem : undefined;
+  // Advice only (W04 §2c): the row still prints and runs.
+  const opMismatch = !opProblem && isCompilableOp(node.op) && !opAppliesTo(node.op, node.valType);
 
   const wide = React.useContext(WideContext);
   const kind = condValueKind(node);
   // Operator column: a fixed width per displayed operator text (`>=` is 2
-  // chars, `$regex` 6), from the committed operator rather than the draft, so typing in the box never moves the row.
-  const opWidth = operatorDisplay(node.op).length > 5 ? 92 : 56;
+  // chars, `$regex` 6, `$bitsAllClear` 13), from the committed operator rather than the draft, so typing in the box never moves the row.
+  const opLength = operatorDisplay(node.op).length;
+  const opWidth = opLength > 10 ? 118 : opLength > 5 ? 92 : 56;
   const valueOnFirstLine = kind === 'box' && wide;
   const hasSwitch = kind === 'exists' || kind === 'boolean';
   const columns = [
@@ -1165,6 +1175,9 @@ function CondRow({
                 // functional update.
                 symbolResolvedByPopover.current = true;
                 changeOp(s.name);
+                recordOperatorPick(s.name).catch((err: unknown) =>
+                  notify.error(getErrorMessage(err, 'Failed to save the operator ranking.')),
+                );
                 // A pick is itself a commit (per the issue's fix shape) — clear
                 // the draft so the box falls back to `node.op` (about to become
                 // `s.name`) instead of showing the typed text the pick replaced.
@@ -1232,6 +1245,11 @@ function CondRow({
       {opProblem && (
         <span role="alert" style={{ fontSize: T.fsXs, color: T.warn, lineHeight: 1.3 }}>
           {opProblem}
+        </span>
+      )}
+      {opMismatch && (
+        <span role="note" style={{ fontSize: T.fsXs, color: T.warn, lineHeight: 1.3 }}>
+          {node.op} doesn&apos;t apply to {node.valType}
         </span>
       )}
       <GroupWithStrip target={rowDrop.groupWith} rowKey={pathKey(path)} what="condition" />
@@ -1949,6 +1967,11 @@ function seedTree(
 function FilterDrawer({ queryRaw, filterDraft, onCommit, suggestionContext }: FilterDrawerProps) {
   const T = themeVars;
   const { meta } = useCollectionWorkspace();
+  React.useEffect(() => {
+    loadBuilderPrefs().catch((err: unknown) =>
+      notify.error(getErrorMessage(err, 'Failed to read the Query Builder settings.')),
+    );
+  }, []);
   const [seed] = React.useState(() => seedTree(queryRaw, filterDraft));
   // Undo / redo history of the tree (§5.7): in memory only, so a remount (tab
   // switch, Reset, a Saved or Recent load) starts it afresh.

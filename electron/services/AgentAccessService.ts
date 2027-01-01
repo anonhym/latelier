@@ -588,7 +588,7 @@ export class AgentAccessService {
     // The tool's gate check passed in this same tick, so the row exists.
     const connectionName = this.deps.connRepo.findById(input.connectionId)?.name;
     if (connectionName === undefined) throw new AgentToolError('NOT_SHARED');
-    const author = { sessionId: session.sessionId, tokenName: session.tokenName, clientName: session.clientName, folder: this.displayFolder(live.folder) };
+    const author = { sessionId: session.sessionId, tokenId: session.tokenId, tokenName: session.tokenName, clientName: session.clientName, folder: this.displayFolder(live.folder) };
     const plan = this.queryRequests.plan(author, { ...input, connectionName });
     const add = plan.add;
     if (!add) return plan;

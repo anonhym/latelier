@@ -18,7 +18,7 @@ import { buildUpdateRequest, setAtSegments } from './Workspace/documentDiff';
 import { copyToClipboard } from '../utils/clipboard';
 import { CODE_LANGS } from '../utils/driverCode';
 import { copyQueryAsCode } from './Workspace/copyQueryCode';
-import { BUILDER_DEFAULT_PX, BUILDER_MIN_PCT } from './Workspace/panelSizes';
+import { BUILDER_DEFAULT_PX } from './Workspace/panelSizes';
 import { ONE_PANEL_BUILDER_PX } from './Workspace/sidePanels';
 import type { CollectionView, SavedQuerySummary, ServerSection, WorkspaceTab } from '@shared/types';
 import { DEFAULT_AGGREGATION_TAB_STATE, DEFAULT_SCHEMA_TAB_STATE } from '@shared/defaults';
@@ -190,9 +190,8 @@ function WorkspaceInner() {
       handle.resize(BUILDER_DEFAULT_PX);
       return;
     }
-    // Floor at BUILDER_MIN_PCT in case a stored split is narrower than draggable.
-    const pct = Math.max(innerHSplitRef.current, BUILDER_MIN_PCT);
-    handle.resize(`${pct}%`);
+    // The panel's own pixel bounds clamp a split the window is too narrow or wide for.
+    handle.resize(`${innerHSplitRef.current}%`);
   }, [innerHSplitRef, innerHSplitStoredRef, onePanelOnly]);
 
   const toggleBuilder = React.useCallback(() => {

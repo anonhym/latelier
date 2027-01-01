@@ -966,8 +966,8 @@ sample says `status` is 100% `string` and the user sets `valType: number`, the
 row can say so.
 
 The design precedent is the op-versus-type advisory that W04 §2b and X03
-specify from `FIELD_OPS` (the applicability table); no code shows that
-advisory today. This is the value-versus-schema half, from data already
+specify from `FIELD_OPS` (the applicability table), shown per W04 §2c.
+This is the value-versus-schema half, from data already
 computed, and it stays advisory — sampling is not a constraint.
 
 Shipped: a condition whose value type disagrees with the sample shows a line
@@ -1037,13 +1037,13 @@ them; note that GitHub's search tokenizer drops `§` and the decimal, so
 
 ## 16. Amendment — the drawer becomes the Inspector's Filter tab
 
-> **Accepted, not built.** The design is [W05 §9.7](./W05-query-bar.md).
+The design is [W05 §9.7](./W05-query-bar.md).
 
 - The drawer of §1 and §13 is hosted by the **Inspector**, the right-hand panel that also shows the query plan. Its own content (the condition tree, the footer's Reset, Copy code and Open as pipeline) is unchanged.
 - It is **closed by default**: a profile that never chose starts with it closed, and a stored choice wins. Open by default it spent a fifth of the width on an empty state.
 - It opens from the `Builder` button in the Filter Bar row, from the title bar's Query Builder toggle ([W01 §14.2](./W01-workspace-shell.md)) and with ⌘⇧B, not from an edge notch. ⌘B now toggles the sidebar ([W01 §14.11](./W01-workspace-shell.md)).
 - Its **Saved** and **Recent** tabs are removed; those lists live in the Filter Bar row's popovers ([W09 §12](./W09-saved-queries.md), [W10 §6](./W10-recent-preview.md)). The drawer has one job again, as §1 argued it should.
-- §13's narrow-width rule (one side panel at a time below 1100px) applies to the Inspector as it did to the drawer.
+- Below 1100px only one side panel shows at a time, the sidebar or the Inspector. The row layout at the Inspector's 320px minimum is [W05 §9.7](./W05-query-bar.md).
 
 ### Acceptance criteria
 

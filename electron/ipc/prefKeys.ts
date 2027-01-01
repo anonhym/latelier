@@ -31,6 +31,9 @@ export const AGENT_SERVER_NAMES_KEY = 'agentAccess.serverNames';
 
 export { NOTIFY_OUTSIDE_WINDOW_KEY };
 
+/** Verbose logging (F06 §8), off unless the user turns it on in Settings. */
+export const VERBOSE_LOGGING_KEY = 'logging.verbose';
+
 /**
  * Query time limit (X01 §4), in seconds. Main reads it on every query, so the
  * schema admits only the choices Settings offers: the renderer must not be
@@ -72,6 +75,17 @@ const SET_SCHEMAS = new Map<string, z.ZodType>([
   ['ui.workspace.sidebarCollapsed', z.boolean()],
   ['ui.workspace.builderCollapsed', z.boolean()],
   ['ui.workspace.restoreTabs', z.boolean()],
+  // Query Builder (W04 §10); an absent key reads as on.
+  ['ui.builder.autoConvert', z.boolean()],
+  ['ui.builder.matchEither', z.boolean()],
+  ['ui.builder.rankOperators', z.boolean()],
+  // Picks per operator name. The catalog has under 300 names, none over 32 characters.
+  [
+    'ui.builder.operatorPicks',
+    z
+      .record(z.string().max(32), z.number().int().nonnegative())
+      .refine((picks) => Object.keys(picks).length <= 300),
+  ],
   ['ui.scripts.confirmDestructive', z.boolean()],
   ['ui.workspace.documentEditorSize', z.object({ width: finite, height: finite.optional() })],
   ['ui.commandPalette.mru', z.array(z.string().max(512)).max(16)],
@@ -86,6 +100,7 @@ const SET_SCHEMAS = new Map<string, z.ZodType>([
   ['refs.discovery.never', z.array(z.string().max(1024)).max(500)],
   // What the sidebar shows (X30 §2): the navigator, or Agents and their sessions. X30 names the key, so it has no `ui.` prefix.
   ['sidebar.mode', z.enum(['databases', 'agents'])],
+  [VERBOSE_LOGGING_KEY, z.boolean()],
   // Off by default (X30 §8): an absent key reads as off.
   [NOTIFY_OUTSIDE_WINDOW_KEY, z.boolean()],
 ]);

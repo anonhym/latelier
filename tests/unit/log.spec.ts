@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { compareLogFiles, createLogger, createRateGate, describeShape, isLogFile, redactSecrets } from '../../electron/log';
+import { compareLogFiles, createLogger, createRateGate, describeShape, isLogFile, logLevel, redactPayload, redactSecrets } from '../../electron/log';
 import { useUmask022 } from '../helpers/umask';
 
 describe('createLogger', () => {
@@ -145,6 +145,24 @@ describe('createLogger', () => {
     const logsDir = path.join(dir, 'logs');
     const content = fs.readFileSync(path.join(logsDir, fs.readdirSync(logsDir)[0]!), 'utf8').trim();
     expect(JSON.parse(content)).not.toHaveProperty('data');
+  });
+
+  it('reads a level given as a function on every line', () => {
+    let level: 'info' | 'debug' = 'info';
+    const log = createLogger(dir, { toStderr: false, level: () => level });
+    log.debug('t', 'before');
+    level = 'debug';
+    log.debug('t', 'after');
+    const [file] = fs.readdirSync(path.join(dir, 'logs'));
+    const content = fs.readFileSync(path.join(dir, 'logs', file!), 'utf8').trim();
+    expect(content.split('\n').map((l) => JSON.parse(l).msg)).toEqual(['after']);
+  });
+
+  it('keeps a packaged build at info unless verbose logging is on', () => {
+    expect(logLevel(true, false)).toBe('info');
+    expect(logLevel(true, true)).toBe('debug');
+    expect(logLevel(false, false)).toBe('debug');
+    expect(logLevel(false, true)).toBe('debug');
   });
 
   describe('level defaulting', () => {
@@ -756,5 +774,45 @@ describe('describeShape', () => {
     const out = describeShape(JSON.parse('{"__proto__":{"x":1}}')) as Record<string, unknown>;
     expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
     expect(Object.getOwnPropertyDescriptor(out, '__proto__')?.value).toBe('object(1)');
+  });
+});
+
+describe('redactPayload', () => {
+  it('redacts inside JSON text, at any depth of it', () => {
+    const out = redactPayload({
+      docJson: '{"password":"hunter2","n":1}',
+      docsJson: ' [{"user.apiKey":"k1"}]',
+      state: JSON.stringify({ filterJson: '{"token":{"$eq":"t1"}}' }),
+    }) as Record<string, string>;
+    expect(out.docJson).toBe('{"password":"<redacted>","n":1}');
+    expect(out.docsJson).toBe('[{"user.apiKey":"<redacted>"}]');
+    expect(JSON.stringify(out)).not.toMatch(/hunter2|k1|t1/);
+  });
+
+  it('keeps text with nothing to redact as it was, JSON or not', () => {
+    const raw = { a: '{ "n" : 1 }', b: 'db.orders.find({})', c: '{ not: json }', d: '', e: 5, f: null };
+    expect(redactPayload(raw)).toEqual(raw);
+  });
+
+  it('drops the value of a condition on a secret-named field only', () => {
+    expect(
+      redactPayload([
+        { field: 'user.password', value: 'a', op: '$eq' },
+        { path: 'secret', values: ['b'] },
+        { field: 'name', value: 'c' },
+        { field: 5, value: 'd' },
+      ]),
+    ).toEqual([
+      { field: 'user.password', value: '<redacted>', op: '$eq' },
+      { path: 'secret', values: '<redacted>' },
+      { field: 'name', value: 'c' },
+      { field: 5, value: 'd' },
+    ]);
+  });
+
+  it('ends on a payload that holds itself, and keeps a __proto__ key a key', () => {
+    const cycle: Record<string, unknown> = { doc: '{"__proto__":{"a":1},"password":"x"}' };
+    cycle.self = cycle;
+    expect(redactPayload(cycle)).toEqual({ doc: '{"__proto__":{"a":1},"password":"<redacted>"}', self: '[Circular]' });
   });
 });
