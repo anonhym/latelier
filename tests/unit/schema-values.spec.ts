@@ -278,10 +278,10 @@ describe('valueFilterNode — lists and refusals', () => {
 
   it('rules a list out where the number was also seen without one', () => {
     const typed = { $eq: int(1), $type: 'int', $not: { $type: 'array' } };
-    const node = valueFilterNode('a.n', first([{ a: { n: int(1) } }, { a: [{ n: int(1) }, { n: int(1) }] }], 'a.n'));
+    const node = valueFilterNode('o.a.n', first([{ o: { a: { n: int(1) } } }, { o: { a: [{ n: int(1) }, { n: int(1) }] } }], 'o.a.n'));
     expect(node?.kind === 'group' && node.children.map((c) => c.kind === 'raw' && JSON.parse(c.json))).toEqual([
-      { a: { $not: { $type: 'array' } }, 'a.n': typed },
-      { a: { $elemMatch: { n: typed } } },
+      { 'o.a': { $not: { $type: 'array' } }, 'o.a.n': typed },
+      { 'o.a': { $elemMatch: { n: typed } } },
     ]);
   });
 
@@ -296,6 +296,7 @@ describe('valueFilterNode — lists and refusals', () => {
     ['a list under a dotted name', [{ 'a.b': [{ q: 'x' }] }], 'a.b.q'],
     ['a list under a $ name', [{ $x: [{ q: 'x' }] }], '$x.q'],
     ['an object below a list', [{ items: [{ o: { 'a.b': 'x' } }] }], 'items.o.a.b'],
+    ['a dotted name alone and a list beside it', [{ 'a.b': 'x' }, { a: [{ b: 'x' }] }], 'a.b'],
   ])('offers no filter for %s', (_, docs, path) => {
     expect(valueFilterNode(path, first(docs, path))).toBeUndefined();
   });

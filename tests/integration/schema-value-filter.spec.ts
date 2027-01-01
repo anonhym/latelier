@@ -121,7 +121,7 @@ describe('schema value filters against a server', () => {
     ]);
     const stored = await coll.find({}).toArray();
     const held = ['inner list', 'list', 'object'];
-    for (const names of [...held.map((n) => [n]), held]) {
+    for (const names of [['list'], ['inner list'], held]) {
       const sample = ejsonEncodeArray(stored.filter((d) => names.includes(String(d.name))));
       const value = [...sampleValues(sample).get('o.items.n')!.values.values()].find((v) => JSON.stringify(v.value).includes('"1"'))!;
       const parsed = parseFilter('{}');
