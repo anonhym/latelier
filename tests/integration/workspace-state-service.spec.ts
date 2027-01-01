@@ -490,6 +490,23 @@ describe('WorkspaceStateService', () => {
       expect(survivors[0]!.isActive).toBe(true);
     });
 
+    // "Open in new tab" allows several tabs on one collection (#1090).
+    it.each([
+      ['moves every tab on the old name', false],
+      ['closes every tab on the old name when one is already on the new name', true],
+    ])('%s', (_name, collision) => {
+      const first = svc.openCollection({ connectionId: 'conn', dbName: 'd', collection: 'orders' });
+      const second = svc.openCollection({ connectionId: 'conn', dbName: 'd', collection: 'orders', reuseExisting: false });
+      if (collision) svc.openCollection({ connectionId: 'conn', dbName: 'd', collection: 'orders2' });
+      expect(second.id).not.toBe(first.id);
+
+      svc.renameCollectionTabs({ connectionId: 'conn', dbName: 'd', oldCollection: 'orders', newCollection: 'orders2' });
+
+      expect(svc.list().map((t) => (t.kind === 'collection' ? t.collection : ''))).toEqual(
+        collision ? ['orders2'] : ['orders2', 'orders2'],
+      );
+    });
+
     it('only retargets the tab on the matching connectionId', () => {
       seedConnection(tmp, 'other');
       const tab = svc.openCollection({ connectionId: 'conn', dbName: 'd', collection: 'orders' });

@@ -39,7 +39,6 @@ import { useConnectionNotes } from '../../features/notes/notesStore';
 import { ModifyViewModal } from './ModifyViewModal';
 import { SaveAsViewModal } from './Aggregation/SaveAsViewModal';
 import { ImportDialog } from './ImportDialog';
-import { rerunCollection } from './undoStore';
 import { DropCollectionConfirm } from './DropCollectionConfirm';
 import { DropDatabaseConfirm } from './DropDatabaseConfirm';
 import { useNavigatorDialogs } from './useNavigatorDialogs';
@@ -1748,10 +1747,6 @@ export function DbCollectionNavigator({
           readOnly={readOnlyOf(importTarget.connectionId)}
           returnFocusTo={menuTrigger}
           onClose={closeImport}
-          onImported={(report) => {
-            if (report.inserted > 0) rerunCollection(importTarget);
-          }}
-          onPartialImport={() => rerunCollection(importTarget)}
         />
       )}
 

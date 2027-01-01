@@ -1,3 +1,4 @@
+import { registerCollectionRerun } from '../../src/pages/Workspace/undoStore';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen, emptyWorkspaceActions, emptyWorkspaceMeta } from '../helpers/render';
 import { installAtelierMock, uninstallAtelierMock } from '../helpers/atelierMock';
@@ -122,8 +123,7 @@ describe('ResultViewer compound', () => {
     expect(screen.getByRole('dialog', { name: /import into/i })).toBeTruthy();
   });
 
-  // The failure carries no report, so the result list is re-run from the
-  // partial-import callback instead of `onImported`.
+  // A failure carries no report, yet what landed must show.
   it('re-runs the query when the empty-state import fails after some documents landed', async () => {
     installAtelierMock({
       app: { pickFile: async () => ({ path: '/home/me/people.jsonl' }) } as never,
@@ -133,7 +133,8 @@ describe('ResultViewer compound', () => {
         },
       },
     });
-    const actions = emptyWorkspaceActions();
+    const rerun = vi.fn();
+    const unregister = registerCollectionRerun(rerun);
     render(
       <CollectionWorkspaceProvider
         state={makeState({
@@ -141,7 +142,7 @@ describe('ResultViewer compound', () => {
           page: 0,
           lastRun: { documents: [], durationMs: 0, ranAt: new Date().toISOString() },
         })}
-        actions={actions}
+        actions={emptyWorkspaceActions()}
         meta={makeMeta({})}
       >
         <ResultViewer>
@@ -153,7 +154,8 @@ describe('ResultViewer compound', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Choose file…' }));
 
     expect((await screen.findByRole('alert')).textContent).toMatch(/batch 3 failed/);
-    expect(actions.run).toHaveBeenCalledTimes(1);
+    expect(rerun).toHaveBeenCalledTimes(1);
+    unregister();
   });
 
   it('Body hides the import CTA for a read-only consumer, but still shows the empty-collection message', () => {
