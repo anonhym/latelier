@@ -134,15 +134,16 @@ scheme, which was the open question for the `file:` case.
 | `tests/unit/senderGuard.spec.ts` | frame identity, a navigated main frame, disposed frames, no window |
 | `tests/integration/router-sender.spec.ts` | the guard through a registered channel: allow path, deny path, and that a denial logs no payload |
 | `tests/e2e/x17-renderer-hardening.e2e.ts` | what the browser enforces, over `file://` |
+| `tests/e2e/x17-dev-server-csp.e2e.ts` | the development policy: boot and one HMR update against a Vite dev server |
 | `tests/e2e/x18-window-lifecycle.e2e.ts` | that closing the window does not kill the app — **macOS only**, because `window-all-closed` quits elsewhere and the precondition cannot exist |
 
 Every integration spec supplies the **real** sender check rather than a
 permissive stub, so all ninety channel tests exercise the allow path.
 
-**The dev-server branch has no automated gate.** It was verified by hand — Vite
-on a fixed port, Electron launched with `VITE_DEV_SERVER_URL`, console captured.
-Automating it is tracked separately; until then it is a manual step whenever
-the policy changes.
+The dev-server policy is the one thing `file://` cannot show, so the second file
+starts a Vite server inside the test process and launches the app against it. It
+fails on a CSP violation during boot or a hot update, and when HMR cannot
+connect. An interrupted run takes the server down with it.
 
 ## 9. Known gaps
 

@@ -52,9 +52,31 @@ const crashed = () => win.getByRole('button', { name: 'Reload' }).isVisible().ca
 Also hook `win.on('console')` for `error` and `win.on('pageerror')` — a clean run
 ends with 0 of both.
 
-## Creating a connection through the real form
+## Creating a connection
 
-Four things bite, in order:
+A fresh `userData` has no `Connection:` button in the banner. It opens on the
+welcome screen, **Connect to MongoDB**, with one URI field. The shortest way in:
+
+```js
+await win.getByRole('textbox', { name: 'Connection string', exact: true }).fill(mem.getUri());
+await win.getByRole('button', { name: 'Connect', exact: true }).click();
+```
+
+That saves the Connection (named after its host) and connects it. Opening a
+connection opens **no tab** (spec §4.6): click the db, then the collection, to
+get a workspace.
+
+### Through the form
+
+Use it when the change is in the form, or the Connection needs a given name. On
+a fresh profile, **Enter details manually** opens it. Once a Connection is
+saved, the navigator's footer does:
+
+```js
+await win.getByRole('button', { name: 'Add connection' }).click();
+```
+
+Three things bite:
 
 1. **Connection type defaults to SRV**, which hides the port field entirely.
    Select `Standard (mongodb://)` first — it is the first `combobox` on General.
@@ -62,17 +84,15 @@ Four things bite, in order:
    username + password. `mongodb-memory-server` has no auth: open the Auth tab
    and select `None` (first `combobox` on that tab).
 3. Hostname/port inputs have no labels — target them by placeholder
-   (`cluster.mongodb.net`, `27017`). Name is `My MongoDB Server`.
-4. Opening a connection opens **no tab** (spec §4.6). Click the db, then the
-   collection, to get a workspace.
+   (`localhost` and `27017` once the type is Standard). Name is
+   `My MongoDB Server`.
 
 ```js
-await win.getByRole('banner').getByRole('button', { name: /^Connection:/ }).click();
-await win.getByRole('button', { name: 'Add connection' }).click();
-// … fill … then:
-await win.getByRole('button', { name: /^Save/i }).click();
-// connect:
-await win.locator('[role="option"][aria-label="Verify"]').click();
+// … fill … then (exact: `Save & connect` sits beside it):
+await win.getByRole('button', { name: 'Save', exact: true }).click();
+// connect: Save makes it Active; its row is in the Switcher behind `+ Open connection`.
+await win.getByRole('button', { name: 'Open connection', exact: true }).click();
+await win.locator('[role="option"][aria-label="Verify"]').first().click();
 ```
 
 ## Selector gotchas that have cost real time
