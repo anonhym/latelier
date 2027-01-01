@@ -143,22 +143,6 @@ describe('DbCollectionNavigator — a connection error is described, not just la
 //   leaves that third row's own `aria-expanded` stuck at `false` even though
 //   the click handler ran (reproduced against unmodified `main`, so it
 //   predates this fix — not fixed here, out of this ticket's scope).
-// - Adding a second connection (to also get a `conn-error` row into this
-//   same render) pushes the total row count past what this test harness's
-//   virtualization can reliably keep mounted through a long random key
-//   sequence: `tests/helpers/jsdomSetup.ts` stubs every element's
-//   `offsetHeight` to a flat 1000px (there is no real layout in jsdom), so
-//   `useDynamicRowHeight` "measures" each newly-visited row at 1000px
-//   instead of its real ~26px. With enough distinct rows visited before a
-//   long jump, the accumulated (fictitious) height error pushes
-//   `scrollToRow`'s target outside the mounted window and the destination
-//   row never mounts at all — reproduced with 10 rows (this fixture plus an
-//   error connection), gone at 8 (this fixture alone). This is a jsdom
-//   measurement artifact, not a real rendering defect (a real browser
-//   reports real row heights), so the fix here is to keep the fixture small
-//   rather than chase it — `conn-error`'s own skip behaviour is already
-//   covered by the dedicated `dberr` test below and by
-//   navigator-cancel-and-failure.spec.tsx's failure-row test.
 //
 // `db-skeleton`, `db-empty`, `coll-empty` and the `dberr` conn-error variant
 // can't be produced in the SAME render as this fixture's `skeleton`/`coll`

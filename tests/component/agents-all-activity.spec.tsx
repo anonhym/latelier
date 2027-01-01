@@ -572,7 +572,7 @@ describe('All activity: the grid', () => {
       await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('51'));
       const scroller = screen.getByTestId('activity-scroll');
       scroller.scrollTop = 200;
-      fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+      fireEvent.click(screen.getByRole('button', { name: 'Load older' }));
       await waitFor(() => expect(m.queries.some((q) => q.before)).toBe(true));
       await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-rowcount')).toBe('101'));
       expect(scroller.scrollTop).toBe(200);
@@ -659,8 +659,6 @@ describe('All activity: the grid', () => {
     });
     const grid = screen.getByRole('grid');
     fireEvent.keyDown(grid, { key: 'End' });
-    // One instant: the list reads its window again when the head refresh (250 ms) lands, and jsdom has no
-    // `scrollTo` to keep the offset the End key set, so a slow run must not look at the window in two steps.
     await waitFor(() => {
       const last = gridRows().find((r) => r.dataset.callId === 'k1999');
       expect(last).toBeDefined();
@@ -670,18 +668,11 @@ describe('All activity: the grid', () => {
   });
 
   it('keeps the last row in view through the head refresh that follows the live calls', async () => {
-    // jsdom lays nothing out. This gives the list what Chromium gives it: an element that scrolls (`scrollTo`) and has a height
-    // and a scroll height, which the list's own settling after End clamps the offset to. Without them it settles back to the top.
+    // jsdom lays nothing out. This gives the list what Chromium gives it besides `scrollTo` (jsdomSetup): a height and a
+    // scroll height, which the list's own settling after End clamps the offset to. Without them it settles back to the top.
     const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
     const scroller = (el: HTMLElement) => el.dataset.testid === 'activity-scroll';
     const define = (name: string, value: PropertyDescriptor) => Object.defineProperty(proto, name, { configurable: true, ...value });
-    define('scrollTo', {
-      writable: true,
-      value(this: HTMLElement, options: ScrollToOptions) {
-        if (options.top !== undefined) this.scrollTop = options.top;
-        this.dispatchEvent(new Event('scroll'));
-      },
-    });
     const shown = 5;
     define('clientHeight', { get: function (this: HTMLElement) { return scroller(this) ? shown * 34 : 0; } });
     define('scrollHeight', {
@@ -715,7 +706,7 @@ describe('All activity: the grid', () => {
       expect(gridRows().length).toBeLessThan(100);
       expect(grid.getAttribute('aria-activedescendant')).toBe(last()!.id);
     } finally {
-      for (const name of ['scrollTo', 'clientHeight', 'scrollHeight']) delete proto[name];
+      for (const name of ['clientHeight', 'scrollHeight']) delete proto[name];
     }
   });
 });
@@ -881,7 +872,7 @@ describe('All activity: put back where it was left, as older rows arrive (X30 §
     mount({ rows: calls(120), view: saved });
     await waitFor(() => expect(screen.getByTestId('activity-scroll').scrollTop).toBe(500));
     expect(rowCount()).toBe('51');
-    fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }));
     await waitFor(() => expect(screen.getByTestId('activity-scroll').scrollTop).toBe(1000));
     expect(rowCount()).toBe('101');
   });
@@ -889,7 +880,7 @@ describe('All activity: put back where it was left, as older rows arrive (X30 §
   it('stops when a read of older rows fails, and a live call then does not move the list', async () => {
     const m = mount({ rows: calls(120), view: saved, gate: (q) => (q.before ? Promise.reject(new Error('older')) : undefined) });
     await waitFor(() => expect(screen.getByTestId('activity-scroll').scrollTop).toBe(500));
-    fireEvent.keyDown(screen.getByRole('grid'), { key: 'End' });
+    fireEvent.click(screen.getByRole('button', { name: 'Load older' }));
     await screen.findByText('Could not load older calls.');
     expect(screen.getByTestId('activity-scroll').scrollTop).toBe(500);
     setScrollLimit('activity-scroll', 100000);
