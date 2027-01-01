@@ -1094,6 +1094,7 @@ export function replaceWithAnyOf(root: GroupNode, path: NodePath, nodes: readonl
   if (!row) return root;
   const parentPath = path.slice(0, -1);
   const parent = nodeAt(root, parentPath);
+  // Stryker disable next-line ConditionalExpression,OptionalChaining: a path that resolves has a group above it (the root's own path slices to the root), so the kind check only narrows the type
   if (parent?.kind !== 'group' || parent.logic !== '$or') return updateAt(root, path, carryDisabled(row, anyOf(nodes)));
   const children = parent.children.flatMap((c, i) => (i === path.at(-1) ? nodes.map((n) => carryDisabled(row, n)) : [c]));
   return updateAt(root, parentPath, { ...parent, children });
@@ -1102,6 +1103,7 @@ export function replaceWithAnyOf(root: GroupNode, path: NodePath, nodes: readonl
 /** Adds `nodes` to a group as alternatives: an OR group takes them as its own children, any other as one OR group. */
 export function insertAnyOf(root: GroupNode, parent: NodePath, nodes: readonly FilterNode[]): GroupNode {
   const target = nodeAt(root, parent);
+  // Stryker disable next-line ConditionalExpression: only a group has a `logic`, so the kind check narrows the type and decides nothing
   const added = target?.kind === 'group' && target.logic === '$or' ? nodes : [anyOf(nodes)];
   return added.reduce<GroupNode>((next, node) => insertAt(next, parent, node), root);
 }

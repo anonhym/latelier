@@ -552,7 +552,9 @@ export function parseDragged(getData: (mime: string) => string): DraggedField[] 
   let parsed: unknown;
   try {
     parsed = several ? JSON.parse(several) : [JSON.parse(getData(DRAGGED_FIELD_MIME))];
-  } catch {
+  }
+  // Stryker disable next-line BlockStatement: an emptied catch leaves `parsed` undefined, which the array check below turns into the same []
+  catch {
     return [];
   }
   return Array.isArray(parsed) && parsed.every(isDraggedField) ? parsed : [];

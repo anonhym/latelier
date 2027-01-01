@@ -5,6 +5,7 @@ const from = (data: Record<string, string>) => parseDragged((mime) => data[mime]
 
 describe('parseDragged', () => {
   it('reads one field and several', () => {
+    expect(DRAGGED_FIELDS_MIME).toBe('application/x-atelier-fields');
     expect(from({ [DRAGGED_FIELD_MIME]: '{"field":"a","value":1}' })).toEqual([{ field: 'a', value: 1 }]);
     expect(from({ [DRAGGED_FIELDS_MIME]: '[{"field":"a","value":1},{"field":"","value":null}]' })).toEqual([
       { field: 'a', value: 1 },

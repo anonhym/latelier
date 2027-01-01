@@ -2135,6 +2135,16 @@ describe('several fields at once (#158)', () => {
     );
   });
 
+  it('replaceWithAnyOf finds the OR group at any depth', () => {
+    const at = (children: FilterNode[]) => group('$and', [group('$and', [c, group('$or', children)])]);
+    expect(replaceWithAnyOf(at([a, c]), [0, 1, 0], [b, c])).toEqual(at([b, c, c]));
+  });
+
+  it('insertAnyOf changes nothing for a path that does not resolve', () => {
+    const root = group('$and', [a]);
+    expect(insertAnyOf(root, [4], [b, c])).toEqual(root);
+  });
+
   it('replaceWithAnyOf returns the root itself for a path that does not resolve', () => {
     const root = group('$or', [a]);
     expect(replaceWithAnyOf(root, [4], [b, c])).toBe(root);
