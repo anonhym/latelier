@@ -1581,13 +1581,13 @@ function WorkspaceInner() {
               }
               const patch = { queryRaw: text, filterDraft: undefined };
               tabsRef.current.patchCollectionState(now.id, patch);
-              void run(patch);
+              void run(patch, undefined, onUserRun);
             },
           };
         },
       },
     ],
-    [run],
+    [run, onUserRun],
   );
 
   // Keyboard shortcuts
@@ -1962,8 +1962,8 @@ function WorkspaceInner() {
     tabs.patchCollectionState(tab.id, { ...patch, filterDraft: undefined, ...(pending.agentSeeded ? { agentSeeded: true } : {}) });
     // The saved list's `onLoaded`: clears the query bar's held complaints and reseeds the drawer.
     setSavedLoadGen((n) => n + 1);
-    if (pending.run) void run(patch, { ...tab, state: { ...tab.state, ...patch } });
-  }, [tabs, pendingSavedTick, run, isRunning, expandBuilder]);
+    if (pending.run) void run(patch, { ...tab, state: { ...tab.state, ...patch } }, onUserRun);
+  }, [tabs, pendingSavedTick, run, onUserRun, isRunning, expandBuilder]);
   /** Opens a collection's tab, reused when it has one, with no automatic run before `onOpen` has set what holds it. */
   const openUnrun = React.useCallback(
     async (target: { connectionId: string; dbName: string; collection: string }, onOpen: (tab: { id: string }) => void) => {

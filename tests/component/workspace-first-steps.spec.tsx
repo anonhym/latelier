@@ -6,6 +6,10 @@ import { getDefaultZIndex } from '@mantine/core';
 import { MemoryRouter } from 'react-router-dom';
 import Workspace from '../../src/pages/Workspace';
 import { SettingsModal } from '../../src/pages/SettingsModal';
+import { CommandPaletteRoot, _resetPaletteStoreForTests } from '../../src/commands/CommandPalette';
+import { PaletteContextProvider } from '../../src/commands/PaletteContext';
+import { GlobalCommands } from '../../src/commands/GlobalCommands';
+import { commandRegistry } from '../../src/commands/registry';
 import { HintsProvider } from '../../src/hints/HintsProvider';
 import { FirstStepsProvider } from '../../src/features/firstSteps/FirstStepsProvider';
 import { useCollectionTabActions } from '../../src/pages/Workspace/useCollectionTabActions';
@@ -83,6 +87,21 @@ function mount(node = <Workspace />) {
 
 const section = async () => within(await screen.findByRole('region', { name: 'First steps' }));
 const hint = () => document.querySelector<HTMLElement>('[data-feature-hint]')?.dataset.featureHint ?? null;
+
+const setupActions = () => {
+  const run = vi.fn(async () => {});
+  const onUserRun = vi.fn();
+  const { result } = renderHook(() =>
+    useCollectionTabActions({
+      activeCollectionRef: { current: TAB },
+      tabs: { patchCollectionState: () => {} } as never,
+      run,
+      cancel: () => {},
+      onUserRun,
+    }),
+  );
+  return { run, onUserRun, go: (o?: object) => act(() => result.current.runActiveCollection(o)), actions: result.current };
+};
 
 describe('First steps in the workspace (#38)', () => {
   it('does not tick Run a query for the automatic run, and ticks it for the Run button', async () => {
@@ -164,31 +183,49 @@ describe('hiding the list', () => {
 });
 
 describe('what counts as the user running a query', () => {
-  const setup = () => {
-    const run = vi.fn(async () => {});
-    const onUserRun = vi.fn();
-    const { result } = renderHook(() =>
-      useCollectionTabActions({
-        activeCollectionRef: { current: TAB },
-        tabs: {} as never,
-        run,
-        cancel: () => {},
-        onUserRun,
-      }),
-    );
-    return { run, onUserRun, go: (o?: object) => act(() => result.current.runActiveCollection(o)) };
-  };
-
   it.each([[{ page: 2 }], [{ page: 0, pageSize: 100 }]])('not a page change: %j', (override) => {
-    const { run, go } = setup();
+    const { run, go } = setupActions();
     go(override);
     expect(run).toHaveBeenCalledWith(override, undefined, undefined);
   });
 
   it.each([[undefined], [{}], [{ queryRaw: '{}' }], [{ queryRaw: '{}', page: 0 }]])('a Run: %j', (override) => {
-    const { run, onUserRun, go } = setup();
+    const { run, onUserRun, go } = setupActions();
     go(override);
     expect(run).toHaveBeenCalledWith(override, undefined, onUserRun);
+  });
+});
+
+describe('what counts as the user running a query, beside Run', () => {
+  it.each(['handleSortField', 'clearActiveFilter'] as const)('%s', (name) => {
+    const { run, onUserRun, actions } = setupActions();
+    act(() => actions[name]('name'));
+    expect(run).toHaveBeenCalledWith(expect.anything(), undefined, onUserRun);
+  });
+});
+
+describe('the palette', () => {
+  afterEach(() => {
+    commandRegistry._resetForTests();
+    _resetPaletteStoreForTests();
+  });
+
+  it('brings the list back with Show first steps', async () => {
+    const { store } = mock({ stored: { done: ['run-query'], collapsed: false, hidden: true } });
+    mount(
+      <PaletteContextProvider>
+        <CommandPaletteRoot>
+          <GlobalCommands />
+        </CommandPaletteRoot>
+      </PaletteContextProvider>,
+    );
+    await waitFor(() => expect(commandRegistry.list().some((c) => c.id === 'help.first-steps')).toBe(true));
+    act(() => {
+      document.documentElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    });
+    fireEvent.change(screen.getByLabelText('Search commands'), { target: { value: 'first steps' } });
+    fireEvent.click(await screen.findByText('Show first steps'));
+    await waitFor(() => expect(store.get('ui.firstSteps')).toEqual(FRESH));
   });
 });
 

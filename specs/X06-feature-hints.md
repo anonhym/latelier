@@ -202,6 +202,8 @@ The session-scoped counters (`tabs.pin`, `saved.create`, `palette.discover`, and
 
 ## 9. First steps (#38)
 
+> **Implemented** (#38).
+
 A short list at the foot of the navigator, above `+ Add connection`, for a profile's first session. It is not a tour (see Scope): the user can ignore it, and a step is ticked only by doing it.
 
 ### 9.1 Steps
@@ -209,7 +211,7 @@ A short list at the foot of the navigator, above `+ Add connection`, for a profi
 | Step | Ticked when | Clicking it | Hint it covers |
 | --- | --- | --- | --- |
 | Open a collection | a collection tab is opened (one restored at launch does not count) | focuses the navigator | none |
-| Run a query | a find the user asked for succeeds: Run, ⌘↵, the palette, a saved query, a sort. The automatic run of a new tab and a page change do not count | Documents view, and the `run.execute` hint | `run.execute` |
+| Run a query | a find the user asked for succeeds: Run, ⌘↵, the palette, a saved query, a sort, Clear filter. The automatic run of a new tab and a page change do not count | Documents view, and the `run.execute` hint | `run.execute` |
 | Preview a pipeline stage | "Run up to this stage" returns, or a full run that sampled its stages | the `aggregation.preview` hint | `aggregation.preview` |
 | Follow a reference | the reference drawer finds a document | Documents view, and the `refs.configure` hint on References | `refs.configure` |
 | Find any action | the palette opens | opens the palette | `palette.discover` |

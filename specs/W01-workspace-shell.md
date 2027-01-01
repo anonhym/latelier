@@ -343,14 +343,14 @@ When the Connection's server has no database other than `admin`, `config` and `l
 
 **Sample data.**
 
-- A confirmation comes first. It names the Connection and the host, and says what is created: the database `latelier_sample` with `customers` (50), `products` (30) and `orders` (500). `orders.customerId` and `orders.productId` hold ids of the other two, so references ([X05](./X05-document-references.md)) can be tried.
+- A confirmation comes first. It names the Connection and the host, and says what is created: the database `latelier_sample`, with 3 collections and 580 documents. They are `customers` (50), `products` (30) and `orders` (500). `orders.customerId` and `orders.productId` hold ids of the other two, so references ([X05](./X05-document-references.md)) can be tried.
 - The documents ship with the app and are built from a fixed seed: the same ones, with the same `_id`s, every time.
 - They are written in that order through `doc:insertMany`, so the audit log records the three inserts ([X13](./X13-operation-audit-log.md)). No new channel.
 - The databases are listed again just before the write. If `latelier_sample` exists, or the list cannot be read, nothing is written.
 - If an insert fails, the writing stops. The dialog shows the error and names what was written, including a collection left in doubt by a dropped connection. Nothing is dropped automatically, and the dialog offers no second try until the database is gone.
 - Once written, the database is open in the navigator and its collections are listed on the canvas, with focus on the first.
 - Removing it is the ordinary Drop database.
-- The palette has `Add sample data…` for the Focused Tab's Connection, or with no tab the one the canvas names, on the same conditions except that other databases may exist. It is greyed, with the reason, while `latelier_sample` exists.
+- The palette has `Add sample data…` for the Focused Tab's Connection, or with no tab the one the canvas names, when it is open, not Read-Only and its databases were read; other databases may exist. Where the server lists no database at all, not even its own, the dialog says so and writes nothing. It is greyed, with the reason, while `latelier_sample` exists.
 
 There is no hosted sample Connection: it would need a public server, its running cost, and a credential in a public repository.
 

@@ -178,7 +178,7 @@ describe('useCollectionTabActions', () => {
 
     expect(tabs.getState().builder.sort).toBe('{"sku":1}');
     expect(run).toHaveBeenCalledTimes(1);
-    expect(run).toHaveBeenCalledWith(expect.objectContaining({ builder: expect.any(Object) }));
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ builder: expect.any(Object) }), undefined, undefined);
   });
 
   it('selectActiveView forwards to tabs.setActiveView for the active collection tab', () => {
@@ -203,7 +203,7 @@ describe('useCollectionTabActions', () => {
 
     act(() => result.current.runActiveCollection({ page: 1 }));
 
-    expect(run).toHaveBeenCalledWith({ page: 1 });
+    expect(run).toHaveBeenCalledWith({ page: 1 }, undefined, undefined);
   });
 
   it('cancelActiveCollection forwards to the stable cancel', () => {
