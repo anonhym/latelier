@@ -251,3 +251,34 @@ test('boolean and $exists rows stay inside a 320px Inspector, at the root and ne
     }
   });
 });
+
+test('a list row and a long operator stay readable at a 320px Inspector', async () => {
+  const { host, port } = await startMemoryServer();
+
+  await withApp(async (app) => {
+    const win = await app.firstWindow();
+    await win.waitForLoadState('domcontentloaded');
+    await win.setViewportSize({ width: 1600, height: 900 });
+    await seedActiveConnectionWithDocs(
+      win,
+      { ...baseConnInput(host, port), name: 'Narrow List Target' },
+      { dbName: 'shop', collection: 'orders', docs: [{ name: 'doc-1' }] },
+    );
+    const ws = new WorkspacePage(win);
+    await ws.openCollectionFromNavigator('shop', 'orders');
+    await expect(win.getByText('doc-1')).toBeVisible({ timeout: 8000 });
+    await ws.openBuilder();
+    await resizePanel(win, 320);
+
+    await win
+      .getByTestId('query-bar-input')
+      .fill('{"$and":[{"tags":{"$in":["alpha","beta"]}},{"n":{"$bitsAllClear":[1,2]}}]}');
+    await expect(win.getByPlaceholder('field', { exact: true })).toHaveCount(2);
+
+    // Beside "Edit as JSON" and the type chip the chips had 100px, one per line.
+    expect(await width(win.locator('[data-value-box] .mantine-TagsInput-input'))).toBeGreaterThanOrEqual(150);
+    const operator = win.getByPlaceholder('$op', { exact: true }).nth(1);
+    await expect(operator).toHaveValue('$bitsAllClear');
+    expect(await operator.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'the operator is not cut').toBe(true);
+  });
+});

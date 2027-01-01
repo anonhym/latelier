@@ -1029,8 +1029,9 @@ function CondRow({
   const wide = React.useContext(WideContext);
   const kind = condValueKind(node);
   // Operator column: a fixed width per displayed operator text (`>=` is 2
-  // chars, `$regex` 6), from the committed operator rather than the draft, so typing in the box never moves the row.
-  const opWidth = operatorDisplay(node.op).length > 5 ? 92 : 56;
+  // chars, `$regex` 6, `$bitsAllClear` 13), from the committed operator rather than the draft, so typing in the box never moves the row.
+  const opLength = operatorDisplay(node.op).length;
+  const opWidth = opLength > 10 ? 118 : opLength > 5 ? 92 : 56;
   const valueOnFirstLine = kind === 'box' && wide;
   const hasSwitch = kind === 'exists' || kind === 'boolean';
   const columns = [
