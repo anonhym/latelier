@@ -27,6 +27,7 @@ import { AboutUpdatesSection } from '../features/updates/AboutUpdatesSection';
 import { useUpdateState } from '../features/updates/updateStateContext';
 import type { ResultViewMode } from '@shared/types';
 import { CROSS_PASTE_PREF_KEY } from '../state/pasteWarning';
+import { applyFormatOnRun, FORMAT_ON_RUN_PREF_KEY } from '../state/formatOnRun';
 import { LOCAL_TIME_ZONE, setTimeZone, useTimeZone } from '../state/timeZone';
 import { timeZoneNames } from '../utils/dateTime';
 import {
@@ -237,6 +238,34 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
     } catch (err) {
       setCrossPasteWarning(!next);
       notify.error(getErrorMessage(err, 'Failed to save the paste warning setting.'));
+    }
+  };
+
+  // Unset means off (A03 §3.1).
+  const [formatStages, setFormatStages] = React.useState(false);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    api.prefs
+      .get<boolean>(FORMAT_ON_RUN_PREF_KEY)
+      .then((v) => {
+        if (!cancelled) setFormatStages(v === true);
+      })
+      .catch((err) => notify.error(getErrorMessage(err, 'Failed to read the format on run setting.')));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleFormatStages = async (next: boolean) => {
+    setFormatStages(next);
+    applyFormatOnRun(next);
+    try {
+      await api.prefs.set(FORMAT_ON_RUN_PREF_KEY, next);
+    } catch (err) {
+      setFormatStages(!next);
+      applyFormatOnRun(!next);
+      notify.error(getErrorMessage(err, 'Failed to save the format on run setting.'));
     }
   };
 
@@ -574,6 +603,24 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
                 data={FONT_SIZE_SELECT_DATA}
                 value={String(fontSize)}
                 onChange={handleFontSize}
+              />
+            </Group>
+
+            <Group justify="space-between" align="flex-start" wrap="nowrap">
+              <Stack gap="var(--atelier-gap-xs)" style={{ flex: 1 }}>
+                <Text size="sm" fw={600}>
+                  Format stages on run
+                </Text>
+                <Text id="format-on-run-description" size="xs" c="dimmed">
+                  Running an aggregation pipeline re-indents its enabled stages. Only spacing and line
+                  breaks change.
+                </Text>
+              </Stack>
+              <Switch
+                aria-label="Format stages on run"
+                aria-describedby="format-on-run-description"
+                checked={formatStages}
+                onChange={(e) => void handleFormatStages(e.currentTarget.checked)}
               />
             </Group>
 

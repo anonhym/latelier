@@ -906,3 +906,16 @@ describe('stagesToPipelineJson', () => {
     );
   });
 });
+
+describe('formatBody keeps everything but whitespace (#674)', () => {
+  it('keeps repeated keys, key order, number spelling and escapes', () => {
+    expect(formatBody('{"b":1.0,"1":-0,"b":1e2,"s":"\\u00e9 {,:} \\" ["}')).toBe(
+      '{\n  "b": 1.0,\n  "1": -0,\n  "b": 1e2,\n  "s": "\\u00e9 {,:} \\" ["\n}',
+    );
+  });
+
+  it('indents nesting and closes empty objects and arrays on the same line', () => {
+    const body = ' {"a":[],"b":{},"c":[true,null,{"d":[[1]]}]} ';
+    expect(formatBody(body)).toBe(JSON.stringify(JSON.parse(body), null, 2));
+  });
+});

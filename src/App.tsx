@@ -17,6 +17,7 @@ import {
 } from './ThemeContext';
 import { api, getErrorMessage } from './api/atelier';
 import { loadQueryTimeLimit } from './state/queryTimeLimit';
+import { loadFormatOnRun } from './state/formatOnRun';
 import { loadVerboseLogging } from './state/verboseLogging';
 import { notify } from './theme/notifications';
 import { cssVariablesResolver, mantineTheme } from './theme/mantineTheme';
@@ -88,6 +89,8 @@ export default function App() {
       });
     });
   }, []);
+  // Read at boot, so the first Run already knows it; Settings applies changes live.
+  React.useEffect(() => loadFormatOnRun(), []);
   // So the sign that verbose logging is on shows from launch.
   React.useEffect(() => {
     loadVerboseLogging().catch((err) => {
