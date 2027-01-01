@@ -802,7 +802,8 @@ function WorkspaceInner() {
       registerTabRetarget(async (from, newCollection) => {
         // Read before the move: `tabsRef` follows it only after a render.
         const moved = resolveNamespaceTargets(from);
-        await tabsRef.current.retargetCollection({ ...from, newCollection });
+        // A tab that did not move must not be filled with the other name's rows.
+        if (!(await tabsRef.current.retargetCollection({ ...from, newCollection }))) return;
         for (const t of moved) void run(undefined, { ...t, collection: newCollection });
       }),
     [resolveNamespaceTargets, run, tabsRef],

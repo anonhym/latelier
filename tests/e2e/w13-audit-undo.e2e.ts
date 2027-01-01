@@ -213,3 +213,39 @@ test('audit log: a Revert that restores only some documents re-runs the open tab
     await client.close();
   }
 });
+
+/** #1170: the navigator's own Import dialog has no tab in hand, so it asks for the re-run by collection. */
+test('an Import from the navigator puts the new rows in the open tab', async () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'atelier-import-')), 'one.jsonl');
+  fs.writeFileSync(file, '{"_id":2,"sku":"from-navigator"}\n');
+  const { host, port } = await startMemoryServer();
+
+  await withApp(async (app) => {
+    const win = await app.firstWindow();
+    await win.waitForLoadState('domcontentloaded');
+    await app.evaluate(({ dialog }, picked) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [picked] })) as typeof dialog.showOpenDialog;
+    }, file);
+
+    await expectConsoleClean(win, async () => {
+      await seedActiveConnectionWithDocs(
+        win,
+        { ...baseConnInput(host, port), name: 'Navigator Import' },
+        { dbName: 'shop', collection: 'orders', docs: [{ _id: 1, sku: 'first' }] },
+      );
+      await expectStatusDot(win, 'Navigator Import', 'connected');
+      const ws = new WorkspacePage(win);
+      await ws.openCollectionFromNavigator('shop', 'orders');
+      await expect(win.getByText('first')).toBeVisible({ timeout: 8000 });
+
+      await ws.collectionRow('shop', 'orders').click({ button: 'right' });
+      await win.getByRole('menuitem', { name: /^Import/ }).click();
+      const importer = win.getByRole('dialog', { name: /^Import into/ });
+      await importer.getByRole('button', { name: 'Choose file…' }).click();
+      await expect(importer.getByRole('status')).toContainText('Imported 1 document', { timeout: 8000 });
+      await importer.getByRole('button', { name: 'Close', exact: true }).last().click();
+
+      await expect(win.getByText('from-navigator')).toBeVisible({ timeout: 8000 });
+    });
+  });
+});
