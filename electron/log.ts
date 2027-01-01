@@ -292,8 +292,17 @@ function tightenLogFiles(dir: string): StartupWarning[] {
   return failures;
 }
 
+/**
+ * The level the app logs at: `info` for a packaged build, unless the user
+ * turned verbose logging on in Settings. A development build is always verbose.
+ */
+export function logLevel(isPackaged: boolean, verbose: boolean): LogLevel {
+  return !isPackaged || verbose ? 'debug' : 'info';
+}
+
 export function createLogger(userDataDir: string, opts: {
-  level?: LogLevel;
+  /** A function is read on every line, so the level can change while the app runs. */
+  level?: LogLevel | (() => LogLevel);
   retentionDays?: number;
   toStderr?: boolean;
   /** A day's file rolls to the next `.N` part once it holds this many bytes. */
@@ -304,7 +313,8 @@ export function createLogger(userDataDir: string, opts: {
   // tags may carry more, so a debug default writes far more to disk for
   // anyone who forgets to pass a level.
   // Whoever wants the verbose level has to ask for it; forgetting is safe.
-  const level = opts.level ?? 'info';
+  const wanted = opts.level ?? 'info';
+  const level = typeof wanted === 'function' ? wanted : () => wanted;
   const retention = opts.retentionDays ?? 7;
   const toStderr = opts.toStderr ?? true;
 
@@ -360,7 +370,7 @@ export function createLogger(userDataDir: string, opts: {
   }
 
   function write(lvl: LogLevel, tag: string, msg: string, data?: unknown): void {
-    if (LEVEL_ORDER[lvl] < LEVEL_ORDER[level]) return;
+    if (LEVEL_ORDER[lvl] < LEVEL_ORDER[level()]) return;
     const line = {
       t: new Date().toISOString(),
       level: lvl,

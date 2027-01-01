@@ -17,6 +17,7 @@ import {
 } from './ThemeContext';
 import { api, getErrorMessage } from './api/atelier';
 import { loadQueryTimeLimit } from './state/queryTimeLimit';
+import { loadVerboseLogging } from './state/verboseLogging';
 import { notify } from './theme/notifications';
 import { cssVariablesResolver, mantineTheme } from './theme/mantineTheme';
 
@@ -84,6 +85,14 @@ export default function App() {
     loadQueryTimeLimit().catch((err) => {
       notify.error(getErrorMessage(err, 'Could not read the query time limit.'), {
         id: 'query-time-limit-read-failed',
+      });
+    });
+  }, []);
+  // So the sign that verbose logging is on shows from launch.
+  React.useEffect(() => {
+    loadVerboseLogging().catch((err) => {
+      notify.error(getErrorMessage(err, 'Could not read the verbose logging setting.'), {
+        id: 'verbose-logging-read-failed',
       });
     });
   }, []);

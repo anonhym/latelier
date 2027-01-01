@@ -35,6 +35,7 @@ import {
   QUERY_TIME_LIMIT_PREF_KEY,
   useQueryTimeLimit,
 } from '../state/queryTimeLimit';
+import { loadVerboseLogging, setVerboseLogging, useVerboseLogging } from '../state/verboseLogging';
 import { QUERY_TIME_LIMIT_OPTIONS } from './Workspace/queryCaps';
 
 const RESTORE_TABS_KEY = 'ui.workspace.restoreTabs';
@@ -314,6 +315,20 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
     );
   };
 
+  const verbose = useVerboseLogging();
+
+  React.useEffect(() => {
+    loadVerboseLogging().catch((err) =>
+      notify.error(getErrorMessage(err, 'Failed to read the verbose logging setting.')),
+    );
+  }, []);
+
+  const handleVerbose = (next: boolean) => {
+    setVerboseLogging(next).catch((err: unknown) =>
+      notify.error(getErrorMessage(err, 'Failed to save the verbose logging setting.')),
+    );
+  };
+
   const handleResetHints = () => {
     setResetting(true);
     reset();
@@ -589,6 +604,25 @@ export function SettingsModal({ initialSection = 'appearance', onClose }: Settin
               >
                 {resetting ? 'Resetting…' : 'Reset hints'}
               </Button>
+            </Group>
+
+            <Group justify="space-between" align="flex-start" wrap="nowrap">
+              <Stack gap="var(--atelier-gap-xs)" style={{ flex: 1 }}>
+                <Text size="sm" fw={600}>
+                  Verbose logging
+                </Text>
+                <Text id="verbose-logging-description" size="xs" c="dimmed">
+                  For a bug report. While on, the log holds your document contents, filters and shell
+                  input, including any password typed into the Shell or a script. Saved connection secrets
+                  stay out. Turn it off once you have reproduced the problem.
+                </Text>
+              </Stack>
+              <Switch
+                aria-label="Verbose logging"
+                aria-describedby="verbose-logging-description"
+                checked={verbose}
+                onChange={(e) => handleVerbose(e.currentTarget.checked)}
+              />
             </Group>
 
             <Group justify="space-between" align="flex-start" wrap="nowrap">

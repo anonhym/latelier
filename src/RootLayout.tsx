@@ -15,6 +15,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FlushOnQuit } from "./features/lifecycle/FlushOnQuit";
 import { FocusNeedsYou } from "./features/agents/FocusNeedsYou";
 import { AppLinkRoute } from "./features/appLinks/AppLinkRoute";
+import { VerboseLoggingBadge } from "./components/VerboseLoggingBadge";
 
 /**
  * The root layout route: the provider stack every screen sits inside. Its own
@@ -41,6 +42,7 @@ export function RootLayout() {
                     <UpdateCommands />
                     <UpdateReadyPrompt />
                     <ConnectionPaletteCommands />
+                    <VerboseLoggingBadge />
                     <TroubleshootingPaletteCommand />
                     <ErrorBoundary>
                       <Outlet />
