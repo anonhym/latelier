@@ -31,13 +31,20 @@ export interface ReferenceDrawerState {
   handleRefOpen: (rule: ReferenceRule, field: string, value: unknown) => void;
 }
 
+/**
+ * The stack of a tab that has none stored. One array, so a switch between two
+ * such tabs changes no state and draws nothing again (#310), and the persist
+ * effect can tell it from a stack the user emptied.
+ */
+const NO_FRAMES: ReferenceFrame[] = [];
+
 export function useReferenceDrawer(
   activeTabId: string | null,
   allTabs: WorkspaceTab[],
   patchCollectionState: (id: string, patch: Partial<CollectionTabState>) => void,
   activeCollectionId: string | null,
 ): ReferenceDrawerState {
-  const [refStack, setRefStack] = React.useState<ReferenceFrame[]>([]);
+  const [refStack, setRefStack] = React.useState<ReferenceFrame[]>(NO_FRAMES);
   const [refDrawerPinned, setRefDrawerPinned] = React.useState(false);
   const [refEditorOpen, setRefEditorOpen] = React.useState(false);
   const [refHover, setRefHover] = React.useState<ReferenceDrawerState['refHover']>(null);
@@ -74,7 +81,6 @@ export function useReferenceDrawer(
     const tab = allTabs.find((t) => t.id === activeTabId);
     const persisted =
       tab?.kind === 'collection' ? tab.state.referenceDrawer?.stack ?? [] : [];
-    skipNextPersistRef.current = true;
     // Defensive parse: a corrupt frame (schema drift, partial-write crash,
     // manual SQLite edit) would otherwise throw and abort the entire restore,
     // dropping every other frame too. Filter the broken ones instead.
@@ -96,6 +102,11 @@ export function useReferenceDrawer(
         logToMain('warn', `restoring a reference frame failed: stored value is not valid EJSON (rule ${p.rule.id})`, 'component');
       }
     }
+    if (restored.length === 0) {
+      setRefStack(NO_FRAMES);
+      return;
+    }
+    skipNextPersistRef.current = true;
     setRefStack(restored);
   }, [activeTabId, allTabs, refDrawerPinned]);
 
@@ -120,7 +131,7 @@ export function useReferenceDrawer(
       skipNextPersistRef.current = false;
       return;
     }
-    if (refDrawerPinned) return;
+    if (refDrawerPinned || refStack === NO_FRAMES) return;
     const targetId = activeCollectionIdRef.current;
     if (!targetId) return;
     // A picked document is looked up again when its tab returns. Only `_id` is

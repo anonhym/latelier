@@ -5,7 +5,7 @@ import { getCopyOrigin } from '../../utils/copyOrigin';
 import { isCrossConnectionPaste } from '../../utils/crossConnectionPaste';
 import { nextPaste } from '../../state/pasteClock';
 import { CROSS_PASTE_PREF_KEY, showPasteWarning } from '../../state/pasteWarning';
-import { CollectionWorkspaceContext } from './context';
+import { CollectionWorkspaceScopeContext } from './context';
 import { armReferenceDiscovery } from './referenceDiscovery';
 
 export interface CrossPasteTarget {
@@ -61,7 +61,7 @@ export function checkCrossConnectionPaste(target: CrossPasteTarget, pasted: stri
  * (a bare render) there is no tab to warn on, so it does nothing.
  */
 export function useCrossPaste(surface: string): React.ClipboardEventHandler {
-  const ctx = use(CollectionWorkspaceContext);
+  const ctx = use(CollectionWorkspaceScopeContext);
   const tabId = ctx?.meta.tabId;
   const connectionId = ctx?.meta.connectionId;
   const dbName = ctx?.meta.dbName;

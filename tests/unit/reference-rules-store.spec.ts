@@ -63,6 +63,19 @@ describe('referenceRulesStore', () => {
     delete (globalThis as unknown as { window?: unknown }).window;
   });
 
+  it('tells its readers that a later read started, but not the first one, which they already see as loading', async () => {
+    const listener = vi.fn();
+    subscribe(ORDERS, listener);
+    expect(listener).not.toHaveBeenCalled();
+    reads[0]!.answer([]);
+    await flush();
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    notifyReferenceRulesChanged();
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(getRulesSnapshot(ORDERS)).toMatchObject({ loaded: true, loading: true });
+  });
+
   it('joins a second reader to the read in flight, and gives a third the settled copy', async () => {
     const first = vi.fn();
     const second = vi.fn();

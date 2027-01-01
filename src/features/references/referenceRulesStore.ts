@@ -50,7 +50,11 @@ function put(entry: Entry, snapshot: CollectionRules): void {
 async function read(entry: Entry): Promise<void> {
   const mine = Symbol('read');
   entry.newest = mine;
-  put(entry, { ...entry.snapshot, loading: true, error: null });
+  // A first read starts from a snapshot that already says loading. Saying it again
+  // would draw the whole workspace once more on every tab switch (#310).
+  if (!entry.snapshot.loading) {
+    put(entry, { ...entry.snapshot, loading: true, error: null });
+  }
   let next: CollectionRules;
   try {
     // `effective` makes every row an `EffectiveReferenceRule`; the bridge types it as the base rule.

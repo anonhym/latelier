@@ -113,6 +113,8 @@ export function useCollectionWorkspace(): CollectionWorkspaceContextValue {
 }
 ```
 
+`state` is a new object on every keystroke in the query, and a context consumer renders whenever the value it reads changes. So the provider also offers `actions` and `meta` on their own, through `useCollectionWorkspaceScope()`. Anything drawn once per result row, cell or condition reads that one (#310).
+
 The `state`, `actions`, `meta` triad matches the Vercel `state-context-interface` shape so a second consumer can supply a synthetic provider (e.g., `actions.patch = () => {}` for read-only views) without code changes downstream.
 
 ## 3. Compound shapes

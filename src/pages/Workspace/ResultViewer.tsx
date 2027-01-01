@@ -318,6 +318,9 @@ interface TreeSlotProps {
   onRefOpen?: (rule: ReferenceRule, field: string, value: unknown) => void;
 }
 
+/** TreeView keeps its own selection. One function, not one per render: it reaches every row's props. */
+const selectionIsInternal = () => undefined;
+
 function Tree({
   onRowExpand,
   refsByField,
@@ -331,7 +334,7 @@ function Tree({
     <TreeView
       documents={documents}
       expandedRows={state.expandedRows}
-      onSelect={() => {/* selection is internal to TreeView */}}
+      onSelect={selectionIsInternal}
       onRowExpand={onRowExpand}
       refsByField={refsByField}
       onRefHover={onRefHover}

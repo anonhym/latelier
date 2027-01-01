@@ -23,7 +23,7 @@ import {
 } from '../builder';
 import type { ReferenceRule, TableColumnConfig } from '@shared/types';
 import { ReferenceChip } from '../../../features/references/ReferenceChip';
-import { useCollectionWorkspace } from '../context';
+import { useCollectionWorkspace, useCollectionWorkspaceScope } from '../context';
 import { parseFilter } from '../filterTree';
 import { useResultSelection } from '../resultSelection';
 import { DocFieldTree, type FieldMenuOpenPayload } from './DocFieldTree';
@@ -216,7 +216,7 @@ function TableCell({
   onRefHoverLeave,
   onRefOpen,
 }: TableCellProps) {
-  const { actions, meta } = useCollectionWorkspace();
+  const { actions, meta } = useCollectionWorkspaceScope();
   const dv = toDisplayValue(value);
   const display = shownText(dv, useTimeZone());
   const draggable = value !== undefined;
@@ -845,7 +845,7 @@ function TableRowImpl({
   detailWidth,
 }: RowComponentProps<TableRowProps>) {
   const timeZone = useTimeZone();
-  const { meta, actions: { openEdit } } = useCollectionWorkspace();
+  const { meta, actions: { openEdit } } = useCollectionWorkspaceScope();
   const isView = !!meta.isView;
   const doc = documents[index];
   const isSelected = indices.has(index);

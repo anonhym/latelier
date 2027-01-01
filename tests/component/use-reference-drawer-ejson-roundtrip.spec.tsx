@@ -136,6 +136,27 @@ describe('useReferenceDrawer — EJSON persistence round-trip', () => {
     expect(saved.map((f) => f.connectionId)).toEqual(['c1']);
   });
 
+  it('persists the first frame opened after a switch between two tabs with no stack, and nothing before it', () => {
+    installAtelierMock();
+    const tabs: WorkspaceTab[] = [makeCollectionTab('t1'), makeCollectionTab('t2', [], false)];
+    const patch = vi.fn();
+    const { result, rerender } = renderHook(({ id }) => useReferenceDrawer(id, tabs, patch, id), {
+      initialProps: { id: 't1' },
+    });
+    rerender({ id: 't2' });
+    // Neither tab had anything to restore, so there is nothing to write back.
+    expect(patch).not.toHaveBeenCalled();
+
+    act(() => result.current.handleRefOpen(RULE, 'userId', 'u1'));
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(patch.mock.calls[0]![0]).toBe('t2');
+
+    // Closing it is a change too: the tab must not come back with the old frame.
+    act(() => result.current.setRefStack([]));
+    expect((patch.mock.calls.at(-1)![1] as Partial<CollectionTabState>).referenceDrawer?.stack ?? []).toEqual([]);
+    expect(patch).toHaveBeenCalledTimes(2);
+  });
+
   it('persists a pushed ObjectId frame as canonical EJSON (round-trips back to ObjectId)', async () => {
     installAtelierMock();
     const oid = new ObjectId('64a7f0e1b1d4e8f2c3a45679');
