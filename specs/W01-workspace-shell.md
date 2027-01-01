@@ -309,8 +309,8 @@ Supersedes §7's "Tab Groups" and "No + button" bullets.
 
 Keeps the tablist semantics of §7's "Collection view strip" (`aria-label="Collection view"`, one tab stop, arrow keys) and changes what is drawn.
 
-- Labels in sentence case: **Documents**, **Aggregation**, **Schema & indexes**. The third was "Structure", a word nobody searches for; the palette already said "Go to schema" and "Go to indexes". The stored `activeView` value stays `structure`, so no tab state migrates.
-- `⌥1`, `⌥2`, `⌥3` select the three views, shown in each tab's tooltip.
+- Labels in sentence case: **Documents**, **Aggregation**, **Schema & indexes**, **Live** ([W21](./W21-live-tail.md)). The third was "Structure", a word nobody searches for; the palette already said "Go to schema" and "Go to indexes". The stored `activeView` value stays `structure`, so no tab state migrates.
+- `⌥1` to `⌥4` select the four views, shown in each tab's tooltip. The Live tab carries a green dot while it listens.
 - At the right, muted: `{n} documents · {n} indexes`, then the data size when the server reports it. A figure the server did not report is left out, as today.
 
 ### 14.6 Status bar
@@ -409,13 +409,13 @@ Supersedes §11.
 | `⌘L` | Focus the filter |
 | `⌘↓` | From the filter, move to the first result row |
 | `Esc` | From the results, back to the filter |
-| `⌥1` / `⌥2` / `⌥3` | Documents / Aggregation / Schema & indexes |
+| `⌥1` / `⌥2` / `⌥3` / `⌥4` | Documents / Aggregation / Schema & indexes / Live |
 | `⌘E` | Manage connections |
 | `` ⌃` `` | Toggle the Console |
 | `⌘S` | In a script tab, save the script ([W20 §3.2](./W20-saved-scripts.md)) |
 
 - `⌘B` used to toggle the Query Builder. The sidebar takes it because that is what the key means in every editor the audience uses; the builder moves to `⌘⇧B`.
-- None of these fire while a dialog is open. `⌥1`–`⌥3` are ignored while focus is in a text field, where Option-digit types a character on several keyboard layouts.
+- None of these fire while a dialog is open. `⌥1`–`⌥4` are ignored while focus is in a text field, where Option-digit types a character on several keyboard layouts.
 - Every shortcut is listed in the cheat sheet and shown in the tooltip of the control it drives.
 
 ### 14.12 Server tab
@@ -438,7 +438,7 @@ A fourth tab kind, `server`, hosts a Connection's Overview, Monitor, Collections
 - Left, Right, Home and End move focus along the strip, wrapping, without activating; the strip is one tab stop.
 - The tab list names the tab count and lists every tab grouped by Connection, the Agents tab last.
 - `+ ▾` offers Open collection, New script and New aggregation; the last is disabled without a collection tab.
-- The view tabs read Documents, Aggregation, Schema & indexes; a tab stored with `activeView: 'structure'` opens on Schema & indexes.
+- The view tabs read Documents, Aggregation, Schema & indexes, Live; a tab stored with `activeView: 'structure'` opens on Schema & indexes.
 - The status bar shows the Connection. The result bar shows the last run with its duration and the pager, and `Running · {elapsed}` during a run.
 - ⌘⇧T reopens the most recently closed tab with its filter or source; the toast's Undo does the same for a script tab.
 - A single click on a second navigator collection replaces the preview tab; editing the filter keeps it.

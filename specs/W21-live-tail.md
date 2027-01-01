@@ -9,7 +9,7 @@ Watch one Collection change as it happens: a feed of its inserts, updates, repla
 ## Scope
 
 - **In**: a **Live** view on a collection tab; start, pause, resume and stop; a filter; showing or hiding each kind of change; what each change set and removed; how many changes the feed keeps; what the view says when a server cannot send changes.
-- **Out**: watching a whole database or server; changes from before Start; the document as it was before a change (it needs a server-side collection option); saving or exporting a feed; notifications while the app is in the background; transactions, which have their own issue.
+- **Out**: watching a whole database or server; changes from before Start; the document as it was before a change (it needs a server-side collection option); saving or exporting a feed; notifications while the app is in the background; transactions (#1181).
 
 ## Dependencies
 

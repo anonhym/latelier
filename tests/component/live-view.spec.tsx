@@ -112,7 +112,7 @@ describe('the Live view (W21 §2)', () => {
   });
 
   it('copies a change with its types, and offers no document for a delete', async () => {
-    const writeText = vi.fn(async (_text: string) => undefined);
+    const writeText = vi.fn<(text: string) => Promise<void>>(async () => undefined);
     vi.stubGlobal('navigator', Object.assign(Object.create(navigator) as Navigator, { clipboard: { writeText } }));
     render(<Host />);
     await startAndListen();

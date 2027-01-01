@@ -1,4 +1,5 @@
 import { Button, Menu, Tooltip, VisuallyHidden } from '@mantine/core';
+import { RUN_LABEL } from '../runLabel';
 import { themeVars } from '../../../theme/themeVars';
 import { I } from '../../../icons';
 import { findProblem, resultQueryKey } from '../builder';
@@ -68,7 +69,7 @@ export function RunButton() {
           </Button>
         </Tooltip>
       ) : (
-        <Tooltip label={problem ? stripText(problem) : 'Run (Cmd+Enter)'} withArrow>
+        <Tooltip label={problem ? stripText(problem) : RUN_LABEL} withArrow>
           <Button
             variant="filled"
             size="compact-xs"

@@ -157,7 +157,7 @@ export function LiveView({ tab, onPatch, onShowDocument }: LiveViewProps) {
         gap="xs"
         style={{ padding: '6px 12px', borderBottom: `1px solid ${T.border}`, flexShrink: 0, fontSize: T.fsXs, color: T.textMuted }}
       >
-        <Group gap={4} role="group" aria-label="Kinds of change shown">
+        <Group gap={T.gapXs} role="group" aria-label="Kinds of change shown">
           {LIVE_OPS.map((op) => {
             const on = !hidden.includes(op);
             return (

@@ -1,4 +1,5 @@
 import React, { memo, type ReactNode } from 'react';
+import { RUN_LABEL } from './runLabel';
 import type {
   ScriptTab as ScriptTabModel,
   ScriptTabState,
@@ -306,7 +307,7 @@ function ScriptTabInner({ tab, defaultDb, connectionName, onPatch, savedScripts 
               Cancel
             </Button>
           ) : (
-            <Tooltip label="Run (Cmd+Enter)" withArrow>
+            <Tooltip label={RUN_LABEL} withArrow>
               <Button
                 variant="filled"
                 size="compact-xs"

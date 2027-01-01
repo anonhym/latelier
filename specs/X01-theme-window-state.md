@@ -87,6 +87,7 @@ Settings also holds these preferences, each an allow-listed `prefs` key (`electr
 | `ui.workspace.defaultPageSize` | one of 10, 25, 50, 100, 250, 500 | seeds a new collection tab's page size                           |
 | `query.timeLimitSeconds`       | one of 10, 30, 60, 120          | how long the server may work on a query before it is stopped; 30 when unset |
 | `ui.workspace.defaultView`     | `'Table' \| 'Tree' \| 'JSON'`   | seeds a new collection tab's result view                         |
+| `ui.live.maxChanges`           | one of 200, 1000, 5000          | Live changes kept (W21 §2.2); 1,000 when unset |
 | `ui.aggregation.formatOnRun`   | boolean                         | Format stages on run (A03 §3.1); off when unset |
 | `ui.editor.fontSize`           | integer 10–20                   | read at boot and set live as `--atelier-editor-font-size` (px)   |
 

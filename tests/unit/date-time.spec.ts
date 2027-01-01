@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import {
   calendarDaysBetween,
   formatClock,
+  formatLiveTime,
   formatDateTime,
   formatDay,
   formatIsoWithOffset,
@@ -166,6 +167,14 @@ describe('formatDay, formatClock and calendarDaysBetween', () => {
     // Across the 25-hour day of the fall change.
     expect(calendarDaysBetween(new Date('2026-10-31T12:00:00Z'), new Date('2026-11-02T12:00:00Z'), NY)).toBe(2);
     expect(calendarDaysBetween(later, lateEvening, NY)).toBe(-1);
+  });
+});
+
+describe('formatLiveTime', () => {
+  it('always shows the milliseconds, in the zone', () => {
+    expect(formatLiveTime(new Date('2027-01-01T22:02:14.902Z'), 'America/Toronto')).toBe('17:02:14.902');
+    expect(formatLiveTime(new Date('2027-01-01T22:02:14.005Z'), 'UTC')).toBe('22:02:14.005');
+    expect(formatLiveTime(new Date('2027-01-01T22:02:14Z'), 'UTC')).toBe('22:02:14.000');
   });
 });
 

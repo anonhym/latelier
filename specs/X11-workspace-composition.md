@@ -170,7 +170,7 @@ Each phase ships independently. No big-bang rewrite.
 | 2 | Introduce `CollectionWorkspaceProvider` | low | M | New context + `useCollectionWorkspace()`. Wrap children once in `WorkspaceInner`. No consumer migrated yet — provider is dormant. |
 | 3 | Migrate consumers onto context | medium | M | One PR per component: `QueryBar`, `BuilderPane`, `ResultBar`, view components. Each diff is small; tests confirm behavior. |
 | 4 | Extract `useQueryRunner` | medium | M | Move `run()` closure into a hook. Provider wires it. Now testable in isolation; add unit tests. |
-| 5 | Compound-component restructure | medium | M | Build `<ResultViewer>` with `Pagination`/`Body`/`Tree`/`Json`/`Table`/`EmptyState` slots; page composes explicitly. Edit/delete/insert/save already migrated to `actions.*` in phase 3 — that work counts here. `<QueryEditor>` / `<QueryBuilder>` sub-slot decomposition deferred (see note below). |
+| 5 | Compound-component restructure | medium | M | Build `<ResultViewer>` with `Pagination`/`Body`/`Tree`/`Json`/`Table`/`EmptyState` slots; page composes explicitly. Edit/delete/insert/save already migrated to `actions.*` in phase 3 — that work counts here. `<QueryEditor>` and `<QueryBuilder>` followed in #303. |
 | 6 | Demonstrate reuse | low | S | Pick one validation target: either refactor `ScriptTab` to use `<ResultViewer>`, or build a saved-query preview shell. Validates the seams. |
 
 Each phase is its own PR and its own commit boundary; phases 1, 2, and 6 are de-risked by `ScriptTab` and `AggregationTab` already proving the boundaries.
@@ -233,8 +233,12 @@ No forks. No new props on the compounds. ~10 lines for the consumer.
 - Page composes `<ResultViewer>` explicitly; the `<ResultArea>` monolith is removed.
 - `<ResultViewer>` supports being rendered without a tab context, given a manually-constructed provider value.
 
-### Phase 5 — deferred (sub-slot decomposition for `QueryEditor` / `QueryBuilder`)
-Splitting `QueryBar` (~520 LoC) and `BuilderPane` (~900 LoC) into named sub-slots is high-effort with no current behavioral change — both monoliths already render portably inside any `<CollectionWorkspaceProvider>` after phase 3. Defer the slot extraction until a real second consumer needs to compose a subset (e.g. saved-query preview wants only `Filter` + `SyncPill`). Tracked separately; revisit when the need is concrete.
+### Phase 5, second half — `QueryEditor` and `QueryBuilder` (#303)
+Both are folders of named parts under `src/pages/Workspace/`, each reading its context rather than props handed down.
+
+- **`QueryEditor/`**: `QueryEditorRoot` holds the state every part shares (`useQueryEditorController`) and hands it out through its own context. The parts are `FilterField`, `OptionPills`, `SavedQueries`, `BuilderButton`, `RunButton`, `QueryNotices`, `ExpandedOptions` and `QueryStrips`, laid out by `FilterBarRow` and `FilterBarActions`. `QueryBar` is the Documents view's own arrangement of them and holds no logic. The `SyncPill` of §3 is gone with the sync machine it reported on (W13 §8).
+- **`QueryBuilder/`**: `FilterDrawer` is the tree editor; `GroupView`, `CondRow`, `RawRow` and `RootAddControls` are its rows; the tree and drop logic is in plain modules (`treeRows.ts`, `rowDrop.ts`, `focus.ts`). `BuilderPane` wires it to the tab. The `Projection`, `Sort` and `SavedStrip` slots of §3 have no counterpart: those controls left the builder (W14 §4, W05 §9).
+- A part renders under `CollectionWorkspaceProvider` with the others left out. No behaviour changed.
 
 ### Phase 6 — reuse demonstrated
 - Either: `ScriptTab` renders its result view through `<ResultViewer>` (no direct `TreeView` / `JsonView` / `TableView` imports), or a new `<SavedQueryPreview>` consumer exists and renders against a synthetic provider.

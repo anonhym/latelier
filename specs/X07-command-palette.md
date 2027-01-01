@@ -775,7 +775,7 @@ Adds to §13.3's "Unavailable commands".
 ### 14.4 Row icons and shortcuts
 
 - The leading icon is the row's **kind** icon for every row, commands included (a command glyph, not a chevron). A chevron on the left reads as "expandable"; `›` is used only at the right of a row that opens a second step.
-- Every command with a shortcut shows it as a key cap, including the ones added by [W01 §14.11](./W01-workspace-shell.md): `Focus filter ⌘L`, `Toggle sidebar ⌘B`, `Query builder ⌘⇧B`, `Go to documents ⌥1`, `Go to aggregation ⌥2`, `Go to schema & indexes ⌥3`, `Open collection… ⌘T`, `Reopen closed tab ⌘⇧T`.
+- Every command with a shortcut shows it as a key cap, including the ones added by [W01 §14.11](./W01-workspace-shell.md): `Focus filter ⌘L`, `Toggle sidebar ⌘B`, `Query builder ⌘⇧B`, `Go to documents ⌥1`, `Go to aggregation ⌥2`, `Go to schema & indexes ⌥3`, `Go to live changes ⌥4`, `Open collection… ⌘T`, `Reopen closed tab ⌘⇧T`.
 - The `query.drawer.toggle` toggle is titled `Query builder`; `shell.toggle` is titled `Console`.
 - Three commands, `Copy query as mongosh`, `Copy query as Node.js` and `Copy query as Python`, join the `query` group, with the same three targets as the Run menu ([W05 §9.5](./W05-query-bar.md)).
 

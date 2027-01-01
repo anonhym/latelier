@@ -1,4 +1,5 @@
 import React from 'react';
+import { RUN_LABEL } from './runLabel';
 import { ActionIcon, Button, Group, Select, Tooltip, UnstyledButton } from '@mantine/core';
 import { themeVars } from '../../theme/themeVars';
 import { I } from '../../icons';
@@ -180,7 +181,7 @@ export function ResultStatus({ layout: bar }: { layout: CanvasHeaderLayout }) {
         ) : isReadOnly ? (
           <span>No run yet</span>
         ) : (
-          <Tooltip label={problem ? stripText(problem) : 'Run (Cmd+Enter)'} withArrow>
+          <Tooltip label={problem ? stripText(problem) : RUN_LABEL} withArrow>
             <Button
               variant="subtle"
               color="gray"
@@ -190,7 +191,7 @@ export function ResultStatus({ layout: bar }: { layout: CanvasHeaderLayout }) {
               disabled={!canRunHere}
               data-testid="resultbar-run-cta"
             >
-              Run (Cmd+Enter)
+              {RUN_LABEL}
             </Button>
           </Tooltip>
         )}

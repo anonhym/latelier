@@ -72,6 +72,7 @@ The project started as **MongoLab**. Iteration 1 — F01–F06, C01–C08, W01�
 | [W18](./W18-document-editor.md) | Document Editor — one modal for editing and creating documents, saved as a diff (supersedes W08's drawers; ADR 0012) — *post-iteration-1* | renderer |
 | [W19](./W19-mongosh-scripts.md) | Scripts written the mongosh way (implicit await, projection second, mongosh names), with completion, error markers and hints (amends W12) — *post-iteration-1* | main + renderer |
 | [W20](./W20-saved-scripts.md) | Saved scripts: a named script library per Connection, on the W09 table (amends W09, W12, X07) — *post-iteration-1* | main + renderer |
+| [W21](./W21-live-tail.md) | Live tail: a collection's changes as they happen, over a change stream — *post-iteration-1* | main + renderer |
 
 ### Aggregation (A)
 
