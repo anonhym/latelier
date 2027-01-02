@@ -92,6 +92,7 @@ code { user-select: all; }
 <script>
 (function () {
   var LINK = /latelier:\\/\\/(?:proposal|session)\\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
+  var ENVELOPE = /<(untrusted-data-[0-9a-f]+)>[\\s\\S]*<\\/\\1>/;
   var nextId = 1, waiting = {}, link = null, canCall = false;
   var $ = function (id) { return document.getElementById(id); };
   function post(message) { message.jsonrpc = '2.0'; window.parent.postMessage(message, '*'); }
@@ -116,8 +117,9 @@ code { user-select: all; }
   }
   function onResult(result) {
     var text = (result.content || []).map(function (part) { return part.type === 'text' ? part.text : ''; }).join('\\n');
-    // The last one: the app writes its link after any name the Agent chose.
-    var found = result.isError ? null : text.match(LINK);
+    // Names and data sit in the envelope (X27 §9.3), whose tag nobody can guess, and the app's own link outside it.
+    // The last one: where a name comes with no envelope, the app writes its link after it.
+    var found = result.isError ? null : text.replace(ENVELOPE, '').match(LINK);
     link = found ? found[found.length - 1] : null;
     $('open').hidden = link === null;
     $('note').textContent = link === null
