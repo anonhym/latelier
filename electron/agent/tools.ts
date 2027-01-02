@@ -1,4 +1,4 @@
-import { cardMeta } from './agentCard.ts';
+import { cardMeta, OPEN_TOOL, openInLatelierInputSchema, runOpenInLatelier } from './agentCard.ts';
 import { z } from 'zod';
 import type {
   AgentNoteLineStatus,
@@ -186,6 +186,8 @@ export interface ToolContext {
   proposals: AgentProposals;
   noteProposals: AgentNoteProposals;
   queryRequests: AgentQueryRequests;
+  /** Brings the app forward on the place a `latelier://` link points at (X32 §4). */
+  openLink: (link: string) => void;
 }
 
 /** The MCP tool annotations. Every tool reads only, except the two that write app state: a Proposal (X28 §4) and Notes (X31 §5.4). */
@@ -208,6 +210,8 @@ export interface AgentTool {
   description: string;
   inputSchema: z.ZodType;
   annotations: ToolAnnotations;
+  /** Only for a client that draws the card (X32 §7.1): for any other it is neither listed nor there to call. */
+  cardOnly?: boolean;
   run(input: unknown, ctx: ToolContext): Promise<ToolOutcome> | ToolOutcome;
 }
 
@@ -219,6 +223,7 @@ function defineTool<S extends z.ZodType>(def: {
   inputSchema: S;
   /** Read-only unless said otherwise. */
   annotations?: ToolAnnotations;
+  cardOnly?: boolean;
   run: (input: z.infer<S>, ctx: ToolContext) => Promise<ToolOutcome> | ToolOutcome;
 }): AgentTool {
   return {
@@ -227,6 +232,7 @@ function defineTool<S extends z.ZodType>(def: {
     description: def.description,
     inputSchema: def.inputSchema,
     annotations: { ...(def.annotations ?? READ_ONLY), title: def.title },
+    ...(def.cardOnly ? { cardOnly: true } : undefined),
     // The runner parses with `inputSchema` before it calls this, so the cast only restores the type the schema already proved.
     run: (input, ctx) => def.run(input as z.infer<S>, ctx),
   };
@@ -542,6 +548,16 @@ const listProposals = defineTool({
   run: runListProposals,
 });
 
+const openInLatelier = defineTool({
+  name: OPEN_TOOL,
+  title: 'Open In App',
+  description:
+    "Brings L'Atelier to the front on a Proposal or session link. It is for the button of L'Atelier's card, when the user clicks it: never call it yourself, show the user the link instead. Changes nothing and reads no documents.",
+  inputSchema: openInLatelierInputSchema,
+  cardOnly: true,
+  run: runOpenInLatelier,
+});
+
 /** Every tool the server offers, in the order `tools/list` shows them. */
 export const AGENT_TOOLS: readonly AgentTool[] = [
   listConnections,
@@ -567,6 +583,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   collectionStats,
   getProposal,
   listProposals,
+  openInLatelier,
 ];
 
 export interface ToolListEntry {
@@ -575,12 +592,12 @@ export interface ToolListEntry {
   description: string;
   inputSchema: { type: 'object'; [key: string]: unknown };
   annotations: ToolAnnotations;
-  _meta?: { ui: { resourceUri: string; visibility: string[] } };
+  _meta?: { ui: { resourceUri?: string; visibility: string[] } };
 }
 
-/** The `tools/list` entries (no `outputSchema`: see `metaLine`): hand-built so a refused call still reaches the runner and its log. `cards` adds the card of a tool that has one (X32 §7.1). */
+/** The `tools/list` entries (no `outputSchema`: see `metaLine`): hand-built so a refused call still reaches the runner and its log. `cards` adds the card of a tool that has one, and the card's own tool (X32 §7.1). */
 export function toolListEntries(tools: readonly AgentTool[], cards = false): ToolListEntry[] {
-  return tools.map((tool) => ({
+  return tools.filter((tool) => cards || !tool.cardOnly).map((tool) => ({
     name: tool.name,
     title: tool.title,
     description: tool.description,

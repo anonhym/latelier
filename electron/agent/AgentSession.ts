@@ -265,10 +265,10 @@ export class AgentSession {
     server.onerror = (err) => this.warn(err);
     const entries = toolListEntries(this.deps.tools);
     const entriesWithCards = toolListEntries(this.deps.tools, true);
-    server.setRequestHandler('tools/list', (_request, ctx) => {
-      const capabilities = era === 'modern' ? envelopeCapabilities(ctx.mcpReq.envelope) : server.getClientCapabilities();
-      return { tools: acceptsCards(capabilities) ? entriesWithCards : entries };
-    });
+    // The modern era declares capabilities on every request, the 2025 one once.
+    const drawsCards = (envelope: Parameters<typeof envelopeCapabilities>[0]): boolean =>
+      acceptsCards(era === 'modern' ? envelopeCapabilities(envelope) : server.getClientCapabilities());
+    server.setRequestHandler('tools/list', (_request, ctx) => ({ tools: drawsCards(ctx.mcpReq.envelope) ? entriesWithCards : entries }));
     // The card is the app's own static page: no gate applies and nothing is logged. It is left out of
     // the list, as MCP Apps allows, so a host never offers it to the user or the model as content.
     server.setRequestHandler('resources/list', () => ({ resources: [] }));
@@ -292,13 +292,15 @@ export class AgentSession {
         ...this.identity,
         ...(modern ? envelopeClientInfo(envelope) : clientInfoOf(server.getClientVersion())),
       };
+      const cards = drawsCards(envelope);
       const ask: AgentAskState = modern
         ? {
+            cards,
             canAsk: acceptsFormElicitation(envelope),
             canAskUrl: acceptsUrlElicitation(envelope),
             answer: openConnectionAnswer(inputResponses, droppedInputResponseKeys),
           }
-        : { canAsk: false, answer: 'none' };
+        : { cards, canAsk: false, answer: 'none' };
       this.inFlight += 1;
       let reply: Awaited<ReturnType<AgentToolRunner['call']>>;
       try {

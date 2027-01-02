@@ -113,6 +113,8 @@ export interface AgentAccessDeps {
   proposals: AgentProposals;
   /** The Note Proposals `submit_notes` files and `get_proposal` reads (X31 §5.4). */
   noteProposals: AgentNoteProposals;
+  /** Brings the app forward on the place a `latelier://` link points at, for the card's button (X32 §7.1). */
+  openLink: (link: string) => void;
   /** How many Unreviewed Notes an Agent saved that are still in place (X31 §6.3), for its row in the state. */
   countUnreviewedNotes: (tokenId: string) => number;
   /** The clock Connection requests and copies are timed by. */
@@ -232,6 +234,7 @@ export class AgentAccessService {
       proposals: deps.proposals,
       noteProposals: deps.noteProposals,
       queryRequests: { plan: (session, input) => this.planQueryRequest(session, input) },
+      openLink: deps.openLink,
       onRowWritten: (row, call) => this.onRowWritten(row, call.answered),
       openDeclined: (sessionId, connectionId) => this.requests.isOpenDeclined(sessionId, connectionId),
       markOpenDeclined: (sessionId, connectionId) => this.requests.declineInHost(sessionId, connectionId),

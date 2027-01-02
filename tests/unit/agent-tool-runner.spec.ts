@@ -65,6 +65,7 @@ function runner(rows: AgentReadLogEntry[]) {
       proposals: NO_PROPOSALS,
       noteProposals: NO_NOTE_PROPOSALS,
       queryRequests: NO_QUERY_REQUESTS,
+      openLink: () => undefined,
   });
 }
 
@@ -149,6 +150,7 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
       proposals: NO_PROPOSALS,
       noteProposals: NO_NOTE_PROPOSALS,
       queryRequests: NO_QUERY_REQUESTS,
+      openLink: () => undefined,
       onRowWritten: (row, call) => {
         summaries.push(row);
         written.push(row.outcome);
@@ -376,6 +378,7 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
       proposals: NO_PROPOSALS,
       noteProposals: NO_NOTE_PROPOSALS,
       queryRequests: NO_QUERY_REQUESTS,
+      openLink: () => undefined,
     });
     const reply = await r.call(session, 'find', findArgs, signal, { canAsk: true, answer: 'none' });
     expect(reply.kind).toBe('result');
@@ -384,13 +387,14 @@ describe('AgentToolRunner pausing for a closed Connection', () => {
 });
 
 describe('AgentToolRunner tool context', () => {
-  it('hands a tool the Reference Rules, the Notes, the Proposals, the Note Proposals and the Query requests it was built with', async () => {
+  it('hands a tool the Reference Rules, the Notes, the Proposals, the Note Proposals, the Query requests and the app link opener it was built with', async () => {
     const refs = { effective: () => [] };
     const notes = { effective: () => [] };
     const proposals = { ...NO_PROPOSALS };
     const noteProposals = { ...NO_NOTE_PROPOSALS };
     const queryRequests = { ...NO_QUERY_REQUESTS };
-    let seen: { refs: unknown; notes: unknown; proposals: unknown; noteProposals: unknown; queryRequests: unknown } | null = null;
+    const openLink = () => undefined;
+    let seen: { refs: unknown; notes: unknown; proposals: unknown; noteProposals: unknown; queryRequests: unknown; openLink: unknown } | null = null;
     const r = new AgentToolRunner({
       gate: { checkToken: () => 'ok' } as unknown as AgentGate,
       tools: [
@@ -401,7 +405,7 @@ describe('AgentToolRunner tool context', () => {
           inputSchema: z.strictObject({}),
           annotations: { readOnlyHint: true, openWorldHint: false },
           run: (_input, ctx) => {
-            seen = { refs: ctx.refs, notes: ctx.notes, proposals: ctx.proposals, noteProposals: ctx.noteProposals, queryRequests: ctx.queryRequests };
+            seen = { refs: ctx.refs, notes: ctx.notes, proposals: ctx.proposals, noteProposals: ctx.noteProposals, queryRequests: ctx.queryRequests, openLink: ctx.openLink };
             return { text: 'x', count: 0 };
           },
         },
@@ -415,9 +419,10 @@ describe('AgentToolRunner tool context', () => {
       proposals,
       noteProposals,
       queryRequests,
+      openLink,
     });
     await r.call(session, 'probe', {}, new AbortController().signal);
-    expect(seen).toEqual({ refs, notes, proposals, noteProposals, queryRequests });
+    expect(seen).toEqual({ refs, notes, proposals, noteProposals, queryRequests, openLink });
     expect(seen!.refs).toBe(refs);
     expect(seen!.notes).toBe(notes);
     expect(seen!.proposals).toBe(proposals);
@@ -438,6 +443,7 @@ describe('AgentToolRunner tool context', () => {
       proposals: NO_PROPOSALS,
       noteProposals: NO_NOTE_PROPOSALS,
       queryRequests: NO_QUERY_REQUESTS,
+      openLink: () => undefined,
     });
     const args = {
       connectionId: '2b1f6a3e-6f0e-4c1e-9b7a-0d6f7b5e9a11',
@@ -469,6 +475,7 @@ describe('AgentToolRunner tool context', () => {
       proposals: { ...NO_PROPOSALS, propose: () => ({ id: '9b2f5c0e-8c1d-4b8e-9a39-1c3f9d2e7a10' }) },
       noteProposals: NO_NOTE_PROPOSALS,
       queryRequests: NO_QUERY_REQUESTS,
+      openLink: () => undefined,
     });
     const args = {
       connectionId: CONNECTION,
@@ -519,6 +526,7 @@ describe('AgentToolRunner committing a tool write with its row', () => {
       proposals: NO_PROPOSALS,
       noteProposals: NO_NOTE_PROPOSALS,
       queryRequests: NO_QUERY_REQUESTS,
+      openLink: () => undefined,
     });
     return { events, warned, errors, rows, call: () => r.call(session, 'write', {}, new AbortController().signal) };
   }
@@ -622,6 +630,7 @@ describe('AgentToolRunner error answers', () => {
       proposals: NO_PROPOSALS,
       noteProposals: NO_NOTE_PROPOSALS,
       queryRequests: NO_QUERY_REQUESTS,
+      openLink: () => undefined,
     });
     const text = async (name: string, args: unknown): Promise<string> => {
       const reply = await r.call(session, name, args, new AbortController().signal);
@@ -765,6 +774,7 @@ describe('AgentToolRunner error detail on the row (X27 §17.3)', () => {
       proposals: NO_PROPOSALS,
       noteProposals: NO_NOTE_PROPOSALS,
       queryRequests: NO_QUERY_REQUESTS,
+      openLink: () => undefined,
       ...(opts.onRowWritten === false ? {} : { onRowWritten: (row: AgentCallSummary) => void pushed.push(row) }),
     });
     const call = async (ask?: { canAsk: boolean; answer: 'none' | 'accept' | 'refused' }): Promise<string> => {
@@ -870,6 +880,7 @@ describe('AgentToolRunner footer count', () => {
       proposals: NO_PROPOSALS,
       noteProposals: NO_NOTE_PROPOSALS,
       queryRequests: NO_QUERY_REQUESTS,
+      openLink: () => undefined,
     });
     return { rows, call: () => r.call(session, 'sampler', {}, new AbortController().signal) };
   }

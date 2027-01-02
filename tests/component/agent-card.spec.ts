@@ -16,7 +16,7 @@ describe('which clients get the card (X32 §7.1)', () => {
   });
 
   it('only the tools whose result ends with a link, and only when asked', () => {
-    expect(toolListEntries(AGENT_TOOLS, true).filter((t) => t._meta).map((t) => t.name).sort((a, b) => a.localeCompare(b))).toEqual([
+    expect(toolListEntries(AGENT_TOOLS, true).filter((t) => t._meta?.ui.resourceUri).map((t) => t.name).sort((a, b) => a.localeCompare(b))).toEqual([
       'propose_reference_rule',
       'show_query',
     ]);
@@ -37,7 +37,7 @@ describe('the card', () => {
   const flush = () => new Promise((r) => setTimeout(r, 0));
   const resultOf = (text: string, extra = {}) => notify('ui/notifications/tool-result', { content: [{ type: 'text', text }], ...extra });
 
-  beforeEach(async () => {
+  const load = async (hostCapabilities?: unknown) => {
     sent = [];
     const body = /<body>([\s\S]*)<script>([\s\S]*)<\/script>/.exec(CARD_HTML)!;
     document.body.innerHTML = body[1]!;
@@ -55,9 +55,10 @@ describe('the card', () => {
     // The card is a page of its own, so its script can only be run from its text.
      
     new Function('window', 'ResizeObserver', body[2]!)(win, Observer);
-    receive({ jsonrpc: '2.0', id: sent[0]!.id, result: { hostContext: { theme: 'dark' } } });
+    receive({ jsonrpc: '2.0', id: sent[0]!.id, result: { hostContext: { theme: 'dark' }, hostCapabilities } });
     await flush();
-  });
+  };
+  beforeEach(() => load());
   afterEach(() => {
     document.body.innerHTML = '';
     delete document.documentElement.dataset.theme;
@@ -78,12 +79,14 @@ describe('the card', () => {
     expect(sent.some((m) => m.method === 'ui/open-link')).toBe(false);
 
     $('open').click();
+    await flush();
     expect(sent.at(-1)).toMatchObject({ method: 'ui/open-link', params: { url: LINK } });
   });
 
-  it('takes the app\'s own link, not one written into a name before it', () => {
+  it('takes the app\'s own link, not one written into a name before it', async () => {
     resultOf(`Opened a query on ${LINK.replace(ID, '00000000-0000-4000-8000-000000000000')}.\nOpen in L'Atelier: ${LINK}`);
     $('open').click();
+    await flush();
     expect(sent.at(-1)).toMatchObject({ params: { url: LINK } });
   });
 
@@ -105,15 +108,54 @@ describe('the card', () => {
   it('gives the link to copy when the host will not open it, and not when the user said no', async () => {
     resultOf(LINK.replace('proposal', 'session'));
     $('open').click();
+    await flush();
     receive({ jsonrpc: '2.0', id: sent.at(-1)!.id, error: { code: -32000, message: 'Link opening denied by user' } });
     await flush();
     expect($('fallback').hidden).toBe(true);
 
     $('open').click();
+    await flush();
     receive({ jsonrpc: '2.0', id: sent.at(-1)!.id, error: { code: -32000, message: 'Invalid URL' } });
     await flush();
     expect($('fallback').hidden).toBe(false);
     expect($('link').textContent).toBe(LINK.replace('proposal', 'session'));
+  });
+
+  describe('in a host that lets it call its server (#1183)', () => {
+    const answer = async (reply: object) => {
+      receive({ jsonrpc: '2.0', id: sent.at(-1)!.id, ...reply });
+      await flush();
+    };
+    beforeEach(async () => {
+      await load({ openLinks: {}, serverTools: {} });
+      resultOf(LINK);
+      $('open').click();
+      await flush();
+    });
+
+    it('asks the app itself, and needs no link once it answered', async () => {
+      expect(sent.at(-1)).toMatchObject({ method: 'tools/call', params: { name: 'open_in_latelier', arguments: { link: LINK } } });
+      await answer({ result: { content: [{ type: 'text', text: 'Shown' }] } });
+      expect(sent.some((m) => m.method === 'ui/open-link')).toBe(false);
+      expect($('fallback').hidden).toBe(true);
+    });
+
+    it.each([
+      ['the app is closed', { result: { isError: true, content: [] } }],
+      ['the host fails the call', { error: { code: -32000, message: 'No such tool' } }],
+    ])('tries the link when %s, then offers it to copy', async (_why, reply) => {
+      await answer(reply);
+      expect(sent.at(-1)).toMatchObject({ method: 'ui/open-link', params: { url: LINK } });
+      await answer({ result: { isError: true } });
+      expect($('fallback').hidden).toBe(false);
+      expect($('link').textContent).toBe(LINK);
+    });
+
+    it('stops there when the user said no', async () => {
+      await answer({ error: { code: -32000, message: 'Denied by user' } });
+      expect(sent.some((m) => m.method === 'ui/open-link')).toBe(false);
+      expect($('fallback').hidden).toBe(true);
+    });
   });
 
   it('ignores a message that is not from its host, and answers the host\'s teardown', () => {

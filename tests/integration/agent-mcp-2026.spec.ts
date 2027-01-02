@@ -120,9 +120,9 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
 
     const carded = (await withCards.client.listTools()).tools;
     const plain = (await without.client.listTools()).tools;
-    expect(carded.filter((t) => t._meta?.ui).map((t) => t.name).sort((x, y) => x.localeCompare(y))).toEqual(['propose_reference_rule', 'show_query']);
+    expect(carded.filter((t) => t._meta?.ui).map((t) => t.name).sort((x, y) => x.localeCompare(y))).toEqual(['open_in_latelier', 'propose_reference_rule', 'show_query']);
     expect(plain.some((t) => t._meta?.ui)).toBe(false);
-    expect(carded.map((t) => ({ ...t, _meta: undefined }))).toEqual(plain.map((t) => ({ ...t, _meta: undefined })));
+    expect(carded.filter((t) => t.name !== 'open_in_latelier').map((t) => ({ ...t, _meta: undefined }))).toEqual(plain.map((t) => ({ ...t, _meta: undefined })));
 
     expect((await withCards.client.listResources()).resources).toEqual([]);
     const { contents } = await withCards.client.readResource({ uri: 'ui://latelier/open-card.html' });
@@ -130,6 +130,29 @@ describe('Agent Access on MCP 2026-07-28 (X29)', () => {
     expect(contents[0]).toMatchObject({ mimeType: 'text/html;profile=mcp-app' });
     await expect(withCards.client.readResource({ uri: 'ui://latelier/other.html' })).rejects.toThrow('Unknown resource');
     expect(rows()).toEqual([]);
+  });
+
+  // #1183 — a host may refuse the link's scheme, so the card's button asks the app itself.
+  it.each([false, true])("shows the card's Proposal when its button calls, for a client that draws cards only (modern: %s)", async (modern) => {
+    const { socketPath, token } = await start();
+    const extensions = { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } };
+    const withCards = await agentFor(socketPath, token, { modern, capabilities: { extensions } });
+    const without = await agentFor(socketPath, token, { modern });
+    const link = 'latelier://proposal/2b1f6a3e-6f0e-4c1e-9b7a-0d6f7b5e9a11';
+    const click = { name: 'open_in_latelier', arguments: { link } };
+
+    expect((await withCards.client.callTool(click)).isError).toBeFalsy();
+    expect(h.openedLinks).toEqual([link]);
+
+    const refused = await without.client.callTool(click);
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain('no tool has this name');
+    expect(textOf(refused)).not.toContain('open_in_latelier');
+    expect(h.openedLinks).toEqual([link]);
+    expect(rows().map((r) => [r.tool, r.outcome])).toEqual([
+      ['open_in_latelier', 'ok'],
+      ['open_in_latelier', 'INVALID_INPUT'],
+    ]);
   });
 
   describe('era negotiation', () => {
@@ -582,7 +605,7 @@ describe('X29 pause on a real Connection', () => {
     // The first line carries the duration, the envelope tag is random per call, explain output carries the server's own timings, and storage sizes move as the server checkpoints. None is the era's doing.
     const stable = (result: { content?: unknown; isError?: boolean }) => ({
       isError: result.isError === true,
-      text: textOf(result).split('\n').slice(1).join('\n').replaceAll(/untrusted-data-[0-9a-f]{32}/g, 'untrusted-data-TAG').replace(/"requestId":"[0-9a-f-]{36}"/g, '"requestId":"ID"').replace(/latelier:\/\/session\/[0-9a-f-]{36}/g, 'latelier://session/ID').replace(/"(executionTimeMillis\w*|millis|works|advanced|needTime|saveState|restoreState)":\s*\d+/g, '"$1":0').replace(/"(storageSize|totalIndexSize)":\s*\d+/g, '"$1":0').replace(/"indexSizes":\{[^}]*\}/g, '"indexSizes":{}'),
+      text: textOf(result).split('\n').slice(1).join('\n').replaceAll(/untrusted-data-[0-9a-f]{32}/g, 'untrusted-data-TAG').replace(/"requestId":"[0-9a-f-]{36}"/g, '"requestId":"ID"').replace(/latelier:\/\/session\/[0-9a-f-]{36}/g, 'latelier://session/ID').replace(/"(executionTimeMillis\w*|optimizationTimeMillis|millis|works|advanced|needTime|saveState|restoreState)":\s*\d+/g, '"$1":0').replace(/"(storageSize|totalIndexSize)":\s*\d+/g, '"$1":0').replace(/"indexSizes":\{[^}]*\}/g, '"indexSizes":{}'),
     });
     // Other integration files create and drop databases on the same server
     // between the two calls, so for the two tools that list databases keep
@@ -631,7 +654,7 @@ describe('X29 pause on a real Connection', () => {
       expect(listedLegacy.isError).toBe(false);
       expect(listedLegacy.text).toContain(proposalId);
       expect(stable(await modern.client.callTool({ name: 'list_proposals', arguments: {} }))).toEqual(listedLegacy);
-      expect(calls.map(([name]) => name)).toEqual(AGENT_TOOLS.map((t) => t.name));
+      expect(calls.map(([name]) => name)).toEqual(AGENT_TOOLS.filter((t) => !t.cardOnly).map((t) => t.name));
     } finally {
       await modern.close();
     }

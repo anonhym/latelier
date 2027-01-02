@@ -114,7 +114,11 @@ test('Needs you in Databases mode: a request toast connects, and Proposals are d
     const clipboard = await app.evaluate(() => (globalThis as unknown as { __x30n: Captured }).__x30n.clipboard);
     const server = (JSON.parse(clipboard[0]!) as Snippet).mcpServers.latelier;
     const { socketPath } = await agentState(win);
-    const client = new Client({ name: 'x30-needs-you', version: '1.0' });
+    const client = new Client(
+      { name: 'x30-needs-you', version: '1.0' },
+      // A client that draws the card, as the Claude desktop app does.
+      { capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } } },
+    );
     await client.connect(
       new StdioClientTransport({
         command: server.command,
@@ -201,6 +205,13 @@ test('Needs you in Databases mode: a request toast connects, and Proposals are d
         .poll(async () => textOf(await client.callTool({ name: 'get_proposal', arguments: { proposalId: sellerProposal } })).split('\n')[1])
         .toContain('"status":"declined"');
       await expect(strip).toHaveCount(0);
+
+      // The card's button (X32 §7.1): L'Atelier itself shows the Proposal, with no link for the host to open.
+      const thirdProposal = await propose('sellerId', 'customers');
+      const shown = await client.callTool({ name: 'open_in_latelier', arguments: { link: `latelier://proposal/${thirdProposal}` } });
+      expect(shown.isError).toBeUndefined();
+      const inHome = win.locator(`[data-testid="needs-you-proposal"][data-proposal-id="${thirdProposal}"]`);
+      await expect(inHome.getByTestId('proposal-card')).toBeVisible();
     } finally {
       await client.close();
     }

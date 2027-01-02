@@ -98,6 +98,7 @@ describe('Agent server', () => {
         notes: h.notes,
         proposals: h.proposals,
         noteProposals: h.noteProposals,
+        openLink: () => undefined,
         countUnreviewedNotes: () => 0,
         emit: () => undefined,
         emitCall: () => undefined,

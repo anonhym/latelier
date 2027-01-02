@@ -130,6 +130,8 @@ export function resultText(
   const kind = outcomeKind(row.outcome);
   if (kind === 'refused' || kind === 'failed') return `${kind} · ${outcomeWords(row.outcome)}`;
   if (row.tool === 'show_query') return `filed a query request · ${row.durationMs} ms`;
+  // The card's button (X32 §7.1): it reads nothing either.
+  if (row.tool === 'open_in_latelier') return `shown in L'Atelier · ${row.durationMs} ms`;
   const noun = RESULT_NOUNS[row.tool] ?? ITEM_NOUN;
   const counted = row.tool === 'count' ? '1 count' : `${row.docCount} ${row.docCount === 1 ? noun.one : noun.many}`;
   if (row.truncated) return `${counted} · ${cutText(row)}`;

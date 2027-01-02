@@ -267,7 +267,7 @@ The same rule filters `list_databases` and `list_collections`, so the Agent is n
 >
 > Amended by [X28](./X28-agent-proposals.md) §4.4 (Draft): `show_query` is a third tool that writes app state only, a request in main's memory for the user to look at a query, never a database. It carries the same annotation as `propose_reference_rule`, reads no documents and runs nothing.
 
-> Amended by [X32](./X32-app-links.md) §7.1: a client that draws MCP App cards gets one on `propose_reference_rule` and `show_query`, beside the text result, which does not change.
+> Amended by [X32](./X32-app-links.md) §7.1: a client that draws MCP App cards gets one on `propose_reference_rule` and `show_query`, beside the text result, which does not change, and the card's own tool, `open_in_latelier`, which only brings the app forward.
 
 Every tool has a short `title` (also in `annotations.title`, for clients that read only that), and `annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false }`: a read changes nothing, so repeating it is safe. `propose_reference_rule` keeps its own annotation, `{ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }` ([X28](./X28-agent-proposals.md) §4): it writes app state, and filing the same pair again returns the same Proposal. Every tool has a strict input schema. The server reports the app's own version as `serverInfo.version`, so a client's log says which L'Atelier it talked to. A tool returns no `outputSchema` and no `structuredContent`: some clients show the model only the structured part of a result and drop the text, which hid the documents themselves (found in a real client).
 

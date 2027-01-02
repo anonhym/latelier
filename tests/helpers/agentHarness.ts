@@ -165,6 +165,8 @@ export interface AgentHarness {
   ) => void;
   enable: () => Promise<string>;
   disable: () => Promise<void>;
+  /** The app links the card's button asked the app to follow. */
+  openedLinks: string[];
   cleanup: () => Promise<void>;
 }
 
@@ -206,6 +208,7 @@ export function createAgentHarness(options: AgentHarnessOptions = {}): AgentHarn
   const pool: AgentAccessPool = options.makePool?.({ tmp, connRepo }) ?? fake;
   const states: AgentAccessState[] = [];
   const boxes: AgentMessageBox[] = [];
+  const openedLinks: string[] = [];
   const clipboard: string[] = [];
   const answers: number[] = [];
   const bridge = new FakeBridge();
@@ -280,6 +283,7 @@ export function createAgentHarness(options: AgentHarnessOptions = {}): AgentHarn
     notes: notesSvc,
     proposals,
     noteProposals,
+    openLink: (link) => void openedLinks.push(link),
     countUnreviewedNotes: (tokenId) => notesRepo.countUnreviewedByToken(tokenId),
     ...(options.now ? { now: options.now } : {}),
     emit: (state) => void states.push(state),
@@ -299,6 +303,7 @@ export function createAgentHarness(options: AgentHarnessOptions = {}): AgentHarn
     pool,
     log,
     states,
+    openedLinks,
     boxes,
     clipboard,
     clipboardFails: false,

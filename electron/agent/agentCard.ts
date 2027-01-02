@@ -2,13 +2,21 @@
  * The "Open in L'Atelier" card (X32 §7.1): an MCP App (`io.modelcontextprotocol/ui`)
  * a host may draw beside the text result of the tools that file something for
  * the user. The text result never changes, so a host without cards loses
- * nothing. The card only navigates: its one action asks the host to open the
- * `latelier://` link the text already carries.
+ * nothing. The card only navigates: its one action shows the place the
+ * `latelier://` link in the text points at.
  */
+
+import { z } from 'zod';
+import { parseAppLink } from '../links/appLink.ts';
+import { invalidInput } from './errorMap.ts';
+import type { ToolContext, ToolOutcome } from './tools.ts';
 
 const UI_EXTENSION = 'io.modelcontextprotocol/ui';
 export const CARD_MIME_TYPE = 'text/html;profile=mcp-app';
 export const CARD_URI = 'ui://latelier/open-card.html';
+
+/** The tool behind the card's button. Only a client that draws cards has it, and its host keeps it from the model. */
+export const OPEN_TOOL = 'open_in_latelier';
 
 /** The tools whose text result ends with an app link. */
 const CARD_TOOLS: ReadonlySet<string> = new Set(['propose_reference_rule', 'show_query']);
@@ -25,14 +33,31 @@ export function acceptsCards(capabilities: unknown): boolean {
 }
 
 /** The `_meta` that gives a `tools/list` entry its card, or nothing for a tool without one. */
-export function cardMeta(toolName: string): { _meta: { ui: { resourceUri: string; visibility: string[] } } } | undefined {
-  // `model` only: neither tool is for the card to call.
+export function cardMeta(toolName: string): { _meta: { ui: { resourceUri?: string; visibility: string[] } } } | undefined {
+  // `app`: for the card alone. `model`: neither of the others is for the card to call.
+  if (toolName === OPEN_TOOL) return { _meta: { ui: { visibility: ['app'] } } };
   return CARD_TOOLS.has(toolName) ? { _meta: { ui: { resourceUri: CARD_URI, visibility: ['model'] } } } : undefined;
 }
 
 /** What `resources/read` answers for the card. With no `csp` the host's default applies: no network at all. */
 export function cardContents(): { uri: string; mimeType: string; text: string; _meta: { ui: { prefersBorder: boolean } } } {
   return { uri: CARD_URI, mimeType: CARD_MIME_TYPE, text: CARD_HTML, _meta: { ui: { prefersBorder: true } } };
+}
+
+export const openInLatelierInputSchema = z.strictObject({
+  link: z.string().max(200).meta({ description: 'The Proposal or session link the card was given.' }),
+});
+
+/**
+ * Shows the Proposal or session of a link, as following the link would: same
+ * parser, same landing, no more power. A card can't rely on the link alone,
+ * because a host may refuse the scheme (#1183). Nothing moves until the row is
+ * written, so a window that came forward is always accounted for.
+ */
+export function runOpenInLatelier(input: z.infer<typeof openInLatelierInputSchema>, ctx: Pick<ToolContext, 'openLink'>): ToolOutcome {
+  const { kind } = parseAppLink(input.link);
+  if (kind !== 'proposal' && kind !== 'session') throw invalidInput('link', 'is not a Proposal or session link', 'The link from the tool result is accepted');
+  return { text: "Shown in L'Atelier.", count: 0, afterCommit: () => ctx.openLink(input.link) };
 }
 
 /**
@@ -67,7 +92,7 @@ code { user-select: all; }
 <script>
 (function () {
   var LINK = /latelier:\\/\\/(?:proposal|session)\\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
-  var nextId = 1, waiting = {}, link = null;
+  var nextId = 1, waiting = {}, link = null, canCall = false;
   var $ = function (id) { return document.getElementById(id); };
   function post(message) { message.jsonrpc = '2.0'; window.parent.postMessage(message, '*'); }
   function request(method, params) {
@@ -99,15 +124,24 @@ code { user-select: all; }
       ? 'Nothing to open. The answer above says why.'
       : link.indexOf('proposal') > 0 ? 'Proposed. Nothing changes until you accept it.' : 'Ready to look at. It has not run.';
   }
+  function ask(method, params) {
+    return request(method, params).then(function (answer) {
+      if (answer && answer.isError) throw new Error('refused');
+    });
+  }
+  // The user's own No in the host's question is an answer, not a failure.
+  function saidNo(error) { return /denied|cancel/i.test(String(error && error.message)); }
   $('open').addEventListener('click', function () {
     if (link === null) return;
+    var url = link;
     $('fallback').hidden = true;
-    request('ui/open-link', { url: link }).then(function (answer) {
-      if (answer && answer.isError) throw new Error('refused');
+    // The app itself first: a host may refuse the link's scheme. The link still helps when the app is closed.
+    var direct = canCall ? ask('tools/call', { name: '${OPEN_TOOL}', arguments: { link: url } }) : Promise.reject(new Error('no tools'));
+    direct.catch(function (error) {
+      if (!saidNo(error)) return ask('ui/open-link', { url: url });
     }).catch(function (error) {
-      // The user's own No in the host's question is an answer, not a failure.
-      if (/denied|cancel/i.test(String(error && error.message))) return;
-      $('link').textContent = link;
+      if (saidNo(error)) return;
+      $('link').textContent = url;
       $('fallback').hidden = false;
     });
   });
@@ -136,6 +170,7 @@ code { user-select: all; }
     appCapabilities: {}
   }).then(function (host) {
     theme(host && host.hostContext);
+    canCall = Boolean(host && host.hostCapabilities && host.hostCapabilities.serverTools);
     post({ method: 'ui/notifications/initialized', params: {} });
     new ResizeObserver(function () {
       var box = document.querySelector('main').getBoundingClientRect();

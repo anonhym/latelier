@@ -260,7 +260,12 @@ const appLinks = new AppLinkInbox({
           isMinimized: () => win?.isMinimized() ?? false,
           restore: () => win?.restore(),
           show: () => win?.show(),
-          focus: () => win?.focus(),
+          focus: () => {
+            // macOS brings the app forward itself for a link it delivers, but not for one the Agent card asks for
+            // while the Agent's own app is in front: there, focusing the window alone leaves it behind.
+            if (process.platform === 'darwin' && !isTestInstance) app.focus({ steal: true });
+            win?.focus();
+          },
           sendLinkPing: () => win?.webContents.send(IPC_CHANNELS.appOpenLinkEvent),
         },
   createWindow: () => {
@@ -1071,6 +1076,7 @@ app.whenReady().then(() => {
     notes: notesSvc,
     proposals: agentProposalSvc,
     noteProposals: agentNoteProposalSvc,
+    openLink: (link) => appLinks.receive(link),
     countUnreviewedNotes: (tokenId) => notesRepo.countUnreviewedByToken(tokenId),
     // The state holds no token; the renderer learns of every change from here.
     emit: (state) => {

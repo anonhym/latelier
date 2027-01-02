@@ -86,6 +86,7 @@ describe('result text', () => {
     expect(resultText(callRow({ tool: 'count', docCount: 18_204 }))).toBe('1 count · 38 ms');
     // show_query reads nothing: its row says what it did, never "0 items" (X30 §20).
     expect(resultText(callRow({ tool: 'show_query', docCount: 0 }))).toBe('filed a query request · 38 ms');
+    expect(resultText(callRow({ tool: 'open_in_latelier', docCount: 0 }))).toBe("shown in L'Atelier · 38 ms");
     expect(resultText(callRow({ tool: 'show_query', outcome: 'QUERY_LIMIT' }))).toBe('refused · too many queries waiting');
   });
 

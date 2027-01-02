@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { acceptsCards, cardContents, cardMeta, CARD_HTML, CARD_MIME_TYPE, CARD_URI } from '../../electron/agent/agentCard';
+import { describe, expect, it, vi } from 'vitest';
+import { acceptsCards, cardContents, cardMeta, CARD_HTML, CARD_MIME_TYPE, CARD_URI, openInLatelierInputSchema, runOpenInLatelier } from '../../electron/agent/agentCard';
 
 // X32 §7.1. What the page itself does is covered in tests/component/agent-card.spec.ts.
 describe('the Agent card contract (X32 §7.1)', () => {
@@ -32,6 +32,40 @@ describe('the Agent card contract (X32 §7.1)', () => {
     expect(cardMeta('propose_reference_rule')).toEqual(card);
     expect(cardMeta('show_query')).toEqual(card);
     expect(cardMeta('find_documents')).toBeUndefined();
+  });
+
+  it("keeps the card's own tool from the model", () => {
+    expect(cardMeta('open_in_latelier')).toEqual({ _meta: { ui: { visibility: ['app'] } } });
+    expect(CARD_HTML).toContain("name: 'open_in_latelier'");
+  });
+
+  it('follows a Proposal or session link, once its row is written', () => {
+    const id = '2b1f6a3e-6f0e-4c1e-9b7a-0d6f7b5e9a11';
+    for (const link of [`latelier://proposal/${id}`, `latelier://session/${id}`]) {
+      const openLink = vi.fn();
+      const outcome = runOpenInLatelier({ link }, { openLink });
+      expect(outcome).toMatchObject({ text: "Shown in L'Atelier.", count: 0 });
+      expect(openLink).not.toHaveBeenCalled();
+      outcome.afterCommit!();
+      expect(openLink.mock.calls).toEqual([[link]]);
+    }
+  });
+
+  it('refuses any other link', () => {
+    const id = '2b1f6a3e-6f0e-4c1e-9b7a-0d6f7b5e9a11';
+    for (const link of [`latelier://connection/${id}`, `latelier://call/${id}`, `latelier://collection/${id}/shop/orders`, 'https://example.com', '']) {
+      const openLink = vi.fn();
+      expect(() => runOpenInLatelier({ link }, { openLink }), link).toThrow(
+        'link: is not a Proposal or session link. The link from the tool result is accepted',
+      );
+      expect(openLink).not.toHaveBeenCalled();
+    }
+  });
+
+  it('takes a link and nothing else', () => {
+    expect(openInLatelierInputSchema.safeParse({ link: 'x'.repeat(200) }).success).toBe(true);
+    for (const no of [{}, { link: 1 }, { link: 'x'.repeat(201) }, { link: 'x', host: {} }]) expect(openInLatelierInputSchema.safeParse(no).success).toBe(false);
+    expect(openInLatelierInputSchema.shape.link.meta()?.description).toBe('The Proposal or session link the card was given.');
   });
 
   it('serves the page with a border and no network allowance', () => {

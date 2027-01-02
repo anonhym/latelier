@@ -50,6 +50,8 @@ export interface AgentToolRunnerDeps {
   noteProposals: AgentNoteProposals;
   /** The Query requests `show_query` files (X28 §4.4). */
   queryRequests: AgentQueryRequests;
+  /** Follows a `latelier://` link for the card's button (X32 §7.1). */
+  openLink: (link: string) => void;
   /**
    * Called once per Agent Read Log row written, with the row as stored minus
    * its request: for the read counts and the live call feed. `call` holds what
@@ -66,13 +68,15 @@ export interface AgentToolRunnerDeps {
   now?: () => number;
 }
 
-/** Whether this call may pause to ask the user to open a closed Connection (X29 §4), and what it was answered. */
+/** What the client of this call can show the user: a question about a closed Connection (X29 §4), with its answer, and the card (X32 §7.1). */
 export interface AgentAskState {
   /** A 2026-07-28 request from a client that declares form elicitation. */
   canAsk: boolean;
   /** A 2026-07-28 request from a client that declares URL-mode elicitation; absent means it does not. */
   canAskUrl?: boolean;
   answer: OpenConnectionAnswer;
+  /** The client draws the card, so the card's own tool is there for it; absent means it does not. */
+  cards?: boolean;
 }
 
 const NEVER_ASK: AgentAskState = { canAsk: false, answer: 'none' };
@@ -164,7 +168,11 @@ export class AgentToolRunner {
       }
       this.deps.tokens.touchLastUsed(session.tokenId, new Date(now()).toISOString());
       const tool = this.byName.get(name);
-      if (!tool) throw invalidInput('name', 'no tool has this name', `The tools are: ${[...this.byName.keys()].join(', ')}`);
+      if (!tool || (tool.cardOnly && !ask.cards)) {
+        // The card's tool is never offered by name: it is not for an Agent to pick.
+        const names = this.deps.tools.filter((t) => !t.cardOnly).map((t) => t.name);
+        throw invalidInput('name', 'no tool has this name', `The tools are: ${names.join(', ')}`);
+      }
       zodContext = { input: rawArgs ?? {}, allowedKeys: inputKeys(tool.inputSchema) };
       const input = tool.inputSchema.parse(rawArgs ?? {});
       // Declined, cancelled or garbled: the user did not open it, so the gate is not run again.
@@ -183,6 +191,7 @@ export class AgentToolRunner {
         proposals: this.deps.proposals,
         noteProposals: this.deps.noteProposals,
         queryRequests: this.deps.queryRequests,
+        openLink: this.deps.openLink,
       });
       // A synchronous tool is not awaited: from its checks to its row nothing else runs, so a write it plans cannot be raced.
       outcome = ran instanceof Promise ? await ran : ran;
