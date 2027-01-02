@@ -262,7 +262,7 @@ const appLinks = new AppLinkInbox({
           show: () => win?.show(),
           focus: () => {
             // macOS brings the app forward itself for a link it delivers, but not for one the Agent card asks for
-            // while the Agent's own app is in front: there, focusing the window alone leaves it behind.
+            // while the Agent's own app is in front. `steal` is Electron's way to ask for that explicitly.
             if (process.platform === 'darwin' && !isTestInstance) app.focus({ steal: true });
             win?.focus();
           },
